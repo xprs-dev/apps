@@ -15,16 +15,16 @@ int32_t module_handle_event(void);
 
 /* ── the stand-in host ────────────────────────────────────────────────── */
 static char g_list[2048] = "[]";
-static char g_last_req[1024];
+static char g_last_req[40000];
 static char g_said[32][1024];
 static int g_said_n;
-static char g_ui[64][8192];
+static char g_ui[64][40000];
 static int g_ui_n;
 static struct { char k[40]; char v[2048]; } g_kv[32];
 static int g_kv_n;
-static struct { char t[48]; char d[4096]; } g_evq[8];
+static struct { char t[48]; char d[8192]; } g_evq[8];
 static int g_ev_n;
-static char g_msgq[8][4096];
+static char g_msgq[8][40000];
 static int g_msg_n;
 
 int32_t hal_ui_attached(void) { return 1; }
@@ -276,6 +276,24 @@ int main(void)
     message("{\"command\":\"b_logs\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("\"field\":\"b_log\"")
           && !ui_has("Since it was created"), "the log opens on its own icon, without the figures");
+    message("{\"command\":\"screen_closed\"}");
+
+    /* The script: the template to start from, a build, what the compiler said. */
+    g_ui_n = 0;
+    message("{\"command\":\"b_script\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "the script opens on its own icon");
+    CHECK(ui_has("\"field\":\"s_code\"") && ui_has("void on_message(msg_t *m)"),
+          "with the template in the editor");
+    message("{\"command\":\"s_build\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "\"call\":\"X2WX7K\"")
+          && strstr(g_last_req, "void setup(void){}"), "Build sends the source to the host");
+    g_ui_n = 0;
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":812,\"log\":\"source.c:2: expected ';'\\nsource.c:5: unknown type\"}");
+    CHECK(ui_has("The compiler says") && ui_has("source.c:2: expected ';'") && ui_has("source.c:5: unknown type"),
+          "a failed build lists what the compiler said, one line each");
+    g_ui_n = 0;
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":640,\"log\":\"\"}");
+    CHECK(ui_has("Built in 640 ms"), "a good build says so");
     message("{\"command\":\"screen_closed\"}");
 
     /* Choosing people instead of typing callsigns. */

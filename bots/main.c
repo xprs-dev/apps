@@ -30,6 +30,7 @@
 
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_ai.h"
+#include "template_c.h"
 
 /* ── Strings (no libc) ────────────────────────────────────────────────── */
 static unsigned b_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -147,6 +148,7 @@ typedef struct {
     char talk[160];
     char reach[12];
     int on;
+    int script;                  /* runs a script of its own (BotRunner) */
 } bot_t;
 
 static bot_t g_bots[MAX_BOTS];
@@ -156,7 +158,7 @@ static int g_open_new;           /* open the bot that appears next */
 static char g_io[8192];          /* host answers and outgoing messages */
 static char g_ev[4096];          /* one event's data */
 static char g_topic[48];
-static char g_msg[8192];         /* one message from the page or a provider */
+static char g_msg[49152];        /* one message from the page or a provider */
 
 static bot_t *bot_of(const char *call)
 {
@@ -196,6 +198,8 @@ static void load_bots(void)
             j_get(p, "reach", b->reach, sizeof b->reach);
             j_get(p, "on", on, sizeof on);
             b->on = b_eq(on, "true");
+            j_get(p, "script", on, sizeof on);
+            b->script = b_eq(on, "true");
             g_n++;
         }
         q[1] = keep;
@@ -521,7 +525,8 @@ static void on_packet(const char *row)
         return;
     bot_t *b = bot_of(bot);
     if (!b) { load_bots(); b = bot_of(bot); }
-    if (!b || !b->on) return;
+    /* A bot with a script of its own answers by it, in its own engine. */
+    if (!b || !b->on || b->script) return;
     taught_load(bot);
 
     stat(bot, b_eq(type, "command") ? ST_CMD : ST_MSG, from);
@@ -710,6 +715,33 @@ static void draw_stats(const char *call)
         detail(st_label[i], v);
     }
     details_end("l_total");
+    /* A scripted bot: what the host counted, which the script cannot alter. */
+    bot_t *b = bot_of(call);
+    if (b && b->script) {
+        static char u[4096];
+        char req[64] = "{\"op\":\"usage\",\"call\":\"";
+        b_cat(req, call, sizeof req);
+        b_cat(req, "\"}", sizeof req);
+        int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
+        if (n > 0) {
+            u[n] = 0;
+            static const char *const keys[][2] = {
+                {"in", "Packets handed to the script"}, {"out", "Answers it said"},
+                {"calls", "Times it ran"}, {"ms", "Time spent, ms"},
+                {"worstMs", "Longest run, ms"}, {"errors", "Errors"},
+                {"starts", "Starts"}, {"builds", "Builds"},
+                {"lastBuild", "Last build"}, {"lastError", "Last error"},
+            };
+            details_begin("l_runner", "The script (counted by the host)");
+            for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+                char v[320];
+                if (j_get(u, keys[i][0], v, sizeof v) && v[0]) detail(keys[i][1], v);
+            }
+            details_end("l_runner");
+        }
+    } else {
+        say("{\"type\":\"ui.field.set\",\"field\":\"l_runner\",\"value\":[]}");
+    }
 }
 
 static void draw_log(const char *call)
@@ -989,6 +1021,100 @@ static void pick_back(void)
     if (g_pick_allow[0]) field_str("b_allow", g_pick_allow);
 }
 
+/* ── The script (sdk/bot.h): edited here, built by the host ────────────── */
+static char g_src[24576];        /* the source in the editor */
+static char g_req[32768];        /* a build request: the source JSON-escaped */
+static int g_scripting;          /* the Script screen is on top */
+
+static void script_load(const char *call)
+{
+    char k[32] = "script.";
+    b_cat(k, call, sizeof k);
+    uint32_t n = hal_kv_get(k, b_len(k), g_src, sizeof g_src - 1);
+    if (n == 0 || n >= sizeof g_src) b_cpy(g_src, k_template, sizeof g_src);
+    else g_src[n] = 0;
+}
+
+static void script_save(const char *call)
+{
+    char k[32] = "script.";
+    b_cat(k, call, sizeof k);
+    hal_kv_set(k, b_len(k), g_src, b_len(g_src));
+}
+
+static void script_note(const char *title, const char *line)
+{
+    details_begin("s_out", title);
+    detail("", line);
+    details_end("s_out");
+}
+
+static void script_open(const char *call)
+{
+    bot_t *b = bot_of(call);
+    g_scripting = 1;
+    script_load(call);
+    b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"Script\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, b && b->nick[0] ? b->nick : call, sizeof g_io);
+    b_cat(g_io, ": script\"}", sizeof g_io);
+    say(g_io);
+    b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code\",\"value\":\"", sizeof g_req);
+    b_jesc(g_req, g_src, sizeof g_req);
+    b_cat(g_req, "\"}", sizeof g_req);
+    say(g_req);
+    script_note(b && b->script ? "Running its script" : "Not built yet",
+                b && b->script ? "Build again after a change; Start and Stop work as before."
+                               : "Build it with the hammer. Until then the bot answers with its command words.");
+}
+
+static void script_build(const char *call)
+{
+    j_get(g_msg, "s_code", g_src, sizeof g_src);
+    if (!g_src[0]) { script_note("Nothing to build", "The script is empty."); return; }
+    script_save(call);
+    b_cpy(g_req, "{\"op\":\"build\",\"call\":\"", sizeof g_req);
+    b_cat(g_req, call, sizeof g_req);
+    b_cat(g_req, "\",\"source\":\"", sizeof g_req);
+    b_jesc(g_req, g_src, sizeof g_req);
+    b_cat(g_req, "\"}", sizeof g_req);
+    if (hal_bots(g_req, b_len(g_req), 0, 0) == 0) script_note("Building...", "The compiler runs on this device.");
+    else script_note("Could not build", "The host refused the request.");
+}
+
+/* The host's answer to a build, on core.bots: {"build","ok","ms","log"}. */
+static void script_built(const char *ev)
+{
+    static char log[4096];
+    char call[16], ok[8], ms[16];
+    j_get(ev, "build", call, sizeof call);
+    j_get(ev, "ok", ok, sizeof ok);
+    j_get(ev, "ms", ms, sizeof ms);
+    j_get(ev, "log", log, sizeof log);
+    log_add(call, "build", b_eq(ok, "true") ? "built" : "failed");
+    if (!g_scripting || !b_eq(call, g_sel)) return;
+    if (b_eq(ok, "true")) {
+        char line[64] = "Built in ";
+        b_cat(line, ms, sizeof line);
+        b_cat(line, " ms. The bot now answers with this script.", sizeof line);
+        script_note("Built", line);
+    } else {
+        details_begin("s_out", "The compiler says");
+        /* one detail per line of its messages */
+        char one[300];
+        const char *p = log;
+        int any = 0;
+        while (*p) {
+            unsigned k = 0;
+            while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
+            one[k] = 0;
+            if (*p == '\n') p++;
+            if (k) { detail("", one); any = 1; }
+        }
+        if (!any) detail("", "It did not build.");
+        details_end("s_out");
+    }
+}
+
 static void update_on(const char *call, int on)
 {
     b_cpy(g_io, "{\"op\":\"update\",\"call\":\"", sizeof g_io);
@@ -1068,6 +1194,7 @@ static void on_command(void)
         /* The picker closing leaves the bot's page open under it. */
         if (g_picking) { pick_back(); return; }
         if (g_logging) { g_logging = 0; open_bot(g_sel); return; }
+        if (g_scripting) { g_scripting = 0; open_bot(g_sel); return; }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
         g_sel[0] = 0;
         draw_list();
@@ -1124,6 +1251,25 @@ static void on_command(void)
         if (usage) draw_stats(g_sel); else draw_log(g_sel);
         return;
     }
+    if (b_eq(cmd, "b_script")) { script_open(g_sel); return; }
+    if (b_eq(cmd, "s_build")) { script_build(g_sel); return; }
+    if (b_eq(cmd, "s_template")) {
+        b_cpy(g_src, k_template, sizeof g_src);
+        b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code\",\"value\":\"", sizeof g_req);
+        b_jesc(g_req, g_src, sizeof g_req);
+        b_cat(g_req, "\"}", sizeof g_req);
+        say(g_req);
+        script_note("Template", "The template is back in the editor; Build to use it.");
+        return;
+    }
+    if (b_eq(cmd, "s_unscript")) {
+        b_cpy(g_io, "{\"op\":\"unscript\",\"call\":\"", sizeof g_io);
+        b_cat(g_io, g_sel, sizeof g_io);
+        b_cat(g_io, "\"}", sizeof g_io);
+        hal_bots(g_io, b_len(g_io), 0, 0);
+        script_note("Command words", "The script is off; the bot answers with its command words again.");
+        return;
+    }
     if (b_eq(cmd, "b_start")) { update_on(g_sel, 1); return; }
     if (b_eq(cmd, "b_stop")) { update_on(g_sel, 0); return; }
     if (b_eq(cmd, "b_save")) { save_bot(g_sel, 0); return; }
@@ -1157,6 +1303,7 @@ static void drain_events(void)
                 else if (g_logging == 2) draw_stats(g_sel);
             }
         } else if (b_starts(g_topic, "core.bots")) {
+            if (b_starts(g_ev, "{\"build\"")) script_built(g_ev);
             load_bots();
             draw_list();
             if (g_open_new == 2) {

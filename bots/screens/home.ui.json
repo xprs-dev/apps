@@ -58,6 +58,12 @@
           },
           {
             "$": "action",
+            "name": "b_script",
+            "label": "Script",
+            "icon": "code"
+          },
+          {
+            "$": "action",
             "name": "b_stats",
             "label": "Usage",
             "icon": "bar_chart"
@@ -276,6 +282,68 @@
         "name": "l_total",
         "$type": "details",
         "empty": ""
+      },
+      {
+        "$": "field",
+        "name": "l_runner",
+        "$type": "details",
+        "empty": ""
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Script",
+    "icon": "code",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "s_build",
+            "label": "Build",
+            "icon": "build"
+          },
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "tip": "More",
+            "children": [
+              {
+                "$": "action",
+                "name": "s_template",
+                "label": "Start again from the template",
+                "icon": "refresh"
+              },
+              {
+                "$": "action",
+                "name": "s_unscript",
+                "label": "Answer with command words instead",
+                "icon": "stop"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "s_out",
+        "$type": "details",
+        "empty": ""
+      },
+      {
+        "$": "field",
+        "name": "s_code",
+        "$type": "code",
+        "label": "",
+        "language": "c",
+        "font_size": 14,
+        "line_height": 1.4
       }
     ]
   },
