@@ -1,0 +1,413 @@
+/*
+ * bot.h -- a bot's script, Arduino style (XPRS.md 3.3).
+ *
+ * A bot is a program with an X2 callsign of its own. Its key, its
+ * signature and the gate in front of it (who may command it, how far it
+ * reaches, the budget for strangers) are the core's; a script is what it
+ * DOES. Write five functions and include this file:
+ *
+ *   #include "../sdk/bot.h"
+ *
+ *   void setup(void)              { }    // once, when the bot starts
+ *   void on_message(msg_t *m)     { reply(m, "hello"); }
+ *   void on_command(cmd_t *c)     { result(c, 404, "unknown"); }
+ *   void every_minute(void)       { }    // once a minute while it runs
+ *   void on_stop(void)            { }    // before it is stopped
+ *
+ * What a script can do, all of it through the host (wapp-interfaces.md):
+ *
+ *   reply(m, text)           answer a message (sealed if it came sealed)
+ *   result(c, code, text)    answer a command: 200 done, 400 bad
+ *                            arguments, 404 unknown, 500 failed
+ *   send_to(call, text)      write to somebody (they may not answer back)
+ *   http_get(url, done, ctx) fetch a web page; done(status, body, len,
+ *                            ctx) is called when it is in
+ *   ask_ai(question, done, ctx)  ask the AI the owner set up
+ *   db_exec(sql, params) / db_query(sql, params, out, cap)
+ *                            the bot's own database (zx, SQL), params a
+ *                            JSON array or 0
+ *   kv_get(key, out, cap) / kv_set(key, value)   small values
+ *   bot_log(text)            a line in the bot's Log
+ *   me()                     the bot's callsign
+ *   field(row, key, out, cap)  any field of the packet (msg_t.row,
+ *                            cmd_t.row): "cmd", "arg", "r", "ts", ...
+ *
+ * No clock but every_minute, no sockets, no radio: messages travel as
+ * the core decides. A script that runs too long is stopped by the host.
+ */
+#ifndef XPRS_BOT_H
+#define XPRS_BOT_H
+
+#include <stdint.h>
+
+#include "../hal/xprs_wasm_hal.h"
+#include "wapp_ai.h"
+
+typedef struct {
+    const char *from;   /* who wrote, "X1ABCD" */
+    const char *id;     /* the message's identifier, for a reply */
+    const char *text;   /* the words, opened if they came sealed */
+    int sealed;         /* it came sealed: the reply leaves sealed */
+    const char *row;    /* the whole packet as the core handed it */
+} msg_t;
+
+typedef struct {
+    const char *from;   /* who commanded (the core checked they may) */
+    const char *id;     /* the command's identifier */
+    const char *word;   /* cmd: the command word */
+    const char *arg;    /* arg: its arguments, "" when none */
+    const char *text;   /* m: words, for cmd:interpret */
+    const char *row;
+} cmd_t;
+
+void setup(void);
+void on_message(msg_t *m);
+void on_command(cmd_t *c);
+void every_minute(void);
+void on_stop(void);
+
+/* ── small string helpers ─────────────────────────────────────────────── */
+static unsigned bot__len(const char *s) { unsigned n = 0; while (s && s[n]) n++; return n; }
+static void bot__cpy(char *d, const char *s, unsigned cap)
+{
+    unsigned i = 0;
+    if (!cap) return;
+    for (; s && s[i] && i + 1 < cap; i++) d[i] = s[i];
+    d[i] = 0;
+}
+static void bot__cat(char *d, const char *s, unsigned cap)
+{
+    unsigned n = bot__len(d);
+    if (n < cap) bot__cpy(d + n, s, cap - n);
+}
+static int bot__eq(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+/* Does [s] begin with [p], whatever the case? For "/weather" and the like. */
+static int starts(const char *s, const char *p)
+{
+    for (; *p; s++, p++) {
+        char a = *s, b = *p;
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+/* ── JSON in: one key of an object ────────────────────────────────────── */
+static int bot__get(const char *json, const char *key, char *out, unsigned cap)
+{
+    const char *e = json + bot__len(json);
+    const char *v = wapp_ai__get(json, e, key);
+    out[0] = 0;
+    if (!v) return 0;
+    if (*v == '"') return wapp_ai__str(v, e, out, cap);
+    unsigned o = 0;
+    while (v < e && *v != ',' && *v != '}' && *v != ']' && o + 1 < cap) out[o++] = *v++;
+    out[o] = 0;
+    return 1;
+}
+
+/* A field of a packet row: its "fields" are [["t","command"],["cmd",..]]. */
+static int field(const char *row, const char *key, char *out, unsigned cap)
+{
+    const char *e = row + bot__len(row);
+    const char *p = wapp_ai__get(row, e, "fields");
+    out[0] = 0;
+    if (!p || *p != '[') return 0;
+    p++;
+    while (p < e && *p != ']') {
+        if (*p != '[') { p++; continue; }
+        p++;
+        char k[24];
+        if (!wapp_ai__str(p, e, k, sizeof k)) return 0;
+        for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
+        p++;
+        while (p < e && (*p == ',' || *p == ' ')) p++;
+        if (bot__eq(k, key)) return wapp_ai__str(p, e, out, cap);
+        if (p < e && *p == '"') {
+            for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
+            p++;
+        }
+        while (p < e && *p != ']') p++;
+        p++;
+    }
+    return 0;
+}
+
+/* ── who the bot is ───────────────────────────────────────────────────── */
+static char bot__me[16];
+static int bot__started;
+static const char *me(void) { return bot__me; }
+
+/* ── saying ───────────────────────────────────────────────────────────── */
+
+/* Words made fit for one line of a packet: no line breaks, cut to [max]
+ * bytes at a character boundary. */
+static void bot__line(char *out, unsigned cap, const char *text, unsigned max)
+{
+    unsigned o = 0;
+    while (*text == ' ' || *text == '\n') text++;
+    for (; *text && o + 1 < cap && o < max; text++) {
+        char c = *text;
+        if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        if (c == ' ' && o && out[o - 1] == ' ') continue;
+        out[o++] = c;
+    }
+    while (o && *text && ((unsigned char)*text & 0xC0) == 0x80) { o--; text--; }
+    while (o && out[o - 1] == ' ') o--;
+    out[o] = 0;
+}
+
+static char bot__w[1024];
+
+static int bot__message(const char *to, const char *r, const char *text)
+{
+    char m[700];
+    bot__line(m, sizeof m, text, 600);
+    if (!m[0] || !bot__me[0]) return -1;
+    bot__cpy(bot__w, "t:message f:", sizeof bot__w);
+    bot__cat(bot__w, bot__me, sizeof bot__w);
+    bot__cat(bot__w, " d:", sizeof bot__w);
+    bot__cat(bot__w, to, sizeof bot__w);
+    if (r && r[0]) { bot__cat(bot__w, " r:", sizeof bot__w); bot__cat(bot__w, r, sizeof bot__w); }
+    bot__cat(bot__w, " m:", sizeof bot__w);
+    bot__cat(bot__w, m, sizeof bot__w);
+    return hal_bot_say(bot__w, bot__len(bot__w));
+}
+
+static int reply(msg_t *m, const char *text) { return bot__message(m->from, m->id, text); }
+
+static int send_to(const char *call, const char *text) { return bot__message(call, 0, text); }
+
+static int result(cmd_t *c, int code, const char *text)
+{
+    char m[200], n[8];
+    unsigned k = 0;
+    int v = code < 0 ? 500 : code;
+    char t[8]; unsigned j = 0;
+    do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < sizeof t);
+    while (j) n[k++] = t[--j];
+    n[k] = 0;
+    bot__line(m, sizeof m, text ? text : "", 140);
+    bot__cpy(bot__w, "t:result f:", sizeof bot__w);
+    bot__cat(bot__w, bot__me, sizeof bot__w);
+    bot__cat(bot__w, " d:", sizeof bot__w);
+    bot__cat(bot__w, c->from, sizeof bot__w);
+    bot__cat(bot__w, " r:", sizeof bot__w);
+    bot__cat(bot__w, c->id, sizeof bot__w);
+    bot__cat(bot__w, " code:", sizeof bot__w);
+    bot__cat(bot__w, n, sizeof bot__w);
+    if (m[0]) { bot__cat(bot__w, " m:", sizeof bot__w); bot__cat(bot__w, m, sizeof bot__w); }
+    return hal_bot_say(bot__w, bot__len(bot__w));
+}
+
+static void bot_log(const char *text) { hal_log(1, text, bot__len(text)); }
+
+/* ── small values ─────────────────────────────────────────────────────── */
+static int kv_get(const char *key, char *out, unsigned cap)
+{
+    uint32_t n = hal_kv_get(key, bot__len(key), out, cap ? cap - 1 : 0);
+    if (n >= cap) n = 0;
+    if (cap) out[n] = 0;
+    return (int)n;
+}
+static void kv_set(const char *key, const char *value)
+{
+    hal_kv_set(key, bot__len(key), value, bot__len(value));
+}
+
+/* ── the bot's database ───────────────────────────────────────────────── */
+static int32_t bot__db = -1;
+static int32_t bot__dbh(void)
+{
+    static const char name[] = "bot";
+    if (bot__db < 0) bot__db = hal_db_open(name, sizeof name - 1);
+    return bot__db;
+}
+static int db_exec(const char *sql, const char *params_json)
+{
+    return hal_db_exec(bot__dbh(), sql, bot__len(sql), params_json,
+                       params_json ? bot__len(params_json) : 0);
+}
+static int db_query(const char *sql, const char *params_json, char *out, unsigned cap)
+{
+    int32_t n = hal_db_query(bot__dbh(), sql, bot__len(sql), params_json,
+                             params_json ? bot__len(params_json) : 0, out,
+                             cap ? cap - 1 : 0);
+    if (n >= 0 && (unsigned)n < cap) out[n] = 0;
+    else if (cap) out[0] = 0;
+    return n;
+}
+
+/* ── the web ──────────────────────────────────────────────────────────── */
+typedef void (*http_done_t)(int status, const char *body, int len, void *ctx);
+#define BOT_HTTP_MAX 4
+#ifndef BOT_BODY_MAX
+#define BOT_BODY_MAX 16384
+#endif
+static struct { int32_t id; http_done_t done; void *ctx; } bot__http[BOT_HTTP_MAX];
+static char bot__body[BOT_BODY_MAX];
+
+/* Fetch [url]; [done] is called with its status and up to BOT_BODY_MAX
+ * bytes of the page. Returns 0, or -1 when four are already waiting. */
+static int http_get(const char *url, http_done_t done, void *ctx)
+{
+    int slot = -1;
+    for (int i = 0; i < BOT_HTTP_MAX; i++) if (!bot__http[i].done) { slot = i; break; }
+    if (slot < 0) return -1;
+    static const char hdr[] = "Accept: */*";
+    int32_t id = hal_http_request2(0, url, bot__len(url), hdr, sizeof hdr - 1, 0, 0, 20000);
+    if (id < 0) return -1;
+    bot__http[slot].id = id;
+    bot__http[slot].done = done;
+    bot__http[slot].ctx = ctx;
+    return 0;
+}
+
+static void bot__http_done(int32_t id)
+{
+    for (int i = 0; i < BOT_HTTP_MAX; i++) {
+        if (!bot__http[i].done || bot__http[i].id != id) continue;
+        http_done_t done = bot__http[i].done;
+        void *ctx = bot__http[i].ctx;
+        bot__http[i].done = 0;
+        int status = hal_http_status(id);
+        int len = 0;
+        if (hal_http_poll(id) > 0) {
+            for (;;) {
+                int32_t n = hal_http_read_response(id, bot__body + len,
+                                                   (uint32_t)(BOT_BODY_MAX - 1 - len));
+                if (n <= 0) break;
+                len += n;
+                if (len >= BOT_BODY_MAX - 1) break;
+            }
+        }
+        bot__body[len] = 0;
+        hal_http_free(id);
+        done(status, bot__body, len, ctx);
+        return;
+    }
+}
+
+/* ── the AI ───────────────────────────────────────────────────────────── */
+typedef void (*ai_done_t)(int ok, const char *answer, void *ctx);
+#define BOT_AI_MAX 4
+static struct { char id[8]; ai_done_t done; void *ctx; } bot__ai[BOT_AI_MAX];
+static unsigned bot__ai_seq;
+
+static int ask_ai(const char *question, ai_done_t done, void *ctx)
+{
+    int slot = -1;
+    for (int i = 0; i < BOT_AI_MAX; i++) if (!bot__ai[i].done) { slot = i; break; }
+    if (slot < 0) return -1;
+    unsigned v = ++bot__ai_seq % 100000u;
+    char *id = bot__ai[slot].id;
+    unsigned k = 0;
+    id[k++] = 'q';
+    char t[8]; unsigned j = 0;
+    do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < sizeof t);
+    while (j && k + 1 < sizeof bot__ai[slot].id) id[k++] = t[--j];
+    id[k] = 0;
+    if (wapp_ai_ask(id, 0, question) != 0) return -1;
+    bot__ai[slot].done = done;
+    bot__ai[slot].ctx = ctx;
+    return 0;
+}
+
+static int bot__ai_answer(const char *msg, unsigned n)
+{
+    static char text[4096];
+    char id[32];
+    int r = wapp_ai_reply(msg, n, id, sizeof id, text, sizeof text);
+    if (r == 0) return 0;
+    for (int i = 0; i < BOT_AI_MAX; i++) {
+        if (!bot__ai[i].done || !bot__eq(bot__ai[i].id, id)) continue;
+        ai_done_t done = bot__ai[i].done;
+        bot__ai[i].done = 0;
+        done(r == 1, text, bot__ai[i].ctx);
+        break;
+    }
+    return 1;
+}
+
+/* ── the host calls these ─────────────────────────────────────────────── */
+static char bot__ev[8192], bot__topic[48], bot__msg[8192];
+
+static void bot__packet(const char *row)
+{
+    static char bot[16], type[16], from[16], id[12], text[1200], word[40], arg[300], sealed[8];
+    if (!bot__get(row, "bot", bot, sizeof bot) || !bot__eq(bot, bot__me)) return;
+    bot__get(row, "type", type, sizeof type);
+    bot__get(row, "from", from, sizeof from);
+    bot__get(row, "id", id, sizeof id);
+    if (bot__eq(type, "message")) {
+        bot__get(row, "text", text, sizeof text);
+        bot__get(row, "sealed", sealed, sizeof sealed);
+        msg_t m = { from, id, text, bot__eq(sealed, "true"), row };
+        on_message(&m);
+    } else if (bot__eq(type, "command")) {
+        field(row, "cmd", word, sizeof word);
+        field(row, "arg", arg, sizeof arg);
+        field(row, "m", text, sizeof text);
+        cmd_t c = { from, id, word, arg, text, row };
+        on_command(&c);
+    }
+}
+
+int32_t module_init(void)
+{
+    static const char t[] = "xprs.bot";
+    hal_event_subscribe(t, sizeof t - 1);
+    return 0;
+}
+
+int32_t module_handle_event(void)
+{
+    for (int guard = 0; guard < 32; guard++) {
+        uint32_t n = hal_msg_recv(bot__msg, sizeof bot__msg - 1);
+        if (n == 0) break;
+        if (n >= sizeof bot__msg) n = sizeof bot__msg - 1;
+        bot__msg[n] = 0;
+        char type[24];
+        bot__get(bot__msg, "type", type, sizeof type);
+        if (bot__eq(type, "bot.start")) {
+            bot__get(bot__msg, "call", bot__me, sizeof bot__me);
+            if (!bot__started && bot__me[0]) { bot__started = 1; setup(); }
+        } else if (bot__eq(type, "bot.stop")) {
+            on_stop();
+        } else if (bot__eq(type, "http.done")) {
+            char v[16];
+            bot__get(bot__msg, "id", v, sizeof v);
+            int32_t id = 0;
+            for (const char *p = v; *p >= '0' && *p <= '9'; p++) id = id * 10 + (*p - '0');
+            bot__http_done(id);
+        } else {
+            bot__ai_answer(bot__msg, n);
+        }
+    }
+    while (bot__started && hal_event_available()) {
+        uint32_t n = hal_event_recv(bot__topic, sizeof bot__topic - 1, bot__ev, sizeof bot__ev - 1);
+        if (n >= sizeof bot__ev) n = sizeof bot__ev - 1;
+        bot__ev[n] = 0;
+        bot__topic[sizeof bot__topic - 1] = 0;
+        if (bot__eq(bot__topic, "xprs.bot")) bot__packet(bot__ev);
+    }
+    return 0;
+}
+
+int32_t module_tick(void)
+{
+    if (bot__started) every_minute();
+    return 0;
+}
+
+int32_t module_tick_interval_ms(void) { return 60000; }
+
+void module_destroy(void) {}
+
+#endif /* XPRS_BOT_H */
