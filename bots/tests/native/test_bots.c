@@ -265,17 +265,19 @@ int main(void)
     message("{\"command\":\"b_stats\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Usage\""), "the usage screen opens on its own icon");
     CHECK(!ui_has("\"field\":\"b_log\""), "without the log in it");
-    CHECK(ui_has("{\"label\":\"Commands in\",\"value\":\"6\"}"), "commands are counted");
-    CHECK(ui_has("{\"label\":\"Unknown words\",\"value\":\"2\"}"), "unknown words are counted");
-    CHECK(ui_has("{\"label\":\"People\",\"value\":\"3\"}"), "people are counted once each");
-    CHECK(ui_has("\"title\":\"Since it was created\""), "with a since-created block");
+    CHECK(ui_has("\"type\":\"ui.stats.set\",\"field\":\"l_cards\""), "the figures are score cards");
+    CHECK(ui_has("\"label\":\"Commands\",\"value\":\"6\""), "commands are counted");
+    CHECK(ui_has("\"label\":\"Unknown words\",\"value\":\"2\""), "unknown words are counted");
+    CHECK(ui_has("\"label\":\"People\",\"value\":\"3\""), "people are counted once each");
+    CHECK(ui_has("\"icon\":\"chat\",\"color\":\"#4FC3F7\""), "each card has its icon and colour");
+    CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "and the main ones a week's trend");
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "closing it returns to the bot's page");
     g_ui_n = 0;
     message("{\"command\":\"b_logs\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("\"field\":\"b_log\"")
-          && !ui_has("Since it was created"), "the log opens on its own icon, without the figures");
+          && !ui_has("ui.stats.set"), "the log opens on its own icon, without the figures");
     message("{\"command\":\"screen_closed\"}");
 
     /* The script: the template to start from, a build, what the compiler said. */

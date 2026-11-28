@@ -273,21 +273,8 @@
     "children": [
       {
         "$": "field",
-        "name": "l_today",
-        "$type": "details",
-        "empty": ""
-      },
-      {
-        "$": "field",
-        "name": "l_total",
-        "$type": "details",
-        "empty": ""
-      },
-      {
-        "$": "field",
-        "name": "l_runner",
-        "$type": "details",
-        "empty": ""
+        "name": "l_cards",
+        "$type": "stats"
       }
     ]
   },

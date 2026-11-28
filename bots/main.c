@@ -327,14 +327,11 @@ static void log_add(const char *bot, const char *who, const char *what)
 
 /* ── Usage, per bot (kv "stats.<call>"): today, and since it was made ──── */
 enum { ST_MSG, ST_CMD, ST_OUT, ST_UNKNOWN, ST_AI, ST_AIFAIL, ST_PEOPLE, ST_N };
-static const char *const st_label[ST_N] = {
-    "Messages in", "Commands in", "Answers out", "Unknown words",
-    "Asked the AI", "The AI failed", "People"
-};
 typedef struct {
     char call[12];
     unsigned day;                 /* days since 1970 of the "today" figures */
     unsigned today[ST_N], total[ST_N];
+    unsigned week[3][7];          /* the six days before today: msg, out, people */
     char seen[16][12];            /* who wrote today, for People */
     unsigned seen_n;
 } stats_t;
@@ -357,7 +354,7 @@ static void stats_load(const char *call)
     if (b_eq(g_st.call, call)) return;
     for (unsigned i = 0; i < sizeof g_st; i++) ((char *)&g_st)[i] = 0;
     b_cpy(g_st.call, call, sizeof g_st.call);
-    char k[32] = "stats.", v[256];
+    char k[32] = "stats.", v[512];
     b_cat(k, call, sizeof k);
     uint32_t n = hal_kv_get(k, b_len(k), v, sizeof v - 1);
     if (n >= sizeof v) n = 0;
@@ -366,28 +363,45 @@ static void stats_load(const char *call)
     g_st.day = u_get(&p);
     for (int i = 0; i < ST_N; i++) g_st.today[i] = u_get(&p);
     for (int i = 0; i < ST_N; i++) g_st.total[i] = u_get(&p);
+    for (int k = 0; k < 3; k++)
+        for (int i = 0; i < 7; i++) g_st.week[k][i] = u_get(&p);
 }
 
 static void stats_save(void)
 {
-    char k[32] = "stats.", v[256] = "";
+    char k[32] = "stats.", v[512] = "";
     b_cat(k, g_st.call, sizeof k);
     u_put(v, g_st.day, sizeof v);
     for (int i = 0; i < ST_N; i++) u_put(v, g_st.today[i], sizeof v);
     for (int i = 0; i < ST_N; i++) u_put(v, g_st.total[i], sizeof v);
+    for (int k2 = 0; k2 < 3; k2++)
+        for (int i = 0; i < 7; i++) u_put(v, g_st.week[k2][i], sizeof v);
     hal_kv_set(k, b_len(k), v, b_len(v));
+}
+
+/* A new day: today's figures move into the week, oldest out. */
+static void stats_roll(void)
+{
+    static const int wk[3] = {ST_MSG, ST_OUT, ST_PEOPLE};
+    unsigned d = today_num();
+    if (g_st.day == d) return;
+    unsigned gap = g_st.day && d > g_st.day ? d - g_st.day : 7;
+    for (unsigned s = 0; s < gap && s < 7; s++) {
+        for (int k = 0; k < 3; k++) {
+            for (int i = 0; i < 6; i++) g_st.week[k][i] = g_st.week[k][i + 1];
+            g_st.week[k][6] = s == 0 ? g_st.today[wk[k]] : 0;
+        }
+    }
+    for (int i = 0; i < ST_N; i++) g_st.today[i] = 0;
+    g_st.seen_n = 0;
+    g_st.day = d;
 }
 
 /* Count one [what] for [call]'s bot; [who] counts towards People. */
 static void stat(const char *call, int what, const char *who)
 {
     stats_load(call);
-    unsigned d = today_num();
-    if (g_st.day != d) {
-        for (int i = 0; i < ST_N; i++) g_st.today[i] = 0;
-        g_st.seen_n = 0;
-        g_st.day = d;
-    }
+    stats_roll();
     g_st.today[what]++;
     g_st.total[what]++;
     if (who && who[0]) {
@@ -696,25 +710,79 @@ static void draw_list(void)
     say(g_io);
 }
 
+/* One score card for ui.stats.set. */
+static void card(int *first, const char *id, const char *label, unsigned value,
+                 const char *unit, const char *hint, const char *icon,
+                 const char *color, const unsigned *spark7, unsigned today, int alert)
+{
+    if (!*first) b_cat(g_io, ",", sizeof g_io);
+    *first = 0;
+    b_cat(g_io, "{\"id\":\"", sizeof g_io);
+    b_cat(g_io, id, sizeof g_io);
+    b_cat(g_io, "\",\"label\":\"", sizeof g_io);
+    b_jesc(g_io, label, sizeof g_io);
+    b_cat(g_io, "\",\"value\":\"", sizeof g_io);
+    b_num(g_io, value, sizeof g_io);
+    b_cat(g_io, "\"", sizeof g_io);
+    if (unit && unit[0]) { b_cat(g_io, ",\"unit\":\"", sizeof g_io); b_jesc(g_io, unit, sizeof g_io); b_cat(g_io, "\"", sizeof g_io); }
+    if (hint && hint[0]) { b_cat(g_io, ",\"hint\":\"", sizeof g_io); b_jesc(g_io, hint, sizeof g_io); b_cat(g_io, "\"", sizeof g_io); }
+    b_cat(g_io, ",\"icon\":\"", sizeof g_io);
+    b_cat(g_io, icon, sizeof g_io);
+    b_cat(g_io, "\",\"color\":\"", sizeof g_io);
+    b_cat(g_io, color, sizeof g_io);
+    b_cat(g_io, "\"", sizeof g_io);
+    if (alert) b_cat(g_io, ",\"alert\":true", sizeof g_io);
+    if (spark7) {
+        b_cat(g_io, ",\"spark\":[", sizeof g_io);
+        for (int i = 0; i < 7; i++) { b_num(g_io, spark7[i], sizeof g_io); b_cat(g_io, ",", sizeof g_io); }
+        b_num(g_io, today, sizeof g_io);
+        b_cat(g_io, "]", sizeof g_io);
+    }
+    b_cat(g_io, "}", sizeof g_io);
+}
+
+/* "123 all time" */
+static void all_time(char *out, unsigned cap, unsigned v, const char *what)
+{
+    out[0] = 0;
+    b_num(out, v, cap);
+    b_cat(out, what, cap);
+}
+
+static unsigned num_of(const char *json, const char *key)
+{
+    char v[24];
+    unsigned n = 0;
+    if (j_get(json, key, v, sizeof v))
+        for (const char *p = v; *p >= '0' && *p <= '9'; p++) n = n * 10 + (unsigned)(*p - '0');
+    return n;
+}
+
 static void draw_stats(const char *call)
 {
-    char v[16];
+    char h[64];
+    int first = 1;
     stats_load(call);
-    int stale = g_st.day != today_num();
-    details_begin("l_today", "Today");
-    for (int i = 0; i < ST_N; i++) {
-        v[0] = 0;
-        b_num(v, stale ? 0 : g_st.today[i], sizeof v);
-        detail(st_label[i], v);
-    }
-    details_end("l_today");
-    details_begin("l_total", "Since it was created");
-    for (int i = 0; i < ST_N; i++) {
-        v[0] = 0;
-        b_num(v, g_st.total[i], sizeof v);
-        detail(st_label[i], v);
-    }
-    details_end("l_total");
+    stats_roll();
+    b_cpy(g_io, "{\"type\":\"ui.stats.set\",\"field\":\"l_cards\",\"tiles\":[", sizeof g_io);
+    all_time(h, sizeof h, g_st.total[ST_MSG], " all time, the last 8 days below");
+    card(&first, "msg", "Messages in today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",
+         g_st.week[0], g_st.today[ST_MSG], 0);
+    all_time(h, sizeof h, g_st.total[ST_OUT], " all time, the last 8 days below");
+    card(&first, "out", "Answers out today", g_st.today[ST_OUT], "", h, "send", "#81C784",
+         g_st.week[1], g_st.today[ST_OUT], 0);
+    all_time(h, sizeof h, g_st.total[ST_PEOPLE], " all time");
+    card(&first, "people", "People", g_st.today[ST_PEOPLE], "today", h, "people", "#BA68C8",
+         0, 0, 0);
+    all_time(h, sizeof h, g_st.total[ST_CMD], " all time");
+    card(&first, "cmd", "Commands", g_st.today[ST_CMD], "today", h, "bolt", "#FFB74D", 0, 0, 0);
+    all_time(h, sizeof h, g_st.total[ST_UNKNOWN], " all time");
+    card(&first, "unknown", "Unknown words", g_st.today[ST_UNKNOWN], "today", h, "help_outline",
+         "#E57373", 0, 0, 0);
+    all_time(h, sizeof h, g_st.total[ST_AIFAIL], " failed, all time");
+    card(&first, "ai", "Asked the AI", g_st.today[ST_AI], "today", h, "psychology", "#9575CD",
+         0, 0, g_st.today[ST_AIFAIL] > 0);
+
     /* A scripted bot: what the host counted, which the script cannot alter. */
     bot_t *b = bot_of(call);
     if (b && b->script) {
@@ -725,23 +793,29 @@ static void draw_stats(const char *call)
         int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
         if (n > 0) {
             u[n] = 0;
-            static const char *const keys[][2] = {
-                {"in", "Packets handed to the script"}, {"out", "Answers it said"},
-                {"calls", "Times it ran"}, {"ms", "Time spent, ms"},
-                {"worstMs", "Longest run, ms"}, {"errors", "Errors"},
-                {"starts", "Starts"}, {"builds", "Builds"},
-                {"lastBuild", "Last build"}, {"lastError", "Last error"},
-            };
-            details_begin("l_runner", "The script (counted by the host)");
-            for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) {
-                char v[320];
-                if (j_get(u, keys[i][0], v, sizeof v) && v[0]) detail(keys[i][1], v);
-            }
-            details_end("l_runner");
+            unsigned calls = num_of(u, "calls"), ms = num_of(u, "ms");
+            unsigned errors = num_of(u, "errors");
+            char hint[96] = "longest ";
+            b_num(hint, num_of(u, "worstMs"), sizeof hint);
+            b_cat(hint, " ms over ", sizeof hint);
+            b_num(hint, calls, sizeof hint);
+            b_cat(hint, " runs", sizeof hint);
+            card(&first, "speed", "Script time", calls ? ms / calls : 0, "ms a run", hint,
+                 "timer", "#4DB6AC", 0, 0, 0);
+            char last[160];
+            j_get(u, "lastError", last, sizeof last);
+            card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
+                 "error", "#EF5350", 0, 0, errors > 0);
+            j_get(u, "lastBuild", last, sizeof last);
+            card(&first, "builds", "Builds", num_of(u, "builds"), "", last, "build", "#90A4AE",
+                 0, 0, 0);
+            all_time(h, sizeof h, num_of(u, "in"), " packets handed to it");
+            card(&first, "starts", "Starts", num_of(u, "starts"), "", h, "restart_alt",
+                 "#A1887F", 0, 0, 0);
         }
-    } else {
-        say("{\"type\":\"ui.field.set\",\"field\":\"l_runner\",\"value\":[]}");
     }
+    b_cat(g_io, "]}", sizeof g_io);
+    say(g_io);
 }
 
 static void draw_log(const char *call)
