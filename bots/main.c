@@ -321,6 +321,85 @@ static void log_add(const char *bot, const char *who, const char *what)
     b_cpy(g_log[i].what, what, sizeof g_log[i].what);
 }
 
+/* ── Usage, per bot (kv "stats.<call>"): today, and since it was made ──── */
+enum { ST_MSG, ST_CMD, ST_OUT, ST_UNKNOWN, ST_AI, ST_AIFAIL, ST_PEOPLE, ST_N };
+static const char *const st_label[ST_N] = {
+    "Messages in", "Commands in", "Answers out", "Unknown words",
+    "Asked the AI", "The AI failed", "People"
+};
+typedef struct {
+    char call[12];
+    unsigned day;                 /* days since 1970 of the "today" figures */
+    unsigned today[ST_N], total[ST_N];
+    char seen[16][12];            /* who wrote today, for People */
+    unsigned seen_n;
+} stats_t;
+static stats_t g_st;              /* the bot the figures are loaded for */
+
+static unsigned today_num(void) { return (unsigned)(hal_time_epoch() / 86400u); }
+
+static void u_put(char *d, unsigned v, unsigned cap) { b_num(d, v, cap); b_cat(d, ",", cap); }
+
+static unsigned u_get(const char **p)
+{
+    unsigned v = 0;
+    while (**p >= '0' && **p <= '9') { v = v * 10 + (unsigned)(**p - '0'); (*p)++; }
+    if (**p == ',') (*p)++;
+    return v;
+}
+
+static void stats_load(const char *call)
+{
+    if (b_eq(g_st.call, call)) return;
+    for (unsigned i = 0; i < sizeof g_st; i++) ((char *)&g_st)[i] = 0;
+    b_cpy(g_st.call, call, sizeof g_st.call);
+    char k[32] = "stats.", v[256];
+    b_cat(k, call, sizeof k);
+    uint32_t n = hal_kv_get(k, b_len(k), v, sizeof v - 1);
+    if (n >= sizeof v) n = 0;
+    v[n] = 0;
+    const char *p = v;
+    g_st.day = u_get(&p);
+    for (int i = 0; i < ST_N; i++) g_st.today[i] = u_get(&p);
+    for (int i = 0; i < ST_N; i++) g_st.total[i] = u_get(&p);
+}
+
+static void stats_save(void)
+{
+    char k[32] = "stats.", v[256] = "";
+    b_cat(k, g_st.call, sizeof k);
+    u_put(v, g_st.day, sizeof v);
+    for (int i = 0; i < ST_N; i++) u_put(v, g_st.today[i], sizeof v);
+    for (int i = 0; i < ST_N; i++) u_put(v, g_st.total[i], sizeof v);
+    hal_kv_set(k, b_len(k), v, b_len(v));
+}
+
+/* Count one [what] for [call]'s bot; [who] counts towards People. */
+static void stat(const char *call, int what, const char *who)
+{
+    stats_load(call);
+    unsigned d = today_num();
+    if (g_st.day != d) {
+        for (int i = 0; i < ST_N; i++) g_st.today[i] = 0;
+        g_st.seen_n = 0;
+        g_st.day = d;
+    }
+    g_st.today[what]++;
+    g_st.total[what]++;
+    if (who && who[0]) {
+        int known = 0;
+        for (unsigned i = 0; i < g_st.seen_n && i < 16; i++)
+            if (b_eq(g_st.seen[i], who)) known = 1;
+        if (!known) {
+            b_cpy(g_st.seen[g_st.seen_n % 16], who, sizeof g_st.seen[0]);
+            g_st.seen_n++;
+            g_st.today[ST_PEOPLE]++;
+            g_st.total[ST_PEOPLE]++;
+        }
+    }
+    stats_save();
+}
+
 /* ── Speaking ─────────────────────────────────────────────────────────── */
 
 /* One line of words for `m:`: no line breaks, no leading space, cut to
@@ -358,7 +437,7 @@ static void send_result(const char *bot, const char *to, const char *id,
     b_cat(w, " code:", sizeof w);
     b_cat(w, code, sizeof w);
     if (m[0]) { b_cat(w, " m:", sizeof w); b_cat(w, m, sizeof w); }
-    hal_bot_say(w, b_len(w));
+    if (hal_bot_say(w, b_len(w)) == 0) stat(bot, ST_OUT, 0);
 }
 
 static void send_message(const char *bot, const char *to, const char *id,
@@ -375,7 +454,7 @@ static void send_message(const char *bot, const char *to, const char *id,
     b_cat(w, id, sizeof w);
     b_cat(w, " m:", sizeof w);
     b_cat(w, m, sizeof w);
-    hal_bot_say(w, b_len(w));
+    if (hal_bot_say(w, b_len(w)) == 0) stat(bot, ST_OUT, 0);
 }
 
 /* ── The AI, asked and answered later ─────────────────────────────────── */
@@ -424,6 +503,7 @@ static int ai_answer(const char *msg, unsigned n)
             else send_message(g_ask[i].bot, g_ask[i].to, g_ask[i].id, text);
             log_add(g_ask[i].bot, g_ask[i].to, "answered by the AI");
         } else {
+            stat(g_ask[i].bot, ST_AIFAIL, 0);
             if (g_ask[i].cmd) send_result(g_ask[i].bot, g_ask[i].to, g_ask[i].id, "500", "the AI did not answer");
             log_add(g_ask[i].bot, g_ask[i].to, "the AI did not answer");
         }
@@ -444,6 +524,7 @@ static void on_packet(const char *row)
     if (!b || !b->on) return;
     taught_load(bot);
 
+    stat(bot, b_eq(type, "command") ? ST_CMD : ST_MSG, from);
     if (b_eq(type, "command")) {
         char cmd[32];
         if (!pkt_field(row, "cmd", cmd, sizeof cmd) || !cmd[0]) {
@@ -467,6 +548,7 @@ static void on_packet(const char *row)
             static char text[1200];
             pkt_field(row, "m", text, sizeof text);
             if (text[0] && ai_ask(bot, from, id, 1, b->nick, text)) {
+                stat(bot, ST_AI, 0);
                 send_result(bot, from, id, "202", "");
                 log_add(bot, from, "interpret");
                 return;
@@ -474,6 +556,7 @@ static void on_packet(const char *row)
             send_result(bot, from, id, "429", "busy, ask later");
             return;
         }
+        stat(bot, ST_UNKNOWN, 0);
         send_result(bot, from, id, "404", "unknown command, try help");
         log_add(bot, from, "unknown command");
         return;
@@ -506,7 +589,10 @@ static void on_packet(const char *row)
             return;
         }
         if (g_ai) {
-            if (ai_ask(bot, from, id, 0, b->nick, text)) log_add(bot, from, "asked the AI");
+            if (ai_ask(bot, from, id, 0, b->nick, text)) {
+                stat(bot, ST_AI, 0);
+                log_add(bot, from, "asked the AI");
+            }
             return;
         }
         if (g_hello[0]) {
@@ -605,8 +691,30 @@ static void draw_list(void)
     say(g_io);
 }
 
+static void draw_stats(const char *call)
+{
+    char v[16];
+    stats_load(call);
+    int stale = g_st.day != today_num();
+    details_begin("l_today", "Today");
+    for (int i = 0; i < ST_N; i++) {
+        v[0] = 0;
+        b_num(v, stale ? 0 : g_st.today[i], sizeof v);
+        detail(st_label[i], v);
+    }
+    details_end("l_today");
+    details_begin("l_total", "Since it was created");
+    for (int i = 0; i < ST_N; i++) {
+        v[0] = 0;
+        b_num(v, g_st.total[i], sizeof v);
+        detail(st_label[i], v);
+    }
+    details_end("l_total");
+}
+
 static void draw_log(const char *call)
 {
+    draw_stats(call);
     details_begin("b_log", "Lately");
     for (unsigned k = 0; k < LOG_N; k++) {
         unsigned i = (g_log_at + LOG_N - 1 - k) % LOG_N;
@@ -630,7 +738,6 @@ static void draw_state(bot_t *b)
     details_end("b_info");
     field_flag("b_start", "__hidden", b->on);
     field_flag("b_stop", "__hidden", !b->on);
-    draw_log(b->call);
 }
 
 static void open_bot(const char *call)
@@ -666,6 +773,7 @@ static struct { char call[12]; char name[40]; int known; } g_pick[PICK_MAX];
 static int g_pick_n;
 static char g_chosen[160];       /* the callsigns chosen, comma-separated */
 static int g_picking;            /* the picker is the screen on top */
+static int g_logging;            /* the Log screen is on top */
 static char g_pick_talk[12], g_pick_allow[12];   /* the choices made before it opened */
 
 /* Back on the bot's page after choosing: the people chosen, and the two
@@ -960,6 +1068,7 @@ static void on_command(void)
     if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
         /* The picker closing leaves the bot's page open under it. */
         if (g_picking) { pick_back(); return; }
+        if (g_logging) { g_logging = 0; open_bot(g_sel); return; }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
         g_sel[0] = 0;
         draw_list();
@@ -1004,6 +1113,16 @@ static void on_command(void)
         pick_back();
         return;
     }
+    if (b_eq(cmd, "b_logs")) {
+        bot_t *b = bot_of(g_sel);
+        g_logging = 1;
+        b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"Log\",\"title\":\"", sizeof g_io);
+        b_jesc(g_io, b && b->nick[0] ? b->nick : g_sel, sizeof g_io);
+        b_cat(g_io, ": activity\"}", sizeof g_io);
+        say(g_io);
+        draw_log(g_sel);
+        return;
+    }
     if (b_eq(cmd, "b_start")) { update_on(g_sel, 1); return; }
     if (b_eq(cmd, "b_stop")) { update_on(g_sel, 0); return; }
     if (b_eq(cmd, "b_save")) { save_bot(g_sel, 0); return; }
@@ -1032,7 +1151,7 @@ static void drain_events(void)
         g_topic[sizeof g_topic - 1] = 0;
         if (b_eq(g_topic, "xprs.bot")) {
             on_packet(g_ev);
-            if (g_sel[0] && hal_ui_attached()) draw_log(g_sel);
+            if (g_sel[0] && g_logging && hal_ui_attached()) draw_log(g_sel);
         } else if (b_starts(g_topic, "core.bots")) {
             load_bots();
             draw_list();

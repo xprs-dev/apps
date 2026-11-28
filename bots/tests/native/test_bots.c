@@ -28,6 +28,7 @@ static char g_msgq[8][4096];
 static int g_msg_n;
 
 int32_t hal_ui_attached(void) { return 1; }
+uint64_t hal_time_epoch(void) { return 1795900000ull; }
 
 /* The owner's People list and who was heard, as the host hands them. */
 int32_t hal_people_find(const char *tag, uint32_t tl, const char *q, uint32_t ql, char *out, uint32_t cap)
@@ -258,6 +259,18 @@ int main(void)
           "the AI's answer leaves as one line, replying to the message");
     packet("command", "999999", "X1ABCD", ",[\"cmd\",\"interpret\"],[\"m\",\"is it cold\"]", 0);
     CHECK(strstr(last_said(), "r:999999 code:202"), "interpret is accepted at once (202) with the AI on");
+
+    /* Activity and usage. */
+    g_ui_n = 0;
+    message("{\"command\":\"b_logs\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\""), "the activity screen opens");
+    CHECK(ui_has("{\"label\":\"Commands in\",\"value\":\"6\"}"), "commands are counted");
+    CHECK(ui_has("{\"label\":\"Unknown words\",\"value\":\"2\"}"), "unknown words are counted");
+    CHECK(ui_has("{\"label\":\"People\",\"value\":\"3\"}"), "people are counted once each");
+    CHECK(ui_has("\"title\":\"Since it was created\""), "with a since-created block");
+    g_ui_n = 0;
+    message("{\"command\":\"screen_closed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "closing it returns to the bot's page");
 
     /* Choosing people instead of typing callsigns. */
     g_ui_n = 0;
