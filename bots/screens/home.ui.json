@@ -58,9 +58,15 @@
           },
           {
             "$": "action",
-            "name": "b_logs",
-            "label": "Activity and usage",
+            "name": "b_stats",
+            "label": "Usage",
             "icon": "bar_chart"
+          },
+          {
+            "$": "action",
+            "name": "b_logs",
+            "label": "Log",
+            "icon": "history"
           },
           {
             "$": "group",
@@ -242,6 +248,20 @@
   {
     "$": "screen",
     "name": "Log",
+    "icon": "history",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "b_log",
+        "$type": "details",
+        "empty": "Nobody has written to it yet."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Usage",
     "icon": "bar_chart",
     "hidden": true,
     "children": [
@@ -256,12 +276,6 @@
         "name": "l_total",
         "$type": "details",
         "empty": ""
-      },
-      {
-        "$": "field",
-        "name": "b_log",
-        "$type": "details",
-        "empty": "Nobody has written to it yet."
       }
     ]
   },

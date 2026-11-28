@@ -714,7 +714,6 @@ static void draw_stats(const char *call)
 
 static void draw_log(const char *call)
 {
-    draw_stats(call);
     details_begin("b_log", "Lately");
     for (unsigned k = 0; k < LOG_N; k++) {
         unsigned i = (g_log_at + LOG_N - 1 - k) % LOG_N;
@@ -773,7 +772,7 @@ static struct { char call[12]; char name[40]; int known; } g_pick[PICK_MAX];
 static int g_pick_n;
 static char g_chosen[160];       /* the callsigns chosen, comma-separated */
 static int g_picking;            /* the picker is the screen on top */
-static int g_logging;            /* the Log screen is on top */
+static int g_logging;            /* the Log or Usage screen is on top */
 static char g_pick_talk[12], g_pick_allow[12];   /* the choices made before it opened */
 
 /* Back on the bot's page after choosing: the people chosen, and the two
@@ -1113,14 +1112,16 @@ static void on_command(void)
         pick_back();
         return;
     }
-    if (b_eq(cmd, "b_logs")) {
+    if (b_eq(cmd, "b_logs") || b_eq(cmd, "b_stats")) {
         bot_t *b = bot_of(g_sel);
-        g_logging = 1;
-        b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"Log\",\"title\":\"", sizeof g_io);
+        int usage = b_eq(cmd, "b_stats");
+        g_logging = usage ? 2 : 1;
+        b_cpy(g_io, usage ? "{\"type\":\"ui.screen.open\",\"name\":\"Usage\",\"title\":\""
+                          : "{\"type\":\"ui.screen.open\",\"name\":\"Log\",\"title\":\"", sizeof g_io);
         b_jesc(g_io, b && b->nick[0] ? b->nick : g_sel, sizeof g_io);
-        b_cat(g_io, ": activity\"}", sizeof g_io);
+        b_cat(g_io, usage ? ": usage\"}" : ": log\"}", sizeof g_io);
         say(g_io);
-        draw_log(g_sel);
+        if (usage) draw_stats(g_sel); else draw_log(g_sel);
         return;
     }
     if (b_eq(cmd, "b_start")) { update_on(g_sel, 1); return; }
@@ -1151,7 +1152,10 @@ static void drain_events(void)
         g_topic[sizeof g_topic - 1] = 0;
         if (b_eq(g_topic, "xprs.bot")) {
             on_packet(g_ev);
-            if (g_sel[0] && g_logging && hal_ui_attached()) draw_log(g_sel);
+            if (g_sel[0] && hal_ui_attached()) {
+                if (g_logging == 1) draw_log(g_sel);
+                else if (g_logging == 2) draw_stats(g_sel);
+            }
         } else if (b_starts(g_topic, "core.bots")) {
             load_bots();
             draw_list();

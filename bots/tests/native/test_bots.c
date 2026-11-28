@@ -262,8 +262,9 @@ int main(void)
 
     /* Activity and usage. */
     g_ui_n = 0;
-    message("{\"command\":\"b_logs\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\""), "the activity screen opens");
+    message("{\"command\":\"b_stats\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Usage\""), "the usage screen opens on its own icon");
+    CHECK(!ui_has("\"field\":\"b_log\""), "without the log in it");
     CHECK(ui_has("{\"label\":\"Commands in\",\"value\":\"6\"}"), "commands are counted");
     CHECK(ui_has("{\"label\":\"Unknown words\",\"value\":\"2\"}"), "unknown words are counted");
     CHECK(ui_has("{\"label\":\"People\",\"value\":\"3\"}"), "people are counted once each");
@@ -271,6 +272,11 @@ int main(void)
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "closing it returns to the bot's page");
+    g_ui_n = 0;
+    message("{\"command\":\"b_logs\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("\"field\":\"b_log\"")
+          && !ui_has("Since it was created"), "the log opens on its own icon, without the figures");
+    message("{\"command\":\"screen_closed\"}");
 
     /* Choosing people instead of typing callsigns. */
     g_ui_n = 0;
