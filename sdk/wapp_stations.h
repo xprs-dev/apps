@@ -63,6 +63,13 @@ typedef struct {
     int keep_unplaced;
     /* On the map: stations whose newest word is younger than this. */
     unsigned long long recent_s;
+    /* When set, the list, its counts and its chips show only these recent
+     * ones too (how alive the network is now); a search still reaches
+     * every station kept. */
+    int list_recent;
+    /* Forget a station not heard of for this long (0 keeps them all): its
+     * row is deleted after each walk, and the walk reads no further back. */
+    unsigned long long forget_s;
     /* Marker colour of a station (and of a square of them). */
     const char *color;
     /* A station the wapp draws itself (Check-in's check-in points): 1 skips
@@ -146,9 +153,12 @@ int  wst_filter_has(const wst_filter_t *f, const char *tag);
  * as the JSON array hal_db_query writes ({call,nick,pos,half,last,serve,src,
  * key,reach}). Bytes written, 0 none. */
 int  wst_list(const wst_filter_t *f, int offset, int limit, char *out, unsigned cap);
-/* How many match [f]; and how many are known at all. */
+/* How many match [f]; and how many are known at all (recent ones only
+ * with opts.list_recent). */
 int  wst_count(const wst_filter_t *f);
 int  wst_total(void);
+/* Every station kept, recent or not (what a search reaches). */
+int  wst_kept(void);
 /* One station's row as wst_list writes it, 0 when unknown. */
 int  wst_row(const char *call, char *out, unsigned cap);
 /* The tags known with how many stations carry each, most first, as

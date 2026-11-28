@@ -258,7 +258,7 @@ static void push_list(void)
     g_list_dirty = 0;
     read_host();
     unsigned long long now = hal_time_epoch();
-    int total = wst_total(), hits = wst_count(&g_f);
+    int total = g_f.q[0] ? wst_kept() : wst_total(), hits = wst_count(&g_f);
     int filtered = g_f.q[0] || g_f.area[0] || g_f.ntags || g_f.kind[0];
     al_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"stations\",\"sections\":[{\"title\":\"", sizeof g_out);
     if (filtered) {
@@ -267,6 +267,7 @@ static void push_list(void)
     }
     al_cat_u(g_out, (unsigned)total, sizeof g_out);
     al_cat(g_out, total == 1 && !filtered ? " station" : " stations", sizeof g_out);
+    if (!g_f.q[0]) al_cat(g_out, " in the last 24 h", sizeof g_out);
     al_cat(g_out, "\",\"items\":[", sizeof g_out);
     int shown = 0;
     /* The phone in the hand comes first: it is a station too. */
@@ -845,7 +846,12 @@ void browse_init(void)
     int32_t db = hal_db_open(path, sizeof path - 1);
     wst_opts_t o = {0};
     o.keep_unplaced = 1;                 /* the list wants every station */
-    o.recent_s = 30ULL * 86400ULL;       /* on the map: heard of this month */
+    /* On the map, its counts and the list: heard of in the last day, how
+     * alive the network is now. A search reaches everybody heard of in
+     * the last six months (somebody to message); older ones are forgotten. */
+    o.recent_s = 86400ULL;
+    o.list_recent = 1;
+    o.forget_s = 183ULL * 86400ULL;
     o.color = "#43A047";
     o.actions = 1;                       /* Visit, Message, Keep my messages here */
     o.done = walked;

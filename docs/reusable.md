@@ -55,7 +55,9 @@
   MIDDLE of its square, 6.2.1), `wst_pos_parse`, `wst_dist_m`,
   `wst_dist_text`, `wst_xprs_call`, `wst_base_call`, `wst_ago`,
   `wst_tag_name`. The table `places` in the wapp's own store: `wst_init`
-  (options: keep stations with no place, how recent is on the map, marker
+  (options: keep stations with no place, how recent is on the map,
+  `list_recent` (the list and its counts as recent as the map, a search still
+  reaching all), `forget_s` (rows not heard of for that long are deleted), marker
   colour, popup actions, skip/placed/done hooks), `wst_follow` (identities and
   service announcements from anyone), `wst_begin`/`wst_step` (the archive
   walked a few pages a tick, newest first, `since:` an hour before the newest

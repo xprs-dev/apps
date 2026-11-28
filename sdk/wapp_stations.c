@@ -313,6 +313,16 @@ static unsigned long long recent_floor(void)
     return n > r ? n - r : 0;
 }
 
+/* Kept at all: newer than forget_s (0 when every station is kept). */
+static unsigned long long forget_floor(void)
+{
+    unsigned long long n = now_s();
+    return g_o.forget_s && n > g_o.forget_s ? n - g_o.forget_s : 0;
+}
+
+/* Shown in the list and its counts: recent ones only when the wapp asked. */
+static unsigned long long list_floor(void) { return g_o.list_recent ? recent_floor() : 0; }
+
 /* Heard now: a reach is a word about the last quarter of an hour. */
 #define WST_HEARD_S 900ULL
 static unsigned long long heard_floor(void)
@@ -430,6 +440,7 @@ int wst_take(const char *row)
     unsigned long long t = al_epoch(ts);
     if (!t) return 0;
     if (t > g_top) g_top = t;
+    if (t < forget_floor()) return 0;
 
     int has_pos = al_field(wire, "pos", pos, sizeof pos) && pos[0];
     long half = 0;
@@ -530,6 +541,7 @@ void wst_begin(int now_)
     g_w.limit = W_PAGE;
     g_w.full = !cur || n >= kv_u("pl_full") + W_FULL_S;
     g_w.floor = g_w.full || cur < W_MARGIN_S ? 0 : cur - W_MARGIN_S;
+    if (g_w.floor < forget_floor()) g_w.floor = forget_floor();
 }
 
 static void walk_done(void)
@@ -539,6 +551,10 @@ static void walk_done(void)
     kv_put_u("pl_cur", g_top);
     if (g_w.full) kv_put_u("pl_full", n);
     kv_put_u("pl_at", n);
+    if (forget_floor()) {
+        p_begin(); p_int(forget_floor()); p_end();
+        exec_("DELETE FROM places WHERE last < ?", 1);
+    }
     if (g_o.done) g_o.done(g_w.changed);
 }
 
@@ -814,6 +830,7 @@ static void where_of(const wst_filter_t *f, char *w, unsigned cap)
         al_cat(w, " AND (lower(call) LIKE ? OR lower(nick) LIKE ?)", cap);
         p_str(like); p_str(like);
     }
+    if (list_floor() && !(f && f->q[0])) { al_cat(w, " AND last >= ?", cap); p_int(list_floor()); }
     if (f && f->area[0]) { al_cat(w, " AND pos = ?", cap); p_str(f->area); }
     /* The portal's All / Archivers / People / Other. */
     if (f && al_eq(f->kind, "archive")) al_cat(w, " AND serve LIKE '%,archive,%'", cap);
@@ -866,6 +883,12 @@ int wst_count(const wst_filter_t *f)
 }
 
 int wst_total(void)
+{
+    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
+    return one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND last >= ?", 1);
+}
+
+int wst_kept(void)
 {
     p_begin(); p_str(g_me); p_end();
     return one_int("SELECT COUNT(*) AS n FROM places WHERE call != ?", 1);
@@ -947,19 +970,19 @@ int wst_kinds(const wst_filter_t *f, char *out, unsigned cap)
 int wst_chips(const wst_filter_t *f, char *out, unsigned cap)
 {
     g_nchip = 0;
-    p_begin(); p_str(g_me); p_int(heard_floor()); p_end();
+    p_begin(); p_str(g_me); p_int(heard_floor()); p_int(list_floor()); p_end();
     chips_of_group("SELECT reach, COUNT(*) AS n FROM places WHERE call != ? AND reach != ''"
-                   " AND hts >= ? GROUP BY reach", "reach", "reach:", 0);
-    p_begin(); p_str(g_me); p_end();
+                   " AND hts >= ? AND last >= ? GROUP BY reach", "reach", "reach:", 0);
+    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
     chips_of_group("SELECT serve, COUNT(*) AS n FROM places WHERE call != ? AND serve != ''"
-                   " GROUP BY serve", "serve", "serve:", 1);
-    p_begin(); p_str(g_me); p_end();
+                   " AND last >= ? GROUP BY serve", "serve", "serve:", 1);
+    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
     chips_of_group("SELECT src, COUNT(*) AS n FROM places WHERE call != ? AND src != ''"
-                   " GROUP BY src", "src", "source:", 0);
-    p_begin(); p_str(g_me); p_end();
-    chip_add("placed", one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND pos != ''", 1));
-    p_begin(); p_str(g_me); p_end();
-    chip_add("key", one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND key != ''", 1));
+                   " AND last >= ? GROUP BY src", "src", "source:", 0);
+    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
+    chip_add("placed", one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND pos != '' AND last >= ?", 1));
+    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
+    chip_add("key", one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND key != '' AND last >= ?", 1));
     /* A chip that is on stays shown, even at none. */
     for (int i = 0; f && i < f->ntags; i++) {
         int found = 0;

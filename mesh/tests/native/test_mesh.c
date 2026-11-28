@@ -187,7 +187,7 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
-    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"3 stations\""),
+    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"3 stations in the last 24 h\""),
           "the list says how many stations are known");
     check(cap_contains("\"title\":\"X3PTZM\",\"subtitle\":\"Station \xc2\xb7 LAN, Bluetooth \xc2\xb7 420 m\""),
           "a station heard here says what it is, how it is heard and how far");
@@ -333,7 +333,7 @@ int main(void) {
         extern unsigned long long g_now;
         extern char g_archive[16384], g_names[2048], g_names_q[256], g_followed_kind[64];
         void al_stamp(char *out, unsigned cap, unsigned long long epoch);
-        char st[24], st2[24], w1[300], w2[300], w3[300], w4[300], w5[300], w6[300];
+        char st[24], st2[24], st3[24], st4[24], w1[300], w2[300], w3[300], w4[300], w5[300], w6[300], w7[300], w8[300];
         const char *bar = "\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88";
         al_stamp(st, sizeof st, g_now - 3600);
         snprintf(w1, sizeof w1, "t:identity f:X3ARCH ts:%s nick:Hill pos:38.7200,-9.1400 k:npub1arch sig:x", st);
@@ -345,14 +345,23 @@ int main(void) {
          * says nothing of what it serves and must not wipe serve:archive. */
         al_stamp(st2, sizeof st2, g_now - 1800);
         snprintf(w6, sizeof w6, "t:service f:X3ARCH d:X3KEEP ts:%s dial:1.2.3.4 sig:x", st2);
+        /* Heard of three days ago (a lab's test phone, say): kept for a
+         * search, not on the map or in its counts. Seven months ago:
+         * forgotten. */
+        al_stamp(st3, sizeof st3, g_now - 3 * 86400);
+        snprintf(w7, sizeof w7, "t:identity f:X1OLDY ts:%s nick:Oldie pos:38.7300,-9.1500 sig:x", st3);
+        al_stamp(st4, sizeof st4, g_now - 210 * 86400);
+        snprintf(w8, sizeof w8, "t:identity f:X1GONE ts:%s nick:Gone pos:38.7400,-9.1600 sig:x", st4);
         snprintf(g_archive, sizeof g_archive,
-                 "[{\"id\":\"a1\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
+                 "[{\"id\":\"a7\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
+                 "{\"id\":\"a8\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
+                 "{\"id\":\"a1\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
                  "{\"id\":\"a2\",\"type\":\"service\",\"sig\":\"verified\",\"wire\":\"%s\"},"
                  "{\"id\":\"a3\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
                  "{\"id\":\"a4\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
                  "{\"id\":\"a5\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
                  "{\"id\":\"a6\",\"type\":\"service\",\"sig\":\"verified\",\"wire\":\"%s\"}]",
-                 w6, w1, w2, w3, w4, w5);
+                 w7, w8, w6, w1, w2, w3, w4, w5);
         check(strstr(g_followed_kind, "identity") && strstr(g_followed_kind, "service"),
               "identities and service announcements are followed, from anyone");
 
@@ -372,6 +381,9 @@ int main(void) {
               cap_contains("\"lat\":38.5000,\"lon\":-9.5000") && cap_contains("within 111 km") &&
               !cap_contains("sq:"),
               "two in one square: a marker each at its middle, for the map to fan out");
+        check(!cap_contains("\"id\":\"pl:X1OLDY\"") && !cap_contains("\"title\":\"X1OLDY\"") &&
+              !cap_contains("\"id\":\"pl:X1GONE\""),
+              "somebody not heard of today is neither on the map nor in the list");
         check(cap_contains("\"id\":\"pl:X3ARCH\"") && cap_contains("\"kind\":\"archive\"") &&
               cap_contains("{\"id\":\"visit\",\"label\":\"Visit\"}"),
               "an archiver is marked as one, and offers Visit");
@@ -396,7 +408,7 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"archive\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"1 of 7 stations\"") && cap_contains("\"title\":\"X3ARCH\"") &&
+        check(cap_contains("\"title\":\"1 of 7 stations in the last 24 h\"") && cap_contains("\"title\":\"X3ARCH\"") &&
               !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archivers\",\"count\":1,\"on\":true}"),
               "Archivers: only the archivers in the list, the filter on");
         cap_clear();
@@ -405,18 +417,27 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"7 stations\""), "All: every station");
+        check(cap_contains("\"title\":\"7 stations in the last 24 h\""), "All: every station heard of today");
 
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"sqr\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 7 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
+        check(cap_contains("\"title\":\"2 of 8 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
               cap_contains("\"title\":\"X3SQR2\"") && !cap_contains("\"title\":\"X3ARCH\""),
               "a search finds by part of a callsign, any case");
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"twin\"}}");
         module_handle_event();
         check(cap_contains("\"title\":\"X3SQR2\"") && !cap_contains("\"title\":\"X3SQR1\""), "and by name");
+        cap_clear();
+        inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"oldie\"}}");
+        module_handle_event();
+        check(cap_contains("\"title\":\"1 of 8 stations\"") && cap_contains("\"title\":\"X1OLDY\""),
+              "somebody heard of days ago is still found by a search, to message");
+        cap_clear();
+        inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"gone\"}}");
+        module_handle_event();
+        check(!cap_contains("\"title\":\"X1GONE\""), "somebody not heard of for half a year is forgotten");
 
         snprintf(g_names, sizeof g_names, "[{\"call\":\"X3ZZZZ\",\"nick\":\"Zed\",\"kind\":\"station\",\"ts\":%llu}]", g_now - 100);
         cap_clear();
@@ -431,13 +452,13 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"markers_here\",\"id\":\"pl:X3SQR1\",\"ids\":[\"pl:X3SQR1\",\"pl:X3SQR2\"]}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 8 stations\"") && cap_contains("\"id\":\"area\"") &&
+        check(cap_contains("\"title\":\"2 of 8 stations in the last 24 h\"") && cap_contains("\"id\":\"area\"") &&
               cap_contains("\"type\":\"ui.drawer\",\"state\":\"half\""),
               "a crowd too big to fan out: the drawer opens on the stations at that point");
         cap_clear();
         inbox_set("{\"command\":\"st_tags_tap\",\"fields\":{\"st_tags_id\":\"area\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"8 stations\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
+        check(cap_contains("\"title\":\"8 stations in the last 24 h\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
 
         cap_clear();
         inbox_set("{\"command\":\"marker_action\",\"id\":\"pl:X3ARCH\",\"action\":\"message\"}");
