@@ -316,31 +316,31 @@
               {
                 "$": "action",
                 "name": "s_tpl_hello",
-                "label": "Template: hello, with a database and the web",
+                "label": "Hello template",
                 "icon": "refresh"
               },
               {
                 "$": "action",
                 "name": "s_tpl_echo",
-                "label": "Template: echo",
+                "label": "Echo template",
                 "icon": "refresh"
               },
               {
                 "$": "action",
                 "name": "s_tpl_watch",
-                "label": "Template: web watcher",
+                "label": "Web watcher template",
                 "icon": "refresh"
               },
               {
                 "$": "action",
                 "name": "s_tpl_digest",
-                "label": "Template: daily digest",
+                "label": "Daily digest template",
                 "icon": "refresh"
               },
               {
                 "$": "action",
                 "name": "s_unscript",
-                "label": "Answer with command words instead",
+                "label": "Use command words",
                 "icon": "stop"
               }
             ]

@@ -1136,8 +1136,8 @@ static void script_save(const char *call)
 
 static void script_note(const char *title, const char *line)
 {
-    details_begin("s_out", title);
-    detail("", line);
+    details_begin("s_out", "");
+    detail(title, line);
     details_end("s_out");
 }
 
@@ -1156,7 +1156,7 @@ static void script_open(const char *call)
     say(g_req);
     script_note(b && b->script ? "Running its script" : "Not built yet",
                 b && b->script ? "Build again after a change; Start and Stop work as before."
-                               : "Build it with the hammer. Until then the bot answers with its command words.");
+                               : "Build it with the wrench. Until then the bot answers with its command words.");
 }
 
 static void script_build(const char *call)
@@ -1200,9 +1200,9 @@ static void script_built(const char *ev)
             while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
             one[k] = 0;
             if (*p == '\n') p++;
-            if (k) { detail("", one); any = 1; }
+            if (k) { detail("Line", one); any = 1; }
         }
-        if (!any) detail("", "It did not build.");
+        if (!any) detail("Build", "It did not build.");
         details_end("s_out");
     }
 }
