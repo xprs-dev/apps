@@ -196,6 +196,7 @@ static char g_row[2048];                /* one row out of it                 */
 static char g_msg[16384];               /* outbound UI message               */
 static char g_seen[SEEN_MAX][40];       /* ids and post keys shown (ring)    */
 static int  g_nseen = 0;
+static int  g_fill_pending = 0;        /* fill the page on the first event  */
 static char g_follow[FOLLOW_MAX][CALL_MAX];
 static int  g_nfollow = 0;
 static char g_query[128] = "";          /* Search box                        */
@@ -1239,11 +1240,27 @@ int32_t module_init(void) {
         str_cat(l, n, sizeof(l));
         hal_log(6, l, str_len(l));
     }
-    /* Nothing is pushed here. A ui.* message sent before the page has
-     * attached is read by nobody, and the seen-ring would still have marked
-     * those posts as shown — the feed would then be permanently empty with
-     * the spool full. The first push happens on `ready`. */
+    /* Nothing is pushed here: init runs before the page's first frame, which
+     * waits for it. The feed is filled by the first event instead, which the
+     * page sends once that frame is up (as Chat does). It used to wait for a
+     * `ready` command, and nothing in the host sends one: the feed filled only
+     * if the spool happened to grow after the page opened, so a start on a
+     * quiet radio showed an empty page with the spool full. A background
+     * engine has no page, so nothing is pending for it. */
+    g_fill_pending = hal_ui_attached();
     return 0;
+}
+
+/* The page is (re)attached and its buffer starts empty: forget what we think
+ * it has already been shown and fill it from the spool. */
+static void fill_page(void) {
+    g_fill_pending = 0;
+    follows_load();
+    push_follows();
+    g_nseen = 0;
+    g_ngrp = 0;
+    feed_from_spool("activity",
+        "{\"limit\":120,\"types\":[\"status\",\"reaction\"]}", "");
 }
 
 /* Something happened: a packet arrived, or the spool grew.
@@ -1399,6 +1416,10 @@ int32_t module_handle_event(void) {
      * read as empty: no status, no error, nothing anywhere. Sized for the map
      * with room to spare, and a truncated read is now visible rather than
      * silently short. */
+    /* The first event after the page's first frame fills it (module_init).
+     * Before the core's events: a status arriving now is appended to a feed
+     * that is already there, not drawn alone and then wiped by the fill. */
+    if (g_fill_pending) fill_page();
     drain_core_events();
     static char buf[24576];
     uint32_t n = hal_msg_recv(buf, sizeof(buf) - 1);
@@ -1411,14 +1432,7 @@ int32_t module_handle_event(void) {
 
     if (str_eq(cmd, "ready") || str_eq(cmd, "refresh") ||
         str_eq(cmd, "activity_refresh")) {
-        follows_load();
-        push_follows();
-        /* The page is (re)attached and its buffer starts empty, so forget what
-         * we think it has already been shown and fill it from the spool. */
-        g_nseen = 0;
-        g_ngrp = 0;
-        feed_from_spool("activity",
-            "{\"limit\":120,\"types\":[\"status\",\"reaction\"]}", "");
+        fill_page();
 
     } else if (str_eq(cmd, "activity_send")) {
         /* The post, twice over: on the screen now, on the air in the core's

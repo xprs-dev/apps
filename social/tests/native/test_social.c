@@ -102,6 +102,36 @@ int main(void) {
           "the spool event stays, for the backfill a restart needs");
     check(module_tick_interval_ms() == 0, "and no clock is asked for");
 
+    /* ── the page opens on a quiet radio and shows what is kept ──
+     * Reported 2026-11-29: Status sometimes started on an empty page. It
+     * filled its feed on a `ready` command nothing in the host sends, so the
+     * feed appeared only if the spool grew after the page opened. The host
+     * runs module_init, draws the first frame, then hands the page ONE event
+     * (wapp_page.dart); that event fills the feed. No `ready` here. */
+    reset();
+    history_set("[{\"id\":\"kept001\",\"type\":\"status\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:00:00\",\"sig\":\"verified\","
+                "\"bearer\":\"lan\","
+                "\"wire\":\"t:status f:X1KEPT ts:2026-09-10_08:00:00 m:kept on this phone\"}]");
+    ui_attached(1);
+    module_init();
+    check(!cap_contains("kept on this phone"),
+          "module_init draws nothing: the first frame waits for it");
+    module_handle_event();      /* the page's one event after its first frame */
+    check(cap_contains("\"type\":\"ui.chat.append\"") && cap_contains("kept on this phone"),
+          "the first event after the first frame fills the feed from the spool");
+    cap_clear();
+    module_handle_event();
+    check(!cap_contains("kept on this phone"), "once: a later event does not refill it");
+    /* A background engine has no page: nothing is pending, nothing is drawn. */
+    cap_clear();
+    ui_attached(0);
+    module_init();
+    module_handle_event();
+    check(!cap_contains("kept on this phone"), "a background engine draws no feed");
+    ui_attached(1);
+    history_set("[]");
+
     /* ── a post is on the screen before anything is aired ── */
     reset();
     inbox_set("{\"command\":\"activity_send\",\"activity_input\":\"hello mesh\"}");

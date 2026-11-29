@@ -9,6 +9,13 @@
   `url_is_public_http`, `url_resolve`, `url_host` and `pm_image_ext` (a
   picture's type by its first bytes). Pure, tested on
   `linkcard/tests/fixtures`.
+- **Filling a page when it opens (Chat, Status)**: the host runs
+  `module_init`, draws the first frame, then sends the page ONE event
+  (`wapp_page.dart`). Never wait for a `ready` command: nothing sends it. In
+  `module_init` set a pending flag when `hal_ui_attached()`, and at the top of
+  `module_handle_event`, before draining core events, do the fill and clear
+  the flag (`fill_page` in social/main.c, `catchup_once` in chat/main.c). A
+  background engine has no page and nothing pending.
 - **`hal_media_put_bytes`**: bytes a wapp holds (a picture it downloaded)
   into the media store as a token, with the same preview a picked file gets.
   No temporary file needed.
