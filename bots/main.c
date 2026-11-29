@@ -249,16 +249,48 @@ static void taught_load(const char *call)
 }
 
 /* ── What happened lately, for the bot's page ─────────────────────────── */
+/* Kept in the wapp's store ("log.<call>"), newest first, one per line:
+ * "<epoch>|<who>|<what>". The store, not memory: the page and the wapp's
+ * background copy are separate engines, and a reload empties memory. */
 #define LOG_N 30
-static struct { char bot[12]; char who[16]; char what[96]; } g_log[LOG_N];
-static unsigned g_log_at;
+static char g_logbuf[5000];
 
 static void log_add(const char *bot, const char *who, const char *what)
 {
-    unsigned i = g_log_at++ % LOG_N;
-    b_cpy(g_log[i].bot, bot, sizeof g_log[i].bot);
-    b_cpy(g_log[i].who, who, sizeof g_log[i].who);
-    b_cpy(g_log[i].what, what, sizeof g_log[i].what);
+    static char old[5000];
+    char k[32] = "log.";
+    b_cat(k, bot, sizeof k);
+    uint32_t n = hal_kv_get(k, b_len(k), old, sizeof old - 1);
+    if (n >= sizeof old) n = 0;
+    old[n] = 0;
+    g_logbuf[0] = 0;
+    b_num(g_logbuf, (unsigned)hal_time_epoch(), sizeof g_logbuf);
+    b_cat(g_logbuf, "|", sizeof g_logbuf);
+    b_cat(g_logbuf, who, sizeof g_logbuf);
+    b_cat(g_logbuf, "|", sizeof g_logbuf);
+    unsigned o = b_len(g_logbuf);
+    for (const char *q = what; *q && o + 2 < sizeof g_logbuf; q++)
+        g_logbuf[o++] = (*q == '|' || *q == '\n') ? ' ' : *q;
+    g_logbuf[o++] = '\n';
+    g_logbuf[o] = 0;
+    unsigned lines = 1;
+    for (const char *q = old; *q && lines < LOG_N; q++) {
+        if (o + 1 >= sizeof g_logbuf) break;
+        g_logbuf[o++] = *q;
+        if (*q == '\n') lines++;
+    }
+    g_logbuf[o] = 0;
+    hal_kv_set(k, b_len(k), g_logbuf, o);
+}
+
+/* "just now", "12 min ago", "3 h ago", "2 days ago" */
+static void ago(char *out, unsigned cap, unsigned t)
+{
+    unsigned now = (unsigned)hal_time_epoch(), d = now > t ? now - t : 0;
+    out[0] = 0;
+    if (d < 60) { b_cpy(out, "just now", cap); return; }
+    b_num(out, d < 3600 ? d / 60 : d < 86400 ? d / 3600 : d / 86400, cap);
+    b_cat(out, d < 3600 ? " min ago" : d < 86400 ? " h ago" : d < 172800 ? " day ago" : " days ago", cap);
 }
 
 /* ── Usage, per bot (kv "stats.<call>"): today, and since it was made ──── */
@@ -625,11 +657,37 @@ static void draw_stats(const char *call)
 
 static void draw_log(const char *call)
 {
-    details_begin("b_log", "Newest first");
-    for (unsigned k = 0; k < LOG_N; k++) {
-        unsigned i = (g_log_at + LOG_N - 1 - k) % LOG_N;
-        if (g_log_at <= k) break;
-        if (b_eq(g_log[i].bot, call)) detail(g_log[i].who, g_log[i].what);
+    char k[32] = "log.";
+    b_cat(k, call, sizeof k);
+    uint32_t n = hal_kv_get(k, b_len(k), g_logbuf, sizeof g_logbuf - 1);
+    if (n >= sizeof g_logbuf) n = 0;
+    g_logbuf[n] = 0;
+    details_begin("b_log", "");
+    for (char *p = g_logbuf; *p;) {
+        char *e = p;
+        while (*e && *e != '\n') e++;
+        char keep = *e;
+        *e = 0;
+        char *w = p, *t;
+        while (*w && *w != '|') w++;
+        if (*w) {
+            *w++ = 0;
+            t = w;
+            while (*t && *t != '|') t++;
+            if (*t) {
+                *t++ = 0;
+                const char *q = p;
+                unsigned when = u_get(&q);
+                char label[48], a[24];
+                ago(a, sizeof a, when);
+                b_cpy(label, w, sizeof label);
+                b_cat(label, " - ", sizeof label);
+                b_cat(label, a, sizeof label);
+                detail(label, t);
+            }
+        }
+        *e = keep;
+        p = keep ? e + 1 : e;
     }
     details_end("b_log");
 }
@@ -1134,7 +1192,6 @@ static void script_built(const char *ev)
     j_get(ev, "ok", ok, sizeof ok);
     j_get(ev, "ms", ms, sizeof ms);
     j_get(ev, "log", log, sizeof log);
-    log_add(call, "build", b_eq(ok, "true") ? "built" : "failed");
     if (b_eq(ok, "true")) {
         if (g_building) {
             char v[16] = "";

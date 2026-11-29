@@ -206,7 +206,7 @@
         "$": "field",
         "name": "b_log",
         "$type": "details",
-        "empty": "Nobody has written to it since the app started."
+        "empty": "Nobody has written to it yet."
       }
     ]
   },
