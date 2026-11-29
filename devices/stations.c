@@ -525,6 +525,10 @@ static void tiles_begin(const char *field)
 
 static const char *g_empty = "?";   /* what an empty tile shows */
 
+/* The next tiles are progress cards: the whole row, the figure big, the bar
+ * thick, and nothing behind them to open. */
+static int g_tile_wide;
+
 static void tile(const char *id, const char *label, const char *value,
                  const char *unit, const char *hint, const char *progress, int alert)
 {
@@ -542,7 +546,7 @@ static void tile(const char *id, const char *label, const char *value,
     if (progress && progress[0]) { dv_cat(g_out, ",\"progress\":", sizeof g_out); dv_cat(g_out, progress, sizeof g_out); }
     if (alert) dv_cat(g_out, ",\"alert\":true", sizeof g_out);
     /* Every figure opens what is behind it (push_tile). */
-    dv_cat(g_out, ",\"tap\":true", sizeof g_out);
+    dv_cat(g_out, g_tile_wide ? ",\"wide\":true" : ",\"tap\":true", sizeof g_out);
     dv_cat(g_out, "}", sizeof g_out);
 }
 
@@ -904,6 +908,7 @@ static void tag(char *tags, unsigned cap, const char *prefix, const char *v)
  * half below. */
 static void list_cable(int *any);
 static void list_cable_help(int *any);
+static int on_cable(const char *call);
 
 /* The one list: boards on the cable first, then the stations heard on
  * WiFi, Bluetooth or LoRa, then (with no cable in) how to add a board. */
@@ -977,6 +982,7 @@ const char *st_sections(int part)
             fw_of(s, have, fw, sizeof fw);
             char tags[160] = "", serve[48];
             serve_of(s, have, serve, sizeof serve);
+            if (on_cable(s->call)) tag(tags, sizeof tags, "", "on the cable");
             if (pass == 1 && behind(fw)) tag(tags, sizeof tags, "", "update available");
             if (has_word(serve, "archive")) tag(tags, sizeof tags, "", dv_eq(s->pol_room, "no") ? "archiver, full" : "archiver");
             tag(tags, sizeof tags, "XPRS ", fw);
@@ -1981,7 +1987,7 @@ static void on_status(const char *row)
  * the Android session awaits on (performance.md 8.4: a wapp's cost is what
  * it does per event).
  */
-typedef struct { char id[64], port[48], product[64]; int permitted, native; } fdev_t;
+typedef struct { char id[64], port[48], product[64], serial[40]; int permitted, native; } fdev_t;
 typedef struct {
     char id[24], name[40], family[16], version[16], port[16], local[16], photo[200];
     unsigned mb; unsigned long long local_bytes; int flashable;
@@ -2002,13 +2008,23 @@ static struct {
     unsigned long long flash_bytes;
     fdev_t dev[8]; int ndev;
     fboard_t brd[16]; int nbrd;
+    /* What the probed board said on its console when it runs XPRS
+     * (device.station): who it is, whose, and how it is set up. Never its
+     * key or WiFi password. */
+    char st_call[12], st_owner[16], st_name[40], st_ssid[40], st_zone[8];
+    int st_answered, st_mine, st_owned, st_wifi, st_hotspot;
+    /* The last settings written over the cable, numbered like the claim. */
+    char setup_why[160], setup_station[12];
+    int setup_ok;
+    unsigned setup_seq;
 } g_fs;
-static char g_flash[8192];       /* the last hal_flash_state answer */
+static char g_flash[12288];      /* the last hal_flash_state answer */
+static char g_sobj[640];         /* the probed board's station, while parsing */
 static int  g_sub_flash;
 static char g_dev[64];           /* the device on the Device screen */
 static char g_board[24];         /* the firmware chosen for it */
 static char g_fetched[24];       /* the board a download was asked for, once */
-static char g_obj[1024];         /* one row while parsing */
+static char g_obj[1536];         /* one row while parsing */
 
 static int fields(const char *key, char *out, unsigned cap);
 
@@ -2054,6 +2070,15 @@ static void flash_read(void)
         g_fs.claim_ok = bool_of(g_obj, "ok");
         g_fs.claim_seq = (unsigned)num_of(g_obj, "seq");
     }
+    g_fs.setup_ok = 0;
+    g_fs.setup_seq = 0;
+    g_fs.setup_why[0] = g_fs.setup_station[0] = 0;
+    if (dv_json_obj(j, "setup", g_obj, sizeof g_obj)) {
+        g_fs.setup_ok = bool_of(g_obj, "ok");
+        g_fs.setup_seq = (unsigned)num_of(g_obj, "seq");
+        dv_json(g_obj, "why", g_fs.setup_why, sizeof g_fs.setup_why);
+        dv_json(g_obj, "station", g_fs.setup_station, sizeof g_fs.setup_station);
+    }
     g_fs.part_index = (unsigned)num_of(j, "partIndex");
     g_fs.part_count = (unsigned)num_of(j, "partCount");
     g_fs.done = num_of(j, "done");
@@ -2066,6 +2091,7 @@ static void flash_read(void)
         dv_json(g_obj, "product", d->product, sizeof d->product);
         d->permitted = bool_of(g_obj, "permitted");
         d->native = bool_of(g_obj, "nativeUsb");
+        dv_json(g_obj, "serial", d->serial, sizeof d->serial);
     }
     g_fs.nbrd = 0;
     for (const char *p = dv_json_arr(j, "boards"); (p = dv_json_next(p, g_obj, sizeof g_obj)) && g_fs.nbrd < 16; ) {
@@ -2094,6 +2120,20 @@ static void flash_read(void)
         dv_json(g_obj, "suggested", g_fs.suggested, sizeof g_fs.suggested);
         dv_json(g_obj, "likely", g_fs.likely, sizeof g_fs.likely);
         g_fs.flash_bytes = num_of(g_obj, "flashBytes");
+    }
+    g_fs.st_call[0] = g_fs.st_owner[0] = g_fs.st_name[0] = g_fs.st_ssid[0] = g_fs.st_zone[0] = 0;
+    g_fs.st_answered = g_fs.st_mine = g_fs.st_owned = g_fs.st_wifi = g_fs.st_hotspot = 0;
+    if (g_fs.pid[0] && dv_json_obj(g_obj, "station", g_sobj, sizeof g_sobj)) {
+        dv_json(g_sobj, "station", g_fs.st_call, sizeof g_fs.st_call);
+        dv_json(g_sobj, "ownerCall", g_fs.st_owner, sizeof g_fs.st_owner);
+        dv_json(g_sobj, "name", g_fs.st_name, sizeof g_fs.st_name);
+        dv_json(g_sobj, "ssid", g_fs.st_ssid, sizeof g_fs.st_ssid);
+        dv_json(g_sobj, "zone", g_fs.st_zone, sizeof g_fs.st_zone);
+        g_fs.st_answered = bool_of(g_sobj, "answered");
+        g_fs.st_mine = bool_of(g_sobj, "mine");
+        g_fs.st_owned = bool_of(g_sobj, "owned");
+        g_fs.st_wifi = bool_of(g_sobj, "wifi");
+        g_fs.st_hotspot = bool_of(g_sobj, "hotspot");
     }
 }
 
@@ -2188,6 +2228,147 @@ static void runs_words(char *out, unsigned cap)
     dv_cat(out, ")", cap);
 }
 
+/* What each board on the cable turned out to be, kept for the session so
+ * the list can say "X3SQS6, yours, XPRS 0.6.0" without asking again: asking
+ * is a probe, and a probe restarts the board. */
+typedef struct {
+    char id[64], call[12], board[24], fw[24], owner[16];
+    int mine, owned, xprs;
+} fcab_t;
+static fcab_t g_cab[4];
+
+static fcab_t *cab_of(const char *id, int make)
+{
+    for (int i = 0; i < 4; i++) if (g_cab[i].id[0] && dv_eq(g_cab[i].id, id)) return &g_cab[i];
+    if (!make) return 0;
+    for (int i = 0; i < 4; i++) if (!g_cab[i].id[0]) { dv_cpy(g_cab[i].id, id, sizeof g_cab[i].id); return &g_cab[i]; }
+    fcab_t *c = &g_cab[0];
+    for (int i = 0; i < 3; i++) g_cab[i] = g_cab[i + 1];
+    c = &g_cab[3];
+    c->call[0] = c->board[0] = c->fw[0] = c->owner[0] = 0;
+    dv_cpy(c->id, id, sizeof c->id);
+    return c;
+}
+
+/* What a board was, kept by its USB serial number ("cab.<serial>"), so
+ * the next visit names it without restarting it to ask. A board with no
+ * serial (an adapter) is only kept for the session. */
+static void cab_key(const fdev_t *d, char *k, unsigned cap)
+{
+    k[0] = 0;
+    if (!d || !d->serial[0]) return;
+    dv_cpy(k, "cab.", cap);
+    dv_cat(k, d->serial, cap);
+}
+
+static void cab_save(const fcab_t *c)
+{
+    char k[48], v[120] = "";
+    cab_key(dev_of(c->id), k, sizeof k);
+    if (!k[0]) return;
+    dv_cat(v, c->call, sizeof v); dv_cat(v, "|", sizeof v);
+    dv_cat(v, c->board, sizeof v); dv_cat(v, "|", sizeof v);
+    dv_cat(v, c->fw, sizeof v); dv_cat(v, "|", sizeof v);
+    dv_cat(v, c->owner, sizeof v); dv_cat(v, "|", sizeof v);
+    dv_cat(v, c->xprs ? "x" : "-", sizeof v);
+    dv_cat(v, c->mine ? "m" : "-", sizeof v);
+    dv_cat(v, c->owned ? "o" : "-", sizeof v);
+    char was[120];
+    uint32_t n = hal_kv_get(k, dv_len(k), was, sizeof was - 1);
+    if (n < sizeof was) { was[n] = 0; if (dv_eq(was, v)) return; }
+    kv_put(k, v);
+}
+
+/* The board on [d] as an earlier visit left it, or 0. */
+static fcab_t *cab_recall(const fdev_t *d)
+{
+    fcab_t *c = cab_of(d->id, 0);
+    if (c) return c;
+    char k[48], v[120];
+    cab_key(d, k, sizeof k);
+    if (!k[0]) return 0;
+    uint32_t n = hal_kv_get(k, dv_len(k), v, sizeof v - 1);
+    if (n == 0 || n >= sizeof v) return 0;
+    v[n] = 0;
+    char part[5][24];
+    unsigned f = 0, j = 0;
+    for (const char *p = v; *p && f < 5; p++) {
+        if (*p == '|') { part[f][j] = 0; f++; j = 0; continue; }
+        if (j < sizeof part[0] - 1) part[f][j++] = *p;
+    }
+    if (f < 4) return 0;
+    part[f][j] = 0;
+    c = cab_of(d->id, 1);
+    dv_cpy(c->call, part[0], sizeof c->call);
+    dv_cpy(c->board, part[1], sizeof c->board);
+    dv_cpy(c->fw, part[2], sizeof c->fw);
+    dv_cpy(c->owner, part[3], sizeof c->owner);
+    c->xprs = part[4][0] == 'x';
+    c->mine = part[4][0] && part[4][1] == 'm';
+    c->owned = part[4][0] && part[4][1] && part[4][2] == 'o';
+    return c;
+}
+
+/* After a probe: remember what it found. */
+static void cab_learn(void)
+{
+    if (!g_fs.pid[0] || !g_fs.chip[0]) return;
+    fcab_t *c = cab_of(g_fs.pid, 1);
+    c->xprs = runs_xprs();
+    dv_cpy(c->fw, c->xprs ? g_fs.runs_version : "", sizeof c->fw);
+    dv_cpy(c->board, g_board[0] && dv_eq(g_dev, g_fs.pid) ? g_board : g_fs.suggested, sizeof c->board);
+    if (g_fs.st_answered) {
+        dv_cpy(c->call, g_fs.st_call, sizeof c->call);
+        dv_cpy(c->owner, g_fs.st_owner, sizeof c->owner);
+        c->mine = g_fs.st_mine;
+        c->owned = g_fs.st_owned;
+    } else if (!c->xprs) {
+        c->call[0] = c->owner[0] = 0;
+        c->mine = c->owned = 0;
+    }
+    cab_save(c);
+}
+
+/* A board plugged in that nobody here has seen: identify it once, on its
+ * own, so the list says what is on the cable without a tap. Only while
+ * the list is what is on screen (a probe is about one board and the page
+ * of another must not change under the person), only a board this device
+ * may open without asking (Android asks the person per device), and once a
+ * session per board, so one that does not answer is not restarted again
+ * and again. */
+static char g_auto[4][64];
+static int  g_nauto;
+
+static int auto_identify(void)
+{
+    if (g_fs.busy || g_screen[0]) return 0;
+    for (int i = 0; i < g_fs.ndev; i++) {
+        const fdev_t *d = &g_fs.dev[i];
+        /* Only an ESP32 on its own USB: a board behind a serial adapter
+         * may be anybody's project (a Meshtastic node, a radio), and a
+         * probe restarts it. Those are identified when tapped. */
+        if (!d->permitted || !d->native) continue;
+        /* Known already, unless it runs XPRS and never said who it is. */
+        const fcab_t *c = cab_recall(d);
+        if (c && !(c->xprs && !c->call[0])) continue;
+        int tried = 0;
+        for (int j = 0; j < g_nauto; j++) if (dv_eq(g_auto[j], d->id)) tried = 1;
+        if (tried || g_nauto >= 4) continue;
+        dv_cpy(g_auto[g_nauto++], d->id, sizeof g_auto[0]);
+        return hal_flash_probe(d->id, dv_len(d->id));
+    }
+    return 0;
+}
+
+/* Is [call] the station on a cable here? */
+static int on_cable(const char *call)
+{
+    if (!call || !call[0]) return 0;
+    for (int i = 0; i < 4; i++)
+        if (g_cab[i].id[0] && dv_eq(g_cab[i].call, call) && dev_of(g_cab[i].id)) return 1;
+    return 0;
+}
+
 static void list_cable(int *any)
 {
     int first = 1;
@@ -2198,23 +2379,30 @@ static void list_cable(int *any)
             dv_cat(g_out, "{\"title\":\"Connected by cable\",\"items\":[", sizeof g_out);
             *any = 1;
         }
+        const fcab_t *c = cab_recall(d);
         const fboard_t *b = board_for(d);
-        int known = dv_eq(d->id, g_fs.pid) && g_fs.chip_label[0];
-        char title[64], sub[128] = "", tags[120] = "";
-        if (b) dv_cpy(title, b->name, sizeof title);
-        else if (known) { dv_cpy(title, g_fs.chip_label, sizeof title); dv_cat(title, " board", sizeof title); }
+        if (!b && c && c->board[0]) b = board_of(c->board);
+        char title[64], sub[160] = "", tags[160] = "";
+        /* Its name, once anybody knows it: the station first, the board
+         * otherwise. */
+        if (c && c->call[0]) dv_cpy(title, c->call, sizeof title);
+        else if (b) dv_cpy(title, b->name, sizeof title);
         else dv_cpy(title, d->native ? "ESP32 board" : "Board on a USB adapter", sizeof title);
-        if (known) {
-            char r[64];
-            runs_words(r, sizeof r);
-            dv_cpy(sub, "Runs ", sizeof sub);
-            dv_cat(sub, r, sizeof sub);
-            dv_cat(sub, runs_xprs() && !behind(g_fs.runs_version) ? ". Tap to reinstall"
-                      : runs_xprs() ? ". Tap to update" : ". Tap to install XPRS", sizeof sub);
+        if (c && c->call[0] && b) { dv_cpy(sub, b->name, sizeof sub); dv_cat(sub, " · ", sizeof sub); }
+        if (!c) {
+            dv_cat(sub, dv_eq(g_fs.pid, d->id) && g_fs.busy ? "Asking it what it is..." : "Tap to see what it is", sizeof sub);
+        } else if (!c->xprs) {
+            dv_cat(sub, "No XPRS on it yet · tap to install", sizeof sub);
         } else {
-            dv_cpy(sub, "Tap to see what it is and install XPRS", sizeof sub);
+            dv_cat(sub, "XPRS ", sizeof sub);
+            dv_cat(sub, c->fw[0] ? c->fw : "?", sizeof sub);
+            if (c->call[0]) {
+                dv_cat(sub, c->mine ? " · yours" : !c->owned ? " · nobody's yet" : " · ", sizeof sub);
+                if (c->owned && !c->mine) { dv_cat(sub, c->owner[0] ? c->owner : "somebody else", sizeof sub); dv_cat(sub, "'s", sizeof sub); }
+            }
         }
-        tag(tags, sizeof tags, "", port_short(d->port));
+        if (c && c->xprs && behind(c->fw)) tag(tags, sizeof tags, "", "update available");
+        tag(tags, sizeof tags, "USB ", port_short(d->port));
         if (!d->permitted) tag(tags, sizeof tags, "", "asks first");
         item_full(d->id, title, sub, tags, 0, b && b->photo[0] ? "" : "usb", b ? b->photo : "", &first);
     }
@@ -2238,23 +2426,51 @@ static void list_cable_help(int *any)
     dv_cat(g_out, "]}", sizeof g_out);
 }
 
-/* Advanced options shown, settings erased on the next write, and the
- * callsign chosen for the next board (its key, held in memory only and
- * zeroed once it is sent or dropped). */
+/* Advanced options shown, and settings erased on the next write. */
 static int  g_adv, g_wipe;
 
-/* What the Flash panel is called: the board, once it is known (it is
- * reopened under that name when the probe says, g_flash_shown). */
+/* The station the probe found on g_dev, when it runs XPRS and said who it
+ * is on its console. */
+static int known_station(void) { return probed() && runs_xprs() && g_fs.st_answered && g_fs.st_call[0]; }
+
+/* What the board page is called: the station once it said who it is, the
+ * board once the probe knows it. */
 static const char *flash_title(void)
 {
+    if (known_station()) return g_fs.st_name[0] ? g_fs.st_name : g_fs.st_call;
+    {
+        const fcab_t *c = g_dev[0] ? cab_of(g_dev, 0) : 0;
+        if (c && c->call[0] && !probed()) return c->call;
+    }
     const fboard_t *b = g_board[0] ? board_of(g_board) : 0;
     if (!b && probed() && g_fs.suggested[0]) b = board_of(g_fs.suggested);
-    return b ? b->name : "Install XPRS";
+    return b ? b->name : "Board on the cable";
 }
 
-/* The Flash panel: the board's picture, one line saying what happens next,
- * a progress bar while it works, what is known about the board, and one
- * button. Everything else is under Advanced options. */
+/* The Set it up fields hold what the board has, filled once per probe (or
+ * per settings written), so what the person typed is not overwritten by
+ * the next progress event. The key says which board and which answer the
+ * fields were filled from. */
+static char g_filled[80];
+
+static void fill_setup(void)
+{
+    char k[80] = "";
+    dv_cat(k, g_fs.pid, sizeof k);
+    dv_cat(k, "|", sizeof k);
+    dv_cat(k, g_fs.st_call, sizeof k);
+    dv_cat(k, "|", sizeof k);
+    dv_cat_u(k, g_fs.setup_seq, sizeof k);
+    if (dv_eq(k, g_filled)) return;
+    dv_cpy(g_filled, k, sizeof g_filled);
+    int st = known_station();
+    field_set("fl_nick", st ? g_fs.st_name : "");
+    field_set("fl_ssid", st ? g_fs.st_ssid : "");
+    field_set("fl_pass", "");
+    field_set("fl_zone", st && g_fs.st_zone[0] ? g_fs.st_zone : "auto");
+    field_set("fl_ap", st && !g_fs.st_hotspot ? "off" : "on");
+}
+
 static void push_device(void)
 {
     if (!g_dev[0]) return;
@@ -2264,31 +2480,58 @@ static void push_device(void)
     int mine = b && dv_eq(g_fs.board, g_board);
     int fetching = mine && phase_is("fetching");
     int writing = mine && (phase_is("writing") || phase_is("verifying"));
+    int setting = phase_is("configuring") || phase_is("claiming");
+    int station = known_station();
+    int xprs = have && runs_xprs();
     /* A finished download is what gets flashed, whatever version the
      * catalogue names: the image's own manifest is the truth, and a catalogue
      * a release left behind must not hide Install behind "Downloading". */
     int ready = b && b->local[0] && !fetching;
+    int old = xprs && (behind(g_fs.runs_version) || (ready && dv_ver_cmp(g_fs.runs_version, b->local) < 0));
     int nfit = 0;
     if (have) {
         for (const char *p = g_fs.likely; *p; p++) if (*p == ' ') nfit++;
         if (g_fs.likely[0]) nfit++;
     }
 
-    char now[220] = "";
+    char now[240] = "";
     if (g_fs.busy) dv_cpy(now, g_fs.message, sizeof now);
     else if (g_fs.error[0]) dv_cpy(now, g_fs.error, sizeof now);
-    else if (mine && phase_is("done")) dv_cpy(now, g_fs.message, sizeof now);
+    else if (phase_is("done") && g_fs.message[0]) dv_cpy(now, g_fs.message, sizeof now);
     else if (!d) dv_cpy(now, "Unplugged. Plug it back in to go on.", sizeof now);
-    else if (!have && !g_board[0]) dv_cpy(now, "Identifying the board...", sizeof now);
+    else if (!have && !g_board[0]) {
+        const fcab_t *c = cab_of(g_dev, 0);
+        if (c && c->call[0]) { dv_cpy(now, "Asking ", sizeof now); dv_cat(now, c->call, sizeof now); dv_cat(now, " how it is set up (it restarts for a moment)...", sizeof now); }
+        else dv_cpy(now, "Identifying the board (it restarts for a moment)...", sizeof now);
+    }
+    else if (station) {
+        dv_cpy(now, g_fs.st_call, sizeof now);
+        if (g_fs.st_mine) dv_cat(now, " is yours", sizeof now);
+        else if (!g_fs.st_owned) dv_cat(now, " belongs to nobody yet", sizeof now);
+        else { dv_cat(now, " belongs to ", sizeof now); dv_cat(now, g_fs.st_owner[0] ? g_fs.st_owner : "somebody else", sizeof now); }
+        if (old && ready) { dv_cat(now, ". XPRS ", sizeof now); dv_cat(now, b->local, sizeof now); dv_cat(now, " is out; it runs ", sizeof now); dv_cat(now, g_fs.runs_version, sizeof now); }
+        else { dv_cat(now, " and runs XPRS ", sizeof now); dv_cat(now, g_fs.runs_version, sizeof now); }
+        dv_cat(now, g_fs.st_mine ? ". Change its settings below, or manage it." : ". Make it yours to manage it.", sizeof now);
+    }
     else if (!g_board[0] && !g_fs.chip[0])
         dv_cpy(now, "Could not tell what board this is. Open Advanced options and choose it by its picture.", sizeof now);
     else if (!b) dv_cpy(now, nfit > 1 ? "Several boards use this chip. Open Advanced options and choose yours by its picture."
                         : "No XPRS firmware fits this chip yet.", sizeof now);
     else if (!b->flashable) { dv_cpy(now, b->name, sizeof now); dv_cat(now, " is not installed over USB. Choose another board.", sizeof now); }
-    else if (ready) {
-        dv_cpy(now, !runs_xprs() ? "Ready to install XPRS " : behind(g_fs.runs_version) ? "Ready to update to " : "Ready to reinstall XPRS ", sizeof now);
+    else if (ready && !xprs) {
+        dv_cpy(now, "Ready to install XPRS ", sizeof now);
+        dv_cat(now, b->local, sizeof now);
+        dv_cat(now, ". Set it up below first if you like, then Install. Keep the cable in until it says done.", sizeof now);
+    }
+    else if (ready && old) {
+        dv_cpy(now, "Ready to update to XPRS ", sizeof now);
         dv_cat(now, b->local, sizeof now);
         dv_cat(now, ". Keep the cable in until it says done.", sizeof now);
+    }
+    else if (ready) {
+        dv_cpy(now, "It runs the newest XPRS (", sizeof now);
+        dv_cat(now, g_fs.runs_version, sizeof now);
+        dv_cat(now, "). Change its settings below; Reinstall is under Advanced options.", sizeof now);
     }
     else { dv_cpy(now, "Downloading XPRS ", sizeof now); dv_cat(now, b->version, sizeof now); dv_cat(now, "...", sizeof now); }
     one_line("dev_now", "Now", now);
@@ -2299,8 +2542,15 @@ static void push_device(void)
         flag_hidden("fl_pic", !(pic && pic->photo[0]));
     }
 
+    /* What is being done to the board, as one card across the page: the
+     * figure big, the bar thick, the step under it. Written settings have
+     * no figure: the bar moves. */
     tiles_begin("dev_hub");
-    if (fetching || writing) {
+    g_tile_wide = 1;
+    if (setting && g_fs.busy) {
+        tile("progress", phase_is("claiming") ? "Making it yours" : "Setting it up", "...", "",
+             g_fs.message, "-1", 0);
+    } else if (fetching || writing) {
         char prog[8] = "", pc[8] = "", hint[64] = "";
         frac_words(prog, sizeof prog);
         unsigned p = g_fs.total ? (unsigned)(g_fs.done * 100 / g_fs.total) : 0;
@@ -2315,10 +2565,17 @@ static void push_device(void)
              pc, "%", hint, prog, 0);
     }
     tiles_end();
-    flag_hidden("dev_hub", !(fetching || writing));
+    g_tile_wide = 0;
+    flag_hidden("dev_hub", !(fetching || writing || (setting && g_fs.busy)));
 
     det_begin("fl_info");
     det_section("");
+    if (station) {
+        det_row("Station", g_fs.st_call);
+        if (g_fs.st_name[0]) det_row("Name", g_fs.st_name);
+        det_row("Owner", g_fs.st_mine ? "you" : !g_fs.st_owned ? "nobody yet"
+                       : g_fs.st_owner[0] ? g_fs.st_owner : "somebody else");
+    }
     {
         const fboard_t *bb = b ? b : (have && g_fs.suggested[0]) ? board_of(g_fs.suggested) : 0;
         det_row("Board", bb ? bb->name : "not chosen yet");
@@ -2338,32 +2595,87 @@ static void push_device(void)
         char v[64] = "XPRS ";
         dv_cat(v, ready ? b->local : b->version, sizeof v);
         dv_cat(v, ready ? ", downloaded" : fetching ? ", downloading" : "", sizeof v);
-        det_row("Installs", v);
+        det_row(xprs && !old ? "Newest" : "Installs", v);
     }
-    det_row("Callsign", g_want_call[0] ? g_want_call
-                      : !(have && g_fs.chip[0]) ? ""
-                      : (g_wipe || !runs_xprs()) ? "a new one, made by the board" : "kept");
-    det_row("Settings", g_wipe ? "erased: key, owner and WiFi" : "kept");
-    {
-        const char *port = d ? port_short(d->port) : "unplugged";
-        det_row("Cable", port);
+    if (have && g_fs.chip[0] && (g_wipe || !xprs || old))
+        det_row("Settings", g_wipe ? "erased on the next install: key, owner and WiFi" : "kept when it is installed");
+    if (station) {
+        char w[64];
+        if (!g_fs.st_wifi) dv_cpy(w, "off", sizeof w);
+        else if (g_fs.st_ssid[0]) dv_cpy(w, g_fs.st_ssid, sizeof w);
+        else dv_cpy(w, "no network set", sizeof w);
+        det_row("WiFi", w);
+        det_row("Hotspot", g_fs.st_hotspot ? "on" : "off");
     }
+    det_row("Cable", d ? port_short(d->port) : "unplugged");
     det_end();
 
-    flag_hidden("flash_write", g_fs.busy || !ready || !d || !b->flashable);
+    /* The callsign it will have: chosen here, kept, or made by the board. */
+    {
+        char c[96];
+        if (g_want_call[0]) { dv_cpy(c, g_want_call, sizeof c); dv_cat(c, ", given to it over the cable when you Save or Install", sizeof c); }
+        else if (station && !g_wipe) { dv_cpy(c, g_fs.st_call, sizeof c); dv_cat(c, " (kept)", sizeof c); }
+        else dv_cpy(c, "made by the board when it first starts", sizeof c);
+        one_line("fl_callnow", "Callsign", c);
+    }
+    if (station || !xprs) fill_setup();
+
+    int idle = !g_fs.busy;
+    int flashable = ready && d && b->flashable;
+    /* Install or Update in front when there is something to install; an
+     * up-to-date station has Reinstall under Advanced instead. */
+    int front = flashable && (!xprs || old || !have);
+    flag_hidden("flash_write", !idle || !front);
+    flag_hidden("flash_reinstall", !idle || !flashable || front);
     if (ready) {
         char l[48];
-        dv_cpy(l, !runs_xprs() ? "Install XPRS " : behind(g_fs.runs_version) ? "Update to " : "Reinstall XPRS ", sizeof l);
+        dv_cpy(l, !xprs ? "Install XPRS " : old ? "Update to " : "Reinstall XPRS ", sizeof l);
         dv_cat(l, b->local, sizeof l);
-        field_set("flash_write__label", l);
+        field_set(front ? "flash_write__label" : "flash_reinstall__label", l);
     }
+    /* Settings go over the cable now only to a board that runs XPRS; on a
+     * new one they go with the install. */
+    flag_hidden("fl_save", !idle || !d || !xprs);
+    flag_hidden("fl_manage", !idle || !station || !g_fs.st_mine);
+    flag_hidden("fl_claim", !idle || !d || !xprs || !g_fs.st_answered || g_fs.st_mine);
+    flag_hidden("fl_setup", !have || !g_fs.chip[0] || setting || (!xprs && !flashable));
     flag_hidden("flash_cancel", !g_fs.busy);
     flag_hidden("flash_choose", g_fs.busy);
     flag_hidden("flash_identify", g_fs.busy || !d);
     flag_hidden("fl_advanced", !g_adv);
     flag_hidden("fl_callsign_clear", !g_want_call[0]);
-    /* Named after the board once the probe says what it is. */
+    /* Named after the station or the board once the probe says. */
     if (dv_eq(g_screen, "Flash") && !dv_eq(g_flash_shown, flash_title())) screen_open("Flash", flash_title());
+}
+
+/* The settings typed on Set it up, as hal_flash_setup's "set": only what
+ * differs from what the board has (on a new board, from its defaults), the
+ * password when one was typed, and the chosen callsign's key. 0 when there
+ * is nothing to write. */
+static int setup_json(char *out, unsigned cap)
+{
+    int station = known_station();
+    char nick[48] = "", ssid[48] = "", pass[72] = "", zone[12] = "", ap[8] = "";
+    fields("fl_nick", nick, sizeof nick);
+    fields("fl_ssid", ssid, sizeof ssid);
+    fields("fl_pass", pass, sizeof pass);
+    fields("fl_zone", zone, sizeof zone);
+    fields("fl_ap", ap, sizeof ap);
+    int n = 0;
+    dv_cpy(out, "{\"set\":{", cap);
+#define SET_KEY(k, v) do { if (n++) dv_cat(out, ",", cap); dv_cat(out, "\"" k "\":\"", cap); dv_jesc(out, v, cap); dv_cat(out, "\"", cap); } while (0)
+    if (!dv_eq(nick, station ? g_fs.st_name : "")) SET_KEY("nick", nick);
+    if (ssid[0] && (!dv_eq(ssid, station ? g_fs.st_ssid : "") || pass[0] || (station && !g_fs.st_wifi))) SET_KEY("ssid", ssid);
+    if (pass[0]) SET_KEY("pass", pass);
+    if (zone[0] && !dv_eq(zone, station && g_fs.st_zone[0] ? g_fs.st_zone : "auto")) SET_KEY("zone", zone);
+    /* The hotspot is on unless a board says otherwise (the firmware's
+     * default): only a change is written. */
+    if ((dv_eq(ap, "on") || dv_eq(ap, "off")) && dv_eq(ap, "on") != (station ? g_fs.st_hotspot : 1)) SET_KEY("ap", ap);
+    if (g_want_nsec[0]) SET_KEY("nsec", g_want_nsec);
+#undef SET_KEY
+    dv_cat(out, "}", cap);
+    for (unsigned i = 0; i < sizeof pass; i++) pass[i] = 0;
+    return n;
 }
 
 /* The Firmware screen: every published board with its picture, the ones
@@ -2511,10 +2823,50 @@ static void on_claim(void)
 
 /* The core moved: after a probe with one clear match, choose and fetch it;
  * otherwise, while nothing else runs, fetch the next published firmware. */
+/* Settings written over the cable came back (once per number): the board
+ * restarted as [setup_station], which is a new callsign when a key was
+ * given. The list follows it. */
+static unsigned g_setup_seen;
+
+static void on_setup(void)
+{
+    if (!g_fs.setup_seq || g_fs.setup_seq == g_setup_seen) return;
+    g_setup_seen = g_fs.setup_seq;
+    const char *now = g_fs.setup_station;
+    fcab_t *c = g_fs.pid[0] ? cab_of(g_fs.pid, 0) : 0;
+    char was[12] = "";
+    if (c) dv_cpy(was, c->call, sizeof was);
+    if (!g_fs.setup_ok) {
+        char l[200] = "Settings over the cable: ";
+        dv_cat(l, g_fs.setup_why, sizeof l);
+        log_line(now, l);
+    } else {
+        log_line(now, "Settings written over the cable");
+    }
+    g_want_call[0] = 0;
+    if (now[0] && was[0] && !dv_eq(was, now)) {
+        int i = find(was);
+        if (i >= 0) rename_to(i, now);
+    }
+    if (now[0] && g_fs.st_mine) {
+        int i = add(now);
+        if (i >= 0) {
+            st_t *s = &g_st[i];
+            s->mine = 1; s->unowned = 0; s->theirs = 0;
+            if (g_fs.st_name[0]) dv_cpy(s->nick, g_fs.st_name, sizeof s->nick);
+            save();
+        }
+    }
+    g_filled[0] = 0;                    /* the fields show what it has now */
+    push_list();
+}
+
 static void on_flash(void)
 {
     flash_read();
     on_claim();
+    if (!g_fs.busy && g_fs.pid[0] && g_fs.chip[0]) cab_learn();
+    on_setup();
     int asked = 0;
     if (g_dev[0] && !g_board[0] && !g_fs.busy && probed() && g_fs.suggested[0]) {
         asked = choose(g_fs.suggested);
@@ -2524,6 +2876,7 @@ static void on_flash(void)
         asked = choose(g_board);
         flash_read();
     }
+    if (!asked && auto_identify()) { asked = 1; flash_read(); }
     if (!asked && prefetch()) flash_read();
     give_key();
     push_flash_all();
@@ -2546,6 +2899,20 @@ static void open_usb(const char *id)
     push_device();
     screen_open("Flash", flash_title());
 }
+
+/* One hal_flash_setup request. It can carry a WiFi password and a key, so
+ * it is zeroed as soon as the core has it, as the chosen key is. */
+static char g_setup[640];
+
+static void wipe_setup(int sent)
+{
+    for (unsigned i = 0; i < sizeof g_setup; i++) g_setup[i] = 0;
+    /* The chosen key is the core's now; the callsign stays on the page
+     * until the board comes back up under it (on_setup). */
+    if (sent) for (unsigned i = 0; i < sizeof g_want_nsec; i++) g_want_nsec[i] = 0;
+}
+
+static void open_station(int i);
 
 static void on_flash_command(const char *cmd)
 {
@@ -2577,17 +2944,53 @@ static void on_flash_command(const char *cmd)
     } else if (dv_eq(cmd, "flash_identify")) {
         if (!g_dev[0]) log_line("", "Pick a board on the cable first");
         else if (!hal_flash_probe(g_dev, dv_len(g_dev))) log_line("", "Busy, wait for it to finish");
-    } else if (dv_eq(cmd, "flash_write")) {
+    } else if (dv_eq(cmd, "flash_write") || dv_eq(cmd, "flash_reinstall")) {
+        /* The firmware, then (over the same cable, before its first restart
+         * under them) whatever was set up on the page. */
         if (!g_board[0]) log_line("", "Choose the board first");
         else if (!g_dev[0]) log_line("", "Pick a board on the cable first");
-        else if (!hal_flash_write(g_dev, dv_len(g_dev), g_board, dv_len(g_board), g_wipe))
-            log_line("", "Not now: busy, or not downloaded yet");
         else {
-            char l[120] = "Writing ";
-            dv_cat(l, g_board, sizeof l); dv_cat(l, " to ", sizeof l); dv_cat(l, g_dev, sizeof l);
-            if (g_wipe) dv_cat(l, ", settings wiped", sizeof l);
-            log_line("", l);
+            int n = setup_json(g_setup, sizeof g_setup);
+            dv_cat(g_setup, ",\"install\":\"", sizeof g_setup);
+            dv_jesc(g_setup, g_board, sizeof g_setup);
+            dv_cat(g_setup, g_wipe ? "\",\"wipe\":true}" : "\"}", sizeof g_setup);
+            int ok = hal_flash_setup(g_dev, dv_len(g_dev), g_setup, dv_len(g_setup));
+            wipe_setup(ok);
+            if (!ok) log_line("", "Not now: busy, not downloaded yet, or a setting was refused");
+            else {
+                char l[120] = "Writing ";
+                dv_cat(l, g_board, sizeof l); dv_cat(l, " to ", sizeof l); dv_cat(l, g_dev, sizeof l);
+                if (g_wipe) dv_cat(l, ", settings wiped", sizeof l);
+                if (n) dv_cat(l, ", then its settings", sizeof l);
+                log_line("", l);
+                field_set("fl_pass", "");
+            }
         }
+    } else if (dv_eq(cmd, "fl_save") || dv_eq(cmd, "fl_claim")) {
+        /* A board that runs XPRS: its settings, and for Make it yours its
+         * owner, written on its console now; it restarts with them. */
+        int claim = dv_eq(cmd, "fl_claim");
+        if (!g_dev[0]) log_line("", "Pick a board on the cable first");
+        else {
+            int n = setup_json(g_setup, sizeof g_setup);
+            dv_cat(g_setup, claim ? ",\"claim\":true}" : "}", sizeof g_setup);
+            if (!n && !claim) { one_line("dev_now", "Now", "Nothing changed: it already has these settings."); wipe_setup(0); return; }
+            int ok = hal_flash_setup(g_dev, dv_len(g_dev), g_setup, dv_len(g_setup));
+            wipe_setup(ok);
+            if (!ok) log_line("", "Not now: busy, or a setting was refused");
+            else field_set("fl_pass", "");
+        }
+    } else if (dv_eq(cmd, "fl_manage")) {
+        /* The station's own page: its figures, who it reaches, and what its
+         * owner changes over the air (WiFi, settings, callsign, admins). */
+        if (!known_station()) return;
+        int i = find(g_fs.st_call);
+        if (i < 0) i = add(g_fs.st_call);
+        if (i < 0) return;
+        if (g_fs.st_mine) { g_st[i].mine = 1; g_st[i].unowned = 0; g_st[i].theirs = 0; }
+        if (g_fs.st_name[0] && !g_st[i].nick[0]) dv_cpy(g_st[i].nick, g_fs.st_name, sizeof g_st[i].nick);
+        open_station(i);
+        return;
     } else if (dv_eq(cmd, "flash_cancel")) {
         hal_flash_cancel();
     } else if (dv_eq(cmd, "fl_adv")) {
@@ -2613,8 +3016,9 @@ static void on_flash_command(const char *cmd)
             forget_wanted();
             dv_cpy(g_want_call, c, sizeof g_want_call);
             dv_cpy(g_want_nsec, n, sizeof g_want_nsec);
-            char l[64] = "The next board flashed here becomes ";
+            char l[96] = "Callsign ";
             dv_cat(l, c, sizeof l);
+            dv_cat(l, " chosen: written to the board with Save or Install", sizeof l);
             log_line("", l);
         }
         for (unsigned i = 0; n[i]; i++) n[i] = 0;
@@ -2650,6 +3054,32 @@ static int fields(const char *key, char *out, unsigned cap)
 }
 
 static void fresh_visit(void);
+
+/* Open station [i]'s page, from the list or from the board on the cable. */
+static void open_station(int i)
+{
+    if (i < 0 || i >= g_nst) return;
+    g_sel = i;
+    st_t *st = &g_st[i];
+    /* Opening a station asks it who owns it (q:policy, anybody may):
+     * a station claimed by somebody else since it last asked to be
+     * claimed stops asking, and silence is not a fact the list can
+     * read. One request, answered by an observation. */
+    if (!g_me[0]) who_am_i();
+    if (host_facts(st) && !st->ask_pol && !(st->pend_id[0] && !st->pend_final)) { do_ask(st); st->asking = 1; }
+    /* One that is ours is also asked how it is doing: the answer is what
+     * tells a board from a phone, and so what this page offers. The
+     * device in the person's hand too: nothing hears a station's own
+     * beacons, so its figures are only ever its answer (the core hands
+     * the ask to the device itself, XprsCommandCourier.toSelf). */
+    if (st->mine && (!st->pend_id[0] || st->pend_final)) {
+        if (st->pend_id[0]) done_pending(st);
+        do_cmd(st, "cmd:zdiag", "zdiag");
+        st->asking = 1;
+    }
+    push_hub();
+    screen_open("Station", st->nick[0] ? st->nick : st->call);
+}
 
 void st_command(void)
 {
@@ -2708,27 +3138,7 @@ void st_command(void)
         }
         flash_read();
         if (dev_of(id)) { sub(&g_sub_flash, 1, "core.flash"); open_usb(id); return; }
-        g_sel = find(id);
-        if (g_sel < 0) return;
-        st_t *st = &g_st[g_sel];
-        /* Opening a station asks it who owns it (q:policy, anybody may):
-         * a station claimed by somebody else since it last asked to be
-         * claimed stops asking, and silence is not a fact the list can
-         * read. One request, answered by an observation. */
-        if (!g_me[0]) who_am_i();
-        if (host_facts(st) && !st->ask_pol && !(st->pend_id[0] && !st->pend_final)) { do_ask(st); st->asking = 1; }
-        /* One that is ours is also asked how it is doing: the answer is what
-         * tells a board from a phone, and so what this page offers. The
-         * device in the person's hand too: nothing hears a station's own
-         * beacons, so its figures are only ever its answer (the core hands
-         * the ask to the device itself, XprsCommandCourier.toSelf). */
-        if (st->mine && (!st->pend_id[0] || st->pend_final)) {
-            if (st->pend_id[0]) done_pending(st);
-            do_cmd(st, "cmd:zdiag", "zdiag");
-            st->asking = 1;
-        }
-        push_hub();
-        screen_open("Station", st->nick[0] ? st->nick : id);
+        open_station(find(id));
         return;
     }
     if (dv_eq(cmd, "reaches_tap")) {

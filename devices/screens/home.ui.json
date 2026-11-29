@@ -228,20 +228,37 @@
    },
    {
     "$": "action",
+    "name": "flash_cancel",
+    "label": "Stop",
+    "style": "danger",
+    "icon": "stop"
+   },
+   {
+    "$": "action",
     "name": "flash_write",
     "label": "Install XPRS",
     "style": "primary",
     "icon": "download",
     "confirm": true,
     "confirm-label": "Install XPRS on this board?",
-    "confirm-text": "Its firmware is replaced and checked. Keep the cable in until it says done."
+    "confirm-text": "Its firmware is replaced and checked, then what you set up below is written to it. Keep the cable in until it says done."
    },
    {
     "$": "action",
-    "name": "flash_cancel",
-    "label": "Stop",
-    "style": "danger",
-    "icon": "stop"
+    "name": "fl_manage",
+    "label": "Manage this station",
+    "style": "primary",
+    "icon": "tune",
+    "tip": "Its figures, who it reaches, its WiFi, settings, callsign and administrators."
+   },
+   {
+    "$": "action",
+    "name": "fl_claim",
+    "label": "Make it yours",
+    "icon": "key",
+    "confirm": true,
+    "confirm-label": "Make this station yours?",
+    "confirm-text": "You become its owner over the cable, in place of whoever owned it. It restarts."
    },
    {
     "$": "field",
@@ -249,6 +266,235 @@
     "$type": "details",
     "empty": "",
     "layout": "rows"
+   },
+   {
+    "$": "group",
+    "name": "fl_setup",
+    "label": "Set it up",
+    "children": [
+     {
+      "$": "field",
+      "name": "fl_callnow",
+      "$type": "details",
+      "empty": ""
+     },
+     {
+      "$": "action",
+      "name": "fl_callsign",
+      "label": "Choose a callsign",
+      "icon": "search",
+      "tip": "Search for a key whose callsign has the letters you like. It is written to the board over the cable."
+     },
+     {
+      "$": "action",
+      "name": "fl_callsign_clear",
+      "label": "Keep the callsign it has",
+      "icon": "close"
+     },
+     {
+      "$": "field",
+      "name": "fl_nick",
+      "$type": "string",
+      "label": "Name",
+      "hint": "roof-north",
+      "max": 16
+     },
+     {
+      "$": "field",
+      "name": "fl_ssid",
+      "$type": "string",
+      "label": "WiFi network",
+      "hint": "its name"
+     },
+     {
+      "$": "field",
+      "name": "fl_pass",
+      "$type": "secret",
+      "label": "WiFi password",
+      "hint": "empty keeps the one it has"
+     },
+     {
+      "$": "field",
+      "name": "fl_zone",
+      "$type": "enum",
+      "label": "Time zone",
+      "default": "auto",
+      "children": [
+       {
+        "$": "option",
+        "name": "auto",
+        "label": "Auto (looked up online)"
+       },
+       {
+        "$": "option",
+        "name": "-12:00",
+        "label": "-12:00"
+       },
+       {
+        "$": "option",
+        "name": "-11:00",
+        "label": "-11:00"
+       },
+       {
+        "$": "option",
+        "name": "-10:00",
+        "label": "-10:00"
+       },
+       {
+        "$": "option",
+        "name": "-09:00",
+        "label": "-09:00"
+       },
+       {
+        "$": "option",
+        "name": "-08:00",
+        "label": "-08:00"
+       },
+       {
+        "$": "option",
+        "name": "-07:00",
+        "label": "-07:00"
+       },
+       {
+        "$": "option",
+        "name": "-06:00",
+        "label": "-06:00"
+       },
+       {
+        "$": "option",
+        "name": "-05:00",
+        "label": "-05:00"
+       },
+       {
+        "$": "option",
+        "name": "-04:00",
+        "label": "-04:00"
+       },
+       {
+        "$": "option",
+        "name": "-03:00",
+        "label": "-03:00"
+       },
+       {
+        "$": "option",
+        "name": "-02:00",
+        "label": "-02:00"
+       },
+       {
+        "$": "option",
+        "name": "-01:00",
+        "label": "-01:00"
+       },
+       {
+        "$": "option",
+        "name": "+00:00",
+        "label": "+00:00 UTC"
+       },
+       {
+        "$": "option",
+        "name": "+01:00",
+        "label": "+01:00"
+       },
+       {
+        "$": "option",
+        "name": "+02:00",
+        "label": "+02:00"
+       },
+       {
+        "$": "option",
+        "name": "+03:00",
+        "label": "+03:00"
+       },
+       {
+        "$": "option",
+        "name": "+04:00",
+        "label": "+04:00"
+       },
+       {
+        "$": "option",
+        "name": "+05:00",
+        "label": "+05:00"
+       },
+       {
+        "$": "option",
+        "name": "+05:30",
+        "label": "+05:30"
+       },
+       {
+        "$": "option",
+        "name": "+06:00",
+        "label": "+06:00"
+       },
+       {
+        "$": "option",
+        "name": "+07:00",
+        "label": "+07:00"
+       },
+       {
+        "$": "option",
+        "name": "+08:00",
+        "label": "+08:00"
+       },
+       {
+        "$": "option",
+        "name": "+09:00",
+        "label": "+09:00"
+       },
+       {
+        "$": "option",
+        "name": "+10:00",
+        "label": "+10:00"
+       },
+       {
+        "$": "option",
+        "name": "+11:00",
+        "label": "+11:00"
+       },
+       {
+        "$": "option",
+        "name": "+12:00",
+        "label": "+12:00"
+       },
+       {
+        "$": "option",
+        "name": "+13:00",
+        "label": "+13:00"
+       },
+       {
+        "$": "option",
+        "name": "+14:00",
+        "label": "+14:00"
+       }
+      ]
+     },
+     {
+      "$": "field",
+      "name": "fl_ap",
+      "$type": "enum",
+      "label": "Its own hotspot",
+      "default": "on",
+      "children": [
+       {
+        "$": "option",
+        "name": "on",
+        "label": "On"
+       },
+       {
+        "$": "option",
+        "name": "off",
+        "label": "Off"
+       }
+      ]
+     },
+     {
+      "$": "action",
+      "name": "fl_save",
+      "label": "Save to the board",
+      "style": "primary",
+      "icon": "save",
+      "tip": "Written on its console over the cable; it restarts with them."
+     }
+    ]
    },
    {
     "$": "field",
@@ -261,24 +507,22 @@
    {
     "$": "group",
     "name": "fl_advanced",
+    "label": "",
     "children": [
+     {
+      "$": "action",
+      "name": "flash_reinstall",
+      "label": "Reinstall XPRS",
+      "icon": "download",
+      "confirm": true,
+      "confirm-label": "Reinstall XPRS on this board?",
+      "confirm-text": "The same version is written again and checked. Keep the cable in until it says done."
+     },
      {
       "$": "action",
       "name": "flash_choose",
       "label": "Choose the board",
       "icon": "list"
-     },
-     {
-      "$": "action",
-      "name": "fl_callsign",
-      "label": "Choose a callsign",
-      "icon": "key"
-     },
-     {
-      "$": "action",
-      "name": "fl_callsign_clear",
-      "label": "Let the board make one",
-      "icon": "close"
      },
      {
       "$": "field",
@@ -295,8 +539,7 @@
       "label": "Identify it again",
       "icon": "search"
      }
-    ],
-    "label": ""
+    ]
    }
   ]
  },

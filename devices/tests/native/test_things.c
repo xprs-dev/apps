@@ -195,8 +195,8 @@ static void test_pin_is_the_cores_follow(void)
     CHECK(g_follow_calls == 1 && g_followed_n == 1 && !strcmp(g_followed[0], "X4PL3M"),
           "hal_xprs_follow(X4PL3M, 1)");
     const char *l = cap_last("ui.people.set");
-    CHECK(l && strstr(l, "\"title\":\"Your equipment\",\"items\":[{\"id\":\"X4PL3M\""), "moved to Pinned: %s", l ? l : "");
-    CHECK(l && !strstr(l, "\"title\":\"Equipment nearby\",\"items\":[{\"id\":\"X4PL3M\""), "and not also Nearby");
+    CHECK(l && strstr(l, "\"title\":\"Your equipment\",\"collapsed\":false,\"items\":[{\"id\":\"X4PL3M\""), "moved to Pinned: %s", l ? l : "");
+    CHECK(l && !strstr(l, "\"title\":\"Equipment nearby\",\"collapsed\":false,\"items\":[{\"id\":\"X4PL3M\""), "and not also Nearby");
     command("{\"command\":\"th_more\",\"fields\":{}}");
     CHECK(cap_last("\"field\":\"unpin__hidden\",\"value\":false") != 0,
           "Unpin offered now, under Details where it belongs");

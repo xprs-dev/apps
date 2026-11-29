@@ -631,7 +631,7 @@ static void test_refusal_words(void)
 }
 
 /* ── Flashing over USB ────────────────────────────────────────────────── */
-extern char g_flash_json[8192];
+extern char g_flash_json[12288];
 extern char g_flash_calls[16][160];
 extern int g_flash_calln;
 extern int g_flash_rc;
@@ -668,8 +668,8 @@ static void test_flash_tab_lists_the_cable(void)
     CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "scan"), "Refresh asks the core to scan");
     CHECK(subscribed("core.flash"), "and listens for what it finds");
     const char *list = cap_last("\"field\":\"devices\"");
-    CHECK(list && strstr(list, "{\"title\":\"Connected by cable\",\"items\":[{\"id\":\"/dev/ttyACM1\""), "the cable leads the one list: %s", list ? list : "");
-    CHECK(list && strstr(list, "\"id\":\"/dev/ttyACM1\",\"title\":\"ESP32 board\",\"subtitle\":\"Tap to see what it is and install XPRS\",\"tags\":[\"ttyACM1\"],\"icon\":\"usb\""),
+    CHECK(list && strstr(list, "{\"title\":\"Connected by cable\",\"collapsed\":false,\"items\":[{\"id\":\"/dev/ttyACM1\""), "the cable leads the one list: %s", list ? list : "");
+    CHECK(list && strstr(list, "\"id\":\"/dev/ttyACM1\",\"title\":\"ESP32 board\",\"subtitle\":\"Tap to see what it is\",\"tags\":[\"USB ttyACM1\"],\"icon\":\"usb\""),
           "a board on the cable says what it is and what a tap does: %s", list ? list : "");
     CHECK(list && strstr(list, "\"title\":\"Board on a USB adapter\"") && strstr(list, "\"asks first\""), "a board behind an adapter, which asks first, says so");
     CHECK(list && !strstr(list, "T-Deck"), "the list shows boards on the cable, not the catalogue");
@@ -684,7 +684,7 @@ static void test_device_is_identified_and_the_match_is_chosen(void)
     inbox_set("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"/dev/ttyACM1\"}}");
     module_handle_event();
     const char *open = cap_last("ui.screen.open");
-    CHECK(open && strstr(open, "\"name\":\"Flash\"") && strstr(open, "Install XPRS"), "tapping a board opens the Flash panel: %s", open ? open : "");
+    CHECK(open && strstr(open, "\"name\":\"Flash\"") && strstr(open, "Board on the cable"), "tapping a board opens the Flash panel: %s", open ? open : "");
     CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "probe /dev/ttyACM1"), "opening a device identifies it: %s", g_flash_calls[0]);
     const char *now = cap_last("\"field\":\"dev_now\"");
     CHECK(now && strstr(now, "Identifying the board"), "the Now line says so: %s", now ? now : "");
@@ -706,11 +706,11 @@ static void test_device_is_identified_and_the_match_is_chosen(void)
     CHECK(info && strstr(info, "\"label\":\"Board\",\"value\":\"T-Dongle-S3\""), "the board, named: %s", info ? info : "");
     CHECK(info && strstr(info, "\"label\":\"Chip\",\"value\":\"ESP32-S3, 16 MB\""), "chip and flash size");
     CHECK(info && strstr(info, "\"label\":\"Runs now\",\"value\":\"XPRS 0.4.0\""), "what runs there, in words");
-    CHECK(info && strstr(info, "\"label\":\"Installs\",\"value\":\"XPRS 0.4.0"), "what will be installed");
+    CHECK(info && strstr(info, "\"value\":\"XPRS 0.4.0"), "what will be installed");
     CHECK(info && strstr(info, "\"label\":\"Cable\",\"value\":\"ttyACM1\""), "and the port");
     CHECK(cap_last("\"field\":\"fl_pic\",\"value\":\"https://x/tdongle.jpg\""), "its picture, from the website");
     const char *l = cap_last("\"field\":\"devices\"");
-    CHECK(l && strstr(l, "\"title\":\"T-Dongle-S3\",\"subtitle\":\"Runs XPRS 0.4.0. Tap to reinstall\"") && strstr(l, "\"picture\":\"https://x/tdongle.jpg\""),
+    CHECK(l && strstr(l, "\"title\":\"T-Dongle-S3\",\"subtitle\":\"XPRS 0.4.0\"") && strstr(l, "\"picture\":\"https://x/tdongle.jpg\""),
           "the list's row now says what it is, with its picture: %s", l ? l : "");
 
     /* Downloaded: Flash is offered and the line says so. */
@@ -723,13 +723,15 @@ static void test_device_is_identified_and_the_match_is_chosen(void)
     CHECK(g_flash_calln <= 1 && (g_flash_calln == 0 || strcmp(g_flash_calls[0], "fetch tdongle-s3")),
           "nothing more asked for this board once it is here: %s", g_flash_calln ? g_flash_calls[0] : "");
     now = cap_last("\"field\":\"dev_now\"");
-    CHECK(now && strstr(now, "Ready to reinstall XPRS 0.4.0. Keep the cable in"), "the Now line: %s", now ? now : "");
-    CHECK(cap_last("\"field\":\"flash_write__label\",\"value\":\"Reinstall XPRS 0.4.0\""),
+    CHECK(now && strstr(now, "It runs the newest XPRS (0.4.0)"), "the Now line: %s", now ? now : "");
+    CHECK(cap_last("\"field\":\"flash_reinstall__label\",\"value\":\"Reinstall XPRS 0.4.0\""),
           "the button says what it will do: it already runs the newest");
     info = cap_last("\"field\":\"fl_info\"");
-    CHECK(info && strstr(info, "\"label\":\"Installs\",\"value\":\"XPRS 0.4.0, downloaded\""), "the panel says downloaded: %s", info ? info : "");
+    CHECK(info && strstr(info, "\"label\":\"Newest\",\"value\":\"XPRS 0.4.0, downloaded\""), "the panel says downloaded: %s", info ? info : "");
     CHECK(cap_last("\"field\":\"dev_hub__hidden\",\"value\":true"), "no progress bar with nothing in progress");
-    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false"), "Flash offered");
+    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":true"), "nothing to install in front: it is up to date");
+    CHECK(cap_last("\"field\":\"flash_reinstall__hidden\",\"value\":false"), "Reinstall offered under Advanced");
+    CHECK(cap_last("\"field\":\"fl_save__hidden\",\"value\":false"), "and its settings can be saved over the cable");
 
     /* A catalogue a release left behind (it names 0.4.0, the image's own
      * manifest said 0.6.0): what is downloaded is still flashed, not waited
@@ -743,7 +745,8 @@ static void test_device_is_identified_and_the_match_is_chosen(void)
     CHECK(g_flash_calln == 0, "a catalogue behind the download fetches nothing again");
     info = cap_last("\"field\":\"fl_info\"");
     CHECK(info && strstr(info, "\"label\":\"Installs\",\"value\":\"XPRS 0.6.0, downloaded\""), "the panel names what was downloaded: %s", info ? info : "");
-    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false"), "and Flash stays offered");
+    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false"), "and Update is in front");
+    CHECK(cap_last("\"field\":\"flash_write__label\",\"value\":\"Update to 0.6.0\""), "named Update");
 }
 
 /* A firmware picked while the core was still identifying the chip is
@@ -783,11 +786,11 @@ static void test_flash_writes_and_reports(void)
     g_flash_calln = 0;
     command("{\"command\":\"fl_wipe\",\"fields\":{\"wipe\":true}}");
     const char *in = cap_last("\"field\":\"fl_info\"");
-    CHECK(in && strstr(in, "\"label\":\"Settings\",\"value\":\"erased: key, owner and WiFi\""), "the panel says what Erase will do: %s", in ? in : "");
+    CHECK(in && strstr(in, "\"label\":\"Settings\",\"value\":\"erased on the next install: key, owner and WiFi\""), "the panel says what Erase will do: %s", in ? in : "");
     g_flash_calln = 0;
     inbox_set("{\"command\":\"flash_write\",\"fields\":{\"wipe\":true}}");
     module_handle_event();
-    CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "write /dev/ttyACM1 tdongle-s3 1"), "Install writes that board to that device, wiped: %s", g_flash_calls[0]);
+    CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "setup /dev/ttyACM1 {\"set\":{},\"install\":\"tdongle-s3\",\"wipe\":true}"), "Install writes that board to that device, wiped: %s", g_flash_calls[0]);
     CHECK(cap_count("settings wiped") >= 1, "and says so in the log");
 
     char st[4096];
@@ -797,7 +800,7 @@ static void test_flash_writes_and_reports(void)
     cap_clear();
     flash_event();
     const char *tiles = cap_last("\"field\":\"dev_hub\"");
-    CHECK(tiles && strstr(tiles, "\"label\":\"Installing\",\"value\":\"67\",\"unit\":\"%\",\"hint\":\"firmware.bin, part 3 of 3\",\"progress\":0.67"),
+    CHECK(tiles && strstr(tiles, "\"label\":\"Installing\",\"value\":\"67\",\"unit\":\"%\",\"hint\":\"firmware.bin, part 3 of 3\",\"progress\":0.67,\"wide\":true"),
           "a progress bar, in percent, with the part: %s", tiles ? tiles : "");
     CHECK(cap_last("\"field\":\"dev_hub__hidden\",\"value\":false"), "shown while it works");
     CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":true"), "Flash hidden while writing");
@@ -824,7 +827,7 @@ static void test_flash_writes_and_reports(void)
     flash_event();
     now = cap_last("\"field\":\"dev_now\"");
     CHECK(now && strstr(now, "did not verify"), "the error is the line: %s", now ? now : "");
-    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false"), "and Install is offered again, to retry");
+    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false") || cap_last("\"field\":\"flash_reinstall__hidden\",\"value\":false"), "and Install is offered again, to retry");
 
     cap_clear();
     g_flash_calln = 0;
@@ -850,7 +853,7 @@ static void test_flash_claims_over_the_cable(void)
     CHECK(i >= 0 && !strcmp(g_st[i].pol_owner, "X1ME77"), "owned by this profile");
     CHECK(cap_count("Made yours over the USB cable") == 1, "and the log says how");
     const char *list = cap_last("\"field\":\"devices\"");
-    CHECK(list && strstr(list, "{\"title\":\"Your stations\",\"items\":[{\"id\":\"X3CABL\""),
+    CHECK(list && strstr(list, "{\"title\":\"Your stations\",\"collapsed\":false,\"items\":[{\"id\":\"X3CABL\""),
           "the list is redrawn with it under Your stations: %s", list ? list : "");
     CHECK(strstr(kv_dump(), "fl.X3CABL=") != 0, "when it was installed here is kept, for Installed N days ago");
     flash_event();
@@ -1008,7 +1011,7 @@ static void test_owned_station_is_found(void)
           strstr(list, "\"id\":\"X3OWN1\"") < strstr(list, "Other stations nearby"), "listed under Your stations: %s", list ? list : "");
     CHECK(list && strstr(list, "Install XPRS on a new board") > strstr(list, "Other stations nearby"),
           "and the how-to for a cable comes last");
-    CHECK(list && strstr(list, "\"title\":\"Other stations nearby\",\"items\":[{\"id\":\"X3THEM\""), "and the other one under Other stations nearby");
+    CHECK(list && strstr(list, "\"title\":\"Other stations nearby\",\"collapsed\":true,\"items\":[{\"id\":\"X3THEM\""), "and the other one under Other stations nearby, folded at first");
     CHECK(list && strstr(list, "\"icon\":\"bluetooth\""), "each row says how it is heard, by its icon, not a pattern");
 
     aired = g_aired_n;
@@ -1129,8 +1132,8 @@ static void test_a_chosen_callsign_follows_the_flash(void)
     CHECK(!strstr(kv_dump(), "nsec1"), "and is written nowhere");
     flash_state(FLASH_IDLE);
     command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"/dev/ttyACM1\"}}");
-    const char *info = cap_last("\"field\":\"fl_info\"");
-    CHECK(info && strstr(info, "\"label\":\"Callsign\",\"value\":\"X3MAXQ\""), "the panel says which callsign the board gets: %s", info ? info : "");
+    const char *info = cap_last("\"field\":\"fl_callnow\"");
+    CHECK(info && strstr(info, "\"label\":\"Callsign\",\"value\":\"X3MAXQ, given to it over the cable"), "the panel says which callsign the board gets: %s", info ? info : "");
 
     /* Flashed and made ours over the cable, but not heard yet: it waits. */
     g_sealed_n = 0;
@@ -1177,7 +1180,7 @@ static void test_a_board_known_from_before_is_ready_at_once(void)
     command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"/dev/ttyACM1\"}}");
     CHECK(g_flash_calln == 0, "no second probe, nothing to download: %s", g_flash_calln ? g_flash_calls[0] : "");
     CHECK(!strcmp(g_board, "tdongle-s3"), "its board chosen: %s", g_board);
-    CHECK(cap_last("\"field\":\"flash_write__hidden\",\"value\":false"), "and Install is there at once");
+    CHECK(cap_last("\"field\":\"flash_reinstall__hidden\",\"value\":false"), "and Reinstall is there at once");
     const char *open = cap_last("ui.screen.open");
     CHECK(open && strstr(open, "T-Dongle-S3"), "named after it: %s", open ? open : "");
 }
@@ -1322,6 +1325,188 @@ static void test_a_station_owned_elsewhere_is_listed_unheard(void)
     g_mock_owned = "";
 }
 
+
+/* A board on the cable that runs XPRS says on its console who it is
+ * (device.station): the page names it, offers Manage and Save when it is
+ * ours and Make it yours when it is not, fills Set it up with what it has,
+ * and writes only what the person changed. */
+#define PROBED_STATION(MINE, OWNER) "\"device\":{\"id\":\"/dev/ttyACM1\",\"chip\":\"esp32s3\",\"chipLabel\":\"ESP32-S3\",\"flashBytes\":16777216," \
+    "\"runs\":\"tdongle_xprs\",\"runsVersion\":\"0.4.0\",\"suggested\":\"tdongle-s3\",\"likely\":\"tdongle-s3\"," \
+    "\"station\":{\"station\":\"X3SQS6\",\"ownerCall\":\"" OWNER "\",\"name\":\"desk\",\"ssid\":\"home\",\"wifi\":true," \
+    "\"zone\":\"+01:00\",\"hotspot\":true,\"answered\":true,\"mine\":" MINE ",\"owned\":true}}"
+
+static void test_a_station_on_the_cable_is_managed_there(void)
+{
+    int was = g_prefetch;
+    g_prefetch = 0;
+    char st[6144];
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             DEVS "," BOARDS("0.4.0", "1498736") "," PROBED_STATION("true", "X1ME77") ",\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    g_dev[0] = 0;
+    g_board[0] = 0;
+    g_filled[0] = 0;
+    cap_clear();
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"/dev/ttyACM1\"}}");
+    flash_event();
+    const char *open = cap_last("ui.screen.open");
+    CHECK(open && strstr(open, "\"title\":\"desk\""), "the page is named after the station: %s", open ? open : "");
+    const char *now = cap_last("\"field\":\"dev_now\"");
+    CHECK(now && strstr(now, "X3SQS6 is yours and runs XPRS 0.4.0"), "the Now line says who it is and whose: %s", now ? now : "");
+    const char *info = cap_last("\"field\":\"fl_info\"");
+    CHECK(info && strstr(info, "\"label\":\"Station\",\"value\":\"X3SQS6\"") && strstr(info, "\"label\":\"Owner\",\"value\":\"you\"") &&
+          strstr(info, "\"label\":\"WiFi\",\"value\":\"home\""), "its station, owner and WiFi: %s", info ? info : "");
+    CHECK(cap_last("\"field\":\"fl_manage__hidden\",\"value\":false"), "Manage this station offered");
+    CHECK(cap_last("\"field\":\"fl_claim__hidden\",\"value\":true"), "no Make it yours: it is");
+    CHECK(cap_last("\"field\":\"fl_save__hidden\",\"value\":false"), "Save to the board offered");
+    CHECK(cap_last("\"field\":\"fl_setup__hidden\",\"value\":false"), "Set it up shown");
+    CHECK(cap_last("\"field\":\"fl_nick\",\"value\":\"desk\"") && cap_last("\"field\":\"fl_ssid\",\"value\":\"home\"") &&
+          cap_last("\"field\":\"fl_zone\",\"value\":\"+01:00\""), "Set it up holds what the board has");
+    const char *l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"X3SQS6\",\"subtitle\":\"T-Dongle-S3 · XPRS 0.4.0 · yours\""), "the list row names the station: %s", l ? l : "");
+
+    /* Unchanged: nothing is written. */
+    g_flash_calln = 0;
+    cap_clear();
+    command("{\"command\":\"fl_save\",\"fields\":{\"fl_nick\":\"desk\",\"fl_ssid\":\"home\",\"fl_pass\":\"\",\"fl_zone\":\"+01:00\",\"fl_ap\":\"on\"}}");
+    CHECK(g_flash_calln == 0, "Save with nothing changed writes nothing");
+    now = cap_last("\"field\":\"dev_now\"");
+    CHECK(now && strstr(now, "Nothing changed"), "and says so: %s", now ? now : "");
+
+    /* A new name and a password: only those (and the network, which the
+     * password belongs to) go. */
+    g_flash_calln = 0;
+    command("{\"command\":\"fl_save\",\"fields\":{\"fl_nick\":\"roof\",\"fl_ssid\":\"home\",\"fl_pass\":\"s3cret pw\",\"fl_zone\":\"+01:00\",\"fl_ap\":\"off\"}}");
+    CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0],
+          "setup /dev/ttyACM1 {\"set\":{\"nick\":\"roof\",\"ssid\":\"home\",\"pass\":\"s3cret pw\",\"ap\":\"off\"}}"),
+          "Save writes what changed over the cable: %s", g_flash_calln ? g_flash_calls[0] : "");
+    CHECK(g_setup[0] == 0, "the request, password and all, is gone once the core has it");
+    CHECK(!strstr(kv_dump(), "s3cret"), "and the password is written nowhere");
+
+    /* A callsign chosen here goes over the cable with Save, and the key is
+     * forgotten once the core has it. */
+    static const char *NSEC = "nsec1maxqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp";
+    char cmd[300];
+    snprintf(cmd, sizeof cmd, "{\"command\":\"vanity_picked\",\"fields\":{\"vanity_call\":\"X3MAXQ\",\"vanity_nsec\":\"%s\"}}", NSEC);
+    command(cmd);
+    g_flash_calln = 0;
+    command("{\"command\":\"fl_save\",\"fields\":{\"fl_nick\":\"desk\",\"fl_ssid\":\"home\",\"fl_pass\":\"\",\"fl_zone\":\"+01:00\",\"fl_ap\":\"on\"}}");
+    CHECK(g_flash_calln == 1 && strstr(g_flash_calls[0], "\"nsec\":\"nsec1maxq"), "the chosen key goes with Save: %s", g_flash_calln ? g_flash_calls[0] : "");
+    CHECK(!g_want_nsec[0] && !strcmp(g_want_call, "X3MAXQ"), "the key is forgotten, the callsign shown until it is back");
+
+    /* It came back up as the new callsign: the list follows. */
+    snprintf(st, sizeof st, "{\"phase\":\"done\",\"busy\":false,\"message\":\"Settings saved. It restarted as X3MAXQ.\",\"error\":\"\",\"supported\":true,"
+             "\"setup\":{\"ok\":true,\"why\":\"\",\"station\":\"X3MAXQ\",\"seq\":1},"
+             DEVS "," BOARDS("0.4.0", "1498736") ","
+             "\"device\":{\"id\":\"/dev/ttyACM1\",\"chip\":\"esp32s3\",\"chipLabel\":\"ESP32-S3\",\"flashBytes\":16777216,"
+             "\"runs\":\"tdongle_xprs\",\"runsVersion\":\"0.4.0\",\"suggested\":\"tdongle-s3\",\"likely\":\"tdongle-s3\","
+             "\"station\":{\"station\":\"X3MAXQ\",\"ownerCall\":\"X1ME77\",\"name\":\"desk\",\"ssid\":\"home\",\"wifi\":true,"
+             "\"zone\":\"+01:00\",\"hotspot\":true,\"answered\":true,\"mine\":true,\"owned\":true}}"
+             ",\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    cap_clear();
+    flash_event();
+    int i = find("X3MAXQ");
+    CHECK(i >= 0 && g_st[i].mine, "the station is listed as ours under its new callsign");
+    CHECK(!g_want_call[0], "and the chosen callsign is done with");
+    l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"X3MAXQ\""), "the cable row follows it: %s", l ? l : "");
+    CHECK(l && strstr(l, "\"on the cable\""), "and its station row says it is on the cable");
+
+    /* Manage opens the station's own page. */
+    cap_clear();
+    command("{\"command\":\"fl_manage\",\"fields\":{}}");
+    open = cap_last("ui.screen.open");
+    CHECK(open && strstr(open, "\"name\":\"Station\""), "Manage opens the station's page: %s", open ? open : "");
+    command("{\"command\":\"forget\",\"fields\":{}}");
+
+    /* Somebody else's: Make it yours, over the cable. */
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             DEVS "," BOARDS("0.4.0", "1498736") "," PROBED_STATION("false", "X1WATT") ",\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    cap_clear();
+    flash_event();
+    now = cap_last("\"field\":\"dev_now\"");
+    CHECK(now && strstr(now, "X3SQS6 belongs to X1WATT"), "whose it is: %s", now ? now : "");
+    CHECK(cap_last("\"field\":\"fl_claim__hidden\",\"value\":false") && cap_last("\"field\":\"fl_manage__hidden\",\"value\":true"),
+          "Make it yours offered, Manage not");
+    g_flash_calln = 0;
+    command("{\"command\":\"fl_claim\",\"fields\":{\"fl_nick\":\"desk\",\"fl_ssid\":\"home\",\"fl_pass\":\"\",\"fl_zone\":\"+01:00\",\"fl_ap\":\"on\"}}");
+    CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "setup /dev/ttyACM1 {\"set\":{},\"claim\":true}"),
+          "Make it yours claims it over the cable: %s", g_flash_calln ? g_flash_calls[0] : "");
+    g_prefetch = was;
+}
+
+/* Every section folds, and the choice is kept. */
+static void test_sections_fold(void)
+{
+    cap_clear();
+    command("{\"command\":\"refresh\",\"fields\":{}}");
+    module_tick();
+    const char *l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"Connected by cable\",\"collapsed\":false"), "the cable starts open: %s", l ? l : "");
+    command("{\"command\":\"devices_fold\",\"fields\":{\"devices_id\":\"Connected by cable\"}}");
+    l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"Connected by cable\",\"collapsed\":true"), "a tap folds it");
+    CHECK(strstr(kv_dump(), "fold.Connected by cable=1") != 0, "kept for the next visit");
+    command("{\"command\":\"devices_fold\",\"fields\":{\"devices_id\":\"Connected by cable\"}}");
+    l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"Connected by cable\",\"collapsed\":false"), "and another opens it again");
+}
+
+
+/* A native-USB board nobody here has seen is identified once on its own,
+ * while the list is on screen; a board behind an adapter waits for a tap.
+ * What it turned out to be is kept by its USB serial number. */
+#define DEVS_SERIAL "\"devices\":[{\"id\":\"/dev/ttyACM1\",\"port\":\"/dev/ttyACM1\",\"product\":\"USB JTAG/serial debug unit\"," \
+    "\"serial\":\"48:F6:EE:E2:E9:6C\",\"vid\":12346,\"pid\":4097,\"permitted\":true,\"nativeUsb\":true}," \
+    "{\"id\":\"/dev/ttyUSB0\",\"port\":\"/dev/ttyUSB0\",\"product\":\"CP2102\",\"serial\":\"0001\",\"vid\":4292,\"pid\":60000," \
+    "\"permitted\":true,\"nativeUsb\":false}]"
+
+static void test_new_boards_are_identified_once(void)
+{
+    int was = g_prefetch;
+    g_prefetch = 0;
+    for (int i = 0; i < 4; i++) g_cab[i].id[0] = 0;
+    g_nauto = 0;
+    g_screen[0] = 0;
+    g_dev[0] = 0;
+    char st[6144];
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             DEVS_SERIAL "," BOARDS("0.4.0", "1498736") ",\"device\":{},\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    g_flash_calln = 0;
+    flash_event();
+    CHECK(g_flash_calln == 1 && !strcmp(g_flash_calls[0], "probe /dev/ttyACM1"), "the new board on its own USB is identified: %s", g_flash_calln ? g_flash_calls[0] : "");
+    g_flash_calln = 0;
+    flash_event();
+    CHECK(g_flash_calln == 0, "once, and the one behind an adapter is left alone: %s", g_flash_calln ? g_flash_calls[0] : "");
+
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             DEVS_SERIAL "," BOARDS("0.4.0", "1498736") "," PROBED_STATION("true", "X1ME77") ",\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    cap_clear();
+    flash_event();
+    const char *l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"X3SQS6\""), "the list names what is on the cable: %s", l ? l : "");
+    CHECK(strstr(kv_dump(), "cab.48:F6:EE:E2:E9:6C=X3SQS6|tdongle-s3|0.4.0|X1ME77|xmo") != 0, "kept by its serial: %s", kv_dump());
+
+    /* The next visit: no probe, and the list knows it. */
+    for (int i = 0; i < 4; i++) g_cab[i].id[0] = 0;
+    g_nauto = 0;
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             DEVS_SERIAL "," BOARDS("0.4.0", "1498736") ",\"device\":{},\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    g_flash_calln = 0;
+    cap_clear();
+    g_cable_key[0] = 0;
+    flash_event();
+    CHECK(g_flash_calln == 0, "a board known from before is not restarted to ask again");
+    l = cap_last("\"field\":\"devices\"");
+    CHECK(l && strstr(l, "\"title\":\"X3SQS6\",\"subtitle\":\"T-Dongle-S3 · XPRS 0.4.0 · yours\""), "and is named at once: %s", l ? l : "");
+    g_prefetch = was;
+}
+
 int main(void)
 {
     module_init();
@@ -1358,6 +1543,9 @@ int main(void)
     test_a_chosen_callsign_follows_the_flash();
     test_erase_never_carries_over();
     test_a_board_known_from_before_is_ready_at_once();
+    test_a_station_on_the_cable_is_managed_there();
+    test_sections_fold();
+    test_new_boards_are_identified_once();
     test_published_firmwares_are_kept_here();
     test_this_device_is_listed_as_yours();
     test_administrators_are_set_by_an_owner();

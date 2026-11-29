@@ -1715,6 +1715,22 @@ __attribute__((import_module("hal"), import_name("flash_write")))
 int32_t hal_flash_write(const char *device, uint32_t device_len,
                         const char *board, uint32_t board_len, int32_t wipe);
 
+/* Set up the board on [device] over its console, in XPRS.md 11.10's setup
+ * words, JSON:
+ *   {"set":{"nick","zone","ap","ssid","pass","wifi","nsec"},  any of them
+ *    "claim":true,            also make it the active profile's
+ *    "install":"<board>","wipe":true}   write that firmware first
+ * Without "install" the board must run XPRS: the settings are written on
+ * its console and it restarts with them. With it, the image is written and
+ * verified, the board is claimed as hal_flash_write claims it, and the
+ * settings follow before its first restart under them. The state then
+ * carries "setup":{ok,why,station,seq} and device.station (who it came up
+ * as). 0 when busy, or when the settings are refused before anything is
+ * written (the state's error says why). */
+__attribute__((import_module("hal"), import_name("flash_setup")))
+int32_t hal_flash_setup(const char *device, uint32_t device_len,
+                        const char *json, uint32_t json_len);
+
 /* Stop the session that runs. */
 __attribute__((import_module("hal"), import_name("flash_cancel")))
 int32_t hal_flash_cancel(void);
@@ -1728,7 +1744,12 @@ int32_t hal_flash_cancel(void);
  *               "env","image","version","status","flashable",
  *               "local" (the downloaded version or ""),"localBytes"}],
  *    "device":{...the probed device, plus "chip","chipLabel","flashBytes",
- *              "runs","runsVersion","suggested","likely" (ids, space-joined)},
+ *              "runs","runsVersion","suggested","likely" (ids, space-joined),
+ *              "station":{station,ownerCall,mine,owned,name,ssid,wifi,
+ *                         zone,hotspot,answered}: what a board running XPRS
+ *              said on its console (never its key or WiFi password)},
+ *    "claim":{station,owner,ok,already,why,seq},
+ *    "setup":{ok,why,station,seq},
  *    "board","part","partIndex","partCount","done","total"}
  * Returns the bytes written, or the negated size needed. */
 __attribute__((import_module("hal"), import_name("flash_state")))

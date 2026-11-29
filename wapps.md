@@ -1332,6 +1332,7 @@ once and redraws; it never polls.
 | `hal_flash_probe(device)` | put the board into its loader, read chip, flash size and the firmware it runs; `device.suggested` and `device.likely` follow |
 | `hal_flash_fetch(board)` | download the board's `manifest.json` and parts, sha256 recorded |
 | `hal_flash_write(device, board, wipe)` | write every part at its offset, MD5-verified by the ROM; `wipe=1` erases the NVS and OTA data partitions first |
+| `hal_flash_setup(device, json)` | set the board up over its console: `{"set":{nick,zone,ap,ssid,pass,wifi,nsec},"claim":bool,"install":"<board>","wipe":bool}` (XPRS.md 11.10's setup words); with `install` the firmware is written first; it restarts with them, and `setup` and `device.station` say how it came up |
 | `hal_flash_cancel()` | stop the session |
 | `hal_flash_state(out, cap)` | the flat state: phase, busy, message, error, supported, devices[], boards[] (with `local`), device{...}, board, part, partIndex, partCount, done, total |
 

@@ -77,12 +77,58 @@ void dv_reset(void)
 void dv_front(int who) { g_front = who; }
 
 /* ── The one list ─────────────────────────────────────────────────────── */
+
+/* Every section folds (the host draws a header with its count and a
+ * chevron when a section says "collapsed"). What the person chose is kept
+ * per title; until they choose, the long lists of other people's machines
+ * start folded and what is theirs or on the cable starts open. */
+static int folded(const char *title)
+{
+    char k[64] = "fold.", v[4] = "";
+    dv_cat(k, title, sizeof k);
+    uint32_t n = hal_kv_get(k, dv_len(k), v, sizeof v - 1);
+    if (n > 0 && n < sizeof v) { v[n] = 0; return v[0] == '1'; }
+    return dv_starts(title, "Other ") || dv_eq(title, "Equipment seen before");
+}
+
+static void fold_toggle(const char *title)
+{
+    char k[64] = "fold.";
+    dv_cat(k, title, sizeof k);
+    const char *v = folded(title) ? "0" : "1";
+    hal_kv_set(k, dv_len(k), v, 1);
+    g_list_dirty = 1;
+}
+
+/* A half's sections into the list, each one saying whether it is folded. */
 static void part(const char *sections, int *any)
 {
     if (!sections || !sections[0]) return;
     if (*any) dv_cat(g_list, ",", sizeof g_list);
     *any = 1;
-    dv_cat(g_list, sections, sizeof g_list);
+    static const char head[] = "{\"title\":\"";
+    const unsigned hl = sizeof head - 1;
+    const char *p = sections;
+    while (*p) {
+        const char *q = p;
+        while (*q && !dv_starts(q, head)) q++;
+        /* Up to the next section, as it is. */
+        unsigned n = (unsigned)(q - p), at = dv_len(g_list);
+        if (at + n >= sizeof g_list) return;
+        for (unsigned i = 0; i < n; i++) g_list[at + i] = p[i];
+        g_list[at + n] = 0;
+        if (!*q) break;
+        /* The section's head, its title, then the fold. */
+        char title[48];
+        unsigned t = 0;
+        const char *r = q + hl;
+        while (*r && *r != '"' && t < sizeof title - 1) title[t++] = *r++;
+        title[t] = 0;
+        dv_cat(g_list, head, sizeof g_list);
+        dv_cat(g_list, title, sizeof g_list);
+        dv_cat(g_list, folded(title) ? "\",\"collapsed\":true" : "\",\"collapsed\":false", sizeof g_list);
+        p = *r ? r + 1 : r;
+    }
 }
 
 /* On the cable, then what is yours (stations, equipment), then what is
@@ -146,6 +192,11 @@ static void on_command(void)
     if (dv_eq(cmd, "screen_closed") || dv_eq(cmd, "back")) {
         if (g_front == DV_TH) th_command(); else st_command();
         g_front = th_screen() ? DV_TH : st_screen() ? DV_ST : 0;
+        return;
+    }
+    if (dv_eq(cmd, "devices_fold")) {
+        char title[48];
+        if (dv_json(dv_buf, "devices_id", title, sizeof title)) fold_toggle(title);
         return;
     }
     if (dv_eq(cmd, "devices_tap")) {
