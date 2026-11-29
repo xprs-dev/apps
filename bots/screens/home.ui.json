@@ -142,7 +142,7 @@
             "$": "field",
             "name": "b_mode",
             "$type": "enum",
-            "label": "It answers with",
+            "label": "Fixed replies, the AI in its own words, or a program you write",
             "default": "words",
             "apply": "e_mode",
             "children": [
@@ -242,7 +242,7 @@
               {
                 "$": "option",
                 "name": "list",
-                "label": "Chosen people"
+                "label": "Chosen"
               },
               {
                 "$": "option",

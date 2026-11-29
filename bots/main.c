@@ -731,7 +731,8 @@ static void draw_list(void)
 /* One score card for ui.stats.set. */
 static void card_s(int *first, const char *id, const char *label, const char *value,
                    const char *unit, const char *hint, const char *icon,
-                   const char *color, const unsigned *spark7, unsigned today, int alert)
+                   const char *color, const unsigned *spark7, unsigned today, int alert,
+                   int wide)
 {
     if (!*first) b_cat(g_io, ",", sizeof g_io);
     *first = 0;
@@ -750,6 +751,7 @@ static void card_s(int *first, const char *id, const char *label, const char *va
     b_cat(g_io, color, sizeof g_io);
     b_cat(g_io, "\"", sizeof g_io);
     if (alert) b_cat(g_io, ",\"alert\":true", sizeof g_io);
+    if (wide) b_cat(g_io, ",\"wide\":true", sizeof g_io);
     if (spark7) {
         b_cat(g_io, ",\"spark\":[", sizeof g_io);
         for (int i = 0; i < 7; i++) { b_num(g_io, spark7[i], sizeof g_io); b_cat(g_io, ",", sizeof g_io); }
@@ -765,7 +767,7 @@ static void card(int *first, const char *id, const char *label, unsigned value,
 {
     char v[16] = "";
     b_num(v, value, sizeof v);
-    card_s(first, id, label, v, unit, hint, icon, color, spark7, today, alert);
+    card_s(first, id, label, v, unit, hint, icon, color, spark7, today, alert, 0);
 }
 
 /* "123 all time" */
@@ -839,7 +841,7 @@ static void draw_stats(const char *call)
     card_s(&first, "state", b_eq(mode, "script") ? "Runs a script" :
                             b_eq(mode, "ai") ? "Answers with the AI" : "Answers with replies",
            !b->on ? "Stopped" : waiting ? "Waiting for your yes" : "Running", "", h,
-           "smart_toy", !b->on ? "#90A4AE" : waiting ? "#FFB74D" : "#66BB6A", 0, 0, waiting);
+           "smart_toy", !b->on ? "#90A4AE" : waiting ? "#FFB74D" : "#66BB6A", 0, 0, waiting, 1);
 
     all_time(h, sizeof h, g_st.total[ST_MSG], " all time; the last 8 days");
     card(&first, "msg", "Messages today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",

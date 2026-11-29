@@ -1056,10 +1056,11 @@ estate is tight.
 
 A stats field is filled with `{"type":"ui.stats.set","field","tiles":[...]}`;
 each tile is `{id, label, value, unit?, hint?, spark?: [numbers],
-progress?: 0..1, alert?: bool, tap?: bool}`. Add `icon` (a name from the
+progress?: 0..1, alert?: bool, tap?: bool, wide?: bool}`. Add `icon` (a name from the
 icon list) and `color` (`#RRGGBB`) and the tile becomes a score card: the
 glyph in a tinted badge, the card washed with the colour, the sparkline and
-bar drawn in it; `alert` turns it red. Tiles with a `spark` take a whole row.
+bar drawn in it; `alert` turns it red. Tiles with a `spark`, and tiles with
+`wide: true` (a state said in words, say), take a whole row.
 The Bots wapp's Usage screen is the example.
 
 ### 14.3 `$type="cards"`
