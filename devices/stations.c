@@ -102,7 +102,7 @@ typedef struct {
     unsigned long long last_ts;   /* the last ts: we used with it */
     int  ask_pol;                 /* a q:policy is out: observations wanted */
     int  probe;                   /* heard, not yet known to be ours: asked */
-    char now[96];                 /* the one line the Station screen shows */
+    char now[240];                /* the one line the Station screen shows */
 } st_t;
 
 static st_t g_st[ST_MAX];
@@ -615,7 +615,10 @@ static int installed_words(const char *call, char *out, unsigned cap)
 }
 
 /* ── Details: label and value rows, in titled sections ───────────────── */
-static int g_det_first, g_det_rows;
+static int g_det_first, g_det_rows, g_det_any;
+/* The details field being written: one with no row at all is left off the
+ * page (an empty one read "Nothing to show." under a station nobody owns). */
+static char g_det_field[24];
 
 static void det_begin(const char *field)
 {
@@ -624,6 +627,8 @@ static void det_begin(const char *field)
     dv_cat(g_out, "\",\"value\":[", sizeof g_out);
     g_det_first = 1;
     g_det_rows = 0;
+    g_det_any = 0;
+    dv_cpy(g_det_field, field, sizeof g_det_field);
 }
 
 static void det_section(const char *title)
@@ -640,6 +645,7 @@ static void det_section(const char *title)
 static void det_row(const char *label, const char *value)
 {
     if (!value || !value[0]) return;
+    g_det_any = 1;
     if (g_det_rows++) dv_cat(g_out, ",", sizeof g_out);
     dv_cat(g_out, "{\"label\":\"", sizeof g_out);
     dv_jesc(g_out, label, sizeof g_out);
@@ -653,6 +659,7 @@ static void det_end(void)
     if (!g_det_first) dv_cat(g_out, "]}", sizeof g_out);
     dv_cat(g_out, "]}", sizeof g_out);
     say(g_out);
+    flag_hidden(g_det_field, !g_det_any);
 }
 
 static void stats_tiles(void);
@@ -842,7 +849,8 @@ static void push_hub(void)
     det_end();
 
     fw_of(s, have, w, sizeof w);
-    flag_hidden("claim", !(s->unowned && !s->mine));
+    /* Not a second Claim while the first is out: it only queued another. */
+    flag_hidden("claim", !(s->unowned && !s->mine) || (s->pend_id[0] && !s->pend_final && dv_eq(s->pend_what, "claim")));
     flag_hidden("update", !(s->mine && behind(w)) || soft);
     if (s->mine && behind(w)) {
         char l[40] = "Update to ";
@@ -1450,7 +1458,18 @@ static void do_claim(st_t *s)
         log_line(s->call, "This phone's callsign is too long to claim with");
         return;
     }
-    if (send_cmd(s, w, "claim") == 0) { log_line(s->call, "Claiming..."); set_now(s, "Claiming..."); }
+    if (send_cmd(s, w, "claim") == 0) {
+        /* What was asked, what to expect and that leaving is fine: the
+         * person stared at "Claiming..." for five minutes, unsure whether
+         * anything had happened or whether going back would undo it. */
+        char line[200] = "Asked ";
+        dv_cat(line, s->call, sizeof line);
+        dv_cat(line, " to make you its owner. It answers within seconds when it hears you; "
+                     "if it is out of reach this phone keeps asking for five minutes. "
+                     "You can leave this page: the answer shows here and in the list.", sizeof line);
+        log_line(s->call, "Claiming...");
+        set_now(s, line);
+    }
 }
 
 /* Seal [body] to the station and air it; zero the body either way. */
@@ -2048,6 +2067,21 @@ static void on_result(const char *row)
         char line[160] = "";
         if (dv_eq(code, "403")) {
             dv_cpy(line, "Refused: ", sizeof line);
+            /* A station that refused a claim only for where it came from
+             * is still nobody's: say how to claim it, and leave it listed
+             * as waiting. */
+            int far = dv_eq(what, "claim") && dv_starts(m, "claim it from");
+            if (far) {
+                char how[200] = "Refused: ";
+                dv_cat(how, s->call, sizeof how);
+                dv_cat(how, " only takes an owner who is next to it. Join the same WiFi as it, "
+                            "or come close with Bluetooth on, and claim again.", sizeof how);
+                log_line(s->call, how);
+                set_now(s, how);
+                done_pending(s);
+                save(); push_list(); if (g_sel == i) push_hub();
+                return;
+            }
             if (dv_eq(what, "claim") || dv_starts(m, "not the owner")) {
                 s->theirs = 1; s->unowned = 0; s->mine = 0;
             }
