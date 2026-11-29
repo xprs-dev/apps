@@ -849,18 +849,28 @@ static void draw_log(const char *call)
 
 /* What changes with the bot's state; the text fields are left alone, so
  * a redraw never wipes what is being typed. */
+static int needs_approval(const char *call, char *body, unsigned cap);
+static void ask_approval(const char *call, const char *body);
+
 static void draw_state(bot_t *b)
 {
     details_begin("b_info", "");
     detail("Callsign", b->call);
-    detail("State", b->on ? "Running: it answers" : "Stopped");
+    char wait[600];
+    detail("State", !b->on ? "Stopped" :
+                    (b->script && needs_approval(b->call, wait, sizeof wait))
+                        ? "Waiting for your yes: press Start" : "Running: it answers");
     detail("Announced", !b->on ? "" :
            b_eq(b->reach, "local") ? "To the stations around it" :
            b_eq(b->reach, "regional") ? "On the radio around it, not the internet" :
            "Everywhere, like a person");
     details_end("b_info");
-    field_flag("b_start", "__hidden", b->on);
-    field_flag("b_stop", "__hidden", !b->on);
+    {
+        char w2[600];
+        int waiting = b->on && b->script && needs_approval(b->call, w2, sizeof w2);
+        field_flag("b_start", "__hidden", b->on && !waiting);
+        field_flag("b_stop", "__hidden", !b->on || waiting);
+    }
 }
 
 static void open_bot(const char *call)
@@ -1185,8 +1195,15 @@ static void script_built(const char *ev)
     log_add(call, "build", b_eq(ok, "true") ? "built" : "failed");
     if (!g_scripting || !b_eq(call, g_sel)) return;
     if (b_eq(ok, "true")) {
-        char line[64] = "Built in ";
+        char line[96] = "Built in ";
+        char body[600];
         b_cat(line, ms, sizeof line);
+        if (needs_approval(call, body, sizeof body)) {
+            b_cat(line, " ms. It waits for your yes before it runs.", sizeof line);
+            script_note("Built", line);
+            ask_approval(call, body);
+            return;
+        }
         b_cat(line, " ms. The bot now answers with this script.", sizeof line);
         script_note("Built", line);
     } else {
@@ -1330,6 +1347,50 @@ static int describe_answer(const char *msg, unsigned n)
     say(g_req);
     script_note("Written by the AI", "Read it, then Build. Nothing runs until you do.");
     return 1;
+}
+
+/* Does [call]'s script wait for its owner's yes? [body] gets what it uses. */
+static int needs_approval(const char *call, char *body, unsigned cap)
+{
+    static char u[4096];
+    char req[64] = "{\"op\":\"usage\",\"call\":\"";
+    b_cat(req, call, sizeof req);
+    b_cat(req, "\"}", sizeof req);
+    int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
+    if (n <= 0) return 0;
+    u[n] = 0;
+    char approved[8] = "true";
+    j_get(u, "approved", approved, sizeof approved);
+    if (b_eq(approved, "true")) return 0;
+    b_cpy(body, "Its script will use: ", cap);
+    const char *p = wapp_ai__get(u, u + b_len(u), "uses");
+    int any = 0;
+    if (p && *p == '[') {
+        for (p++; *p && *p != ']'; p++) {
+            if (*p != '"') continue;
+            char w[24];
+            wapp_ai__str(p, u + b_len(u), w, sizeof w);
+            for (p++; *p && *p != '"'; p++) {}
+            if (any) b_cat(body, ", ", cap);
+            b_cat(body, b_eq(w, "web") ? "the web (it fetches pages)" :
+                        b_eq(w, "database") ? "a database of its own" :
+                        b_eq(w, "ai") ? "the AI you set up" : w, cap);
+            any = 1;
+        }
+    }
+    b_cat(body, ". It cannot reach the radio or Reticulum directly.", cap);
+    return 1;
+}
+
+static void ask_approval(const char *call, const char *body)
+{
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"approve:", sizeof g_io);
+    b_cat(g_io, call, sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"Let it run?\",\"body\":\"", sizeof g_io);
+    b_jesc(g_io, body, sizeof g_io);
+    b_cat(g_io, "\",\"chips\":[{\"label\":\"Allow and start\",\"value\":\"yes\"},"
+                "{\"label\":\"Not now\",\"value\":\"no\"}]}", sizeof g_io);
+    say(g_io);
 }
 
 static void update_on(const char *call, int on)
@@ -1512,42 +1573,10 @@ static void on_command(void)
         /* A script that uses the web, a database or the AI runs only once
          * its owner said yes to that (the host reads it from the module). */
         bot_t *sb = bot_of(g_sel);
-        if (sb && sb->script) {
-            static char u[4096];
-            char req[64] = "{\"op\":\"usage\",\"call\":\"";
-            b_cat(req, g_sel, sizeof req);
-            b_cat(req, "\"}", sizeof req);
-            int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
-            char approved[8] = "true";
-            if (n > 0) { u[n] = 0; j_get(u, "approved", approved, sizeof approved); }
-            if (!b_eq(approved, "true")) {
-                const char *uses = u;
-                char body[600] = "Its script will use: ";
-                const char *p = wapp_ai__get(uses, uses + b_len(uses), "uses");
-                int any = 0;
-                if (p && *p == '[') {
-                    for (p++; *p && *p != ']'; p++) {
-                        if (*p != '"') continue;
-                        char w[24];
-                        wapp_ai__str(p, uses + b_len(uses), w, sizeof w);
-                        for (p++; *p && *p != '"'; p++) {}
-                        if (any) b_cat(body, ", ", sizeof body);
-                        b_cat(body, b_eq(w, "web") ? "the web (it fetches pages)" :
-                                    b_eq(w, "database") ? "a database of its own" :
-                                    b_eq(w, "ai") ? "the AI you set up" : w, sizeof body);
-                        any = 1;
-                    }
-                }
-                b_cat(body, ". It cannot reach the radio or Reticulum directly.", sizeof body);
-                b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"approve:", sizeof g_io);
-                b_cat(g_io, g_sel, sizeof g_io);
-                b_cat(g_io, "\",\"title\":\"Let it run?\",\"body\":\"", sizeof g_io);
-                b_jesc(g_io, body, sizeof g_io);
-                b_cat(g_io, "\",\"chips\":[{\"label\":\"Allow and start\",\"value\":\"yes\"},"
-                            "{\"label\":\"Not now\",\"value\":\"no\"}]}", sizeof g_io);
-                say(g_io);
-                return;
-            }
+        char body[600];
+        if (sb && sb->script && needs_approval(g_sel, body, sizeof body)) {
+            ask_approval(g_sel, body);
+            return;
         }
         update_on(g_sel, 1);
         return;

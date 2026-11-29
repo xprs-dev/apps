@@ -75,6 +75,13 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
 
 int32_t hal_bots(const char *req, uint32_t n, char *out, uint32_t cap)
 {
+    if (strstr(req, "\"usage\"")) {
+        const char *u = "{\"script\":true,\"approved\":false,\"uses\":[\"web\"],\"in\":0,\"out\":0}";
+        uint32_t l = (uint32_t)strlen(u);
+        if (l > cap) return -(int32_t)l;
+        memcpy(out, u, l);
+        return (int32_t)l;
+    }
     if (strstr(req, "\"list\"")) {
         uint32_t l = (uint32_t)strlen(g_list);
         if (l > cap) return -(int32_t)l;
@@ -315,7 +322,12 @@ int main(void)
           "a failed build lists what the compiler said, one line each");
     g_ui_n = 0;
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":640,\"log\":\"\"}");
-    CHECK(ui_has("Built in 640 ms"), "a good build says so");
+    CHECK(ui_has("Built in 640 ms") && ui_has("It waits for your yes"), "a good build says so, and that it waits");
+    CHECK(ui_has("\"ui.prompt\",\"id\":\"approve:X2WX7K\"") && ui_has("the web (it fetches pages)"),
+          "and asks at once whether it may use the web");
+    g_ui_n = 0;
+    message("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"approve:X2WX7K\",\"prompt_value\":\"yes\"}}");
+    CHECK(strstr(g_last_req, "\"on\":true") != 0, "yes starts it");
 
     /* Templates: one menu entry each. */
     g_ui_n = 0;
