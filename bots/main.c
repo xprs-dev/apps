@@ -1244,8 +1244,20 @@ static void script_test(const char *call)
     char id[16] = "";
     test_watch(1);
     int32_t r = hal_xprs_message(call, b_len(call), text, b_len(text), 1u, id, sizeof id);
-    if (r < 0 && r != -1) { script_note("Test", "Could not write to the bot."); return; }
-    char line[260] = "Sent \"";
+    if (r <= 0) {
+        /* Said as it is: 0 malformed, -1 its key is not known here yet. */
+        char why[96] = "Could not write to the bot (";
+        b_cat(why, r == -1 ? "its key is not known yet" : "the core refused it, code ", sizeof why);
+        if (r != -1) {
+            if (r < 0) b_cat(why, "-", sizeof why);
+            b_num(why, (unsigned)(r < 0 ? -r : r), sizeof why);
+        }
+        b_cat(why, ").", sizeof why);
+        script_note("Test", why);
+        return;
+    }
+    char line[260];
+    b_cpy(line, r == 4 ? "Waiting for its key, then sends \"" : "Sent \"", sizeof line);
     b_cat(line, text, sizeof line);
     b_cat(line, "\". Its answer appears here.", sizeof line);
     script_note("Test", line);
