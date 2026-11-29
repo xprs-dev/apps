@@ -669,13 +669,7 @@ static void open_bot(const char *call)
     b_cpy(g_sel, call, sizeof g_sel);
     taught_load(call);
     g_screen = SC_BOT;
-    {
-        char t[48];
-        b_cpy(t, " (", sizeof t);
-        b_cat(t, call, sizeof t);
-        b_cat(t, ")", sizeof t);
-        open_screen("Bot", b->nick[0] ? b->nick : "Bot", t);
-    }
+    open_screen("Bot", name_of(call), "");
     draw_state(b);
 }
 
@@ -1158,8 +1152,17 @@ static void script_built(const char *ev)
         return;
     }
     g_building = 0;
+    int waited = g_pending[0] != 0;
     g_pending[0] = 0;
     if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
+    if (waited) {
+        /* Said where the person is looking: under what they wrote. */
+        char first[200] = "Not sent: the script did not build. ";
+        unsigned k = b_len(first);
+        for (const char *q = log; *q && *q != '\n' && k + 1 < sizeof first; q++) first[k++] = *q;
+        first[k] = 0;
+        chat_add(0, first);
+    }
     details_begin("s_out", "It did not build");
     /* one detail per line of the compiler's messages */
     char one[300];
@@ -1412,6 +1415,9 @@ static void on_command(void)
             }
         } else if (b_starts(pid, "approve:")) {
             g_pending[0] = 0;
+        } else if (b_starts(pid, "delete:") && b_eq(val, "yes") && b_eq(pid + 7, g_sel)) {
+            b_cpy(g_msg, "{\"command\":\"b_delete_yes\"}", sizeof g_msg);
+            on_command();
         }
         return;
     }
@@ -1507,6 +1513,17 @@ static void on_command(void)
     }
     if (b_eq(cmd, "b_stop")) { update_on(g_sel, 0); return; }
     if (b_eq(cmd, "b_delete")) {
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"delete:", sizeof g_io);
+        b_cat(g_io, g_sel, sizeof g_io);
+        b_cat(g_io, "\",\"title\":\"Delete ", sizeof g_io);
+        b_jesc(g_io, name_of(g_sel), sizeof g_io);
+        b_cat(g_io, "?\",\"body\":\"Its callsign, its key and its script are gone for good. "
+                    "People who write to it get no answer.\",\"chips\":[{\"label\":\"Delete\","
+                    "\"value\":\"yes\"},{\"label\":\"Keep it\",\"value\":\"no\"}]}", sizeof g_io);
+        say(g_io);
+        return;
+    }
+    if (b_eq(cmd, "b_delete_yes")) {
         b_cpy(g_io, "{\"op\":\"remove\",\"call\":\"", sizeof g_io);
         b_cat(g_io, g_sel, sizeof g_io);
         b_cat(g_io, "\"}", sizeof g_io);

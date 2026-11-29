@@ -217,8 +217,7 @@ int main(void)
     /* Back: its page, which is its figures. */
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\",\"title\":\"bot (X2WX7K)\""),
-          "back is the bot's page, titled with the callsign to write to");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\",\"title\":\"bot\""), "back is the bot's page");
     CHECK(ui_has("\"field\":\"l_cards\"") && ui_has("\"label\":\"Messages today\""), "its figures");
     CHECK(!ui_has("Answers with") && !ui_has("Runs a script") && !ui_has("Commands today"),
           "and nothing about ways of answering");
@@ -284,6 +283,12 @@ int main(void)
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":812,\"log\":\"source.c:2: expected ';'\\nsource.c:5: unknown type\"}");
     CHECK(ui_has("It did not build") && ui_has("source.c:2: expected ';'") && ui_has("source.c:5: unknown type"),
           "a failed build lists what the compiler said, one line each");
+    g_ui_n = 0;
+    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"hello\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ x }\"}}");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"source.c:2: undeclared x\"}");
+    CHECK(ui_has("Not sent: the script did not build. source.c:2: undeclared x"),
+          "writing to a script that does not build says so in the conversation");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":true,\"script\":true,"
                    "\"allow\":\"all\",\"talk\":\"all\",\"reach\":\"local\",\"perHour\":30}]");
@@ -389,8 +394,12 @@ int main(void)
           "and the bot is saved answering only them (and me)");
 
     /* Delete. */
+    g_ui_n = 0;
     message("{\"command\":\"b_delete\"}");
-    CHECK(strstr(g_last_req, "\"op\":\"remove\",\"call\":\"X2WX7K\""), "Delete removes it in the core");
+    CHECK(ui_has("\"ui.prompt\",\"id\":\"delete:X2WX7K\"") && !strstr(g_last_req, "\"op\":\"remove\""),
+          "Delete asks first");
+    message("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"delete:X2WX7K\",\"prompt_value\":\"yes\"}}");
+    CHECK(strstr(g_last_req, "\"op\":\"remove\",\"call\":\"X2WX7K\""), "and yes removes it in the core");
 
     printf(g_fail ? "\n%d FAILED\n" : "\nall passed\n", g_fail);
     return g_fail ? 1 : 0;

@@ -67,20 +67,6 @@
             "name": "b_logs",
             "label": "Messages",
             "icon": "history"
-          },
-          {
-            "$": "group",
-            "$type": "menu",
-            "icon": "more_vert",
-            "tip": "More",
-            "children": [
-              {
-                "$": "action",
-                "name": "b_delete",
-                "label": "Delete this bot",
-                "icon": "delete"
-              }
-            ]
           }
         ]
       },
@@ -201,6 +187,12 @@
             "icon": "people"
           }
         ]
+      },
+      {
+        "$": "action",
+        "name": "b_delete",
+        "label": "Delete this bot",
+        "icon": "delete"
       }
     ]
   },
