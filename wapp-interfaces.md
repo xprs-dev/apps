@@ -952,8 +952,16 @@ Edit screen is the example.
 
 A group with `"style": "columns"` puts its children side by side on a
 window at least 900 px wide and one under the other on a phone, with no
-heading or card: an editor and what it is tried with, both in view (the
-Bots wapp's Script screen).
+heading or card: two panels that belong together, both in view.
+
+### 14.0.4 A line that is sent: `"submit"` on a string field
+
+`"submit": "<command>"` on a one-line string field adds a send icon; Enter or
+the icon fires the command with the field's value among the fields, as any
+action does. The wapp empties the field with `ui.field.set` once it has
+taken the line. For a test message, a query, a command typed by hand: one
+line and what came of it, without a chat around it. The Bots wapp's Script
+screen writes to the bot with it and shows the answer under it.
 
 ### 14.1 `$type="menu"`
 

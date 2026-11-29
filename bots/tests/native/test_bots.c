@@ -200,7 +200,7 @@ int main(void)
     CHECK(ui_has("\"id\":\"X2WX7K\"") && ui_has("\"tags\":[\"stopped\"]"), "the list shows it, stopped");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\"") && ui_has("void on_message(msg_t *m)"),
           "a new bot opens in the script editor, with a template");
-    CHECK(ui_has("Not built yet") && ui_has("answers nobody"), "which says it is not built yet");
+    CHECK(ui_has("Not built yet") && ui_has("it is built and run first"), "which says it is not built yet");
 
     /* Back: its page, which is its figures. */
     g_ui_n = 0;
@@ -276,15 +276,17 @@ int main(void)
     CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "void setup(void){ }"),
           "play builds what is in the editor");
     g_ui_n = 0;
-    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":812,\"log\":\"source.c:2: expected ';'\\nsource.c:5: unknown type\"}");
-    CHECK(ui_has("It did not build") && ui_has("source.c:2: expected ';'") && ui_has("source.c:5: unknown type"),
-          "a failed build lists what the compiler said, one line each");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":812,\"log\":\"the compiler exited with 1\\n/work/source.c(2): expected ';'\\n  void x\\n     ^~\\n/sdk/bot.h(230): warning: unused function\\n/work/source.c(7): warning: unused x\\n/work/source.c(5): unknown type\"}");
+    CHECK(ui_has("\"label\":\"It did not build\",\"value\":\"Line 2: expected ';'\\nLine 5: unknown type\""),
+          "a failed build says the script's own errors by line, in one place");
+    CHECK(!ui_has("bot.h") && !ui_has("unused x") && !ui_has("^~"), "not the warnings or the carets");
     g_ui_n = 0;
-    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"hello\","
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"hello\","
             "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ x }\"}}");
-    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"source.c:2: undeclared x\"}");
-    CHECK(ui_has("Not sent: the script did not build. source.c:2: undeclared x"),
-          "writing to a script that does not build says so in the conversation");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"/work/source.c(2): undeclared x\"}");
+    CHECK(ui_has("\"label\":\"You wrote\",\"value\":\"hello\"") &&
+          ui_has("Line 2: undeclared x"),
+          "writing to a script that does not build says so, with what the compiler said");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":true,\"script\":true,"
                    "\"allow\":\"all\",\"talk\":\"all\",\"reach\":\"local\",\"perHour\":30}]");
@@ -297,27 +299,39 @@ int main(void)
     message("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"approve:X2WX7K\",\"prompt_value\":\"yes\"}}");
     CHECK(strstr(g_last_req, "\"on\":true") != 0, "yes starts it");
 
-    /* Try it: a conversation with the bot, under the editor. */
+    /* Test it: what was written and the answer, above the editor. */
     g_ui_n = 0;
-    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"/status\","
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"/status\","
             "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"),
           "what is written goes to the bot at once when the editor holds what runs");
-    CHECK(ui_has("\"field\":\"s_chat\"") && ui_has("\"dir\":\"out\",\"from\":\"You\",\"text\":\"/status\""),
-          "and shows as said");
+    CHECK(ui_has("\"field\":\"s_out\"") && ui_has("\"label\":\"You wrote\",\"value\":\"/status\"") &&
+          ui_has("Waiting for its answer"), "and shows as written, waiting for the answer");
+    CHECK(ui_has("\"field\":\"s_say\",\"value\":\"\""), "the line is emptied for the next one");
     g_ui_n = 0;
     /* The shape the core delivers a 1:1 it unsealed (as the chat wapp reads it). */
     event("xprs.message", "{\"from\":\"npub1x\",\"call\":\"X2WX7K\",\"title\":\"X2WX7K\","
                           "\"id\":\"a3bf99\",\"content\":\"Watching: nothing\",\"sig\":\"verified\"}");
-    CHECK(ui_has("\"dir\":\"in\",\"from\":\"X2WX7K\",\"text\":\"Watching: nothing\"") &&
-          ui_has("\"text\":\"/status\""), "its answer follows in the conversation");
+    CHECK(ui_has("\"label\":\"It answered\",\"value\":\"Watching: nothing\"") &&
+          ui_has("\"value\":\"/status\""), "its answer shows under what was written");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\","
                           "\"fields\":[[\"t\",\"message\"],[\"m\",\"plain one\"]]}");
-    CHECK(ui_has("plain one"), "a plain answer too");
+    CHECK(ui_has("Watching: nothing\\nplain one"), "a second answer is added under the first");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"npub1y\",\"call\":\"X1OTHR\",\"content\":\"not the bot\"}");
     CHECK(!ui_has("not the bot"), "somebody else's message is not the bot's answer");
+
+    /* A failed edit put back as it was built: no stale error, it answers. */
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"x\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ y }\"}}");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"/work/source.c(2): undeclared y\"}");
+    g_ui_n = 0;
+    g_xmsg_text[0] = 0;
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"back\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    CHECK(!strcmp(g_xmsg_text, "back") && ui_has("Waiting for its answer") && !ui_has("undeclared y"),
+          "the script put back as it was built is written to at once, the old error gone");
 
     /* A template, then writing to it: built and run first, then sent. */
     g_ui_n = 0;
@@ -325,7 +339,7 @@ int main(void)
     CHECK(ui_has("Web watcher") && ui_has("void every_minute(void)") && ui_has("A template is in the editor"),
           "a template fills the editor");
     g_xmsg_text[0] = 0;
-    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"hi\","
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"hi\","
             "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ /* new */ }\"}}");
     CHECK(strstr(g_last_req, "\"op\":\"build\"") && !g_xmsg_text[0],
           "a changed script is built before anything is sent");

@@ -899,11 +899,76 @@ static unsigned built_hash(const char *call)
     return h;
 }
 
+/* ── The test, above the editor: the last thing written to the bot and its
+ * answer, then where the script stands or what the compiler said ───────── */
+static char g_said[400];         /* the last test message, "" for none */
+static char g_heard[1200];       /* its answers, one per line */
+static char g_unsent[120];       /* why the last test did not reach it, or "" */
+static char g_note_t[48], g_note_l[300];
+static char g_clog[4096];        /* the compiler's messages when the last build failed */
+static char g_test_bot[12];      /* whose test this is */
+
+static void out_draw(void)
+{
+    if (g_screen != SC_SCRIPT) return;
+    details_begin("s_out", "");
+    if (g_said[0]) {
+        detail("You wrote", g_said);
+        if (g_unsent[0]) detail("Not sent", g_unsent);
+        else if (!g_clog[0]) detail("It answered", g_heard[0] ? g_heard : "Waiting for its answer...");
+    }
+    if (g_clog[0]) {
+        /* The script's own errors, as "Line 4: unexpected token"; the
+         * header's warnings and the caret lines are the compiler's noise. */
+        static char errs[1200];
+        char one[300], first[300] = "";
+        const char *p = g_clog;
+        errs[0] = 0;
+        while (*p) {
+            unsigned k = 0;
+            while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
+            one[k] = 0;
+            if (*p == '\n') p++;
+            if (!k) continue;
+            if (!first[0] && !b_starts(one, "the compiler exited")) b_cpy(first, one, sizeof first);
+            const char *q = one;
+            if (b_starts(q, "/work/")) q += 6;
+            if (!b_starts(q, "source.c(")) continue;
+            q += 9;
+            char line[320] = "Line ";
+            unsigned n = b_len(line);
+            while (*q && *q != ')' && n + 1 < sizeof line) line[n++] = *q++;
+            line[n] = 0;
+            if (*q == ')') q++;
+            if (*q == ':') q++;
+            while (*q == ' ') q++;
+            if (b_starts(q, "warning:")) continue;
+            b_cat(line, ": ", sizeof line);
+            b_cat(line, q, sizeof line);
+            if (errs[0]) b_cat(errs, "\n", sizeof errs);
+            b_cat(errs, line, sizeof errs);
+        }
+        detail("It did not build", errs[0] ? errs : first[0] ? first : "The compiler stopped.");
+    } else if (!g_said[0] || !b_eq(g_note_t, "Running")) {
+        /* "Running" says only "write to it": said once something was written */
+        detail(g_note_t, g_note_l);
+    }
+    details_end("s_out");
+}
+
 static void script_note(const char *title, const char *line)
 {
-    details_begin("s_out", "");
-    detail(title, line);
-    details_end("s_out");
+    b_cpy(g_note_t, title, sizeof g_note_t);
+    b_cpy(g_note_l, line, sizeof g_note_l);
+    g_clog[0] = 0;
+    out_draw();
+}
+
+static void heard_add(const char *text)
+{
+    if (g_heard[0]) b_cat(g_heard, "\n", sizeof g_heard);
+    b_cat(g_heard, text, sizeof g_heard);
+    out_draw();
 }
 
 /* One line on what the editor holds and what the bot runs. */
@@ -912,10 +977,11 @@ static void script_state(const char *call)
     bot_t *b = bot_of(call);
     char w[600];
     if (!b) return;
+    if (g_clog[0]) return;  /* what the compiler said stays until the next build */
     int same = b->script && built_hash(call) == src_hash(g_src);
     if (!b->script)
-        script_note("Not built yet", "Press the play icon to build and run it. "
-                                     "Until then it answers nobody.");
+        script_note("Not built yet", "Press the play icon, or write to it above: "
+                                     "it is built and run first.");
     else if (!same)
         script_note("Changed", "The bot still runs the last build. Press the play icon to build this one.");
     else if (b->on && needs_approval(call, w, sizeof w))
@@ -923,14 +989,10 @@ static void script_state(const char *call)
     else if (!b->on)
         script_note("Stopped", "Press the play icon to run it.");
     else
-        script_note("Running this script", "Write to it in Try it.");
+        script_note("Running", "Write to it above to see what it answers.");
 }
 
-/* ── Try it: the owner writes to the bot from this phone ───────────────── */
-#define CHAT_N 16
-static struct { char out; char text[400]; } g_chat[CHAT_N];
-static unsigned g_chat_n;
-static char g_chat_bot[12];      /* whose conversation g_chat is */
+/* ── Test: the owner writes to the bot from this phone ───────────────── */
 static char g_pending[400];      /* to say once the build is running */
 static int g_watching_replies;   /* subscribed to xprs.message for Try it */
 static unsigned g_building;      /* hash of the source being built, or 0 */
@@ -944,46 +1006,20 @@ static void test_watch(int on)
     else hal_event_unsubscribe(t, sizeof t - 1);
 }
 
-static void chat_draw(void)
-{
-    b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_chat\",\"value\":[", sizeof g_req);
-    unsigned from = g_chat_n > CHAT_N ? g_chat_n - CHAT_N : 0;
-    for (unsigned k = from; k < g_chat_n; k++) {
-        unsigned i = k % CHAT_N;
-        if (k > from) b_cat(g_req, ",", sizeof g_req);
-        b_cat(g_req, g_chat[i].out ? "{\"dir\":\"out\",\"from\":\"You\",\"text\":\""
-                                   : "{\"dir\":\"in\",\"from\":\"", sizeof g_req);
-        if (!g_chat[i].out) {
-            b_cat(g_req, g_chat_bot, sizeof g_req);
-            b_cat(g_req, "\",\"text\":\"", sizeof g_req);
-        }
-        b_jesc(g_req, g_chat[i].text, sizeof g_req);
-        b_cat(g_req, "\"}", sizeof g_req);
-    }
-    b_cat(g_req, "]}", sizeof g_req);
-    say(g_req);
-}
-
-static void chat_add(int out, const char *text)
-{
-    unsigned i = g_chat_n++ % CHAT_N;
-    g_chat[i].out = (char)out;
-    b_cpy(g_chat[i].text, text, sizeof g_chat[i].text);
-    if (g_screen == SC_SCRIPT) chat_draw();
-}
-
 static void script_open(const char *call)
 {
     g_screen = SC_SCRIPT;
     script_load(call);
-    if (!b_eq(g_chat_bot, call)) { g_chat_n = 0; b_cpy(g_chat_bot, call, sizeof g_chat_bot); }
+    if (!b_eq(g_test_bot, call)) {
+        g_said[0] = g_heard[0] = g_unsent[0] = g_clog[0] = 0;
+        b_cpy(g_test_bot, call, sizeof g_test_bot);
+    }
     open_screen("Script", name_of(call), ": script");
     b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code\",\"value\":\"", sizeof g_req);
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
     say(g_req);
     test_watch(1);
-    chat_draw();
     script_state(call);
 }
 
@@ -1006,9 +1042,10 @@ static void say_to_bot(const char *call, const char *text)
 {
     char id[16] = "";
     int32_t r = hal_xprs_message(call, b_len(call), text, b_len(text), 1u, id, sizeof id);
-    if (r <= 0)
-        chat_add(0, r == -1 ? "(not sent: its key is not known here yet)"
-                            : "(not sent: the core refused it)");
+    if (r <= 0) {
+        b_cpy(g_unsent, r == -1 ? "Its key is not known here yet." : "The core refused it.", sizeof g_unsent);
+        out_draw();
+    }
 }
 
 /* Running, approved and on: say what waits. Asks first when it must. */
@@ -1035,17 +1072,21 @@ static void script_run(const char *call)
     bot_t *b = bot_of(call);
     if (!b) return;
     if (!b->script || built_hash(call) != src_hash(g_src)) { script_build(call); return; }
+    g_clog[0] = 0;  /* what runs is not what failed */
     run_and_say(call);
     script_state(call);
 }
 
-/* Try it: write to the bot; build and run first when the editor changed. */
+/* Test: write to the bot; build and run first when the editor changed. */
 static void script_try(const char *call)
 {
     char text[400] = "";
-    j_get(g_msg, "s_chat_input", text, sizeof text);
+    j_get(g_msg, "s_say", text, sizeof text);
     if (!text[0]) return;
-    chat_add(1, text);
+    say("{\"type\":\"ui.field.set\",\"field\":\"s_say\",\"value\":\"\"}");
+    b_cpy(g_said, text, sizeof g_said);
+    g_heard[0] = g_unsent[0] = g_clog[0] = 0;
+    out_draw();
     b_cpy(g_pending, text, sizeof g_pending);
     script_run(call);
 }
@@ -1076,31 +1117,11 @@ static void script_built(const char *ev)
         return;
     }
     g_building = 0;
-    int waited = g_pending[0] != 0;
     g_pending[0] = 0;
     if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
-    if (waited) {
-        /* Said where the person is looking: under what they wrote. */
-        char first[200] = "Not sent: the script did not build. ";
-        unsigned k = b_len(first);
-        for (const char *q = log; *q && *q != '\n' && k + 1 < sizeof first; q++) first[k++] = *q;
-        first[k] = 0;
-        chat_add(0, first);
-    }
-    details_begin("s_out", "It did not build");
-    /* one detail per line of the compiler's messages */
-    char one[300];
-    const char *p = log;
-    int any = 0;
-    while (*p) {
-        unsigned k = 0;
-        while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
-        one[k] = 0;
-        if (*p == '\n') p++;
-        if (k) { detail("Compiler", one); any = 1; }
-    }
-    if (!any) detail("Compiler", "It did not build.");
-    details_end("s_out");
+    /* nothing was sent: "It did not build" says why */
+    b_cpy(g_clog, log[0] ? log : "It did not build.", sizeof g_clog);
+    out_draw();
 }
 
 /* A message while the script is open: the bot's answer to us. */
@@ -1116,7 +1137,7 @@ static void test_heard(const char *row)
     if (!j_get(row, "content", text, sizeof text) || !text[0]) {
         if (!pkt_field(row, "m", text, sizeof text) || !text[0]) return;
     }
-    chat_add(0, text);
+    heard_add(text);
 }
 
 /* ── Describe it: the AI writes the script ───────────────────────────────── */
@@ -1403,7 +1424,7 @@ static void on_command(void)
     }
     if (b_eq(cmd, "b_script")) { script_open(g_sel); return; }
     if (b_eq(cmd, "s_run")) { script_run(g_sel); return; }
-    if (b_eq(cmd, "s_chat_send")) { script_try(g_sel); return; }
+    if (b_eq(cmd, "s_say")) { script_try(g_sel); return; }
     if (b_eq(cmd, "s_describe")) { script_take(g_sel); describe_open(); return; }
     if (b_eq(cmd, "d_write")) { describe_write(g_sel); return; }
     if (b_starts(cmd, "s_tpl_")) {

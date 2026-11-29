@@ -3,7 +3,7 @@
     "$": "screen",
     "name": "Bots",
     "icon": "smart_toy",
-    "tip": "A bot is a program with its own X2 callsign. It answers the command words you teach it, and messages written to it.",
+    "tip": "A bot is a program with its own X2 callsign: a script that answers what is written to it.",
     "children": [
       {
         "$": "group",
@@ -277,30 +277,24 @@
       },
       {
         "$": "field",
+        "name": "s_say",
+        "$type": "string",
+        "label": "Test it",
+        "hint": "Write to the bot, e.g. /status",
+        "submit": "s_say"
+      },
+      {
+        "$": "field",
         "name": "s_out",
         "$type": "details",
         "empty": ""
       },
       {
-        "$": "group",
-        "name": "s_work",
-        "style": "columns",
-        "children": [
-          {
-            "$": "field",
-            "name": "s_code",
-            "$type": "code",
-            "label": "",
-            "language": "c"
-          },
-          {
-            "$": "field",
-            "name": "s_chat",
-            "$type": "chat",
-            "label": "Try it",
-            "hint": "Write to the bot, as anybody would"
-          }
-        ]
+        "$": "field",
+        "name": "s_code",
+        "$type": "code",
+        "label": "",
+        "language": "c"
       }
     ]
   },
