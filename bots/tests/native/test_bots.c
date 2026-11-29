@@ -20,7 +20,7 @@ static char g_said[32][1024];
 static int g_said_n;
 static char g_ui[64][40000];
 static int g_ui_n;
-static struct { char k[40]; char v[2048]; } g_kv[32];
+static struct { char k[40]; char v[16384]; } g_kv[32];
 static int g_kv_n;
 static struct { char t[48]; char d[8192]; } g_evq[8];
 static int g_ev_n;
@@ -73,10 +73,15 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
     return (int32_t)l;
 }
 
+static int g_approved;          /* the owner said yes to what the script uses */
 int32_t hal_bots(const char *req, uint32_t n, char *out, uint32_t cap)
 {
+    if (strstr(req, "\"op\":\"approve\"")) g_approved = 1;
+    /* As the host: a rebuild using the same things stays approved. */
     if (strstr(req, "\"usage\"")) {
-        const char *u = "{\"script\":true,\"approved\":false,\"uses\":[\"web\"],\"in\":0,\"out\":0}";
+        const char *u = g_approved
+            ? "{\"script\":true,\"approved\":true,\"uses\":[\"web\"],\"in\":0,\"out\":0}"
+            : "{\"script\":true,\"approved\":false,\"uses\":[\"web\"],\"in\":0,\"out\":0}";
         uint32_t l = (uint32_t)strlen(u);
         if (l > cap) return -(int32_t)l;
         memcpy(out, u, l);
@@ -207,18 +212,47 @@ int main(void)
     event("core.bots", "{\"bots\":1}");
     CHECK(ui_has("\"id\":\"X2WX7K\"") && ui_has("\"tags\":[\"stopped\"]"), "the list shows it, stopped");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "and its page opens");
+    CHECK(ui_has("\"field\":\"l_cards\"") && ui_has("\"label\":\"Answers with replies\",\"value\":\"Stopped\""),
+          "the page is its figures, the state first");
+    CHECK(ui_has("\"field\":\"b_script__hidden\",\"value\":true"), "no script icon for a bot with replies");
+
+    /* Edit: a screen of its own, showing only what the way it answers needs. */
+    g_ui_n = 0;
+    message("{\"command\":\"b_edit\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Edit\""), "Edit opens on its own icon");
+    CHECK(ui_has("\"field\":\"b_mode\",\"value\":\"words\"") && ui_has("\"field\":\"b_who\",\"value\":\"all\""),
+          "with how it answers and who it answers");
+    CHECK(ui_has("\"field\":\"b_prompt__hidden\",\"value\":true") &&
+          ui_has("\"field\":\"b_hello__hidden\",\"value\":false") &&
+          ui_has("\"field\":\"pick_open__hidden\",\"value\":true"),
+          "replies show their fields; the AI's and the people's are hidden");
+    g_ui_n = 0;
+    message("{\"command\":\"e_mode\",\"fields\":{\"b_mode\":\"ai\",\"b_who\":\"list\"}}");
+    CHECK(ui_has("\"field\":\"b_prompt__hidden\",\"value\":false") &&
+          ui_has("\"field\":\"b_hello__hidden\",\"value\":true") &&
+          ui_has("\"field\":\"pick_open__hidden\",\"value\":false"),
+          "choosing the AI and chosen people shows their fields at once");
 
     /* Teach it and save. */
-    message("{\"command\":\"b_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"Says \\\"rain\\\"\","
+    g_ui_n = 0;
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather station of the valley\",\"b_about\":\"Says \\\"rain\\\"\","
             "\"b_rules\":\"forecast = Rain from 16:00\\nOpen=The office opens at nine\","
-            "\"b_hello\":\"I only know commands. Write help.\",\"b_ai\":false,\"b_prompt\":\"\","
-            "\"b_allow\":\"list\",\"b_talk\":\"owner\",\"b_reach\":\"local\",\"b_list\":\"x1abcd; X1EFGH\"}}");
-    CHECK(strstr(g_last_req, "\"nick\":\"Weather\""), "Save sends the name to the core");
+            "\"b_hello\":\"I only know commands. Write help.\",\"b_mode\":\"words\",\"b_prompt\":\"\","
+            "\"b_who\":\"owner\",\"b_reach\":\"local\"}}");
+    CHECK(strstr(g_last_req, "\"nick\":\"Weather station of the v\""), "Save sends the name, cut to 24 characters");
+    CHECK(ui_has("A name is at most 24 characters"), "and says it was cut");
     CHECK(strstr(g_last_req, "\"about\":\"Says \\\"rain\\\"\""), "a quote in a field survives");
-    CHECK(strstr(g_last_req, "\"allow\":\"X1ABCD,X1EFGH\""), "the allow list is tidied to callsigns");
-    CHECK(strstr(g_last_req, "\"talk\":\"owner\""), "who it answers goes to the core");
-    CHECK(strstr(g_last_req, "\"reach\":\"local\""), "and so does how far it reaches");
-    CHECK(ui_has("\"ui.snack\",\"text\":\"Saved\""), "and says Saved");
+    CHECK(strstr(g_last_req, "\"talk\":\"owner\"") && strstr(g_last_req, "\"allow\":\"owner\""),
+          "one answer to who: it answers and takes commands from the same people");
+    CHECK(strstr(g_last_req, "\"reach\":\"local\""), "and how far it is heard goes to the core");
+    CHECK(ui_has("\"ui.snack\",\"text\":\"Saved") && ui_has("\"ui.screen.open\",\"name\":\"Bot\""),
+          "and says Saved, back on its figures");
+    message("{\"command\":\"b_edit\"}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
+            "\"b_rules\":\"forecast = Rain from 16:00\\nOpen=The office opens at nine\","
+            "\"b_hello\":\"I only know commands. Write help.\",\"b_mode\":\"words\",\"b_prompt\":\"\","
+            "\"b_who\":\"all\",\"b_reach\":\"local\"}}");
+    CHECK(strstr(g_last_req, "\"talk\":\"all\"") && strstr(g_last_req, "\"allow\":\"all\""), "Anybody is anybody, for both");
 
     /* Stopped: it answers nothing. */
     packet("command", "aaaaaa", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
@@ -227,7 +261,7 @@ int main(void)
     message("{\"command\":\"b_start\"}");
     CHECK(strstr(g_last_req, "\"on\":true"), "Start switches it on in the core");
     strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":true,"
-                   "\"allow\":\"X1ABCD,X1EFGH\",\"perHour\":30}]");
+                   "\"allow\":\"all\",\"talk\":\"all\",\"reach\":\"local\",\"perHour\":30}]");
     event("core.bots", "{\"bots\":1}");
     CHECK(ui_has("\"tags\":[\"running\"]"), "the list shows it running");
 
@@ -261,10 +295,10 @@ int main(void)
 
     /* The AI: asked, and its answer sent when it comes. */
     g_said_n = 0;
-    g_ui_n = 0;
-    message("{\"command\":\"b_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
-            "\"b_rules\":\"forecast = Rain from 16:00\",\"b_hello\":\"\",\"b_ai\":true,"
-            "\"b_prompt\":\"You know the weather in Lisbon.\",\"b_allow\":\"owner\",\"b_list\":\"\"}}");
+    message("{\"command\":\"b_edit\"}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
+            "\"b_rules\":\"forecast = Rain from 16:00\",\"b_hello\":\"\",\"b_mode\":\"ai\","
+            "\"b_prompt\":\"You know the weather in Lisbon.\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
     g_ui_n = 0;
     packet("message", "888888", "X1EFGH", "", "will it rain tomorrow?");
     CHECK(g_said_n == 0, "with the AI on, nothing is said until it answers");
@@ -287,68 +321,91 @@ int main(void)
     packet("command", "999999", "X1ABCD", ",[\"cmd\",\"interpret\"],[\"m\",\"is it cold\"]", 0);
     CHECK(strstr(last_said(), "r:999999 code:202"), "interpret is accepted at once (202) with the AI on");
 
-    /* Activity and usage. */
+    /* Its page: the figures, and they follow each packet while it is open. */
     g_ui_n = 0;
-    message("{\"command\":\"b_stats\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Usage\""), "the usage screen opens on its own icon");
-    CHECK(!ui_has("\"field\":\"b_log\""), "without the log in it");
-    CHECK(ui_has("\"type\":\"ui.stats.set\",\"field\":\"l_cards\""), "the figures are score cards");
-    CHECK(ui_has("\"label\":\"Commands\",\"value\":\"6\""), "commands are counted");
-    CHECK(ui_has("\"label\":\"Unknown words\",\"value\":\"2\""), "unknown words are counted");
-    CHECK(ui_has("\"label\":\"People\",\"value\":\"3\""), "people are counted once each");
-    CHECK(ui_has("\"icon\":\"chat\",\"color\":\"#4FC3F7\""), "each card has its icon and colour");
-    CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "and the main ones a week's trend");
-    g_ui_n = 0;
-    message("{\"command\":\"screen_closed\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "closing it returns to the bot's page");
+    packet("command", "abcdef", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
+    CHECK(ui_has("\"type\":\"ui.stats.set\",\"field\":\"l_cards\""), "a packet redraws the figures on the bot's page");
+    CHECK(ui_has("\"label\":\"Answers with the AI\",\"value\":\"Running\""), "the state card says how it answers");
+    CHECK(ui_has("heard nearby, answers anybody"), "and where it is heard, and by whom");
+    CHECK(ui_has("\"label\":\"Commands today\",\"value\":\"7\""), "commands are counted");
+    CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "people are counted once each");
+    CHECK(ui_has("\"label\":\"Asked the AI today\""), "a bot with the AI has the AI's card");
+    CHECK(!ui_has("Words it did not know") && !ui_has("Script time"), "and not the cards of another way");
+    CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "messages show a week's trend");
+
+    /* Messages: what people wrote, for every bot. */
     g_ui_n = 0;
     message("{\"command\":\"b_logs\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("\"field\":\"b_log\"")
-          && !ui_has("ui.stats.set"), "the log opens on its own icon, without the figures");
-    message("{\"command\":\"screen_closed\"}");
-
-    /* The script: the template to start from, a build, what the compiler said. */
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("will it rain tomorrow?") && ui_has("/forecast"),
+          "the messages screen lists what people wrote");
     g_ui_n = 0;
-    message("{\"command\":\"b_script\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "the script opens on its own icon");
-    CHECK(ui_has("\"field\":\"s_code\"") && ui_has("void on_message(msg_t *m)"),
-          "with the template in the editor");
-    message("{\"command\":\"s_build\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
-    CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "\"call\":\"X2WX7K\"")
-          && strstr(g_last_req, "void setup(void){}"), "Build sends the source to the host");
+    message("{\"command\":\"screen_closed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back returns to the bot's figures");
+
+    /* A script: chosen on Edit, it opens the editor. */
+    g_ui_n = 0;
+    message("{\"command\":\"b_edit\"}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
+            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "choosing a script opens the editor");
+    CHECK(ui_has("\"field\":\"s_code\"") && ui_has("void on_message(msg_t *m)"), "with the template in it");
+    CHECK(ui_has("Not built yet"), "and says it is not built yet");
+    CHECK(g_subs_msg == 1, "it listens for the bot's answers while open");
+
+    /* Play builds; what the compiler said is listed. */
+    message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ }\"}}");
+    CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "void setup(void){ }"),
+          "play builds what is in the editor");
     g_ui_n = 0;
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":812,\"log\":\"source.c:2: expected ';'\\nsource.c:5: unknown type\"}");
-    CHECK(ui_has("The compiler says") && ui_has("source.c:2: expected ';'") && ui_has("source.c:5: unknown type"),
+    CHECK(ui_has("It did not build") && ui_has("source.c:2: expected ';'") && ui_has("source.c:5: unknown type"),
           "a failed build lists what the compiler said, one line each");
+    message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":true,\"script\":true,"
+                   "\"allow\":\"all\",\"talk\":\"all\",\"reach\":\"local\",\"perHour\":30}]");
     g_ui_n = 0;
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":640,\"log\":\"\"}");
-    CHECK(ui_has("Built in 640 ms") && ui_has("It waits for your yes"), "a good build says so, and that it waits");
+    CHECK(ui_has("Built in 640 ms"), "a good build says so");
     CHECK(ui_has("\"ui.prompt\",\"id\":\"approve:X2WX7K\"") && ui_has("the web (it fetches pages)"),
           "and asks at once whether it may use the web");
     g_ui_n = 0;
     message("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"approve:X2WX7K\",\"prompt_value\":\"yes\"}}");
     CHECK(strstr(g_last_req, "\"on\":true") != 0, "yes starts it");
 
-    /* Templates: one menu entry each. */
+    /* Try it: a conversation with the bot, under the editor. */
     g_ui_n = 0;
-    message("{\"command\":\"s_tpl_watch\"}");
-    CHECK(ui_has("Web watcher") && ui_has("void every_minute(void)"), "a template fills the editor");
-
-    /* Test: the owner writes to the bot, and its answer shows here. */
-    g_ui_n = 0;
-    message("{\"command\":\"s_test\",\"fields\":{\"s_try\":\"/status\"}}");
-    CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"), "Test writes to the bot");
-    CHECK(g_subs_msg == 1, "and listens for its answer only now");
+    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"/status\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"),
+          "what is written goes to the bot at once when the editor holds what runs");
+    CHECK(ui_has("\"field\":\"s_chat\"") && ui_has("\"dir\":\"out\",\"from\":\"You\",\"text\":\"/status\""),
+          "and shows as said");
     g_ui_n = 0;
     /* The shape the core delivers a 1:1 it unsealed (as the chat wapp reads it). */
     event("xprs.message", "{\"from\":\"npub1x\",\"call\":\"X2WX7K\",\"title\":\"X2WX7K\","
                           "\"id\":\"a3bf99\",\"content\":\"Watching: nothing\",\"sig\":\"verified\"}");
-    CHECK(ui_has("The bot answered") && ui_has("Watching: nothing"), "the answer is shown on the Script screen");
-    /* And a plain packet as heard: "from" and the words in its fields. */
+    CHECK(ui_has("\"dir\":\"in\",\"from\":\"X2WX7K\",\"text\":\"Watching: nothing\"") &&
+          ui_has("\"text\":\"/status\""), "its answer follows in the conversation");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\","
                           "\"fields\":[[\"t\",\"message\"],[\"m\",\"plain one\"]]}");
     CHECK(ui_has("plain one"), "a plain answer too");
+    g_ui_n = 0;
+    event("xprs.message", "{\"from\":\"npub1y\",\"call\":\"X1OTHR\",\"content\":\"not the bot\"}");
+    CHECK(!ui_has("not the bot"), "somebody else's message is not the bot's answer");
+
+    /* A template, then writing to it: built and run first, then sent. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_tpl_watch\"}");
+    CHECK(ui_has("Web watcher") && ui_has("void every_minute(void)") && ui_has("A template is in the editor"),
+          "a template fills the editor");
+    g_xmsg_text[0] = 0;
+    message("{\"command\":\"s_chat_send\",\"fields\":{\"s_chat_input\":\"hi\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ /* new */ }\"}}");
+    CHECK(strstr(g_last_req, "\"op\":\"build\"") && !g_xmsg_text[0],
+          "a changed script is built before anything is sent");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":500,\"log\":\"\"}");
+    CHECK(!strcmp(g_xmsg_text, "hi"), "and what waited is sent once it runs");
 
     /* Describe it: the AI writes the script into the editor. */
     g_ui_n = 0;
@@ -373,12 +430,17 @@ int main(void)
     CHECK(ui_has("\"name\":\"Script\"") && ui_has("void setup(void){}") && !ui_has("```"),
           "its script lands in the editor without the fences");
     CHECK(ui_has("Written by the AI"), "and says who wrote it");
+    g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(g_subs_msg == 0, "leaving the script stops listening for answers");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\"") && ui_has("\"field\":\"b_script__hidden\",\"value\":false") &&
+          ui_has("\"label\":\"Script time\""), "back on its figures, with the script's icon and cards");
 
-    /* Choosing people instead of typing callsigns. */
+    /* Choosing people: from Edit, and back to Edit. */
+    message("{\"command\":\"b_edit\"}");
     g_ui_n = 0;
-    message("{\"command\":\"pick_open\",\"fields\":{\"b_list\":\"x1abcd\",\"b_talk\":\"list\",\"b_allow\":\"owner\"}}");
+    message("{\"command\":\"pick_open\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
+            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"People\""), "the picker opens");
     CHECK(ui_has("\"title\":\"People I know\"") && ui_has("\"title\":\"Rui\",\"subtitle\":\"X1RUI9\""),
           "a person from the People list is offered under the callsign they were met with");
@@ -388,21 +450,27 @@ int main(void)
     CHECK(!ui_has("X3RLY7"), "a station is not a person to choose");
     g_ui_n = 0;
     message("{\"command\":\"pick_tap\",\"fields\":{\"pick_id\":\"X1RUI9\"}}");
-    CHECK(ui_has("\"field\":\"b_list\",\"value\":\"X1ABCD,X1RUI9\""), "a tap adds them to the list");
-    CHECK(ui_has("\"subtitle\":\"X1RUI9\",\"tags\":[\"chosen\"]"), "and marks them chosen");
-    message("{\"command\":\"pick_tap\",\"fields\":{\"pick_id\":\"X1ABCD\"}}");
+    CHECK(ui_has("\"subtitle\":\"X1RUI9\",\"tags\":[\"chosen\"]"), "a tap marks them chosen");
+    message("{\"command\":\"pick_tap\",\"fields\":{\"pick_id\":\"X1EFGH\"}}");
+    message("{\"command\":\"pick_tap\",\"fields\":{\"pick_id\":\"X1EFGH\"}}");
     g_ui_n = 0;
     message("{\"command\":\"pick_search\",\"fields\":{\"pick_query\":\"rui\"}}");
     CHECK(ui_has("X1RUI9") && !ui_has("X1EFGH"), "the search narrows both lists");
     g_ui_n = 0;
     message("{\"command\":\"pick_done\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\"") && ui_has("\"field\":\"b_list\",\"value\":\"X1RUI9\""),
-          "Done returns to the bot's page with the chosen people in it");
-    CHECK(ui_has("\"field\":\"b_talk\",\"value\":\"list\""), "and the choice made before picking is still made");
-    message("{\"command\":\"b_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
-            "\"b_rules\":\"forecast = Rain from 16:00\",\"b_hello\":\"\",\"b_ai\":true,"
-            "\"b_prompt\":\"\",\"b_allow\":\"owner\",\"b_talk\":\"list\",\"b_reach\":\"global\",\"b_list\":\"X1RUI9\"}}");
-    CHECK(strstr(g_last_req, "\"talk\":\"X1RUI9\""), "and the bot is saved answering only them (and me)");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Edit\"") && ui_has("\"label\":\"Chosen\",\"value\":\"X1RUI9\""),
+          "Done returns to Edit with the chosen people in it");
+    CHECK(ui_has("\"field\":\"b_who\",\"value\":\"list\""), "and the choice made before picking is still made");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
+            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
+    CHECK(strstr(g_last_req, "\"talk\":\"X1RUI9\"") && strstr(g_last_req, "\"allow\":\"X1RUI9\""),
+          "and the bot is saved answering only them (and me)");
+
+    /* Back to replies: the script stops, its source is kept. */
+    message("{\"command\":\"b_edit\"}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"a = b\","
+            "\"b_hello\":\"\",\"b_mode\":\"words\",\"b_prompt\":\"\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
+    CHECK(strstr(g_last_req, "\"op\":\"unscript\""), "choosing replies again stops the script");
 
     /* Delete. */
     message("{\"command\":\"b_delete\"}");

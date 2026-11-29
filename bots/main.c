@@ -154,6 +154,10 @@ typedef struct {
 static bot_t g_bots[MAX_BOTS];
 static int g_n;
 static char g_sel[12];           /* the bot whose page is open, or "" */
+/* The screen on top. The host shows one screen over the list at a time, so
+ * the wapp reopens the one under it when the host says it closed. */
+enum { SC_LIST, SC_BOT, SC_EDIT, SC_LOG, SC_SCRIPT, SC_DESCRIBE, SC_PEOPLE };
+static int g_screen;
 static int g_open_new;           /* open the bot that appears next */
 static char g_io[8192];          /* host answers and outgoing messages */
 static char g_ev[4096];          /* one event's data */
@@ -218,6 +222,8 @@ static void load_bots(void)
 /* ── What a bot was taught (kv, per bot) ──────────────────────────────── */
 static char g_rules[2048], g_hello[200], g_prompt[1200];
 static int g_ai;
+static char g_mode[8];           /* words, ai or script: how it answers */
+static char g_who[8];            /* all, list or owner: who it answers */
 static char g_loaded[12];        /* whose settings the four above are */
 
 static void kv_key(char *k, unsigned cap, const char *what, const char *call)
@@ -252,6 +258,8 @@ static void taught_load(const char *call)
     kv_read("prompt", call, g_prompt, sizeof g_prompt);
     kv_read("ai", call, ai, sizeof ai);
     g_ai = ai[0] == '1';
+    kv_read("mode", call, g_mode, sizeof g_mode);
+    kv_read("who", call, g_who, sizeof g_who);
     b_cpy(g_loaded, call, sizeof g_loaded);
 }
 
@@ -313,8 +321,8 @@ static void known_words(char *out, unsigned cap, int slash)
 }
 
 /* ── What happened lately, for the bot's page ─────────────────────────── */
-#define LOG_N 12
-static struct { char bot[12]; char who[16]; char what[72]; } g_log[LOG_N];
+#define LOG_N 30
+static struct { char bot[12]; char who[16]; char what[96]; } g_log[LOG_N];
 static unsigned g_log_at;
 
 static void log_add(const char *bot, const char *who, const char *what)
@@ -541,6 +549,22 @@ static void on_packet(const char *row)
     if (!b) { load_bots(); b = bot_of(bot); }
     if (!b || !b->on) return;
     stat(bot, b_eq(type, "command") ? ST_CMD : ST_MSG, from);
+    {
+        /* What they wrote, for the Messages screen: every bot, script too. */
+        char said[96] = "";
+        if (b_eq(type, "command")) {
+            char c[32] = "";
+            pkt_field(row, "cmd", c, sizeof c);
+            b_cpy(said, "/", sizeof said);
+            b_cat(said, c, sizeof said);
+        } else {
+            static char t[300];
+            t[0] = 0;
+            j_get(row, "text", t, sizeof t);
+            one_line(said, sizeof said, t[0] ? t : "(sealed)", 90);
+        }
+        log_add(bot, from, said);
+    }
     /* A bot with a script of its own answers by it, in its own engine; its
      * answers are counted by the host (BotRunner, "outToday"). */
     if (b->script) return;
@@ -554,13 +578,11 @@ static void on_packet(const char *row)
         }
         if (rule_for(cmd, reply, sizeof reply)) {
             send_result(bot, from, id, "200", reply);
-            log_add(bot, from, cmd);
             return;
         }
         if (b_eq_nocase(cmd, "help")) {
             known_words(reply, sizeof reply, 0);
             send_result(bot, from, id, "200", reply);
-            log_add(bot, from, "help");
             return;
         }
         if (b_eq_nocase(cmd, "interpret") && g_ai) {
@@ -571,15 +593,13 @@ static void on_packet(const char *row)
             if (text[0] && ai_ask(bot, from, id, 1, b->nick, text)) {
                 stat(bot, ST_AI, 0);
                 send_result(bot, from, id, "202", "");
-                log_add(bot, from, "interpret");
-                return;
+                    return;
             }
             send_result(bot, from, id, "429", "busy, ask later");
             return;
         }
         stat(bot, ST_UNKNOWN, 0);
         send_result(bot, from, id, "404", "unknown command, try help");
-        log_add(bot, from, "unknown command");
         return;
     }
 
@@ -596,7 +616,6 @@ static void on_packet(const char *row)
         word[n] = 0;
         if (word[0] && rule_for(word, reply, sizeof reply)) {
             send_message(bot, from, id, reply);
-            log_add(bot, from, word);
             return;
         }
         /* "/", "/help" and "/start" ask what it can do. */
@@ -606,19 +625,16 @@ static void on_packet(const char *row)
             (!word[0] && *lead == '/')) {
             known_words(reply, sizeof reply, 1);
             send_message(bot, from, id, reply);
-            log_add(bot, from, "help");
             return;
         }
         if (g_ai) {
             if (ai_ask(bot, from, id, 0, b->nick, text)) {
                 stat(bot, ST_AI, 0);
-                log_add(bot, from, "asked the AI");
             }
             return;
         }
         if (g_hello[0]) {
             send_message(bot, from, id, g_hello);
-            log_add(bot, from, "a message");
         }
     }
 }
@@ -713,9 +729,9 @@ static void draw_list(void)
 }
 
 /* One score card for ui.stats.set. */
-static void card(int *first, const char *id, const char *label, unsigned value,
-                 const char *unit, const char *hint, const char *icon,
-                 const char *color, const unsigned *spark7, unsigned today, int alert)
+static void card_s(int *first, const char *id, const char *label, const char *value,
+                   const char *unit, const char *hint, const char *icon,
+                   const char *color, const unsigned *spark7, unsigned today, int alert)
 {
     if (!*first) b_cat(g_io, ",", sizeof g_io);
     *first = 0;
@@ -724,7 +740,7 @@ static void card(int *first, const char *id, const char *label, unsigned value,
     b_cat(g_io, "\",\"label\":\"", sizeof g_io);
     b_jesc(g_io, label, sizeof g_io);
     b_cat(g_io, "\",\"value\":\"", sizeof g_io);
-    b_num(g_io, value, sizeof g_io);
+    b_jesc(g_io, value, sizeof g_io);
     b_cat(g_io, "\"", sizeof g_io);
     if (unit && unit[0]) { b_cat(g_io, ",\"unit\":\"", sizeof g_io); b_jesc(g_io, unit, sizeof g_io); b_cat(g_io, "\"", sizeof g_io); }
     if (hint && hint[0]) { b_cat(g_io, ",\"hint\":\"", sizeof g_io); b_jesc(g_io, hint, sizeof g_io); b_cat(g_io, "\"", sizeof g_io); }
@@ -741,6 +757,15 @@ static void card(int *first, const char *id, const char *label, unsigned value,
         b_cat(g_io, "]", sizeof g_io);
     }
     b_cat(g_io, "}", sizeof g_io);
+}
+
+static void card(int *first, const char *id, const char *label, unsigned value,
+                 const char *unit, const char *hint, const char *icon,
+                 const char *color, const unsigned *spark7, unsigned today, int alert)
+{
+    char v[16] = "";
+    b_num(v, value, sizeof v);
+    card_s(first, id, label, v, unit, hint, icon, color, spark7, today, alert);
 }
 
 /* "123 all time" */
@@ -760,77 +785,107 @@ static unsigned num_of(const char *json, const char *key)
     return n;
 }
 
+static int needs_approval(const char *call, char *body, unsigned cap);
+static void ask_approval(const char *call, const char *body);
+static void update_on(const char *call, int on);
+
+/* How it answers: what the owner chose, or what it does today. */
+static const char *mode_of(bot_t *b)
+{
+    taught_load(b->call);
+    if (b_eq(g_mode, "words") || b_eq(g_mode, "ai") || b_eq(g_mode, "script")) return g_mode;
+    return b->script ? "script" : g_ai ? "ai" : "words";
+}
+
+/* Who it answers, as chosen: all, list or owner. */
+static const char *who_of(bot_t *b)
+{
+    taught_load(b->call);
+    if (b_eq(g_who, "all") || b_eq(g_who, "list") || b_eq(g_who, "owner")) return g_who;
+    if (!b->talk[0] || b_eq(b->talk, "all")) return "all";
+    return b_eq(b->talk, "owner") ? "owner" : "list";
+}
+
 static void draw_stats(const char *call)
 {
-    char h[64];
+    char h[96];
     int first = 1;
+    bot_t *b = bot_of(call);
+    if (!b) return;
     stats_load(call);
     stats_roll();
-    b_cpy(g_io, "{\"type\":\"ui.stats.set\",\"field\":\"l_cards\",\"tiles\":[", sizeof g_io);
-    all_time(h, sizeof h, g_st.total[ST_MSG], " all time, the last 8 days below");
-    card(&first, "msg", "Messages in today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",
-         g_st.week[0], g_st.today[ST_MSG], 0);
-    bot_t *sb = bot_of(call);
+    const char *mode = mode_of(b);
+    int script = b->script;
     static char su[4096];
     int has_u = 0;
-    if (sb && sb->script) {
+    if (script) {
         char req[64] = "{\"op\":\"usage\",\"call\":\"";
         b_cat(req, call, sizeof req);
         b_cat(req, "\"}", sizeof req);
         int32_t n = hal_bots(req, b_len(req), su, sizeof su - 1);
         if (n > 0) { su[n] = 0; has_u = 1; }
     }
+    char body[600];
+    int waiting = b->on && script && needs_approval(call, body, sizeof body);
+    b_cpy(g_io, "{\"type\":\"ui.stats.set\",\"field\":\"l_cards\",\"tiles\":[", sizeof g_io);
+
+    /* What it is doing, and for whom: the one card that is not a number. */
+    b_cpy(h, call, sizeof h);
+    b_cat(h, b_eq(b->reach, "local") ? " - heard nearby" :
+             b_eq(b->reach, "regional") ? " - heard in the region" : " - heard everywhere", sizeof h);
+    const char *who = who_of(b);
+    b_cat(h, b_eq(who, "owner") ? ", answers only you" :
+             b_eq(who, "list") ? ", answers chosen people" : ", answers anybody", sizeof h);
+    card_s(&first, "state", b_eq(mode, "script") ? "Runs a script" :
+                            b_eq(mode, "ai") ? "Answers with the AI" : "Answers with replies",
+           !b->on ? "Stopped" : waiting ? "Waiting for your yes" : "Running", "", h,
+           "smart_toy", !b->on ? "#90A4AE" : waiting ? "#FFB74D" : "#66BB6A", 0, 0, waiting);
+
+    all_time(h, sizeof h, g_st.total[ST_MSG], " all time; the last 8 days");
+    card(&first, "msg", "Messages today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",
+         g_st.week[0], g_st.today[ST_MSG], 0);
     if (has_u) {
-        all_time(h, sizeof h, num_of(su, "out"), " all time, said by the script");
-        card(&first, "out", "Answers out today", num_of(su, "outToday"), "", h, "send",
+        all_time(h, sizeof h, num_of(su, "out"), " all time");
+        card(&first, "out", "Answers today", num_of(su, "outToday"), "", h, "send",
              "#81C784", 0, 0, 0);
     } else {
-        all_time(h, sizeof h, g_st.total[ST_OUT], " all time, the last 8 days below");
-        card(&first, "out", "Answers out today", g_st.today[ST_OUT], "", h, "send", "#81C784",
-             g_st.week[1], g_st.today[ST_OUT], 0);
+        all_time(h, sizeof h, g_st.total[ST_OUT], " all time");
+        card(&first, "out", "Answers today", g_st.today[ST_OUT], "", h, "send", "#81C784",
+             0, 0, 0);
     }
     all_time(h, sizeof h, g_st.total[ST_PEOPLE], " all time");
-    card(&first, "people", "People", g_st.today[ST_PEOPLE], "today", h, "people", "#BA68C8",
+    card(&first, "people", "People today", g_st.today[ST_PEOPLE], "", h, "people", "#BA68C8",
          0, 0, 0);
-    all_time(h, sizeof h, g_st.total[ST_CMD], " all time");
-    card(&first, "cmd", "Commands", g_st.today[ST_CMD], "today", h, "bolt", "#FFB74D", 0, 0, 0);
-    all_time(h, sizeof h, g_st.total[ST_UNKNOWN], " all time");
-    card(&first, "unknown", "Unknown words", g_st.today[ST_UNKNOWN], "today", h, "help_outline",
-         "#E57373", 0, 0, 0);
-    all_time(h, sizeof h, g_st.total[ST_AIFAIL], " failed, all time");
-    card(&first, "ai", "Asked the AI", g_st.today[ST_AI], "today", h, "psychology", "#9575CD",
-         0, 0, g_st.today[ST_AIFAIL] > 0);
 
-    /* A scripted bot: what the host counted, which the script cannot alter. */
-    bot_t *b = bot_of(call);
-    if (b && b->script) {
-        static char u[4096];
-        char req[64] = "{\"op\":\"usage\",\"call\":\"";
-        b_cat(req, call, sizeof req);
-        b_cat(req, "\"}", sizeof req);
-        int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
-        if (n > 0) {
-            u[n] = 0;
-            unsigned calls = num_of(u, "calls"), ms = num_of(u, "ms");
-            unsigned errors = num_of(u, "errors");
-            char hint[96] = "longest ";
-            b_num(hint, num_of(u, "worstMs"), sizeof hint);
-            b_cat(hint, " ms over ", sizeof hint);
-            b_num(hint, calls, sizeof hint);
-            b_cat(hint, " runs", sizeof hint);
-            card(&first, "speed", "Script time", calls ? ms / calls : 0, "ms a run", hint,
-                 "timer", "#4DB6AC", 0, 0, 0);
-            char last[160];
-            j_get(u, "lastError", last, sizeof last);
-            card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
-                 "error", "#EF5350", 0, 0, errors > 0);
-            j_get(u, "lastBuild", last, sizeof last);
-            card(&first, "builds", "Builds", num_of(u, "builds"), "", last, "build", "#90A4AE",
-                 0, 0, 0);
-            all_time(h, sizeof h, num_of(u, "in"), " packets handed to it");
-            card(&first, "starts", "Starts", num_of(u, "starts"), "", h, "restart_alt",
-                 "#A1887F", 0, 0, 0);
-        }
+    if (has_u) {
+        /* What the host counted, which the script cannot alter. */
+        unsigned calls = num_of(su, "calls"), ms = num_of(su, "ms");
+        unsigned errors = num_of(su, "errors");
+        char hint[96] = "longest ";
+        b_num(hint, num_of(su, "worstMs"), sizeof hint);
+        b_cat(hint, " ms, ", sizeof hint);
+        b_num(hint, calls, sizeof hint);
+        b_cat(hint, " runs", sizeof hint);
+        card(&first, "speed", "Script time", calls ? ms / calls : 0, "ms a run", hint,
+             "timer", "#4DB6AC", 0, 0, 0);
+        char last[160];
+        j_get(su, "lastError", last, sizeof last);
+        card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
+             "error", "#EF5350", 0, 0, errors > 0);
+    } else if (b_eq(mode, "ai")) {
+        all_time(h, sizeof h, g_st.total[ST_AIFAIL], " failed, all time");
+        card(&first, "ai", "Asked the AI today", g_st.today[ST_AI], "", h, "psychology",
+             "#9575CD", 0, 0, g_st.today[ST_AIFAIL] > 0);
+        all_time(h, sizeof h, g_st.total[ST_CMD], " all time");
+        card(&first, "cmd", "Commands today", g_st.today[ST_CMD], "", h, "bolt", "#FFB74D",
+             0, 0, 0);
+    } else {
+        all_time(h, sizeof h, g_st.total[ST_CMD], " all time");
+        card(&first, "cmd", "Commands today", g_st.today[ST_CMD], "", h, "bolt", "#FFB74D",
+             0, 0, 0);
+        all_time(h, sizeof h, g_st.total[ST_UNKNOWN], " all time");
+        card(&first, "unknown", "Words it did not know", g_st.today[ST_UNKNOWN], "today", h,
+             "help_outline", "#E57373", 0, 0, 0);
     }
     b_cat(g_io, "]}", sizeof g_io);
     say(g_io);
@@ -838,7 +893,7 @@ static void draw_stats(const char *call)
 
 static void draw_log(const char *call)
 {
-    details_begin("b_log", "Lately");
+    details_begin("b_log", "Newest first");
     for (unsigned k = 0; k < LOG_N; k++) {
         unsigned i = (g_log_at + LOG_N - 1 - k) % LOG_N;
         if (g_log_at <= k) break;
@@ -847,70 +902,98 @@ static void draw_log(const char *call)
     details_end("b_log");
 }
 
-/* What changes with the bot's state; the text fields are left alone, so
- * a redraw never wipes what is being typed. */
-static int needs_approval(const char *call, char *body, unsigned cap);
-static void ask_approval(const char *call, const char *body);
-
+/* The title-bar icons follow the state, and the page its figures. */
 static void draw_state(bot_t *b)
 {
-    details_begin("b_info", "");
-    detail("Callsign", b->call);
-    char wait[600];
-    detail("State", !b->on ? "Stopped" :
-                    (b->script && needs_approval(b->call, wait, sizeof wait))
-                        ? "Waiting for your yes: press Start" : "Running: it answers");
-    detail("Announced", !b->on ? "" :
-           b_eq(b->reach, "local") ? "To the stations around it" :
-           b_eq(b->reach, "regional") ? "On the radio around it, not the internet" :
-           "Everywhere, like a person");
-    details_end("b_info");
-    {
-        char w2[600];
-        int waiting = b->on && b->script && needs_approval(b->call, w2, sizeof w2);
-        field_flag("b_start", "__hidden", b->on && !waiting);
-        field_flag("b_stop", "__hidden", !b->on || waiting);
-    }
+    char w2[600];
+    int waiting = b->on && b->script && needs_approval(b->call, w2, sizeof w2);
+    field_flag("b_start", "__hidden", b->on && !waiting);
+    field_flag("b_stop", "__hidden", !b->on || waiting);
+    field_flag("b_script", "__hidden", !b->script && !b_eq(mode_of(b), "script"));
+    if (g_screen == SC_BOT) draw_stats(b->call);
+}
+
+static void open_screen(const char *name, const char *title, const char *suffix)
+{
+    b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"", sizeof g_io);
+    b_cat(g_io, name, sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title, sizeof g_io);
+    b_jesc(g_io, suffix, sizeof g_io);
+    b_cat(g_io, "\"}", sizeof g_io);
+    say(g_io);
+}
+
+static const char *name_of(const char *call)
+{
+    bot_t *b = bot_of(call);
+    return b && b->nick[0] ? b->nick : call;
 }
 
 static void open_bot(const char *call)
 {
     bot_t *b = bot_of(call);
     if (!b) return;
+    if (!b_eq(g_sel, call)) g_loaded[0] = 0;
     b_cpy(g_sel, call, sizeof g_sel);
+    taught_load(call);
+    g_screen = SC_BOT;
+    open_screen("Bot", name_of(call), "");
+    draw_state(b);
+}
+
+static char g_chosen[160];       /* the callsigns chosen, comma-separated */
+
+/* Only what the chosen way of answering, and of choosing people, needs. */
+static void edit_show(const char *mode, const char *who)
+{
+    field_flag("b_rules", "__hidden", b_eq(mode, "script"));
+    field_flag("b_hello", "__hidden", !b_eq(mode, "words"));
+    field_flag("b_prompt", "__hidden", !b_eq(mode, "ai"));
+    field_flag("e_script", "__hidden", !b_eq(mode, "script"));
+    field_flag("e_people", "__hidden", !b_eq(who, "list"));
+    field_flag("pick_open", "__hidden", !b_eq(who, "list"));
+}
+
+static void draw_people(void)
+{
+    details_begin("e_people", "");
+    detail("Chosen", g_chosen);
+    details_end("e_people");
+}
+
+static void tidy_calls(char *out, unsigned cap, const char *in);
+
+static void open_edit(const char *call)
+{
+    bot_t *b = bot_of(call);
+    if (!b) return;
     g_loaded[0] = 0;
     taught_load(call);
-    b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"Bot\",\"title\":\"", sizeof g_io);
-    b_jesc(g_io, b->nick[0] ? b->nick : b->call, sizeof g_io);
-    b_cat(g_io, "\"}", sizeof g_io);
-    say(g_io);
+    g_screen = SC_EDIT;
+    open_screen("Edit", "Edit ", name_of(call));
     field_str("b_nick", b->nick);
     field_str("b_about", b->about);
     field_str("b_rules", g_rules);
     field_str("b_hello", g_hello);
-    field_flag("b_ai", "", g_ai);
     field_str("b_prompt", g_prompt);
-    /* One list of chosen people serves both questions. */
-    int allow_list = !(b_eq(b->allow, "owner") || b_eq(b->allow, "all"));
-    int talk_list = !(b_eq(b->talk, "owner") || b_eq(b->talk, "all") || !b->talk[0]);
-    field_str("b_allow", allow_list ? "list" : b->allow);
-    field_str("b_talk", talk_list ? "list" : (b->talk[0] ? b->talk : "all"));
-    field_str("b_list", talk_list ? b->talk : allow_list ? b->allow : "");
+    const char *mode = mode_of(b), *who = who_of(b);
+    field_str("b_mode", mode);
+    field_str("b_who", who);
     field_str("b_reach", b->reach[0] ? b->reach : "global");
-    draw_state(b);
+    /* The chosen people: the core keeps them as who it answers. */
+    if (!(b_eq(b->talk, "all") || b_eq(b->talk, "owner") || !b->talk[0]))
+        tidy_calls(g_chosen, sizeof g_chosen, b->talk);
+    else
+        g_chosen[0] = 0;
+    draw_people();
+    edit_show(mode, who);
 }
 
 /* ── Choosing people (the owner's People list, and who was heard) ──────── */
 #define PICK_MAX 80
 static struct { char call[12]; char name[40]; int known; } g_pick[PICK_MAX];
 static int g_pick_n;
-static char g_chosen[160];       /* the callsigns chosen, comma-separated */
-static int g_picking;            /* the picker is the screen on top */
-static int g_logging;            /* the Log or Usage screen is on top */
-static char g_pick_talk[12], g_pick_allow[12];   /* the choices made before it opened */
-
-/* Back on the bot's page after choosing: the people chosen, and the two
- * choices as they were (saved with nobody chosen they read "Only me"). */
 static void pick_back(void);
 static char g_big[32768];        /* the host's lists */
 
@@ -1115,18 +1198,18 @@ static void pick_draw(void)
 
 static void pick_back(void)
 {
-    g_picking = 0;
     if (!g_sel[0] || !bot_of(g_sel)) return;
-    open_bot(g_sel);
-    field_str("b_list", g_chosen);
-    if (g_pick_talk[0]) field_str("b_talk", g_pick_talk);
-    if (g_pick_allow[0]) field_str("b_allow", g_pick_allow);
+    /* Back on Edit: it reads what was saved, and the people just chosen. */
+    char keep[160];
+    b_cpy(keep, g_chosen, sizeof keep);
+    open_edit(g_sel);
+    b_cpy(g_chosen, keep, sizeof g_chosen);
+    draw_people();
 }
 
 /* ── The script (sdk/bot.h): edited here, built by the host ────────────── */
 static char g_src[24576];        /* the source in the editor */
 static char g_req[32768];        /* a build request: the source JSON-escaped */
-static int g_scripting;          /* the Script screen is on top */
 
 static void script_load(const char *call)
 {
@@ -1144,6 +1227,29 @@ static void script_save(const char *call)
     hal_kv_set(k, b_len(k), g_src, b_len(g_src));
 }
 
+/* What is in the editor, kept as the draft: leaving the screen loses nothing. */
+static void script_take(const char *call)
+{
+    if (!j_get(g_msg, "s_code", g_src, sizeof g_src) || !g_src[0]) return;
+    script_save(call);
+}
+
+static unsigned src_hash(const char *t)
+{
+    unsigned h = 5381;
+    for (; *t; t++) h = h * 33u + (unsigned char)*t;
+    return h ? h : 1;
+}
+
+/* The source that was last built into the bot, by its hash. */
+static unsigned built_hash(const char *call)
+{
+    char v[16] = "";
+    kv_read("built", call, v, sizeof v);
+    const char *p = v;
+    return u_get(&p);
+}
+
 static void script_note(const char *title, const char *line)
 {
     details_begin("s_out", "");
@@ -1151,27 +1257,89 @@ static void script_note(const char *title, const char *line)
     details_end("s_out");
 }
 
-static void script_open(const char *call)
+/* One line on what the editor holds and what the bot runs. */
+static void script_state(const char *call)
 {
     bot_t *b = bot_of(call);
-    g_scripting = 1;
+    char w[600];
+    if (!b) return;
+    int same = b->script && built_hash(call) == src_hash(g_src);
+    if (!b->script)
+        script_note("Not built yet", "Press the play icon to build and run it. "
+                                     "Until then it answers with its replies.");
+    else if (!same)
+        script_note("Changed", "The bot still runs the last build. Press the play icon to build this one.");
+    else if (b->on && needs_approval(call, w, sizeof w))
+        script_note("Waiting for your yes", "Press the play icon to let it run.");
+    else if (!b->on)
+        script_note("Stopped", "Press the play icon to run it.");
+    else
+        script_note("Running this script", "Write to it below to try it.");
+}
+
+/* ── Try it: the owner writes to the bot from this phone ───────────────── */
+#define CHAT_N 16
+static struct { char out; char text[400]; } g_chat[CHAT_N];
+static unsigned g_chat_n;
+static char g_chat_bot[12];      /* whose conversation g_chat is */
+static char g_pending[400];      /* to say once the build is running */
+static int g_watching_replies;   /* subscribed to xprs.message for Try it */
+static unsigned g_building;      /* hash of the source being built, or 0 */
+
+static void test_watch(int on)
+{
+    static const char t[] = "xprs.message";
+    if (on == g_watching_replies) return;
+    g_watching_replies = on;
+    if (on) hal_event_subscribe(t, sizeof t - 1);
+    else hal_event_unsubscribe(t, sizeof t - 1);
+}
+
+static void chat_draw(void)
+{
+    b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_chat\",\"value\":[", sizeof g_req);
+    unsigned from = g_chat_n > CHAT_N ? g_chat_n - CHAT_N : 0;
+    for (unsigned k = from; k < g_chat_n; k++) {
+        unsigned i = k % CHAT_N;
+        if (k > from) b_cat(g_req, ",", sizeof g_req);
+        b_cat(g_req, g_chat[i].out ? "{\"dir\":\"out\",\"from\":\"You\",\"text\":\""
+                                   : "{\"dir\":\"in\",\"from\":\"", sizeof g_req);
+        if (!g_chat[i].out) {
+            b_cat(g_req, g_chat_bot, sizeof g_req);
+            b_cat(g_req, "\",\"text\":\"", sizeof g_req);
+        }
+        b_jesc(g_req, g_chat[i].text, sizeof g_req);
+        b_cat(g_req, "\"}", sizeof g_req);
+    }
+    b_cat(g_req, "]}", sizeof g_req);
+    say(g_req);
+}
+
+static void chat_add(int out, const char *text)
+{
+    unsigned i = g_chat_n++ % CHAT_N;
+    g_chat[i].out = (char)out;
+    b_cpy(g_chat[i].text, text, sizeof g_chat[i].text);
+    if (g_screen == SC_SCRIPT) chat_draw();
+}
+
+static void script_open(const char *call)
+{
+    g_screen = SC_SCRIPT;
     script_load(call);
-    b_cpy(g_io, "{\"type\":\"ui.screen.open\",\"name\":\"Script\",\"title\":\"", sizeof g_io);
-    b_jesc(g_io, b && b->nick[0] ? b->nick : call, sizeof g_io);
-    b_cat(g_io, ": script\"}", sizeof g_io);
-    say(g_io);
+    if (!b_eq(g_chat_bot, call)) { g_chat_n = 0; b_cpy(g_chat_bot, call, sizeof g_chat_bot); }
+    open_screen("Script", name_of(call), ": script");
     b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code\",\"value\":\"", sizeof g_req);
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
     say(g_req);
-    script_note(b && b->script ? "Running its script" : "Not built yet",
-                b && b->script ? "Build again after a change; Start and Stop work as before."
-                               : "Build it with the wrench. Until then the bot answers with its command words.");
+    test_watch(1);
+    chat_draw();
+    script_state(call);
 }
 
 static void script_build(const char *call)
 {
-    j_get(g_msg, "s_code", g_src, sizeof g_src);
     if (!g_src[0]) { script_note("Nothing to build", "The script is empty."); return; }
     script_save(call);
     b_cpy(g_req, "{\"op\":\"build\",\"call\":\"", sizeof g_req);
@@ -1179,8 +1347,58 @@ static void script_build(const char *call)
     b_cat(g_req, "\",\"source\":\"", sizeof g_req);
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
-    if (hal_bots(g_req, b_len(g_req), 0, 0) == 0) script_note("Building...", "The compiler runs on this device.");
-    else script_note("Could not build", "The host refused the request.");
+    g_building = src_hash(g_src);
+    if (hal_bots(g_req, b_len(g_req), 0, 0) == 0) script_note("Building", "The compiler runs on this device; a few seconds.");
+    else { g_building = 0; script_note("Could not build", "The host refused the request."); }
+}
+
+/* Say [text] to the bot, as anybody would. */
+static void say_to_bot(const char *call, const char *text)
+{
+    char id[16] = "";
+    int32_t r = hal_xprs_message(call, b_len(call), text, b_len(text), 1u, id, sizeof id);
+    if (r <= 0)
+        chat_add(0, r == -1 ? "(not sent: its key is not known here yet)"
+                            : "(not sent: the core refused it)");
+}
+
+/* Running, approved and on: say what waits. Asks first when it must. */
+static void run_and_say(const char *call)
+{
+    bot_t *b = bot_of(call);
+    char body[600];
+    if (!b) return;
+    if (b->script && needs_approval(call, body, sizeof body)) {
+        ask_approval(call, body);
+        return;
+    }
+    if (!b->on) update_on(call, 1);
+    if (g_pending[0]) {
+        say_to_bot(call, g_pending);
+        g_pending[0] = 0;
+    }
+}
+
+/* Play: build what is in the editor if it is not what runs, then run it. */
+static void script_run(const char *call)
+{
+    script_take(call);
+    bot_t *b = bot_of(call);
+    if (!b) return;
+    if (!b->script || built_hash(call) != src_hash(g_src)) { script_build(call); return; }
+    run_and_say(call);
+    script_state(call);
+}
+
+/* Try it: write to the bot; build and run first when the editor changed. */
+static void script_try(const char *call)
+{
+    char text[400] = "";
+    j_get(g_msg, "s_chat_input", text, sizeof text);
+    if (!text[0]) return;
+    chat_add(1, text);
+    b_cpy(g_pending, text, sizeof g_pending);
+    script_run(call);
 }
 
 /* The host's answer to a build, on core.bots: {"build","ok","ms","log"}. */
@@ -1193,90 +1411,55 @@ static void script_built(const char *ev)
     j_get(ev, "ms", ms, sizeof ms);
     j_get(ev, "log", log, sizeof log);
     log_add(call, "build", b_eq(ok, "true") ? "built" : "failed");
-    if (!g_scripting || !b_eq(call, g_sel)) return;
     if (b_eq(ok, "true")) {
+        if (g_building) {
+            char v[16] = "";
+            b_num(v, g_building, sizeof v);
+            kv_write("built", call, v);
+            g_building = 0;
+        }
+        load_bots();
+        if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
         char line[96] = "Built in ";
-        char body[600];
         b_cat(line, ms, sizeof line);
-        if (needs_approval(call, body, sizeof body)) {
-            b_cat(line, " ms. It waits for your yes before it runs.", sizeof line);
-            script_note("Built", line);
-            ask_approval(call, body);
-            return;
-        }
-        b_cat(line, " ms. The bot now answers with this script.", sizeof line);
+        b_cat(line, " ms.", sizeof line);
         script_note("Built", line);
-    } else {
-        details_begin("s_out", "The compiler says");
-        /* one detail per line of its messages */
-        char one[300];
-        const char *p = log;
-        int any = 0;
-        while (*p) {
-            unsigned k = 0;
-            while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
-            one[k] = 0;
-            if (*p == '\n') p++;
-            if (k) { detail("Line", one); any = 1; }
-        }
-        if (!any) detail("Build", "It did not build.");
-        details_end("s_out");
-    }
-}
-
-/* ── Test: the owner writes to the bot from this phone ─────────────────── */
-static int g_watching_replies;    /* subscribed to xprs.message for Test */
-
-static void test_watch(int on)
-{
-    static const char t[] = "xprs.message";
-    if (on == g_watching_replies) return;
-    g_watching_replies = on;
-    if (on) hal_event_subscribe(t, sizeof t - 1);
-    else hal_event_unsubscribe(t, sizeof t - 1);
-}
-
-static void script_test(const char *call)
-{
-    char text[200] = "";
-    j_get(g_msg, "s_try", text, sizeof text);
-    if (!text[0]) b_cpy(text, "hello", sizeof text);
-    char id[16] = "";
-    test_watch(1);
-    int32_t r = hal_xprs_message(call, b_len(call), text, b_len(text), 1u, id, sizeof id);
-    if (r <= 0) {
-        /* Said as it is: 0 malformed, -1 its key is not known here yet. */
-        char why[96] = "Could not write to the bot (";
-        b_cat(why, r == -1 ? "its key is not known yet" : "the core refused it, code ", sizeof why);
-        if (r != -1) {
-            if (r < 0) b_cat(why, "-", sizeof why);
-            b_num(why, (unsigned)(r < 0 ? -r : r), sizeof why);
-        }
-        b_cat(why, ").", sizeof why);
-        script_note("Test", why);
+        run_and_say(call);
         return;
     }
-    char line[260];
-    b_cpy(line, r == 4 ? "Waiting for its key, then sends \"" : "Sent \"", sizeof line);
-    b_cat(line, text, sizeof line);
-    b_cat(line, "\". Its answer appears here.", sizeof line);
-    script_note("Test", line);
+    g_building = 0;
+    g_pending[0] = 0;
+    if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
+    details_begin("s_out", "It did not build");
+    /* one detail per line of the compiler's messages */
+    char one[300];
+    const char *p = log;
+    int any = 0;
+    while (*p) {
+        unsigned k = 0;
+        while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
+        one[k] = 0;
+        if (*p == '\n') p++;
+        if (k) { detail("Compiler", one); any = 1; }
+    }
+    if (!any) detail("Compiler", "It did not build.");
+    details_end("s_out");
 }
 
-/* A message while Test is on: the bot's answer to us. */
+/* A message while the script is open: the bot's answer to us. */
 static void test_heard(const char *row)
 {
     /* Two shapes come on xprs.message (as the chat wapp reads them): a 1:1
      * the core unsealed has "call" and "content"; a packet as heard has
      * "from" and its fields, with the words in "m". */
-    char from[16] = "", text[700] = "";
-    if (!g_scripting) return;
+    char from[16] = "", text[400] = "";
+    if (g_screen != SC_SCRIPT) return;
     if (!j_get(row, "call", from, sizeof from) || !from[0]) j_get(row, "from", from, sizeof from);
     if (!b_eq(from, g_sel)) return;
     if (!j_get(row, "content", text, sizeof text) || !text[0]) {
         if (!pkt_field(row, "m", text, sizeof text) || !text[0]) return;
     }
-    script_note("The bot answered", text);
+    chat_add(0, text);
 }
 
 /* ── Describe it: the AI writes the script ───────────────────────────────── */
@@ -1301,8 +1484,8 @@ static const char k_ai_rules[] =
 
 static void describe_open(void)
 {
+    g_screen = SC_DESCRIBE;
     say("{\"type\":\"ui.screen.open\",\"name\":\"Describe\",\"title\":\"Describe it\"}");
-    g_scripting = 2;
 }
 
 static void describe_write(const char *call)
@@ -1365,7 +1548,8 @@ static int describe_answer(const char *msg, unsigned n)
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
     say(g_req);
-    script_note("Written by the AI", "Read it, then Build. Nothing runs until you do.");
+    script_save(g_sel);
+    script_note("Written by the AI", "Read it, then press the play icon. Nothing runs until you do.");
     return 1;
 }
 
@@ -1423,31 +1607,41 @@ static void update_on(const char *call, int on)
 
 static void save_bot(const char *call, int quiet)
 {
-    static char nick[40], about[120], how[12], who[12], reach[12], list[160], ai[8];
-    j_get(g_msg, "b_nick", nick, sizeof nick);
-    j_get(g_msg, "b_about", about, sizeof about);
-    j_get(g_msg, "b_allow", how, sizeof how);
-    j_get(g_msg, "b_talk", who, sizeof who);
+    static char raw[2048], nick[32], about[100], reach[12], mode[8], who[8];
+    bot_t *b = bot_of(call);
+    if (!b) return;
+    /* Lengths kept here, at a character boundary, instead of a counter
+     * under every field. */
+    j_get(g_msg, "b_nick", raw, sizeof raw);
+    one_line(nick, sizeof nick, raw, 24);
+    int cut = b_len(raw) > b_len(nick) + 1;
+    j_get(g_msg, "b_about", raw, sizeof raw);
+    one_line(about, sizeof about, raw, 80);
+    j_get(g_msg, "b_hello", raw, sizeof raw);
+    one_line(g_hello, sizeof g_hello, raw, 160);
     j_get(g_msg, "b_reach", reach, sizeof reach);
-    j_get(g_msg, "b_list", list, sizeof list);
+    j_get(g_msg, "b_mode", mode, sizeof mode);
+    j_get(g_msg, "b_who", who, sizeof who);
     j_get(g_msg, "b_rules", g_rules, sizeof g_rules);
-    j_get(g_msg, "b_hello", g_hello, sizeof g_hello);
     j_get(g_msg, "b_prompt", g_prompt, sizeof g_prompt);
-    j_get(g_msg, "b_ai", ai, sizeof ai);
-    g_ai = b_eq(ai, "true");
+    if (!b_eq(mode, "ai") && !b_eq(mode, "script")) b_cpy(mode, "words", sizeof mode);
+    if (!b_eq(who, "list") && !b_eq(who, "owner")) b_cpy(who, "all", sizeof who);
+    g_ai = b_eq(mode, "ai");
+    b_cpy(g_mode, mode, sizeof g_mode);
+    b_cpy(g_who, who, sizeof g_who);
     b_cpy(g_loaded, call, sizeof g_loaded);
     kv_write("rules", call, g_rules);
     kv_write("hello", call, g_hello);
     kv_write("prompt", call, g_prompt);
     kv_write("ai", call, g_ai ? "1" : "0");
+    kv_write("mode", call, mode);
+    kv_write("who", call, who);
 
-    /* Callsigns however they were typed: upper case, commas between. */
+    /* One answer to "who": it answers and takes commands from the same
+     * people. Chosen with nobody chosen yet is only me, for now. */
     char people[160];
-    tidy_calls(people, sizeof people, list);
-    /* "The people I chose" with nobody chosen is only me. */
-    char allow[160], talk[160];
-    b_cpy(allow, b_eq(how, "all") ? "all" : (b_eq(how, "list") && people[0]) ? people : "owner", sizeof allow);
-    b_cpy(talk, b_eq(who, "owner") ? "owner" : b_eq(who, "list") ? (people[0] ? people : "owner") : "all", sizeof talk);
+    tidy_calls(people, sizeof people, g_chosen);
+    const char *talk = b_eq(who, "all") ? "all" : (b_eq(who, "list") && people[0]) ? people : "owner";
     if (!b_eq(reach, "local") && !b_eq(reach, "regional")) b_cpy(reach, "global", sizeof reach);
 
     b_cpy(g_io, "{\"op\":\"update\",\"call\":\"", sizeof g_io);
@@ -1457,14 +1651,22 @@ static void save_bot(const char *call, int quiet)
     b_cat(g_io, "\",\"about\":\"", sizeof g_io);
     b_jesc(g_io, about, sizeof g_io);
     b_cat(g_io, "\",\"allow\":\"", sizeof g_io);
-    b_jesc(g_io, allow, sizeof g_io);
+    b_jesc(g_io, talk, sizeof g_io);
     b_cat(g_io, "\",\"talk\":\"", sizeof g_io);
     b_jesc(g_io, talk, sizeof g_io);
     b_cat(g_io, "\",\"reach\":\"", sizeof g_io);
     b_cat(g_io, reach, sizeof g_io);
     b_cat(g_io, "\"}", sizeof g_io);
     int ok = hal_bots(g_io, b_len(g_io), 0, 0) == 0;
-    if (!quiet) snack(ok ? "Saved" : "Could not save");
+    /* Back to replies or the AI: the script stops; its source is kept. */
+    if (ok && b->script && !b_eq(mode, "script")) {
+        b_cpy(g_io, "{\"op\":\"unscript\",\"call\":\"", sizeof g_io);
+        b_cat(g_io, call, sizeof g_io);
+        b_cat(g_io, "\"}", sizeof g_io);
+        hal_bots(g_io, b_len(g_io), 0, 0);
+    }
+    load_bots();
+    if (!quiet) snack(!ok ? "Could not save" : cut ? "Saved. A name is at most 24 characters." : "Saved");
 }
 
 static void on_command(void)
@@ -1495,38 +1697,62 @@ static void on_command(void)
             hal_bots(g_io, b_len(g_io), 0, 0);
             update_on(call, 1);
             snack("Allowed. It runs now.");
+            if (g_pending[0] && b_eq(call, g_sel)) {
+                say_to_bot(call, g_pending);
+                g_pending[0] = 0;
+            }
+        } else if (b_starts(pid, "approve:")) {
+            g_pending[0] = 0;
         }
         return;
     }
     if (b_eq(cmd, "bots_tap")) {
         char id[16];
-        if (j_get(g_msg, "bots_id", id, sizeof id)) open_bot(id);
+        if (j_get(g_msg, "bots_id", id, sizeof id)) { g_loaded[0] = 0; open_bot(id); }
         return;
     }
     if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
-        /* The picker closing leaves the bot's page open under it. */
-        if (g_picking) { pick_back(); return; }
-        if (g_logging) { g_logging = 0; open_bot(g_sel); return; }
-        if (g_scripting == 2) { script_open(g_sel); return; }
-        if (g_scripting) { g_scripting = 0; test_watch(0); open_bot(g_sel); return; }
+        /* Back goes one step: the screen under this one is reopened. */
+        int was = g_screen;
+        if (g_sel[0] && bot_of(g_sel)) {
+            if (was == SC_PEOPLE) { pick_back(); return; }
+            if (was == SC_DESCRIBE) { script_open(g_sel); return; }
+            if (was == SC_EDIT) { save_bot(g_sel, 1); open_bot(g_sel); return; }
+            if (was == SC_SCRIPT) { script_take(g_sel); test_watch(0); open_bot(g_sel); return; }
+            if (was == SC_LOG) { open_bot(g_sel); return; }
+        }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
+        g_screen = SC_LIST;
         g_sel[0] = 0;
         draw_list();
         return;
     }
     if (!g_sel[0] || !bot_of(g_sel)) return;
+    if (b_eq(cmd, "b_edit")) { open_edit(g_sel); return; }
+    if (b_eq(cmd, "e_mode") || b_eq(cmd, "e_who")) {
+        char mode[8] = "", who[8] = "";
+        j_get(g_msg, "b_mode", mode, sizeof mode);
+        j_get(g_msg, "b_who", who, sizeof who);
+        edit_show(mode, who);
+        return;
+    }
+    if (b_eq(cmd, "e_save")) {
+        char mode[8] = "";
+        bot_t *b = bot_of(g_sel);
+        j_get(g_msg, "b_mode", mode, sizeof mode);
+        int to_script = b_eq(mode, "script") && b && !b->script;
+        save_bot(g_sel, 0);
+        if (to_script) script_open(g_sel);
+        else open_bot(g_sel);
+        return;
+    }
+    if (b_eq(cmd, "e_script")) { save_bot(g_sel, 1); script_open(g_sel); return; }
     /* Choosing from the people already known or heard, instead of typing. */
     if (b_eq(cmd, "pick_open")) {
-        static char list[160];
-        j_get(g_msg, "b_list", list, sizeof list);
-        tidy_calls(g_chosen, sizeof g_chosen, list);
-        j_get(g_msg, "b_talk", g_pick_talk, sizeof g_pick_talk);
-        j_get(g_msg, "b_allow", g_pick_allow, sizeof g_pick_allow);
-        /* The host shows one screen over the list at a time, so the picker
-         * takes the bot page's place: keep what was typed there first. */
+        /* The picker takes Edit's place: keep what was typed there first. */
         save_bot(g_sel, 1);
-        g_picking = 1;
-        say("{\"type\":\"ui.screen.open\",\"name\":\"People\",\"title\":\"Who it is there for\"}");
+        g_screen = SC_PEOPLE;
+        say("{\"type\":\"ui.screen.open\",\"name\":\"People\",\"title\":\"Who it answers\"}");
         pick_load("");
         pick_draw();
         return;
@@ -1542,51 +1768,31 @@ static void on_command(void)
         char id[16];
         if (!j_get(g_msg, "pick_id", id, sizeof id)) return;
         chosen_toggle(id);
-        field_str("b_list", g_chosen);
         pick_draw();
         return;
     }
-    if (b_eq(cmd, "pick_done")) {
-        /* Back to the bot's page, which opening the picker replaced (the
-         * host says `screen_closed` only for its own back arrow, so this
-         * button does the same work itself). */
-        pick_back();
-        return;
-    }
-    if (b_eq(cmd, "b_logs") || b_eq(cmd, "b_stats")) {
-        bot_t *b = bot_of(g_sel);
-        int usage = b_eq(cmd, "b_stats");
-        g_logging = usage ? 2 : 1;
-        b_cpy(g_io, usage ? "{\"type\":\"ui.screen.open\",\"name\":\"Usage\",\"title\":\""
-                          : "{\"type\":\"ui.screen.open\",\"name\":\"Log\",\"title\":\"", sizeof g_io);
-        b_jesc(g_io, b && b->nick[0] ? b->nick : g_sel, sizeof g_io);
-        b_cat(g_io, usage ? ": usage\"}" : ": log\"}", sizeof g_io);
-        say(g_io);
-        if (usage) draw_stats(g_sel); else draw_log(g_sel);
+    if (b_eq(cmd, "pick_done")) { pick_back(); return; }
+    if (b_eq(cmd, "b_logs")) {
+        g_screen = SC_LOG;
+        open_screen("Log", name_of(g_sel), ": messages");
+        draw_log(g_sel);
         return;
     }
     if (b_eq(cmd, "b_script")) { script_open(g_sel); return; }
-    if (b_eq(cmd, "s_build")) { script_build(g_sel); return; }
-    if (b_eq(cmd, "s_test")) { script_test(g_sel); return; }
-    if (b_eq(cmd, "s_describe")) { describe_open(); return; }
+    if (b_eq(cmd, "s_run")) { script_run(g_sel); return; }
+    if (b_eq(cmd, "s_chat_send")) { script_try(g_sel); return; }
+    if (b_eq(cmd, "s_describe")) { script_take(g_sel); describe_open(); return; }
     if (b_eq(cmd, "d_write")) { describe_write(g_sel); return; }
     if (b_starts(cmd, "s_tpl_")) {
         int t = 0;
         for (int i = 0; i < TEMPLATE_N; i++) if (b_eq(cmd + 6, k_templates[i].id)) t = i;
         b_cpy(g_src, template_src(t), sizeof g_src);
+        script_save(g_sel);
         b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code\",\"value\":\"", sizeof g_req);
         b_jesc(g_req, g_src, sizeof g_req);
         b_cat(g_req, "\"}", sizeof g_req);
         say(g_req);
-        script_note("Template", "A template is in the editor; Build to use it.");
-        return;
-    }
-    if (b_eq(cmd, "s_unscript")) {
-        b_cpy(g_io, "{\"op\":\"unscript\",\"call\":\"", sizeof g_io);
-        b_cat(g_io, g_sel, sizeof g_io);
-        b_cat(g_io, "\"}", sizeof g_io);
-        hal_bots(g_io, b_len(g_io), 0, 0);
-        script_note("Command words", "The script is off; the bot answers with its command words again.");
+        script_note("A template is in the editor", "Press the play icon to build and run it.");
         return;
     }
     if (b_eq(cmd, "b_start")) {
@@ -1602,17 +1808,16 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "b_stop")) { update_on(g_sel, 0); return; }
-    if (b_eq(cmd, "b_save")) { save_bot(g_sel, 0); return; }
     if (b_eq(cmd, "b_delete")) {
         b_cpy(g_io, "{\"op\":\"remove\",\"call\":\"", sizeof g_io);
         b_cat(g_io, g_sel, sizeof g_io);
         b_cat(g_io, "\"}", sizeof g_io);
         hal_bots(g_io, b_len(g_io), 0, 0);
-        kv_write("rules", g_sel, "");
-        kv_write("hello", g_sel, "");
-        kv_write("prompt", g_sel, "");
+        static const char *k[] = {"rules", "hello", "prompt", "mode", "who", "built"};
+        for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) kv_write(k[i], g_sel, "");
         kv_write("ai", g_sel, "0");
         g_sel[0] = 0;
+        g_screen = SC_LIST;
         say("{\"type\":\"ui.screen.close\"}");
         return;
     }
@@ -1631,8 +1836,8 @@ static void drain_events(void)
         } else if (b_eq(g_topic, "xprs.bot")) {
             on_packet(g_ev);
             if (g_sel[0] && hal_ui_attached()) {
-                if (g_logging == 1) draw_log(g_sel);
-                else if (g_logging == 2) draw_stats(g_sel);
+                if (g_screen == SC_LOG) draw_log(g_sel);
+                else if (g_screen == SC_BOT) draw_stats(g_sel);
             }
         } else if (b_starts(g_topic, "core.bots")) {
             if (b_starts(g_ev, "{\"build\"")) script_built(g_ev);
@@ -1643,7 +1848,8 @@ static void drain_events(void)
                 open_bot(g_sel);
             } else if (g_sel[0] && hal_ui_attached()) {
                 bot_t *b = bot_of(g_sel);
-                if (b) draw_state(b);
+                if (b && g_screen == SC_BOT) draw_state(b);
+                else if (b && g_screen == SC_SCRIPT) script_state(g_sel);
             }
         }
     }

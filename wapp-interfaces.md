@@ -940,6 +940,16 @@ Attributes: `zoom` (15), `height` (180), `tile-url`, `tile-style` (as on a
 map group). Unlike `$type:"map"` it needs no map screen, and a wapp may have
 as many as it likes. Check-in's Entry and About screens use it.
 
+### 14.0.3 A group without its card: `"style": "plain"`
+
+A group is drawn as a card holding its fields. With `"style": "plain"` it is
+its heading (`label`, else its name) and its fields as they would stand on
+the screen, with no card: fields carry their own outline, and a card around
+them is a panel inside a panel. Hiding works the same (`<name>__hidden`), so
+a long settings screen can be a few plain sections whose fields come and go
+with a choice (an enum's `apply` tells the wapp at once). The Bots wapp's
+Edit screen is the example.
+
 ### 14.1 `$type="menu"`
 
 A `<group $type="menu">` collapses into a single icon button. When

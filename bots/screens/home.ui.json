@@ -52,9 +52,9 @@
           },
           {
             "$": "action",
-            "name": "b_save",
-            "label": "Save",
-            "icon": "check"
+            "name": "b_edit",
+            "label": "Edit",
+            "icon": "edit"
           },
           {
             "$": "action",
@@ -64,14 +64,8 @@
           },
           {
             "$": "action",
-            "name": "b_stats",
-            "label": "Usage",
-            "icon": "bar_chart"
-          },
-          {
-            "$": "action",
             "name": "b_logs",
-            "label": "Log",
+            "label": "Messages",
             "icon": "history"
           },
           {
@@ -92,105 +86,153 @@
       },
       {
         "$": "field",
-        "name": "b_info",
-        "$type": "details",
-        "empty": ""
+        "name": "l_cards",
+        "$type": "stats"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Edit",
+    "icon": "edit",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "e_save",
+            "label": "Save",
+            "icon": "check"
+          }
+        ]
       },
       {
         "$": "group",
-        "name": "What it is",
+        "name": "e_about",
+        "label": "About it",
+        "style": "plain",
         "children": [
           {
             "$": "field",
             "name": "b_nick",
             "$type": "string",
             "label": "Name",
-            "hint": "weather, door, helper",
-            "max": 24
+            "hint": "weather, door, helper"
           },
           {
             "$": "field",
             "name": "b_about",
             "$type": "string",
-            "label": "A line about it",
-            "hint": "what it does, for whoever meets it",
-            "max": 80
+            "label": "One line about it",
+            "hint": "what it does, for whoever meets it"
           }
         ]
       },
       {
         "$": "group",
-        "name": "What it answers",
+        "name": "e_answers",
+        "label": "How it answers",
+        "style": "plain",
         "children": [
+          {
+            "$": "field",
+            "name": "b_mode",
+            "$type": "enum",
+            "label": "It answers with",
+            "default": "words",
+            "apply": "e_mode",
+            "children": [
+              {
+                "$": "option",
+                "name": "words",
+                "label": "Replies"
+              },
+              {
+                "$": "option",
+                "name": "ai",
+                "label": "The AI"
+              },
+              {
+                "$": "option",
+                "name": "script",
+                "label": "A script"
+              }
+            ]
+          },
           {
             "$": "field",
             "name": "b_rules",
             "$type": "text",
             "multiline": true,
-            "lines": 8,
-            "label": "Command words and replies, one per line",
+            "lines": 6,
+            "label": "Command words, one per line: word = reply",
             "hint": "forecast = Rain from 16:00"
           },
           {
             "$": "field",
             "name": "b_hello",
             "$type": "string",
-            "label": "Reply to any other message",
-            "hint": "leave empty to stay silent",
-            "max": 160
-          },
-          {
-            "$": "field",
-            "name": "b_ai",
-            "$type": "bool",
-            "label": "Let the AI answer other messages",
-            "default": false
+            "label": "Reply to anything else (empty: say nothing)"
           },
           {
             "$": "field",
             "name": "b_prompt",
             "$type": "text",
             "multiline": true,
-            "lines": 5,
+            "lines": 4,
             "label": "What the AI should know and do",
             "hint": "You answer questions about our hiking club. We meet on Saturdays."
+          },
+          {
+            "$": "action",
+            "name": "e_script",
+            "label": "Open the script",
+            "icon": "code"
           }
         ]
       },
       {
         "$": "group",
-        "name": "Who it is there for",
+        "name": "e_who",
+        "label": "Who can use it",
+        "style": "plain",
         "children": [
           {
             "$": "field",
             "name": "b_reach",
             "$type": "enum",
-            "label": "How far it reaches",
+            "label": "Heard",
             "default": "global",
+            "tip": "Region: by radio, no internet. Nearby: Bluetooth and WiFi.",
             "children": [
               {
                 "$": "option",
                 "name": "global",
-                "label": "Everywhere, like a person"
+                "label": "Everywhere"
               },
               {
                 "$": "option",
                 "name": "regional",
-                "label": "The region: radio, no internet"
+                "label": "Region"
               },
               {
                 "$": "option",
                 "name": "local",
-                "label": "Here: Bluetooth and WiFi only"
+                "label": "Nearby"
               }
             ]
           },
           {
             "$": "field",
-            "name": "b_talk",
+            "name": "b_who",
             "$type": "enum",
-            "label": "It answers messages from",
+            "label": "Answers",
             "default": "all",
+            "apply": "e_who",
             "children": [
               {
                 "$": "option",
@@ -200,7 +242,7 @@
               {
                 "$": "option",
                 "name": "list",
-                "label": "Me and the people below"
+                "label": "Chosen people"
               },
               {
                 "$": "option",
@@ -211,40 +253,14 @@
           },
           {
             "$": "field",
-            "name": "b_allow",
-            "$type": "enum",
-            "label": "It takes commands from",
-            "default": "owner",
-            "children": [
-              {
-                "$": "option",
-                "name": "owner",
-                "label": "Only me"
-              },
-              {
-                "$": "option",
-                "name": "list",
-                "label": "Me and the people below"
-              },
-              {
-                "$": "option",
-                "name": "all",
-                "label": "Anybody"
-              }
-            ]
-          },
-          {
-            "$": "field",
-            "name": "b_list",
-            "$type": "string",
-            "label": "The people I chose",
-            "hint": "X1ABCD, X1EFGH",
-            "max": 120
+            "name": "e_people",
+            "$type": "details",
+            "empty": "Nobody chosen yet."
           },
           {
             "$": "action",
             "name": "pick_open",
-            "label": "Choose from people I know",
+            "label": "Choose people",
             "icon": "people"
           }
         ]
@@ -261,20 +277,7 @@
         "$": "field",
         "name": "b_log",
         "$type": "details",
-        "empty": "Nobody has written to it yet."
-      }
-    ]
-  },
-  {
-    "$": "screen",
-    "name": "Usage",
-    "icon": "bar_chart",
-    "hidden": true,
-    "children": [
-      {
-        "$": "field",
-        "name": "l_cards",
-        "$type": "stats"
+        "empty": "Nobody has written to it since the app started."
       }
     ]
   },
@@ -291,15 +294,9 @@
         "children": [
           {
             "$": "action",
-            "name": "s_build",
-            "label": "Build",
-            "icon": "build"
-          },
-          {
-            "$": "action",
-            "name": "s_test",
-            "label": "Test",
-            "icon": "send"
+            "name": "s_run",
+            "label": "Build and run",
+            "icon": "play"
           },
           {
             "$": "group",
@@ -316,32 +313,26 @@
               {
                 "$": "action",
                 "name": "s_tpl_hello",
-                "label": "Hello template",
-                "icon": "refresh"
+                "label": "Start from: hello",
+                "icon": "description"
               },
               {
                 "$": "action",
                 "name": "s_tpl_echo",
-                "label": "Echo template",
-                "icon": "refresh"
+                "label": "Start from: echo",
+                "icon": "description"
               },
               {
                 "$": "action",
                 "name": "s_tpl_watch",
-                "label": "Web watcher template",
-                "icon": "refresh"
+                "label": "Start from: web watcher",
+                "icon": "description"
               },
               {
                 "$": "action",
                 "name": "s_tpl_digest",
-                "label": "Daily digest template",
-                "icon": "refresh"
-              },
-              {
-                "$": "action",
-                "name": "s_unscript",
-                "label": "Use command words",
-                "icon": "stop"
+                "label": "Start from: daily digest",
+                "icon": "description"
               }
             ]
           }
@@ -355,20 +346,17 @@
       },
       {
         "$": "field",
-        "name": "s_try",
-        "$type": "string",
-        "label": "Test with",
-        "default": "hello",
-        "max": 160
-      },
-      {
-        "$": "field",
         "name": "s_code",
         "$type": "code",
         "label": "",
-        "language": "c",
-        "font_size": 14,
-        "line_height": 1.4
+        "language": "c"
+      },
+      {
+        "$": "field",
+        "name": "s_chat",
+        "$type": "chat",
+        "label": "Try it",
+        "hint": "Write to the bot, as anybody would"
       }
     ]
   },
@@ -385,7 +373,7 @@
         "name": "pick",
         "$type": "people",
         "empty_title": "Nobody to choose yet",
-        "empty": "People you wrote down in People, and people heard lately, are listed here. A callsign can also be typed on the bot's page."
+        "empty": "People in your People list, and people heard lately, show up here."
       },
       {
         "$": "action",
