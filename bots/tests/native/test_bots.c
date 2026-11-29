@@ -345,6 +345,17 @@ int main(void)
     CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"Line 2: undeclared z\"}"),
           "the first error of the script's own is marked on its line");
     CHECK(ui_has("\"label\":\"Output - Did not build\""), "Output's head says it did not build");
+
+    /* A handler left out: the linker's words, said so a person can act. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"z\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ }\\n\"}}");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"/sdk/bot.h(152): warning: unused function: `json_get'\\n"
+                       "Unresolved: env.on_stop\\nUnresolved: env.every_minute\"}");
+    CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"The script has no on_stop."),
+          "a missing handler is said in words, marked where it would go");
+    CHECK(ui_has("void on_stop(void) { }") && !ui_has("unused function"),
+          "with what to add, and never a header's warning as the reason");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
 
     /* A runtime error marks the function it came from; Output says what ran. */
@@ -367,6 +378,22 @@ int main(void)
     /* The stop icon stops it. */
     message("{\"command\":\"s_stop\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     CHECK(strstr(g_last_req, "\"on\":false") != 0, "the stop icon switches the bot off");
+
+    /* Play with a command in the line sends it; a script that returns
+     * without answering it says No answer at once, not Waiting forever. */
+    strcpy(g_usage_extra, ",\"log\":[\"10:00:05 started\"]");
+    g_xmsg_text[0] = 0;
+    g_ui_n = 0;
+    message("{\"command\":\"s_run\",\"fields\":{\"s_say\":\"/nope\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    CHECK(!strcmp(g_xmsg_text, "/nope"), "play sends what is written in the line");
+    CHECK(ui_has("Waiting for its answer"), "and waits for its answer");
+    strcpy(g_usage_extra, ",\"log\":[\"10:00:05 started\","
+           "\"10:00:06 on_message returned without an answer to a message from X1ME00\"]");
+    g_ui_n = 0;
+    event("core.bots", "{\"usage\":\"X2WX7K\"}");
+    CHECK(ui_has("\"label\":\"No answer\",\"value\":\"The script returned without answering"),
+          "a message the script left unanswered says No answer at once");
     strcpy(g_usage_extra, "");
 
     /* A template, then writing to it: built and run first, then sent. */
@@ -381,6 +408,24 @@ int main(void)
           "a changed script is built before anything is sent");
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":500,\"log\":\"\"}");
     CHECK(!strcmp(g_xmsg_text, "hi"), "and what waited is sent once it runs");
+
+    /* A stopped bot: switched on first, written to only once the core says
+     * it is on (the core drops a message to a bot still off). */
+    {
+        char was[2048];
+        strcpy(was, g_list);
+        strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":false,\"script\":true,"
+                       "\"allow\":\"all\",\"talk\":\"all\",\"reach\":\"local\",\"perHour\":30}]");
+        event("core.bots", "{}");
+        g_xmsg_text[0] = 0;
+        message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"again\","
+                "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ /* new */ }\"}}");
+        CHECK(strstr(g_last_req, "\"on\":true") && !g_xmsg_text[0],
+              "a stopped bot is switched on, and nothing is sent to it yet");
+        strcpy(g_list, was);
+        event("core.bots", "{}");
+        CHECK(!strcmp(g_xmsg_text, "again"), "it is written to once the core says it is on");
+    }
 
     /* Describe it: the AI writes the script into the editor. */
     g_ui_n = 0;

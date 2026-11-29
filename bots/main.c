@@ -905,6 +905,7 @@ static unsigned built_hash(const char *call)
 static char g_said[400];         /* the last test message, "" for none */
 static char g_heard[1200];       /* its answers, one per line */
 static char g_unsent[120];       /* why the last test did not reach it, or "" */
+static char g_pending[400];      /* to say once the build is running */
 static char g_note_t[48], g_note_l[300];
 static char g_clog[4096];        /* the compiler's messages when the last build failed */
 static char g_test_bot[12];      /* whose test this is */
@@ -912,6 +913,41 @@ static char g_test_bot[12];      /* whose test this is */
 /* The first error of the script's own in a compiler log: its line and
  * "Line 4: unexpected token"; 0 when there is none. Every error, one per
  * line, goes to [all] when it is given. */
+/* The script's last line number (where a missing function would go). */
+static int src_lines(void)
+{
+    int n = 1;
+    for (const char *p = g_src; *p; p++)
+        if (*p == '\n' && p[1]) n++;
+    return n;
+}
+
+/* "Unresolved: env.on_stop" in words a person can act on. */
+static void missing_said(const char *name, char *out, unsigned cap)
+{
+    static const char *const handler[][2] = {
+        {"setup", "void setup(void) { }"},
+        {"on_message", "void on_message(msg_t *m) { reply(m, \"hello\"); }"},
+        {"on_command", "void on_command(cmd_t *c) { result(c, 404, \"unknown command\"); }"},
+        {"every_minute", "void every_minute(void) { }"},
+        {"on_stop", "void on_stop(void) { }"},
+    };
+    char n[64] = "";
+    unsigned k = 0;
+    while (name[k] && k + 1 < sizeof n) { n[k] = name[k]; k++; }
+    n[k] = 0;
+    for (unsigned i = 0; i < sizeof handler / sizeof handler[0]; i++) {
+        if (!b_eq(n, handler[i][0])) continue;
+        b_cpy(out, "The script has no ", cap);
+        b_cat(out, n, cap);
+        b_cat(out, ". Add at the end:\n", cap);
+        b_cat(out, handler[i][1], cap);
+        return;
+    }
+    b_cpy(out, n, cap);
+    b_cat(out, " is used but written nowhere: write it, or check its spelling.", cap);
+}
+
 static int first_error(const char *log, char *text, unsigned cap, char *all, unsigned all_cap)
 {
     char one[300];
@@ -926,6 +962,21 @@ static int first_error(const char *log, char *text, unsigned cap, char *all, uns
         if (*p == '\n') p++;
         if (!k) continue;
         const char *q = one;
+        if (b_starts(q, "Unresolved: env.")) {
+            /* The linker: something the script names is written nowhere.
+             * No line of its own: marked at the end, where it would go. */
+            char line[320];
+            missing_said(q + 16, line, sizeof line);
+            if (!first) {
+                first = src_lines();
+                if (text) b_cpy(text, line, cap);
+            }
+            if (all) {
+                if (all[0]) b_cat(all, "\n", all_cap);
+                b_cat(all, line, all_cap);
+            }
+            continue;
+        }
         if (b_starts(q, "/work/")) q += 6;
         if (!b_starts(q, "source.c(")) continue;
         q += 9;
@@ -1000,6 +1051,32 @@ static int line_of_function(const char *name)
 
 static unsigned g_seen_errors;   /* the runner's error count already shown */
 static int g_failed;             /* the test message ended in a runtime error */
+static char g_say_mark[240];     /* the Output's last line when it was written to */
+
+/* The last line of the bot's Output (in g_usage), or "". */
+static void log_last(char *out, unsigned cap)
+{
+    const char *end = g_usage + b_len(g_usage);
+    out[0] = 0;
+    for (const char *p = arr_first(g_usage, "log"); p; p = arr_next(p))
+        if (*p == '"') wapp_ai__str(p, end, out, cap);
+}
+
+/* Did the script return without answering, since the test message was
+ * written? bot.h logs "on_message returned without an answer to ...". */
+static int left_unanswered(void)
+{
+    const char *end = g_usage + b_len(g_usage);
+    int after = !g_say_mark[0];
+    for (const char *p = arr_first(g_usage, "log"); p; p = arr_next(p)) {
+        char one[240];
+        if (*p != '"' || !wapp_ai__str(p, end, one, sizeof one)) continue;
+        if (!after) { after = b_eq(one, g_say_mark); continue; }
+        for (const char *q = one; *q; q++)
+            if (b_starts(q, "returned without an answer")) return 1;
+    }
+    return 0;
+}
 static int g_errors_known;       /* g_seen_errors was read for this bot */
 
 /* A runtime error since the last look: marked on the function it came from
@@ -1041,7 +1118,10 @@ static void out_draw(void)
         for (const char *p = g_clog; *p && !first[0]; ) {
             unsigned k = 0;
             while (p[k] && p[k] != '\n') k++;
-            if (k && !b_starts(p, "the compiler exited")) {
+            int warn = 0;  /* a warning is never why it did not build */
+            for (unsigned i = 0; i + 8 <= k && !warn; i++) warn = b_starts(p + i, "warning:");
+            if (k && !warn && p[0] != ' ' && p[0] != '^' && !b_starts(p, "the compiler exited")
+                && !b_starts(p, "/sdk/") && !b_starts(p, "/hal/")) {
                 unsigned c = k < sizeof first - 1 ? k : sizeof first - 1;
                 for (unsigned i = 0; i < c; i++) first[i] = p[i];
                 first[c] = 0;
@@ -1052,9 +1132,17 @@ static void out_draw(void)
         detail("It did not build", errs[0] ? errs : first[0] ? first : "The compiler stopped.");
     } else if (g_said[0]) {
         /* What was written stays in the line above; here what came of it. */
+        bot_t *b = bot_of(g_sel);
         if (g_unsent[0]) detail("Not sent", g_unsent);
-        else if (g_failed && !g_heard[0])
+        else if (g_heard[0]) detail("Answer", g_heard);
+        else if (g_failed)
             detail("No answer", "The script stopped with an error, marked in red over the code.");
+        else if (have && left_unanswered())
+            detail("No answer", "The script returned without answering this. To answer "
+                                "what it does not know, end on_message with\n"
+                                "reply(m, \"I don't know that one\");");
+        else if (b && !b->on && !g_pending[0])
+            detail("No answer", "The bot is stopped. Press the play icon to run it.");
         else detail("Answer", g_heard[0] ? g_heard : "Waiting for its answer...");
     }
     /* Output: where it stands, then the last lines the runner and the script
@@ -1120,7 +1208,6 @@ static void script_state(const char *call)
 }
 
 /* ── Test: the owner writes to the bot from this phone ───────────────── */
-static char g_pending[400];      /* to say once the build is running */
 static int g_watching_replies;   /* subscribed to xprs.message for Try it */
 static unsigned g_building;      /* hash of the source being built, or 0 */
 
@@ -1193,7 +1280,12 @@ static void run_and_say(const char *call)
         ask_approval(call, body);
         return;
     }
-    if (!b->on) update_on(call, 1);
+    if (!b->on) {
+        /* Sent only once the core says it is on (core.bots): written to a
+         * bot still off, the core drops it, and the answer never comes. */
+        update_on(call, 1);
+        return;
+    }
     if (g_pending[0]) {
         say_to_bot(call, g_pending);
         g_pending[0] = 0;
@@ -1221,8 +1313,10 @@ static void script_try(const char *call)
     b_cpy(g_said, text, sizeof g_said);
     g_heard[0] = g_unsent[0] = g_clog[0] = 0;
     g_failed = 0;
-    out_draw();
+    g_say_mark[0] = 0;
+    if (usage_load(call)) log_last(g_say_mark, sizeof g_say_mark);
     b_cpy(g_pending, text, sizeof g_pending);
+    out_draw();
     script_run(call);
 }
 
@@ -1566,7 +1660,13 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "b_script")) { script_open(g_sel); return; }
-    if (b_eq(cmd, "s_run")) { script_run(g_sel); return; }
+    if (b_eq(cmd, "s_run")) {
+        /* Play with something written in the line sends it as well. */
+        char line[8] = "";
+        if (j_get(g_msg, "s_say", line, sizeof line) && line[0]) script_try(g_sel);
+        else script_run(g_sel);
+        return;
+    }
     if (b_eq(cmd, "s_say")) { script_try(g_sel); return; }
     if (b_eq(cmd, "s_stop")) {
         script_take(g_sel);
@@ -1658,6 +1758,10 @@ static void drain_events(void)
                 bot_t *b = bot_of(g_sel);
                 if (b && g_screen == SC_BOT) draw_state(b);
                 else if (b && g_screen == SC_SCRIPT) script_state(g_sel);
+                /* What waited for it to be switched on goes now. */
+                if (b && b->on && g_pending[0] && b_eq(g_test_bot, g_sel)
+                    && !g_building && built_hash(g_sel) == src_hash(g_src))
+                    run_and_say(g_sel);
             }
         }
     }
