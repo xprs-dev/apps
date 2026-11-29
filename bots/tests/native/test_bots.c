@@ -340,8 +340,15 @@ int main(void)
     CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"), "Test writes to the bot");
     CHECK(g_subs_msg == 1, "and listens for its answer only now");
     g_ui_n = 0;
-    event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\",\"text\":\"Watching: nothing\"}");
+    /* The shape the core delivers a 1:1 it unsealed (as the chat wapp reads it). */
+    event("xprs.message", "{\"from\":\"npub1x\",\"call\":\"X2WX7K\",\"title\":\"X2WX7K\","
+                          "\"id\":\"a3bf99\",\"content\":\"Watching: nothing\",\"sig\":\"verified\"}");
     CHECK(ui_has("The bot answered") && ui_has("Watching: nothing"), "the answer is shown on the Script screen");
+    /* And a plain packet as heard: "from" and the words in its fields. */
+    g_ui_n = 0;
+    event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\","
+                          "\"fields\":[[\"t\",\"message\"],[\"m\",\"plain one\"]]}");
+    CHECK(ui_has("plain one"), "a plain answer too");
 
     /* Describe it: the AI writes the script into the editor. */
     g_ui_n = 0;

@@ -1266,10 +1266,14 @@ static void script_test(const char *call)
 /* A message while Test is on: the bot's answer to us. */
 static void test_heard(const char *row)
 {
-    char from[16], text[700];
-    if (!g_scripting || !j_get(row, "from", from, sizeof from) || !b_eq(from, g_sel)) return;
-    if (!j_get(row, "text", text, sizeof text) || !text[0]) {
-        /* sealed rows are opened by the core; the words are in "m" then */
+    /* Two shapes come on xprs.message (as the chat wapp reads them): a 1:1
+     * the core unsealed has "call" and "content"; a packet as heard has
+     * "from" and its fields, with the words in "m". */
+    char from[16] = "", text[700] = "";
+    if (!g_scripting) return;
+    if (!j_get(row, "call", from, sizeof from) || !from[0]) j_get(row, "from", from, sizeof from);
+    if (!b_eq(from, g_sel)) return;
+    if (!j_get(row, "content", text, sizeof text) || !text[0]) {
         if (!pkt_field(row, "m", text, sizeof text) || !text[0]) return;
     }
     script_note("The bot answered", text);
