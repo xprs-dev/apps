@@ -305,6 +305,11 @@ typedef struct {
 } stats_t;
 static stats_t g_st;              /* the bot the figures are loaded for */
 
+#ifdef BOTS_NATIVE_TEST
+/* The native test's reload: the figures are read back from the store. */
+void bots_test_forget(void) { g_st.call[0] = 0; }
+#endif
+
 static unsigned today_num(void) { return (unsigned)(hal_time_epoch() / 86400u); }
 
 static void u_put(char *d, unsigned v, unsigned cap) { b_num(d, v, cap); b_cat(d, ",", cap); }
@@ -333,6 +338,19 @@ static void stats_load(const char *call)
     for (int i = 0; i < ST_N; i++) g_st.total[i] = u_get(&p);
     for (int k = 0; k < 3; k++)
         for (int i = 0; i < 7; i++) g_st.week[k][i] = u_get(&p);
+    /* Who wrote today, kept too: a reload must not count them again. */
+    char sk[32] = "seen.", sv[16 * 12 + 4];
+    b_cat(sk, call, sizeof sk);
+    n = hal_kv_get(sk, b_len(sk), sv, sizeof sv - 1);
+    if (n >= sizeof sv) n = 0;
+    sv[n] = 0;
+    for (const char *q = sv; *q && g_st.seen_n < 16;) {
+        unsigned k = 0;
+        while (*q && *q != ',') { if (k + 1 < sizeof g_st.seen[0]) g_st.seen[g_st.seen_n][k++] = *q; q++; }
+        g_st.seen[g_st.seen_n][k] = 0;
+        if (k) g_st.seen_n++;
+        if (*q == ',') q++;
+    }
 }
 
 static void stats_save(void)
@@ -345,6 +363,13 @@ static void stats_save(void)
     for (int k2 = 0; k2 < 3; k2++)
         for (int i = 0; i < 7; i++) u_put(v, g_st.week[k2][i], sizeof v);
     hal_kv_set(k, b_len(k), v, b_len(v));
+    char sk[32] = "seen.", sv[16 * 12 + 4] = "";
+    b_cat(sk, g_st.call, sizeof sk);
+    for (unsigned i = 0; i < g_st.seen_n && i < 16; i++) {
+        if (i) b_cat(sv, ",", sizeof sv);
+        b_cat(sv, g_st.seen[i], sizeof sv);
+    }
+    hal_kv_set(sk, b_len(sk), sv, b_len(sv));
 }
 
 /* A new day: today's figures move into the week, oldest out. */
@@ -1056,7 +1081,7 @@ static void script_state(const char *call)
     else if (!b->on)
         script_note("Stopped", "Press the play icon to run it.");
     else
-        script_note("Running this script", "Write to it below to try it.");
+        script_note("Running this script", "Write to it in Try it.");
 }
 
 /* ── Try it: the owner writes to the bot from this phone ───────────────── */

@@ -262,6 +262,14 @@ int main(void)
     CHECK(g_said_n == 0, "a bot without a built script says nothing");
     CHECK(ui_has("\"label\":\"Messages today\",\"value\":\"2\""), "messages are counted, and redrawn while its page is open");
     CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "people are counted once each");
+    {
+        /* As after a reload: what was counted is read back from the store. */
+        extern void bots_test_forget(void);
+        bots_test_forget();
+        g_ui_n = 0;
+        packet("message", "565656", "X1EFGH", "", "again");
+        CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "and once each across a reload");
+    }
     CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "messages show a week's trend");
     g_ui_n = 0;
     message("{\"command\":\"b_logs\"}");
