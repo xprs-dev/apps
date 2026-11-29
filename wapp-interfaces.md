@@ -958,10 +958,25 @@ heading or card: two panels that belong together, both in view.
 
 `"submit": "<command>"` on a one-line string field adds a send icon; Enter or
 the icon fires the command with the field's value among the fields, as any
-action does. The wapp empties the field with `ui.field.set` once it has
-taken the line. For a test message, a query, a command typed by hand: one
-line and what came of it, without a chat around it. The Bots wapp's Script
-screen writes to the bot with it and shows the answer under it.
+action does. The line keeps what was sent (send it again, or change a word);
+a wapp that wants it empty sets it with `ui.field.set`. For a test message, a
+query, a command typed by hand: one line and what came of it, without a chat
+around it. The Bots wapp's Script screen writes to the bot with it and shows
+the answer under it.
+
+### 14.0.5 Examples to insert in a code field: `<name>__snippets`
+
+A `$type:"code"` field gets an Insert button above it when the wapp sets
+`<name>__snippets` (`ui.field.set`) to
+`{"button","title","where","nowhere","groups":[{"name","items":[{"label",
+"about","code","top"?}]}]}`. The button opens a sheet with a chip per group;
+each example shows its label, what it does in a line, and its code coloured
+as in the editor. A tap puts `code` in at the cursor on lines of its own,
+indented like the code around it, and leaves it selected so the person sees
+where it went; `top` (a function the code names) goes after the last
+`#include`, once. `where` + the line number, or `nowhere` before the cursor
+was put anywhere, tells where it will go. The Bots wapp's Script screen
+hands its examples (`bots/snippets.json`) this way.
 
 ### 14.1 `$type="menu"`
 

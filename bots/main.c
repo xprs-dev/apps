@@ -31,6 +31,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_ai.h"
 #include "template_c.h"
+#include "snippets.h"
 
 /* ── Strings (no libc) ────────────────────────────────────────────────── */
 static unsigned b_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -912,10 +913,10 @@ static void out_draw(void)
 {
     if (g_screen != SC_SCRIPT) return;
     details_begin("s_out", "");
+    /* What was written stays in the line above; here only what came of it. */
     if (g_said[0]) {
-        detail("You wrote", g_said);
         if (g_unsent[0]) detail("Not sent", g_unsent);
-        else if (!g_clog[0]) detail("It answered", g_heard[0] ? g_heard : "Waiting for its answer...");
+        else if (!g_clog[0]) detail("Answer", g_heard[0] ? g_heard : "Waiting for its answer...");
     }
     if (g_clog[0]) {
         /* The script's own errors, as "Line 4: unexpected token"; the
@@ -1019,6 +1020,11 @@ static void script_open(const char *call)
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
     say(g_req);
+    /* The editor's Insert button: examples a person drops in at the cursor */
+    b_cpy(g_req, "{\"type\":\"ui.field.set\",\"field\":\"s_code__snippets\",\"value\":", sizeof g_req);
+    b_cat(g_req, k_snippets, sizeof g_req);
+    b_cat(g_req, "}", sizeof g_req);
+    say(g_req);
     test_watch(1);
     script_state(call);
 }
@@ -1083,7 +1089,6 @@ static void script_try(const char *call)
     char text[400] = "";
     j_get(g_msg, "s_say", text, sizeof text);
     if (!text[0]) return;
-    say("{\"type\":\"ui.field.set\",\"field\":\"s_say\",\"value\":\"\"}");
     b_cpy(g_said, text, sizeof g_said);
     g_heard[0] = g_unsent[0] = g_clog[0] = 0;
     out_draw();

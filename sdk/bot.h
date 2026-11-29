@@ -34,6 +34,10 @@
  *   number(dst, n, cap)      add a number to a buffer
  *   field(row, key, out, cap)  any field of the packet (msg_t.row,
  *                            cmd_t.row): "cmd", "arg", "r", "ts", ...
+ *   json_get(json, key, out, cap)  one key of a JSON object (a web API's
+ *                            answer); of the first row, given db_query's
+ *   append_json(dst, text, cap)  add text made safe inside "..." of JSON
+ *                            (db_exec's params)
  *
  * No clock but every_minute, no sockets, no radio: messages travel as
  * the core decides. A script that runs too long is stopped by the host.
@@ -140,6 +144,27 @@ static int field(const char *row, const char *key, char *out, unsigned cap)
         p++;
     }
     return 0;
+}
+
+/* ── JSON: a web API's answer, a database row ─────────────────────────── */
+/* One key of an object, as text ("" when missing). Given an array (the rows
+ * db_query writes), the first element's. */
+static int json_get(const char *json, const char *key, char *out, unsigned cap)
+{
+    while (*json == ' ' || *json == '\n') json++;
+    if (*json == '[') {
+        json++;
+        while (*json && *json != '{' && *json != ']') json++;
+    }
+    return bot__get(json, key, out, cap);
+}
+
+/* Add [text] to [dst] made safe inside a JSON string: quotes, backslashes
+ * and new lines escaped (a message as a db_exec parameter). */
+static void append_json(char *dst, const char *text, unsigned cap)
+{
+    unsigned o = wapp_ai__esc(dst, bot__len(dst), cap, text);
+    dst[o] = 0;
 }
 
 /* ── who the bot is ───────────────────────────────────────────────────── */

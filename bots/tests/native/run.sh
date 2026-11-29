@@ -19,3 +19,8 @@ for t in hello echo watch digest; do
     "$SRC/t_$t.c" -o "$OUT/bots_t_$t.o"
 done
 echo "templates compile"
+# Every Insert example compiles where it is meant to go (tools/snippets.py).
+cc -c -I"$SRC/../hal" -Wno-attributes -Wall -Wextra -Werror -Wno-unused-function \
+  -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter "$HERE/snippets_all.c" \
+  -o "$OUT/bots_snippets.o"
+echo "snippets compile"

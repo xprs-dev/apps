@@ -279,7 +279,7 @@
         "$": "field",
         "name": "s_say",
         "$type": "string",
-        "label": "Test it",
+        "label": "",
         "hint": "Write to the bot, e.g. /status",
         "submit": "s_say"
       },

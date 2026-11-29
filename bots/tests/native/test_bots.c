@@ -272,6 +272,8 @@ int main(void)
     message("{\"command\":\"b_script\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "the script opens on its icon");
     CHECK(g_subs_msg == 1, "it listens for the bot's answers while open");
+    CHECK(ui_has("\"field\":\"s_code__snippets\",\"value\":{\"button\":\"Insert\"") &&
+          ui_has("\"label\":\"Make an index\""), "the editor is handed the Insert examples");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ }\"}}");
     CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "void setup(void){ }"),
           "play builds what is in the editor");
@@ -284,8 +286,8 @@ int main(void)
     message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"hello\","
             "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ x }\"}}");
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"/work/source.c(2): undeclared x\"}");
-    CHECK(ui_has("\"label\":\"You wrote\",\"value\":\"hello\"") &&
-          ui_has("Line 2: undeclared x"),
+    CHECK(ui_has("\"label\":\"It did not build\",\"value\":\"Line 2: undeclared x\"") &&
+          !ui_has("You wrote"),
           "writing to a script that does not build says so, with what the compiler said");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"Weather\",\"about\":\"\",\"on\":true,\"script\":true,"
@@ -305,15 +307,15 @@ int main(void)
             "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
     CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"),
           "what is written goes to the bot at once when the editor holds what runs");
-    CHECK(ui_has("\"field\":\"s_out\"") && ui_has("\"label\":\"You wrote\",\"value\":\"/status\"") &&
-          ui_has("Waiting for its answer"), "and shows as written, waiting for the answer");
-    CHECK(ui_has("\"field\":\"s_say\",\"value\":\"\""), "the line is emptied for the next one");
+    CHECK(ui_has("\"field\":\"s_out\"") && ui_has("\"label\":\"Answer\",\"value\":\"Waiting for its answer"),
+          "one box under the line: waiting for the answer");
+    CHECK(!ui_has("\"field\":\"s_say\""), "what was written stays in the line, to send again");
     g_ui_n = 0;
     /* The shape the core delivers a 1:1 it unsealed (as the chat wapp reads it). */
     event("xprs.message", "{\"from\":\"npub1x\",\"call\":\"X2WX7K\",\"title\":\"X2WX7K\","
                           "\"id\":\"a3bf99\",\"content\":\"Watching: nothing\",\"sig\":\"verified\"}");
-    CHECK(ui_has("\"label\":\"It answered\",\"value\":\"Watching: nothing\"") &&
-          ui_has("\"value\":\"/status\""), "its answer shows under what was written");
+    CHECK(ui_has("\"label\":\"Answer\",\"value\":\"Watching: nothing\"") && !ui_has("/status"),
+          "its answer, and only that");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\","
                           "\"fields\":[[\"t\",\"message\"],[\"m\",\"plain one\"]]}");
