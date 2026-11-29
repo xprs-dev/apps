@@ -1342,7 +1342,11 @@ static int describe_answer(const char *msg, unsigned n)
     if (r == 0 || !b_eq(id, "script")) return 0;
     if (r != 1) {
         details_begin("d_out", "");
-        detail("The AI did not write it", text);
+        /* "no provider registered" is the host's wording for "no AI here". */
+        detail("The AI did not write it",
+               b_starts(text, "no provider")
+                   ? "No AI is set up on this device. Add one in Settings, then try again."
+                   : text);
         details_end("d_out");
         return 1;
     }
