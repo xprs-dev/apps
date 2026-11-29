@@ -89,6 +89,8 @@
   "msg.local_on": "Lokaler Chat ist an",
   "msg.local_off": "Lokaler Chat ist aus",
   "msg.could_not_send": "Senden nicht möglich",
+  "msg.hide_no_key": "Nicht gesendet: Der Schlüssel dieser Station ist noch nicht da, daher kann nicht versiegelt werden. Er wurde angefragt; gleich noch einmal versuchen.",
+  "msg.hide_too_long": "Nicht gesendet: zu lang für eine Nachricht mit verborgenem Text. Kürzen und erneut senden.",
   "msg.accept_first": "Hier kannst du schreiben, sobald du die Einladung angenommen hast",
   "msg.too_long": "Nachricht zu lang",
   "msg.gone": "Diese Nachricht gibt es nicht mehr",

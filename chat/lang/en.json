@@ -89,6 +89,8 @@
   "msg.local_on": "Local chat is on",
   "msg.local_off": "Local chat is off",
   "msg.could_not_send": "Could not send",
+  "msg.hide_no_key": "Not sent: this station's key has not reached you yet, so it cannot be sealed. It has been asked for; try again in a moment.",
+  "msg.hide_too_long": "Not sent: too long for a message with hidden text. Shorten it and send again.",
   "msg.accept_first": "You can post here once you accept the invitation",
   "msg.too_long": "Message too long",
   "msg.gone": "That message is gone",

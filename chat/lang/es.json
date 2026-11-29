@@ -89,6 +89,8 @@
   "msg.local_on": "Chat local activado",
   "msg.local_off": "Chat local desactivado",
   "msg.could_not_send": "No se pudo enviar",
+  "msg.hide_no_key": "No enviado: la clave de esta estación aún no ha llegado, así que no se puede sellar. Ya se ha pedido; inténtalo de nuevo en un momento.",
+  "msg.hide_too_long": "No enviado: demasiado largo para un mensaje con texto oculto. Acórtalo y envíalo de nuevo.",
   "msg.accept_first": "Podrás publicar aquí cuando aceptes la invitación",
   "msg.too_long": "Mensaje demasiado largo",
   "msg.gone": "Ese mensaje ya no existe",

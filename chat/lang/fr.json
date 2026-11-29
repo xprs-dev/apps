@@ -89,6 +89,8 @@
   "msg.local_on": "Discussion locale activée",
   "msg.local_off": "Discussion locale désactivée",
   "msg.could_not_send": "Envoi impossible",
+  "msg.hide_no_key": "Non envoyé : la clé de cette station n'est pas encore arrivée, il ne peut donc pas être scellé. Elle a été demandée ; réessayez dans un instant.",
+  "msg.hide_too_long": "Non envoyé : trop long pour un message avec du texte masqué. Raccourcissez-le et renvoyez-le.",
   "msg.accept_first": "Vous pourrez publier ici après avoir accepté l'invitation",
   "msg.too_long": "Message trop long",
   "msg.gone": "Ce message n'existe plus",

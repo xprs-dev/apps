@@ -89,6 +89,8 @@
   "msg.local_on": "Conversa local ligada",
   "msg.local_off": "Conversa local desligada",
   "msg.could_not_send": "Não foi possível enviar",
+  "msg.hide_no_key": "Não enviada: a chave desta estação ainda não chegou, por isso não pode ser selada. Já foi pedida; tente de novo daqui a pouco.",
+  "msg.hide_too_long": "Não enviada: demasiado longa para uma mensagem com texto oculto. Encurte-a e envie de novo.",
   "msg.accept_first": "Pode publicar aqui depois de aceitar o convite",
   "msg.too_long": "Mensagem demasiado longa",
   "msg.gone": "Essa mensagem já não existe",

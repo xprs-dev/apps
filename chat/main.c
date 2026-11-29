@@ -1475,14 +1475,26 @@ static void on_xr_redacted(const char *row) {
   /* The core refused it (too long to fit, or no standing in that group): there
    * is no packet and there will be no bubble, so say so rather than leave the
    * composer looking like it swallowed the message. */
-  if (!jbool_def(row, "ok", 1)) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
+  if (!jbool_def(row, "ok", 1)) {
+    char why[16] = "";
+    jstr(row, "reason", why, sizeof(why));
+    /* A 1:1 is sealed like any 1:1, so the core refuses rather than air it
+     * in the clear while the person's key is unknown; it has asked for it. */
+    if (s_eq(why, "no_key"))
+      notify("warning", wtr("msg.hide_no_key", "Not sent: this station's key has not reached you yet, so it cannot be sealed. It has been asked for; try again in a moment."));
+    else if (s_eq(why, "too_long"))
+      notify("warning", wtr("msg.hide_too_long", "Not sent: too long for a message with hidden text. Shorten it and send again."));
+    else
+      notify("warning", wtr("msg.could_not_send", "Could not send"));
+    return;
+  }
   if (!convo[0] || !id[0]) return;
   char parent[8] = "";
   jstr(row, "parent", parent, sizeof(parent));
   /* Sent before the core took the marker as `r:`: the words still begin
    * with it. */
   if (!parent[0]) strip_reply6(m, parent);
-  admit(convo, id, "out", g_call, m, parent, "", "verified", 0, 0, "", "", 0, 1, "");
+  admit(convo, id, "out", g_call, m, parent, "", "verified", jbool(row, "sealed"), 0, "", "", 0, 1, "");
 }
 
 /* ── Statuses at the head of the list (XPRS.md 27) ────────────────────

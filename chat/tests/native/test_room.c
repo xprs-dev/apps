@@ -2814,6 +2814,43 @@ TEST(a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker) {
   CHECK(leak_scan("hidden-text 1:1") == 0);
 }
 
+/* A hidden-text 1:1 goes out SEALED (the core seals its barred words to the
+ * recipient, 2026-11-29): our own bubble carries the lock like any sealed
+ * 1:1, not "plain", also after a reopen. And when the core cannot seal it,
+ * nothing is shown as sent and the person is told why. */
+static int cap_said(const char *needle) {
+  for (int i = cap_n() - 1; i >= 0; i--) if (strstr(cap_nth(i), needle)) return 1;
+  return 0;
+}
+TEST(a_hidden_text_one_to_one_is_sealed_or_not_sent) {
+  fresh();
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"id\":\"b00002\",\"m\":\"pin " BAR3 "\",\"parent\":\"117916\",\"ok\":true,\"sealed\":true}");
+  module_handle_event();
+  const char *b = bubble_with("pin");
+  CHECK(b && bubble_is("pin", "pin " BAR3, "117916"));
+  CHECK(b && !strstr(b, "\"plain\":true"));
+  CHECK(b && strstr(b, "\"obfuscated\":true"));
+  CHECK(leak_scan("sealed hidden-text 1:1") == 0);
+  cap_clear();
+  open_room("X14TNT");
+  b = bubble_with("pin");
+  CHECK(b && !strstr(b, "\"plain\":true"));
+  /* Refused: the key is not known yet, or it is too long once sealed. */
+  cap_clear();
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"ok\":false,\"reason\":\"no_key\"}");
+  module_handle_event();
+  CHECK(cap_said("cannot be sealed"));
+  CHECK(!cap_said("\"ui.convo.msg\""));
+  cap_clear();
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"ok\":false,\"reason\":\"too_long\"}");
+  module_handle_event();
+  CHECK(cap_said("too long for a message with hidden text"));
+  cap_clear();
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"ok\":false}");
+  module_handle_event();
+  CHECK(cap_said("Could not send"));
+}
+
 /* What an older build already stored with the marker in the words (the
  * user's phone holds such rows): drawn as the reply it was. */
 TEST(a_reply_stored_with_its_marker_is_drawn_as_a_reply) {
@@ -2899,6 +2936,7 @@ int main(void) {
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
   run_a_received_reply_in_a_one_to_one_shows_only_the_words();
   run_a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker();
+  run_a_hidden_text_one_to_one_is_sealed_or_not_sent();
   run_a_reply_stored_with_its_marker_is_drawn_as_a_reply();
   run_a_one_to_one_reopened_shows_the_same_words();
   run_words_that_look_like_a_marker_stay_as_typed();
