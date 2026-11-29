@@ -226,12 +226,22 @@ static int bot__message(const char *to, const char *r, const char *text)
     return hal_bot_say(bot__w, bot__len(bot__w));
 }
 
-static int reply(msg_t *m, const char *text) { return bot__message(m->from, m->id, text); }
+/* Set when the message or command being handled was answered: bot__packet
+ * says in the Log when it was not (the owner's first question when a test
+ * message gets nothing back). */
+static int bot__answered;
+
+static int reply(msg_t *m, const char *text)
+{
+    bot__answered = 1;
+    return bot__message(m->from, m->id, text);
+}
 
 static int send_to(const char *call, const char *text) { return bot__message(call, 0, text); }
 
 static int result(cmd_t *c, int code, const char *text)
 {
+    bot__answered = 1;
     char m[200], n[8];
     unsigned k = 0;
     int v = code < 0 ? 500 : code;
@@ -384,6 +394,19 @@ static int bot__ai_answer(const char *msg, unsigned n)
 /* ── the host calls these ─────────────────────────────────────────────── */
 static char bot__ev[8192], bot__topic[48], bot__msg[8192];
 
+/* "on_message returned without an answer to a message from X1ABCD": who
+ * wrote, never their words (the Log reaches the app's log too). */
+static void bot__unanswered(const char *what, const char *from)
+{
+    char l[120] = "";
+    bot__cat(l, bot__eq(what, "a command") ? "on_command" : "on_message", sizeof l);
+    bot__cat(l, " returned without an answer to ", sizeof l);
+    bot__cat(l, what, sizeof l);
+    bot__cat(l, " from ", sizeof l);
+    bot__cat(l, from, sizeof l);
+    bot_log(l);
+}
+
 static void bot__packet(const char *row)
 {
     static char bot[16], type[16], from[16], id[12], text[1200], word[40], arg[300], sealed[8];
@@ -395,13 +418,17 @@ static void bot__packet(const char *row)
         bot__get(row, "text", text, sizeof text);
         bot__get(row, "sealed", sealed, sizeof sealed);
         msg_t m = { from, id, text, bot__eq(sealed, "true"), row };
+        bot__answered = 0;
         on_message(&m);
+        if (!bot__answered) bot__unanswered("a message", from);
     } else if (bot__eq(type, "command")) {
         field(row, "cmd", word, sizeof word);
         field(row, "arg", arg, sizeof arg);
         field(row, "m", text, sizeof text);
         cmd_t c = { from, id, word, arg, text, row };
+        bot__answered = 0;
         on_command(&c);
+        if (!bot__answered) bot__unanswered("a command", from);
     }
 }
 

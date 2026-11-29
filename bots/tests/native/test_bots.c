@@ -335,6 +335,37 @@ int main(void)
     CHECK(!strcmp(g_xmsg_text, "back") && ui_has("Waiting for its answer") && !ui_has("undeclared y"),
           "the script put back as it was built is written to at once, the old error gone");
 
+    /* Turbo Pascal's way: the first build error marks its line in the editor. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_say\",\"fields\":{\"s_say\":\"z\","
+            "\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ z }\"}}");
+    CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{}"), "a build clears the old mark");
+    event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":false,\"ms\":700,\"log\":\"/sdk/bot.h(230): warning: unused\\n"
+                       "/work/source.c(2): undeclared z\\n/work/source.c(3): unexpected token\"}");
+    CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"Line 2: undeclared z\"}"),
+          "the first error of the script's own is marked on its line");
+    message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+
+    /* A runtime error marks the function it came from; Output says what ran. */
+    strcpy(g_usage_extra, ",\"errors\":1,\"lastError\":\"Runtime error in setup: out of bounds memory access\","
+           "\"log\":[\"10:00:01 started\",\"10:00:02 error: Runtime error in setup: out of bounds memory access\","
+           "\"10:00:03 on_message returned without an answer to a message from X1ABCD\"]");
+    g_ui_n = 0;
+    event("core.bots", "{\"usage\":\"X2WX7K\"}");
+    CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"Runtime error in setup: out of bounds"),
+          "a runtime error is marked on the function it happened in");
+    CHECK(ui_has("\"label\":\"Output - ") && ui_has("10:00:01 started\\n10:00:02 error: Runtime error in setup")
+          && ui_has("without an answer to a message from X1ABCD"),
+          "Output shows what the runner and the script wrote, as it comes");
+    g_ui_n = 0;
+    event("core.bots", "{\"usage\":\"X2WX7K\"}");
+    CHECK(!ui_has("s_code__error"), "an error already marked is not marked again");
+
+    /* The stop icon stops it. */
+    message("{\"command\":\"s_stop\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
+    CHECK(strstr(g_last_req, "\"on\":false") != 0, "the stop icon switches the bot off");
+    strcpy(g_usage_extra, "");
+
     /* A template, then writing to it: built and run first, then sent. */
     g_ui_n = 0;
     message("{\"command\":\"s_tpl_watch\"}");

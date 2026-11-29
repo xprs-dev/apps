@@ -978,6 +978,15 @@ where it went; `top` (a function the code names) goes after the last
 was put anywhere, tells where it will go. The Bots wapp's Script screen
 hands its examples (`bots/snippets.json`) this way.
 
+### 14.0.6 An error on a code field: `<name>__error`
+
+`<name>__error` set to `{"line": 4, "text": "Line 4: unexpected token"}`
+marks it as Turbo Pascal did: a red bar over the code says `text`, the
+line's number turns red, and the view and the cursor go to that line (a tap
+on the bar goes there again and opens the keyboard). `{}` clears it. The
+Bots wapp marks a build's first error on its line and a runtime error on the
+function it came from, and clears the mark when it builds again.
+
 ### 14.1 `$type="menu"`
 
 A `<group $type="menu">` collapses into a single icon button. When

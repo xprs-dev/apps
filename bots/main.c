@@ -909,51 +909,171 @@ static char g_note_t[48], g_note_l[300];
 static char g_clog[4096];        /* the compiler's messages when the last build failed */
 static char g_test_bot[12];      /* whose test this is */
 
+/* The first error of the script's own in a compiler log: its line and
+ * "Line 4: unexpected token"; 0 when there is none. Every error, one per
+ * line, goes to [all] when it is given. */
+static int first_error(const char *log, char *text, unsigned cap, char *all, unsigned all_cap)
+{
+    char one[300];
+    const char *p = log;
+    int first = 0;
+    if (text && cap) text[0] = 0;
+    if (all && all_cap) all[0] = 0;
+    while (*p) {
+        unsigned k = 0;
+        while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
+        one[k] = 0;
+        if (*p == '\n') p++;
+        if (!k) continue;
+        const char *q = one;
+        if (b_starts(q, "/work/")) q += 6;
+        if (!b_starts(q, "source.c(")) continue;
+        q += 9;
+        int n = 0;
+        char line[320] = "Line ";
+        unsigned o = b_len(line);
+        while (*q >= '0' && *q <= '9') {
+            n = n * 10 + (*q - '0');
+            if (o + 1 < sizeof line) line[o++] = *q;
+            q++;
+        }
+        line[o] = 0;
+        while (*q && *q != ')') q++;
+        if (*q == ')') q++;
+        if (*q == ':') q++;
+        while (*q == ' ') q++;
+        if (b_starts(q, "warning:")) continue;
+        b_cat(line, ": ", sizeof line);
+        b_cat(line, q, sizeof line);
+        if (!first) {
+            first = n ? n : 1;
+            if (text) b_cpy(text, line, cap);
+        }
+        if (all) {
+            if (all[0]) b_cat(all, "\n", all_cap);
+            b_cat(all, line, all_cap);
+        }
+    }
+    return first;
+}
+
+/* The editor's error mark (Turbo Pascal's red line): the line and what is
+ * wrong there; line 0 clears it. */
+static void code_error(int line, const char *text)
+{
+    b_cpy(g_io, "{\"type\":\"ui.field.set\",\"field\":\"s_code__error\",\"value\":", sizeof g_io);
+    if (line > 0) {
+        b_cat(g_io, "{\"line\":", sizeof g_io);
+        b_num(g_io, (unsigned)line, sizeof g_io);
+        b_cat(g_io, ",\"text\":\"", sizeof g_io);
+        b_jesc(g_io, text, sizeof g_io);
+        b_cat(g_io, "\"}}", sizeof g_io);
+    } else {
+        b_cat(g_io, "{}}", sizeof g_io);
+    }
+    say(g_io);
+}
+
+/* The line where function [name] is defined in the editor's source, or 0. */
+static int line_of_function(const char *name)
+{
+    int line = 1;
+    unsigned n = b_len(name);
+    for (const char *p = g_src; *p; p++) {
+        const char *ls = p;
+        /* a definition starts at the margin (not indented) and is no call */
+        if (*ls != ' ' && *ls != '\t' && *ls != '#' && *ls != '/') {
+            for (const char *q = ls; *q && *q != '\n'; q++) {
+                if ((q == ls || q[-1] == ' ' || q[-1] == '*') && b_starts(q, name) && q[n] == '(') {
+                    const char *e = q;
+                    while (*e && *e != '\n') e++;
+                    if (e > q && e[-1] != ';') return line;
+                }
+            }
+        }
+        while (*p && *p != '\n') p++;
+        if (!*p) break;
+        line++;
+    }
+    return 0;
+}
+
+static unsigned g_seen_errors;   /* the runner's error count already shown */
+static int g_errors_known;       /* g_seen_errors was read for this bot */
+
+/* A runtime error since the last look: marked on the function it came from
+ * ("Runtime error in on_message: out of bounds memory access"). */
+static void runtime_mark(void)
+{
+    unsigned now = num_of(g_usage, "errors");
+    if (!g_errors_known) { g_seen_errors = now; g_errors_known = 1; return; }
+    if (now <= g_seen_errors) return;
+    g_seen_errors = now;
+    char last[320];
+    j_get(g_usage, "lastError", last, sizeof last);
+    if (!b_starts(last, "Runtime error")) return;
+    int line = 1;
+    if (b_starts(last, "Runtime error in ")) {
+        char fn[64];
+        unsigned k = 0;
+        for (const char *q = last + 17; *q && *q != ':' && k + 1 < sizeof fn; q++) fn[k++] = *q;
+        fn[k] = 0;
+        int l = line_of_function(fn);
+        if (l) line = l;
+    }
+    code_error(line, last);
+}
+
 static void out_draw(void)
 {
     if (g_screen != SC_SCRIPT) return;
+    int have = usage_load(g_sel);
+    if (have) runtime_mark();
     details_begin("s_out", "");
-    /* What was written stays in the line above; here only what came of it. */
-    if (g_said[0]) {
-        if (g_unsent[0]) detail("Not sent", g_unsent);
-        else if (!g_clog[0]) detail("Answer", g_heard[0] ? g_heard : "Waiting for its answer...");
-    }
     if (g_clog[0]) {
         /* The script's own errors, as "Line 4: unexpected token"; the
          * header's warnings and the caret lines are the compiler's noise. */
         static char errs[1200];
-        char one[300], first[300] = "";
-        const char *p = g_clog;
-        errs[0] = 0;
-        while (*p) {
+        char first[300] = "";
+        first_error(g_clog, 0, 0, errs, sizeof errs);
+        for (const char *p = g_clog; *p && !first[0]; ) {
             unsigned k = 0;
-            while (*p && *p != '\n') { if (k + 1 < sizeof one) one[k++] = *p; p++; }
-            one[k] = 0;
-            if (*p == '\n') p++;
-            if (!k) continue;
-            if (!first[0] && !b_starts(one, "the compiler exited")) b_cpy(first, one, sizeof first);
-            const char *q = one;
-            if (b_starts(q, "/work/")) q += 6;
-            if (!b_starts(q, "source.c(")) continue;
-            q += 9;
-            char line[320] = "Line ";
-            unsigned n = b_len(line);
-            while (*q && *q != ')' && n + 1 < sizeof line) line[n++] = *q++;
-            line[n] = 0;
-            if (*q == ')') q++;
-            if (*q == ':') q++;
-            while (*q == ' ') q++;
-            if (b_starts(q, "warning:")) continue;
-            b_cat(line, ": ", sizeof line);
-            b_cat(line, q, sizeof line);
-            if (errs[0]) b_cat(errs, "\n", sizeof errs);
-            b_cat(errs, line, sizeof errs);
+            while (p[k] && p[k] != '\n') k++;
+            if (k && !b_starts(p, "the compiler exited")) {
+                unsigned c = k < sizeof first - 1 ? k : sizeof first - 1;
+                for (unsigned i = 0; i < c; i++) first[i] = p[i];
+                first[c] = 0;
+            }
+            p += k;
+            if (*p) p++;
         }
         detail("It did not build", errs[0] ? errs : first[0] ? first : "The compiler stopped.");
-    } else if (!g_said[0] || !b_eq(g_note_t, "Running")) {
-        /* "Running" says only "write to it": said once something was written */
-        detail(g_note_t, g_note_l);
+    } else if (g_said[0]) {
+        /* What was written stays in the line above; here what came of it. */
+        if (g_unsent[0]) detail("Not sent", g_unsent);
+        else detail("Answer", g_heard[0] ? g_heard : "Waiting for its answer...");
     }
+    /* Output: where it stands, then the last lines the runner and the script
+     * wrote (started, stopped, errors, bot_log, a message left unanswered). */
+    static char out[1800];
+    out[0] = 0;
+    unsigned n = have ? arr_len(g_usage, "log") : 0, i = 0;
+    const char *end = g_usage + b_len(g_usage);
+    for (const char *p = have ? arr_first(g_usage, "log") : 0; p; p = arr_next(p), i++) {
+        if (i + 8 < n) continue;
+        char one[240];
+        if (*p != '"' || !wapp_ai__str(p, end, one, sizeof one)) continue;
+        if (out[0]) b_cat(out, "\n", sizeof out);
+        b_cat(out, one, sizeof out);
+    }
+    if (!out[0] || !b_eq(g_note_t, "Running")) {
+        /* the next step, said under the state when it is not just running */
+        if (out[0]) b_cat(out, "\n", sizeof out);
+        b_cat(out, g_note_l, sizeof out);
+    }
+    char head[80] = "Output - ";
+    b_cat(head, g_note_t, sizeof head);
+    detail(head, out);
     details_end("s_out");
 }
 
@@ -978,6 +1098,7 @@ static void script_state(const char *call)
     bot_t *b = bot_of(call);
     char w[600];
     if (!b) return;
+    field_flag("s_stop", "__hidden", !b->on);
     if (g_clog[0]) return;  /* what the compiler said stays until the next build */
     int same = b->script && built_hash(call) == src_hash(g_src);
     if (!b->script)
@@ -990,7 +1111,8 @@ static void script_state(const char *call)
     else if (!b->on)
         script_note("Stopped", "Press the play icon to run it.");
     else
-        script_note("Running", "Write to it above to see what it answers.");
+        script_note("Running", "Write to it above to see what it answers; "
+                               "the stop icon stops it.");
 }
 
 /* ── Test: the owner writes to the bot from this phone ───────────────── */
@@ -1013,6 +1135,7 @@ static void script_open(const char *call)
     script_load(call);
     if (!b_eq(g_test_bot, call)) {
         g_said[0] = g_heard[0] = g_unsent[0] = g_clog[0] = 0;
+        g_errors_known = 0;
         b_cpy(g_test_bot, call, sizeof g_test_bot);
     }
     open_screen("Script", name_of(call), ": script");
@@ -1026,6 +1149,7 @@ static void script_open(const char *call)
     b_cat(g_req, "}", sizeof g_req);
     say(g_req);
     test_watch(1);
+    code_error(0, "");
     script_state(call);
 }
 
@@ -1039,6 +1163,7 @@ static void script_build(const char *call)
     b_jesc(g_req, g_src, sizeof g_req);
     b_cat(g_req, "\"}", sizeof g_req);
     g_building = src_hash(g_src);
+    code_error(0, "");
     if (hal_bots(g_req, b_len(g_req), 0, 0) == 0) script_note("Building", "The compiler runs on this device; a few seconds.");
     else { g_building = 0; script_note("Could not build", "The host refused the request."); }
 }
@@ -1126,6 +1251,11 @@ static void script_built(const char *ev)
     if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
     /* nothing was sent: "It did not build" says why */
     b_cpy(g_clog, log[0] ? log : "It did not build.", sizeof g_clog);
+    {
+        char t[320];
+        int l = first_error(g_clog, t, sizeof t, 0, 0);
+        if (l) code_error(l, t);
+    }
     out_draw();
 }
 
@@ -1430,6 +1560,11 @@ static void on_command(void)
     if (b_eq(cmd, "b_script")) { script_open(g_sel); return; }
     if (b_eq(cmd, "s_run")) { script_run(g_sel); return; }
     if (b_eq(cmd, "s_say")) { script_try(g_sel); return; }
+    if (b_eq(cmd, "s_stop")) {
+        script_take(g_sel);
+        update_on(g_sel, 0);
+        return;
+    }
     if (b_eq(cmd, "s_describe")) { script_take(g_sel); describe_open(); return; }
     if (b_eq(cmd, "d_write")) { describe_write(g_sel); return; }
     if (b_starts(cmd, "s_tpl_")) {
@@ -1499,6 +1634,7 @@ static void drain_events(void)
             if (g_sel[0] && b_eq(who, g_sel) && hal_ui_attached()) {
                 if (g_screen == SC_LOG) draw_log(g_sel);
                 else if (g_screen == SC_BOT) draw_stats(g_sel);
+                else if (g_screen == SC_SCRIPT) out_draw();
             }
         } else if (b_starts(g_topic, "core.bots")) {
             if (b_starts(g_ev, "{\"build\"")) script_built(g_ev);

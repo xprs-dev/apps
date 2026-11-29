@@ -163,6 +163,9 @@ int main(void)
     packet("X2ME00", "message", "ffffff", "X1BEA0", "/weather now", "");
     CHECK(g_http_open && !strcmp(g_http_url, "https://wttr.in/Lisbon?format=3"), "a web page is asked for");
     CHECK(g_said_n == before, "and nothing is said until it answers");
+    CHECK(g_logs_n == 2 && !strcmp(g_logs[1],
+              "on_message returned without an answer to a message from X1BEA0"),
+          "the Log says on_message left it unanswered (who wrote, not their words)");
     host_msg("{\"type\":\"http.done\",\"id\":7}");
     CHECK(!strcmp(last(), "t:message f:X2ME00 d:X1BEA0 r:ffffff m:Lisbon: sunny +18C"),
           "its answer is the reply, to the right person and message");
@@ -173,7 +176,7 @@ int main(void)
     CHECK(strstr(last(), "r:222222 code:404 m:unknown command, try help") != 0, "an unknown word is 404");
 
     host_msg("{\"type\":\"bot.stop\"}");
-    CHECK(g_logs_n == 2 && !strcmp(g_logs[1], "stopped"), "on_stop runs when the host stops it");
+    CHECK(g_logs_n == 3 && !strcmp(g_logs[2], "stopped"), "on_stop runs when the host stops it");
     CHECK(module_tick_interval_ms() == 60000, "the clock is once a minute, no faster");
 
     printf(g_fail ? "\n%d FAILED\n" : "\nall passed\n", g_fail);

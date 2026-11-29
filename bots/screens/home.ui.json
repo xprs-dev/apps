@@ -236,6 +236,12 @@
             "icon": "play"
           },
           {
+            "$": "action",
+            "name": "s_stop",
+            "label": "Stop it",
+            "icon": "stop"
+          },
+          {
             "$": "group",
             "$type": "menu",
             "icon": "more_vert",
