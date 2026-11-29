@@ -264,7 +264,7 @@ static void test_lora_mode(void)
     last_id(id);
     result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:meshtastic nick:roof zone:+01:00");
     const char *st = cap_last("\"field\":\"st_station\"");
-    CHECK(st && strstr(st, "\"label\":\"LoRa\",\"value\":\"XPRS+Meshtastic\""),
+    CHECK(st && strstr(st, "\"label\":\"LoRa\",\"value\":\"+Meshtastic\""),
           "the running mode, shown: %s", st ? st : "");
 
     cap_clear();
@@ -317,7 +317,7 @@ static void test_lora_mode(void)
     last_id(id);
     result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:meshcore nick:roof zone:+01:00");
     const char *st2 = cap_last("\"field\":\"st_station\"");
-    CHECK(st2 && strstr(st2, "\"label\":\"LoRa\",\"value\":\"XPRS+MeshCore\""),
+    CHECK(st2 && strstr(st2, "\"label\":\"LoRa\",\"value\":\"+MeshCore\""),
           "and shown by name: %s", st2 ? st2 : "");
 }
 
@@ -330,17 +330,18 @@ static void test_zdiag(void)
     last_id(id);
     result(ST, id, "code:200 fw:0.1.0 uptime:2h peers:4 zr:power-on zm:58/31/35 zh:1e/1f zn:1/2/3/4 zs:5/6/0 zp:ota_0/2 zc:idx");
     const char *d = cap_last("\"field\":\"st_diag\"");
-    CHECK(d && strstr(d, "\"value\":\"58\",\"unit\":\"KB\",\"hint\":\"largest 31, lowest 35\""),
-          "memory: now, with the largest block and the lowest ever: %s", d ? d : "");
-    CHECK(d && strstr(d, "power-on"), "the reset reason");
+    CHECK(d && strstr(d, "\"hint\":\"58 KB memory free, lowest 35 KB\""),
+          "memory with health, on one card: %s", d ? d : "");
+    const char *st0 = cap_last("\"field\":\"st_station\"");
+    CHECK(st0 && strstr(st0, "last restart: power-on"), "the reset reason, with how long it is up");
     CHECK(d && strstr(d, "\"value\":\"1 part down\""), "zh: one required part is down");
-    CHECK(d && strstr(d, "\"label\":\"Slot\",\"value\":\"ota_0\""), "the OTA slot");
-    CHECK(d && strstr(d, "\"label\":\"Sent\",\"value\":\"5\",\"hint\":\"of 6, failed 0\""),
-          "zs is done/issued/fail on the wire");
+    CHECK(d && !strstr(d, "Slot"), "no OTA slot card: nobody needs it to run a station");
+    CHECK(d && strstr(d, "\"label\":\"ESP-NOW heard\",\"value\":\"1\",\"hint\":\"sent 2, dropped 4\""),
+          "ESP-NOW, when it moved");
     CHECK(d && strstr(d, "\"label\":\"Crashed in\",\"value\":\"idx\""), "a crash, shown");
     CHECK(cap_count("\"field\":\"crash__hidden\",\"value\":false") >= 1, "and its button");
     const char *st = cap_last("\"field\":\"st_station\"");
-    CHECK(st && strstr(st, "\"label\":\"Firmware\",\"value\":\"0.1.0\""), "15.5 tiles from the answer");
+    CHECK(st && strstr(st, "\"hint\":\"XPRS 0.1.0"), "15.5 cards from the answer");
 }
 
 static void test_new_key(void)
@@ -483,22 +484,23 @@ static void test_stats_from_the_core(void)
         char id[7]; last_id(id);
         result(g_st[g_sel].call, id, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
         const char *d = cap_last("\"field\":\"st_diag\"");
-        CHECK(d && strstr(d, "\"value\":\"60\",\"unit\":\"KB\""), "and the figures are on the screen");
+        CHECK(d && strstr(d, "\"hint\":\"60 KB memory free, lowest 30 KB\""), "and the figures are on the screen");
+        CHECK(d && !strstr(d, "ESP-NOW"), "no ESP-NOW card when it carried nothing");
         CHECK(strstr(kv_dump(), "stx.") != 0, "kept for the next open");
     }
     cap_clear();
     command(tap);
     const char *st = cap_last("\"field\":\"st_station\"");
-    CHECK(st && strstr(st, "\"label\":\"Lifetime\",\"value\":\"38day\""), "lifetime, as aired");
-    CHECK(st && strstr(st, "\"label\":\"Records\",\"value\":\"1234\""), "the archive's count");
-    CHECK(st && strstr(st, "\"label\":\"Signal\",\"value\":\"-71\",\"unit\":\"dBm\",\"hint\":\"BLE, 12 s ago\""),
-          "signal and freshness from the core: %s", st ? st : "");
-    CHECK(st && strstr(st, "\"label\":\"Lanes\",\"value\":\"2\",\"hint\":\"ble, lan\""), "every bearer it came in on");
+    CHECK(st && strstr(st, "\"label\":\"Up for\",\"value\":\"26 h\",\"hint\":\"XPRS 0.4.0; 38 days in all; last restart: sw\""), "up, in all, and the last restart, in words: %s", st ? st : "");
+    CHECK(st && strstr(st, "\"label\":\"Keeps\",\"value\":\"1,234\",\"unit\":\"messages\",\"hint\":\"3 messages waiting for their people\""), "what it keeps, mail with it");
+    CHECK(st && strstr(st, "\"label\":\"Heard over\",\"value\":\"BLE\",\"hint\":\"-71 dBm, 12 s ago; lanes: ble, lan\""),
+          "how it is heard, how strong, how lately, on which lanes: %s", st ? st : "");
+    CHECK(st && strstr(st, "\"label\":\"Reaches\",\"value\":\"4\",\"unit\":\"stations\",\"hint\":\"X1WATT, X3MEAV and 1 more\""), "whom it reaches, by name");
     {
         const char *r = cap_last("\"field\":\"reaches\"");
         CHECK(r && strstr(r, "\"title\":\"Reaches 4 stations\"") && strstr(r, "\"id\":\"X1WATT\"")
               && strstr(r, "\"id\":\"X3MEAV\""), "who it reaches, each a row, the true count as the title: %s", r ? r : "-");
-        CHECK(st && strstr(st, "\"label\":\"Disk\",\"value\":\"has room\""), "an archiver that did not say room:no has room");
+        CHECK(st && !strstr(st, "has room"), "no card that says only \"has room\"");
     }
     CHECK(cap_count("\"ui.screen.open\",\"name\":\"Station\"") == 1, "the one Station screen opens");
     {   /* close the open's zdiag so Refresh may send */
@@ -532,7 +534,7 @@ static void test_stats_from_the_core(void)
         cap_clear();
         result(g_st[g_sel].call, id1, "code:200 owner:X1ME77 use:all first:none serve:archive room:no");
         const char *t = cap_last("\"field\":\"st_station\"");
-        CHECK(t && strstr(t, "\"label\":\"Disk\",\"value\":\"full\""), "the station says it, and the tile shows it: %s", t ? t : "-");
+        CHECK(t && strstr(t, "\"label\":\"Room\",\"value\":\"full\""), "the station says it, and the card shows it: %s", t ? t : "-");
         CHECK(cap_count("\"field\":\"room_take__hidden\",\"value\":false") >= 1, "and offers to take people again");
         command("{\"command\":\"room_take\",\"fields\":{}}");
         last_id(id1);
@@ -542,7 +544,7 @@ static void test_stats_from_the_core(void)
     snprintf(w, sizeof w, "t:observation f:%s d:X1ME77 s:mail mail:7 ts:2026-09-10_12:05:01 sig:KKKK", g_st[g_sel].call);
     deliver("xprs.observation", row_to("observation", g_st[g_sel].call, "verified", 1, w));
     st = cap_last("\"field\":\"st_station\"");
-    CHECK(st && strstr(st, "\"label\":\"Mail held\",\"value\":\"3\""), "the core's mail count stands while it has one");
+    CHECK(st && strstr(st, "3 messages waiting"), "the core's mail count stands while it has one");
     char id[7];
     last_id(id);
     result(g_st[g_sel].call, id, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
@@ -1078,11 +1080,11 @@ static void test_station_facts_and_update_over_the_air(void)
     const char *info = cap_last("\"field\":\"info\"");
     const char *tl = cap_last("\"field\":\"st_station\"");
     const char *po = cap_last("\"field\":\"st_policy\"");
-    CHECK(tl && strstr(tl, "{\"id\":\"fw\",\"label\":\"Firmware\",\"value\":\"0.3.1\",\"hint\":\"0.4.0 is available\",\"alert\":true,\"tap\":true}"),
+    CHECK(tl && strstr(tl, "{\"id\":\"fw\",\"label\":\"Up for\",\"value\":\"2 h\",\"hint\":\"XPRS 0.3.1, 0.4.0 is out; 5 days in all\",\"icon\":\"schedule\",\"color\":\"#4DB6AC\",\"alert\":true"),
           "what it runs and what is newer, as a tile: %s", tl ? tl : "");
     CHECK(info && strstr(info, "\"label\":\"Installed\",\"value\":\"today, from this device\""), "when this device installed it");
-    CHECK(tl && strstr(tl, "\"label\":\"Lifetime\",\"value\":\"5day\""), "how long it has run");
-    CHECK(tl && strstr(tl, "\"label\":\"Signal\",\"value\":\"LAN\",\"hint\":\"LAN, 2 s ago\""), "how it is reached: %s", tl ? tl : "");
+    CHECK(tl && strstr(tl, "5 days in all"), "how long it has run");
+    CHECK(tl && strstr(tl, "\"label\":\"Heard over\",\"value\":\"LAN\",\"hint\":\"2 s ago\""), "how it is reached: %s", tl ? tl : "");
     CHECK(po && strstr(po, "\"label\":\"Owner\",\"value\":\"You\""), "whose it is");
     CHECK(info && !strstr(info, "\"value\":\"?\""), "no row of question marks: a fact not known is left out");
     CHECK(cap_last("\"field\":\"update__hidden\",\"value\":false") &&
@@ -1240,9 +1242,9 @@ static void test_this_device_is_listed_as_yours(void)
         result("X3PH0N", id, "code:200 uptime:3h lifetime:9day peers:5 count:812 size:2GB mail:6 "
                              "owner:X1ME77 use:all first:none serve:archive room:yes");
         const char *t = cap_last("\"field\":\"st_station\"");
-        CHECK(t && strstr(t, "\"label\":\"Records\",\"value\":\"812\"") &&
-              strstr(t, "\"label\":\"Disk free\",\"value\":\"2GB\"") &&
-              strstr(t, "\"label\":\"Up\",\"value\":\"3h\""), "and shows them: %s", t ? t : "-");
+        CHECK(t && strstr(t, "\"label\":\"Keeps\",\"value\":\"812\"") &&
+              strstr(t, "\"label\":\"Room for\",\"value\":\"5.3 million\",\"unit\":\"more\",\"hint\":\"2GB free\"") &&
+              strstr(t, "\"label\":\"Up for\",\"value\":\"3 h\""), "and shows them: %s", t ? t : "-");
         const char *po = cap_last("\"field\":\"st_policy\"");
         CHECK(po && strstr(po, "yes, it is an archiver") && strstr(po, "\"label\":\"New people\",\"value\":\"taken\""),
               "with what it does for others: %s", po ? po : "-");
@@ -1319,9 +1321,9 @@ static void test_a_station_owned_elsewhere_is_listed_unheard(void)
     char id[7];
     last_id(id);
     result("X3HOME", id, "code:200 uptime:26h count:1200 size:3GB mail:4");
-    CHECK(cap_count("\"label\":\"Records\",\"value\":\"1200\"") >= 1, "records held");
-    CHECK(cap_count("\"label\":\"Disk free\",\"value\":\"3GB\"") >= 1, "the disk room left, to its owner");
-    CHECK(cap_count("\"label\":\"Mail held\",\"value\":\"4\"") >= 1, "mail held");
+    CHECK(cap_count("\"label\":\"Keeps\",\"value\":\"1,200\"") >= 1, "records held");
+    CHECK(cap_count("\"hint\":\"3GB free\"") >= 1, "the disk room left, to its owner");
+    CHECK(cap_count("4 messages waiting for their people") >= 1, "mail held");
     g_mock_owned = "";
 }
 

@@ -419,16 +419,6 @@ static void tile(const char *id, const char *label, const char *value,
 
 /* The Signal tile: the level as the number, the bearer and the age as the
  * hint, so a phone-width tile is not cut short. */
-static void signal_tile(const st_t *s, int have_host, unsigned long long agoms, int alert)
-{
-    char b[24], hint[48] = "", num[12] = "";
-    int rssi = 0;
-    signal_parts(s, have_host, b, sizeof b, &rssi);
-    if (rssi) { dv_cpy(num, "-", sizeof num); dv_cat_u(num, (unsigned)(rssi < 0 ? -rssi : rssi), sizeof num); }
-    dv_cpy(hint, b, sizeof hint);
-    if (have_host) { char ago[24]; ago_words(agoms, ago, sizeof ago); dv_cat(hint, ", ", sizeof hint); dv_cat(hint, ago, sizeof hint); }
-    tile("signal", "Signal", rssi ? num : b, rssi ? "dBm" : "", rssi || have_host ? hint : "", "", alert);
-}
 
 /* ── Screens ──────────────────────────────────────────────────────────── */
 static void log_line(const char *call, const char *text)
@@ -748,6 +738,9 @@ static void push_reaches(const st_t *s, int have)
     }
     dv_cat(g_out, "]}", sizeof g_out);
     say(g_out);
+    /* Nothing to list is nothing on the page: the Reaches card says the
+     * count, and an empty block saying so took half a phone screen. */
+    flag_hidden("reaches", !list[0]);
 }
 
 /* Where it is, on the small still map, when it said so (decimal lat,lon). */
@@ -1030,103 +1023,229 @@ static int slashes(const char *v, char out[4][16])
     return n;
 }
 
+/* One score card (the Bots wapp's look): its glyph in a tinted badge, the
+ * card washed with its colour, the figure, and one line that says what the
+ * figure means. Every card opens what is behind it (push_tile). */
+static void card(const char *id, const char *label, const char *value, const char *unit,
+                 const char *hint, const char *icon, const char *color, int alert)
+{
+    unsigned n = dv_len(g_out);
+    if (g_out[n - 1] != '[') dv_cat(g_out, ",", sizeof g_out);
+    dv_cat(g_out, "{\"id\":\"", sizeof g_out);
+    dv_jesc(g_out, id, sizeof g_out);
+    dv_cat(g_out, "\",\"label\":\"", sizeof g_out);
+    dv_jesc(g_out, label, sizeof g_out);
+    dv_cat(g_out, "\",\"value\":\"", sizeof g_out);
+    dv_jesc(g_out, value && value[0] ? value : g_empty, sizeof g_out);
+    dv_cat(g_out, "\"", sizeof g_out);
+    if (unit && unit[0]) { dv_cat(g_out, ",\"unit\":\"", sizeof g_out); dv_jesc(g_out, unit, sizeof g_out); dv_cat(g_out, "\"", sizeof g_out); }
+    if (hint && hint[0]) { dv_cat(g_out, ",\"hint\":\"", sizeof g_out); dv_jesc(g_out, hint, sizeof g_out); dv_cat(g_out, "\"", sizeof g_out); }
+    dv_cat(g_out, ",\"icon\":\"", sizeof g_out); dv_cat(g_out, icon, sizeof g_out);
+    dv_cat(g_out, "\",\"color\":\"", sizeof g_out); dv_cat(g_out, color, sizeof g_out);
+    dv_cat(g_out, "\"", sizeof g_out);
+    if (alert) dv_cat(g_out, ",\"alert\":true", sizeof g_out);
+    dv_cat(g_out, ",\"tap\":true}", sizeof g_out);
+}
+
+/* A span as a station airs it ("26h", "38day", "5m") as a person reads
+ * it ("26 h", "38 days", "5 min"), in place. */
+static void span_words(char *v, unsigned cap)
+{
+    unsigned n = 0;
+    const char *p = v;
+    for (; *p >= '0' && *p <= '9'; p++) n = n * 10 + (unsigned)(*p - '0');
+    if (p == v || !*p) return;
+    const char *u = dv_starts(p, "day") || dv_eq(p, "d") ? (n == 1 ? " day" : " days")
+                  : dv_eq(p, "h") ? " h" : dv_eq(p, "m") ? " min" : dv_eq(p, "s") ? " s"
+                  : dv_eq(p, "w") ? (n == 1 ? " week" : " weeks") : 0;
+    if (!u) return;
+    v[0] = 0;
+    dv_cat_u(v, n, cap);
+    dv_cat(v, u, cap);
+}
+
+static int has_comma(const char *v) { for (; *v; v++) if (*v == ',') return 1; return 0; }
+
+/* "1234567" as "1,234,567". */
+static void thousands(unsigned long long v, char *out, unsigned cap)
+{
+    char d[24];
+    int n = 0;
+    do { d[n++] = (char)('0' + v % 10); v /= 10; } while (v && n < 20);
+    out[0] = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        char c[2] = { d[i], 0 };
+        dv_cat(out, c, cap);
+        if (i && i % 3 == 0) dv_cat(out, ",", cap);
+    }
+}
+
+/* size: (XPRS.md 13.0.2, free space: "50GB", "832KB", "1.5MB") in bytes;
+ * 0 when it does not read. */
+static unsigned long long size_bytes(const char *v)
+{
+    unsigned long long whole = 0, frac = 0, div = 1;
+    const char *p = v;
+    for (; *p >= '0' && *p <= '9'; p++) whole = whole * 10 + (unsigned)(*p - '0');
+    if (*p == '.') for (p++; *p >= '0' && *p <= '9'; p++) if (div < 1000) { frac = frac * 10 + (unsigned)(*p - '0'); div *= 10; }
+    unsigned long long m = 1;
+    char u = dv_up(*p);
+    if (u == 'K') m = 1024ULL; else if (u == 'M') m = 1048576ULL;
+    else if (u == 'G') m = 1073741824ULL; else if (u == 'T') m = 1099511627776ULL;
+    else if (u != 'B') return 0;
+    return whole * m + frac * m / div;
+}
+
+/* What a message takes on a station's disk, wire and index together: the
+ * basis of "room for about N more messages", said on the card's page. */
+#define MSG_BYTES 400ULL
+
 static void stats_tiles(void)
 {
     if (g_sel < 0 || g_sel >= g_nst) return;
     st_t *s = &g_st[g_sel];
     int have = host_facts(s);
-    char v[64], w[4][16];
+    int self = is_this_device(s);
+    char v[64], h[96], w[4][16];
     g_empty = s->asking ? "..." : "?";
 
-    /* 15.5: what the core heard the station say about itself. */
+    /* What anybody may know about it (15.5), a card per question: what it
+     * keeps, how much more it can keep, whom it reaches, how it is heard,
+     * how long it has been running, what it runs. */
     tiles_begin("st_station");
-    /* What a person comes here to learn first: what it holds, whether it
-     * has room, how many it reaches, how it is heard; then how long it has
-     * been up and what it runs. */
-    v[0] = 0; if (have) dv_json(g_host, "count", v, sizeof v);
-    tile("count", "Records", v[0] ? v : s->count, "", "messages and posts it keeps", "", 0);
-    v[0] = 0; if (have) dv_json(g_host, "mail", v, sizeof v);
-    tile("mail", "Mail held", v[0] ? v : s->mail, "", "waiting for other people", "", 0);
-    {   /* Disk: the room it still offers, which only its owner is told
-         * (zdiag size:); anybody may read whether it takes new people
-         * (13.0.2 room:). */
-        char serve[48];
-        serve_of(s, have, serve, sizeof serve);
+    {   /* Keeps: the records, and the mail among them waiting for people. */
+        char c[24] = "", m[24] = "";
+        if (have) { dv_json(g_host, "count", c, sizeof c); dv_json(g_host, "mail", m, sizeof m); }
+        if (!c[0]) dv_cpy(c, s->count, sizeof c);
+        if (!m[0]) dv_cpy(m, s->mail, sizeof m);
+        h[0] = 0;
+        if (m[0]) { dv_cpy(h, dv_eq(m, "0") ? "no mail waiting" : m, sizeof h); if (!dv_eq(m, "0")) dv_cat(h, dv_eq(m, "1") ? " message waiting for its person" : " messages waiting for their people", sizeof h); }
+        char big[24] = "";
+        if (c[0]) { unsigned long long n = 0; for (const char *p = c; *p >= '0' && *p <= '9'; p++) n = n * 10 + (unsigned)(*p - '0'); thousands(n, big, sizeof big); }
+        card("count", "Keeps", big, "messages", h, "inventory_2", "#4FC3F7", 0);
+    }
+    {   /* Room: how many more it can keep, from the free space it states
+         * (size:). A station that keeps nobody's messages has no such card,
+         * and "has room" is not a figure. */
+        unsigned long long free = s->room[0] ? size_bytes(s->room) : 0;
         int closed = dv_eq(s->pol_room, "no");
-        if (s->room[0])
-            tile("room", "Disk free", s->room, "", closed ? "not taking new people" : "for other people's messages", "", closed);
-        else if (has_word(serve, "archive"))
-            tile("room", "Disk", closed ? "full" : "has room", "", closed ? "not taking new people" : "takes new people", "", closed);
+        if (free) {
+            char n[24];
+            unsigned long long more = free / MSG_BYTES;
+            if (more >= 1000000ULL) {
+                /* "5.4 million": a seven-digit figure tells nobody more. */
+                n[0] = 0;
+                dv_cat_u(n, (unsigned)(more / 1000000ULL), sizeof n);
+                dv_cat(n, ".", sizeof n);
+                dv_cat_u(n, (unsigned)(more % 1000000ULL / 100000ULL), sizeof n);
+                dv_cat(n, " million", sizeof n);
+            } else thousands(more, n, sizeof n);
+            dv_cpy(h, s->room, sizeof h);
+            dv_cat(h, closed ? " free; not taking new people" : " free", sizeof h);
+            card("room", "Room for", n, "more", h, "archive", "#FFB74D", closed);
+        } else if (closed) {
+            card("room", "Room", "full", "", "not taking new people", "archive", "#FFB74D", 1);
+        }
     }
-    v[0] = 0; if (have) dv_json(g_host, "peers", v, sizeof v);
-    tile("peers", "Reaches", v[0] ? v : s->peers, "", "stations it hears", "", 0);
-    if (!is_this_device(s)) signal_tile(s, have, have ? host_num("agoMs") : 0, 0);
-    v[0] = 0; if (have) dv_json(g_host, "uptime", v, sizeof v);
-    tile("up", "Up", v[0] ? v : s->uptime, "", "since its last restart", "", 0);
-    v[0] = 0; if (have) dv_json(g_host, "lifetime", v, sizeof v);
-    if (v[0] || s->life[0]) tile("life", "Lifetime", v[0] ? v : s->life, "", "across every restart", "", 0);
-    v[0] = 0; if (have) dv_json(g_host, "fw", v, sizeof v);
-    if (!v[0]) dv_cpy(v, s->fw, sizeof v);
-    if (!(s->soft || is_this_device(s)) || v[0]) {
-        char hint[40] = "";
-        if (behind(v)) { dv_cpy(hint, g_latest, sizeof hint); dv_cat(hint, " is available", sizeof hint); }
-        tile("fw", "Firmware", v, "", hint, "", behind(v));
+    {   /* Reaches: how many it hears, and the first of them by name. */
+        char p[16] = "", list[200] = "";
+        if (have) { dv_json(g_host, "peers", p, sizeof p); dv_json_list(g_host, "hears", list, sizeof list); }
+        if (!p[0]) dv_cpy(p, s->peers, sizeof p);
+        h[0] = 0;
+        if (list[0]) {
+            /* It named more than it counted (a count from an older beacon):
+             * the names are the newer fact. */
+            unsigned named = 1, cnt = 0;
+            for (const char *q = list; *q; q++) if (*q == ',') named++;
+            for (const char *q = p; *q >= '0' && *q <= '9'; q++) cnt = cnt * 10 + (unsigned)(*q - '0');
+            if (named > cnt) { p[0] = 0; dv_cat_u(p, named, sizeof p); }
+            unsigned commas = 0, o = 0;
+            for (const char *q = list; *q && o < 40; q++) {
+                if (*q == ' ') continue;
+                if (*q == ',') { if (++commas == 3) break; dv_cat(h, ", ", sizeof h); o += 2; continue; }
+                char c2[2] = { *q, 0 }; dv_cat(h, c2, sizeof h); o++;
+            }
+            unsigned total = 0; for (const char *q = p; *q >= '0' && *q <= '9'; q++) total = total * 10 + (unsigned)(*q - '0');
+            if (total > 3) { dv_cat(h, " and ", sizeof h); dv_cat_u(h, total - 3, sizeof h); dv_cat(h, " more", sizeof h); }
+        } else if (dv_eq(p, "0")) dv_cpy(h, "hears no station now", sizeof h);
+        card("peers", "Reaches", p, dv_eq(p, "1") ? "station" : "stations", h, "hub", "#BA68C8", 0);
     }
-    v[0] = 0; if (have) dv_json_list(g_host, "bearers", v, sizeof v);
-    {   /* the count as the figure, the lanes as the hint: a phone-width
-         * tile has room for "2" and not for "ble, lan" */
-        char n[4] = "";
-        if (v[0]) { int c = 1; for (const char *p = v; *p; p++) if (*p == ',') c += 1; dv_cat_u(n, (unsigned)c, sizeof n); }
-        if (!is_this_device(s)) tile("bearers", "Lanes", n, "", v, "", 0);
+    if (!self) {   /* Heard: over what, how strong, how lately, on how many lanes. */
+        char b[24], lanes[64] = "";
+        int rssi = 0;
+        signal_parts(s, have, b, sizeof b, &rssi);
+        h[0] = 0;
+        if (rssi) { dv_cpy(h, "-", sizeof h); dv_cat_u(h, (unsigned)(rssi < 0 ? -rssi : rssi), sizeof h); dv_cat(h, " dBm", sizeof h); }
+        if (have) { char ago[24]; ago_words(host_num("agoMs"), ago, sizeof ago); if (h[0]) dv_cat(h, ", ", sizeof h); dv_cat(h, ago, sizeof h); }
+        if (have) dv_json_list(g_host, "bearers", lanes, sizeof lanes);
+        if (lanes[0] && has_comma(lanes)) { dv_cat(h, h[0] ? "; lanes: " : "lanes: ", sizeof h); dv_cat(h, lanes, sizeof h); }
+        card("signal", "Heard over", b, "", h, "radar", "#81C784", 0);
+    }
+    {   /* Running: since the last restart, and in all. */
+        char up[24] = "", life[24] = "";
+        if (have) { dv_json(g_host, "uptime", up, sizeof up); dv_json(g_host, "lifetime", life, sizeof life); }
+        if (!up[0]) dv_cpy(up, s->uptime, sizeof up);
+        if (!life[0]) dv_cpy(life, s->life, sizeof life);
+        span_words(up, sizeof up);
+        span_words(life, sizeof life);
+        /* What it runs goes on the same card: one figure alone on a row
+         * was half a screen for "0.6.0". */
+        v[0] = 0; if (have) dv_json(g_host, "fw", v, sizeof v);
+        if (!v[0]) dv_cpy(v, s->fw, sizeof v);
+        int old = behind(v);
+        h[0] = 0;
+        if (v[0]) {
+            dv_cpy(h, "XPRS ", sizeof h); dv_cat(h, v, sizeof h);
+            if (old) { dv_cat(h, ", ", sizeof h); dv_cat(h, g_latest, sizeof h); dv_cat(h, " is out", sizeof h); }
+            else if (g_latest[0]) dv_cat(h, ", the newest", sizeof h);
+        }
+        if (life[0]) { dv_cat(h, h[0] ? "; " : "", sizeof h); dv_cat(h, life, sizeof h); dv_cat(h, " in all", sizeof h); }
+        if (s->reset[0] && !dv_eq(s->reset, "unknown")) { dv_cat(h, h[0] ? "; last restart: " : "last restart: ", sizeof h); dv_cat(h, s->reset, sizeof h); }
+        card(old ? "fw" : "up", "Up for", up, "", h, "schedule", "#4DB6AC", old || dv_eq(s->reset, "panic"));
     }
     v[0] = 0; if (have) dv_json(g_host, "sig", v, sizeof v);
-    if (dv_eq(v, "forged")) tile("sig", "Signatures", v, "", "somebody is using its callsign", "", 1);
+    if (dv_eq(v, "forged")) card("sig", "Signatures", "forged", "", "somebody is using its callsign", "error", "#EF5350", 1);
     if (s->lora[0])
-        tile("lora", "LoRa", dv_eq(s->lora, "meshtastic") ? "XPRS+Meshtastic"
-                           : dv_eq(s->lora, "meshcore") ? "XPRS+MeshCore" : "XPRS",
-             "", "which network shares its channel", "", 0);
+        card("lora", "LoRa", dv_eq(s->lora, "meshtastic") ? "+Meshtastic" : dv_eq(s->lora, "meshcore") ? "+MeshCore" : "XPRS",
+             "", s->freq[0] ? s->freq : "which network shares its channel", "cell_tower", "#7986CB", 0);
     tiles_end();
 
-    /* The firmware's own words (cmd:zdiag, its owner only). Nothing at
-     * all for anybody else, nor for a phone or a server, which answers the
-     * same ask with what it holds (the tiles above). */
+    /* The firmware's own words (cmd:zdiag, its owner only), as two cards:
+     * is every part of it up and how much memory is left; and, only when
+     * it carries any, its ESP-NOW traffic. Nothing for anybody else, nor
+     * for a phone or a server. */
     tiles_begin("st_diag");
-    int board = s->heap[0] || s->reset[0] || s->health[0] || s->slot[0] || s->radio[0] || s->crash[0];
-    if (!s->mine || (!board && (s->soft || is_this_device(s)))) {
+    int board = s->heap[0] || s->reset[0] || s->health[0] || s->radio[0] || s->crash[0];
+    if (!s->mine || (!board && (s->soft || self))) {
         tiles_end();
         g_empty = "?";
         return;
     }
-    if (s->heap[0]) {
-        int n = slashes(s->heap, w);
-        char hint[48] = "";
-        if (n >= 3) { dv_cpy(hint, "largest ", sizeof hint); dv_cat(hint, w[1], sizeof hint); dv_cat(hint, ", lowest ", sizeof hint); dv_cat(hint, w[2], sizeof hint); }
-        tile("heap", "Free memory", w[0], "KB", hint, "", 0);
-    } else {
-        tile("heap", "Free memory", "", "KB", "", "", 0);
+    {
+        char hw[24] = "";
+        if (s->health[0]) health_words(s->health, hw, sizeof hw);
+        h[0] = 0;
+        if (s->heap[0]) {
+            int n = slashes(s->heap, w);
+            dv_cpy(h, w[0], sizeof h); dv_cat(h, " KB memory free", sizeof h);
+            if (n >= 3) { dv_cat(h, ", lowest ", sizeof h); dv_cat(h, w[2], sizeof h); dv_cat(h, " KB", sizeof h); }
+        }
+        card("health", "Health", hw, "", h, "monitor_heart", "#E57373", s->health[0] && !dv_eq(hw, "all up"));
     }
-    tile("reset", "Last reset", s->reset, "", "", "", dv_eq(s->reset, "panic"));
-    if (s->health[0]) { health_words(s->health, v, sizeof v); tile("health", "Health", v, "", s->health, "", !dv_eq(v, "all up")); }
-    else tile("health", "Health", "", "", "", "", 0);
-    if (s->slot[0]) { slashes(s->slot, w); tile("slot", "Slot", w[0], "", "the OTA slot in use", "", 0); }
-    else tile("slot", "Slot", "", "", "the OTA slot in use", "", 0);
     if (s->radio[0]) {
-        /* "rx/tx/cancel/drop done/issued/fail" as kept by take_state. */
-        char zn[24] = "", zs[24] = "";
+        /* "rx/tx/cancel/drop done/issued/fail": shown only when it moved. */
+        char zn[24] = "";
         unsigned i = 0, o = 0;
         for (; s->radio[i] && s->radio[i] != ' ' && o < sizeof zn - 1; i++) zn[o++] = s->radio[i];
         zn[o] = 0;
-        if (s->radio[i] == ' ') dv_cpy(zs, s->radio + i + 1, sizeof zs);
         int n = slashes(zn, w);
-        char hint[48] = "";
-        if (n >= 4) { dv_cpy(hint, "sent ", sizeof hint); dv_cat(hint, w[1], sizeof hint); dv_cat(hint, ", dropped ", sizeof hint); dv_cat(hint, w[3], sizeof hint); }
-        tile("radio", "ESP-NOW heard", w[0], "", hint, "", 0);
-        n = slashes(zs, w);
-        hint[0] = 0;
-        if (n >= 3) { dv_cpy(hint, "of ", sizeof hint); dv_cat(hint, w[1], sizeof hint); dv_cat(hint, ", failed ", sizeof hint); dv_cat(hint, w[2], sizeof hint); }
-        tile("sent", "Sent", w[0], "", hint, "", n >= 3 && !dv_eq(w[2], "0"));
+        if (n >= 4 && !(dv_eq(w[0], "0") && dv_eq(w[1], "0"))) {
+            dv_cpy(h, "sent ", sizeof h); dv_cat(h, w[1], sizeof h);
+            dv_cat(h, ", dropped ", sizeof h); dv_cat(h, w[3], sizeof h);
+            card("radio", "ESP-NOW heard", w[0], "", h, "cell_tower", "#FFD54F", !dv_eq(w[3], "0"));
+        }
     }
-    if (s->crash[0]) tile("crash", "Crashed in", s->crash, "", "tap Crash report", "", 1);
+    if (s->crash[0]) card("crash", "Crashed in", s->crash, "", "tap for the crash report", "bug_report", "#EF5350", 1);
     tiles_end();
     g_empty = "?";
 }
@@ -1157,6 +1276,13 @@ static void push_tile(const char *id)
     det_begin("tile_info");
     if (dv_eq(id, "room")) {
         det_section("Disk");
+        if (s->room[0] && size_bytes(s->room)) {
+            char est[48];
+            thousands(size_bytes(s->room) / MSG_BYTES, est, sizeof est);
+            dv_cat(est, " more messages", sizeof est);
+            det_row("Room for about", est);
+            det_row("Counted as", "400 bytes a message: the message and its place in the index");
+        }
         det_row("Free for other people", s->room[0] ? s->room
                 : s->mine ? (s->asking ? "asking..." : "not reported") : "only its owners are told");
         det_row("Takes new people", !arch ? "no: it keeps nobody's messages" : closed ? "no" : "yes");
@@ -1209,12 +1335,11 @@ static void push_tile(const char *id)
             dv_json(g_host, "sig", v, sizeof v);
             det_row("Signatures", dv_eq(v, "forged") ? "forged: somebody is using its callsign" : v);
         } else det_row("Last heard", "not this hour");
-    } else if (dv_eq(id, "up") || dv_eq(id, "life")) {
+    } else if (dv_eq(id, "up") || dv_eq(id, "life") || dv_eq(id, "fw") || dv_eq(id, "lora")) {
         det_section("Running");
         row_num("Since its last restart", "uptime", s->uptime);
         row_num("Across every restart", "lifetime", s->life);
         det_row("Last reset", s->reset);
-    } else if (dv_eq(id, "fw") || dv_eq(id, "lora")) {
         det_section("Firmware");
         fw_of(s, have, v, sizeof v);
         det_row("Runs", v[0] ? v : (s->soft ? "the XPRS app or server" : ""));
