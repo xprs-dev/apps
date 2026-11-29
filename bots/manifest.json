@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.bots",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "kind": "app",
   "title": "Bots",
   "description": "Bots: scripts with a callsign of their own that answer messages and commands.",
