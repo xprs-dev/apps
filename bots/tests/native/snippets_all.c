@@ -28,7 +28,7 @@ static void got_answer(int ok, const char *answer, void *ctx)
     if (ok) send_to(owner(), answer);
 }
 
-void snippets_message(msg_t *m)
+void on_message(msg_t *m)
 {
     char line[700] = "You said: ";
     /* Answer: Answer a message */
@@ -101,7 +101,7 @@ void snippets_message(msg_t *m)
     ask_ai(m->text, got_answer, 0);
 }
 
-void snippets_command(cmd_t *c)
+void on_command(cmd_t *c)
 {
     char line[200] = "";
     /* Answer: Answer a command */
@@ -113,7 +113,7 @@ void snippets_command(cmd_t *c)
     }
 }
 
-void snippets_minute(void)
+void every_minute(void)
 {
     /* Answer: Write to somebody */
     send_to(owner(), "Something happened");
@@ -138,10 +138,12 @@ void snippets_minute(void)
     }
 }
 
-void snippets_setup(void)
+void setup(void)
 {
     /* Database: Make a table */
     db_exec("CREATE TABLE IF NOT EXISTS notes (who TEXT, text TEXT, ts INTEGER)", 0);
     /* Database: Make an index */
     db_exec("CREATE INDEX IF NOT EXISTS notes_by_who ON notes (who)", 0);
 }
+
+void on_stop(void) { }

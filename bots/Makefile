@@ -2,4 +2,6 @@
 #   tests: sh tests/native/run.sh   (plain C against a mock host, no wasm)
 MODULE_NAME := app
 MODULE_SRCS := main.c
+# Rebuilt when the templates or the Insert examples change alone.
+MODULE_DEPS := template_c.h snippets.h
 include ../sdk/Makefile.common

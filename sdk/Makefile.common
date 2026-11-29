@@ -43,8 +43,10 @@ OUTPUT := $(MODULE_NAME).wasm
 
 all: $(OUTPUT)
 
-$(OUTPUT): $(MODULE_SRCS)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+# MODULE_DEPS: headers the sources include that change on their own (a
+# generated one): the module is rebuilt when they do. Not compiled.
+$(OUTPUT): $(MODULE_SRCS) $(MODULE_DEPS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(MODULE_SRCS)
 	@echo "Built $(OUTPUT) ($$(wc -c < $(OUTPUT)) bytes)"
 
 # ── Tests build ────────────────────────────────────────────────

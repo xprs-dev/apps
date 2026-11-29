@@ -64,8 +64,12 @@ TEMPLATE = {
     'minute': [],
     'setup': [],
 }
+# The bot's own functions: the file is a whole bot, so the compiler on the
+# phone links it too (the app's bot_script_test builds it there).
+FUNC = {'message': 'on_message', 'command': 'on_command',
+        'minute': 'every_minute', 'setup': 'setup'}
 for where, sig in SIG.items():
-    body.append('void snippets_%s(%s)' % (where, sig))
+    body.append('void %s(%s)' % (FUNC[where], sig))
     body.append('{')
     for ln in TEMPLATE[where]:
         body.append('    ' + ln)
@@ -79,6 +83,8 @@ for where, sig in SIG.items():
                 body.append('    ' + ln if ln else '')
     body.append('}')
     body.append('')
+body.append('void on_stop(void) { }')
+body.append('')
 with open(os.path.join(BOT, 'tests', 'native', 'snippets_all.c'), 'w') as f:
     f.write('\n'.join(body))
 print('snippets: %d examples, %d bytes' % (n, len(compact)))
