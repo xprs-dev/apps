@@ -999,6 +999,7 @@ static int line_of_function(const char *name)
 }
 
 static unsigned g_seen_errors;   /* the runner's error count already shown */
+static int g_failed;             /* the test message ended in a runtime error */
 static int g_errors_known;       /* g_seen_errors was read for this bot */
 
 /* A runtime error since the last look: marked on the function it came from
@@ -1009,6 +1010,7 @@ static void runtime_mark(void)
     if (!g_errors_known) { g_seen_errors = now; g_errors_known = 1; return; }
     if (now <= g_seen_errors) return;
     g_seen_errors = now;
+    if (g_said[0] && !g_heard[0]) g_failed = 1;
     char last[320];
     j_get(g_usage, "lastError", last, sizeof last);
     if (!b_starts(last, "Runtime error")) return;
@@ -1051,6 +1053,8 @@ static void out_draw(void)
     } else if (g_said[0]) {
         /* What was written stays in the line above; here what came of it. */
         if (g_unsent[0]) detail("Not sent", g_unsent);
+        else if (g_failed && !g_heard[0])
+            detail("No answer", "The script stopped with an error, marked in red over the code.");
         else detail("Answer", g_heard[0] ? g_heard : "Waiting for its answer...");
     }
     /* Output: where it stands, then the last lines the runner and the script
@@ -1060,7 +1064,7 @@ static void out_draw(void)
     unsigned n = have ? arr_len(g_usage, "log") : 0, i = 0;
     const char *end = g_usage + b_len(g_usage);
     for (const char *p = have ? arr_first(g_usage, "log") : 0; p; p = arr_next(p), i++) {
-        if (i + 8 < n) continue;
+        if (i + 6 < n) continue;
         char one[240];
         if (*p != '"' || !wapp_ai__str(p, end, one, sizeof one)) continue;
         if (out[0]) b_cat(out, "\n", sizeof out);
@@ -1216,6 +1220,7 @@ static void script_try(const char *call)
     if (!text[0]) return;
     b_cpy(g_said, text, sizeof g_said);
     g_heard[0] = g_unsent[0] = g_clog[0] = 0;
+    g_failed = 0;
     out_draw();
     b_cpy(g_pending, text, sizeof g_pending);
     script_run(call);
@@ -1251,6 +1256,9 @@ static void script_built(const char *ev)
     if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
     /* nothing was sent: "It did not build" says why */
     b_cpy(g_clog, log[0] ? log : "It did not build.", sizeof g_clog);
+    /* Output's head says so too, not "Building" */
+    b_cpy(g_note_t, "Did not build", sizeof g_note_t);
+    b_cpy(g_note_l, "Fix the line marked in red, then press play or write to it again.", sizeof g_note_l);
     {
         char t[320];
         int l = first_error(g_clog, t, sizeof t, 0, 0);

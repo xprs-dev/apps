@@ -344,6 +344,7 @@ int main(void)
                        "/work/source.c(2): undeclared z\\n/work/source.c(3): unexpected token\"}");
     CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"Line 2: undeclared z\"}"),
           "the first error of the script's own is marked on its line");
+    CHECK(ui_has("\"label\":\"Output - Did not build\""), "Output's head says it did not build");
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\"}}");
 
     /* A runtime error marks the function it came from; Output says what ran. */
@@ -354,6 +355,8 @@ int main(void)
     event("core.bots", "{\"usage\":\"X2WX7K\"}");
     CHECK(ui_has("\"field\":\"s_code__error\",\"value\":{\"line\":2,\"text\":\"Runtime error in setup: out of bounds"),
           "a runtime error is marked on the function it happened in");
+    CHECK(ui_has("\"label\":\"No answer\",\"value\":\"The script stopped with an error"),
+          "the message it failed on is said to have no answer, not left waiting");
     CHECK(ui_has("\"label\":\"Output - ") && ui_has("10:00:01 started\\n10:00:02 error: Runtime error in setup")
           && ui_has("without an answer to a message from X1ABCD"),
           "Output shows what the runner and the script wrote, as it comes");
