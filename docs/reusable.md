@@ -141,3 +141,16 @@
   `hal_xprs_message`. All in `ui.prompt` dialogs (chips, input): no screen of
   its own. `opengroup_open` is the check and the opening of a `#name`.
 
+## A bot's script (sdk/bot.h)
+
+- `sdk/bot.h`: the whole SDK of a scripted bot, header-only, over the HAL:
+  `reply`, `result`, `send_to`, `http_get` (answered on `http.done`),
+  `ask_ai` (through `wapp_ai.h`), `db_exec` / `db_query` (its own zx
+  database), `kv_get` / `kv_set`, `field(row, key)`, `starts`, `append`,
+  `number`, `me()`, `owner()`. A new helper a script needs goes here, not in
+  a template.
+- `bots/t_*.c`: the templates (hello, echo, web watcher, daily digest),
+  embedded by `bots/tools/embed_template.py`; `tests/native/run.sh`
+  compiles each and runs the hello one against a stand-in host.
+- Bots wapp: `card(...)` writes one score card; `test_watch(on)` holds a
+  subscription only while the Script screen is open.

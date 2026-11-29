@@ -1023,6 +1023,13 @@ popup with two extra entries:
 }
 ```
 
+**`"appbar": true`** on the group puts it in the host's title bar instead
+of the screen body, on a tab screen and on a screen opened with
+`ui.screen.open` alike. An action the wapp hides with `<name>__hidden`
+leaves the bar too, so the icons follow the state (the Bots wapp shows Start
+or Stop, never both). Without it the group is drawn as a right-aligned row
+at the top of the screen, as before.
+
 Multiple screens can each declare their own `header-actions` —
 the host swaps the AppBar contents on tab change so each screen
 gets its own action set. A screen with no `header-actions` group
@@ -1034,6 +1041,16 @@ fall back to `Icons.menu`. The `<action>` elements inside
 `header-actions` are icon-only — `label` is used as the fallback
 tooltip but is not rendered next to the icon, since AppBar real
 estate is tight.
+
+### 14.2.1 Score cards: `$type="stats"` with `icon` and `color`
+
+A stats field is filled with `{"type":"ui.stats.set","field","tiles":[...]}`;
+each tile is `{id, label, value, unit?, hint?, spark?: [numbers],
+progress?: 0..1, alert?: bool, tap?: bool}`. Add `icon` (a name from the
+icon list) and `color` (`#RRGGBB`) and the tile becomes a score card: the
+glyph in a tinted badge, the card washed with the colour, the sparkline and
+bar drawn in it; `alert` turns it red. Tiles with a `spark` take a whole row.
+The Bots wapp's Usage screen is the example.
 
 ### 14.3 `$type="cards"`
 
