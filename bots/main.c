@@ -248,39 +248,19 @@ static void taught_load(const char *call)
     b_cpy(g_loaded, call, sizeof g_loaded);
 }
 
-/* ── What happened lately, for the bot's page ─────────────────────────── */
-/* Kept in the wapp's store ("log.<call>"), newest first, one per line:
- * "<epoch>|<who>|<what>". The store, not memory: the page and the wapp's
- * background copy are separate engines, and a reload empties memory. */
-#define LOG_N 30
-static char g_logbuf[5000];
+/* ── What the host counted (hal_bots "usage"): the runner sees every packet
+ * for a scripted bot, whether this wapp is open or not ─────────────────── */
+static char g_usage[24576];
 
-static void log_add(const char *bot, const char *who, const char *what)
+static int usage_load(const char *call)
 {
-    static char old[5000];
-    char k[32] = "log.";
-    b_cat(k, bot, sizeof k);
-    uint32_t n = hal_kv_get(k, b_len(k), old, sizeof old - 1);
-    if (n >= sizeof old) n = 0;
-    old[n] = 0;
-    g_logbuf[0] = 0;
-    b_num(g_logbuf, (unsigned)hal_time_epoch(), sizeof g_logbuf);
-    b_cat(g_logbuf, "|", sizeof g_logbuf);
-    b_cat(g_logbuf, who, sizeof g_logbuf);
-    b_cat(g_logbuf, "|", sizeof g_logbuf);
-    unsigned o = b_len(g_logbuf);
-    for (const char *q = what; *q && o + 2 < sizeof g_logbuf; q++)
-        g_logbuf[o++] = (*q == '|' || *q == '\n') ? ' ' : *q;
-    g_logbuf[o++] = '\n';
-    g_logbuf[o] = 0;
-    unsigned lines = 1;
-    for (const char *q = old; *q && lines < LOG_N; q++) {
-        if (o + 1 >= sizeof g_logbuf) break;
-        g_logbuf[o++] = *q;
-        if (*q == '\n') lines++;
-    }
-    g_logbuf[o] = 0;
-    hal_kv_set(k, b_len(k), g_logbuf, o);
+    char req[64] = "{\"op\":\"usage\",\"call\":\"";
+    b_cat(req, call, sizeof req);
+    b_cat(req, "\"}", sizeof req);
+    int32_t n = hal_bots(req, b_len(req), g_usage, sizeof g_usage - 1);
+    if (n <= 0) { g_usage[0] = 0; return 0; }
+    g_usage[n] = 0;
+    return 1;
 }
 
 /* "just now", "12 min ago", "3 h ago", "2 days ago" */
@@ -293,122 +273,34 @@ static void ago(char *out, unsigned cap, unsigned t)
     b_cat(out, d < 3600 ? " min ago" : d < 86400 ? " h ago" : d < 172800 ? " day ago" : " days ago", cap);
 }
 
-/* ── Usage, per bot (kv "stats.<call>"): today, and since it was made ──── */
-enum { ST_MSG, ST_CMD, ST_OUT, ST_UNKNOWN, ST_AI, ST_AIFAIL, ST_PEOPLE, ST_N };
-typedef struct {
-    char call[12];
-    unsigned day;                 /* days since 1970 of the "today" figures */
-    unsigned today[ST_N], total[ST_N];
-    unsigned week[3][7];          /* the six days before today: msg, out, people */
-    char seen[16][12];            /* who wrote today, for People */
-    unsigned seen_n;
-} stats_t;
-static stats_t g_st;              /* the bot the figures are loaded for */
-
-#ifdef BOTS_NATIVE_TEST
-/* The native test's reload: the figures are read back from the store. */
-void bots_test_forget(void) { g_st.call[0] = 0; }
-#endif
-
-static unsigned today_num(void) { return (unsigned)(hal_time_epoch() / 86400u); }
-
-static void u_put(char *d, unsigned v, unsigned cap) { b_num(d, v, cap); b_cat(d, ",", cap); }
-
-static unsigned u_get(const char **p)
+/* The elements of the array under [key]: [p] at each '[' or '{' element or
+ * number in turn; returns the next position, 0 at the end. */
+static const char *arr_first(const char *json, const char *key)
 {
-    unsigned v = 0;
-    while (**p >= '0' && **p <= '9') { v = v * 10 + (unsigned)(**p - '0'); (*p)++; }
-    if (**p == ',') (*p)++;
-    return v;
+    const char *p = wapp_ai__get(json, json + b_len(json), key);
+    if (!p || *p != '[') return 0;
+    p++;
+    while (*p == ' ') p++;
+    return *p == ']' ? 0 : p;
 }
 
-static void stats_load(const char *call)
+static const char *arr_next(const char *p)
 {
-    if (b_eq(g_st.call, call)) return;
-    for (unsigned i = 0; i < sizeof g_st; i++) ((char *)&g_st)[i] = 0;
-    b_cpy(g_st.call, call, sizeof g_st.call);
-    char k[32] = "stats.", v[512];
-    b_cat(k, call, sizeof k);
-    uint32_t n = hal_kv_get(k, b_len(k), v, sizeof v - 1);
-    if (n >= sizeof v) n = 0;
-    v[n] = 0;
-    const char *p = v;
-    g_st.day = u_get(&p);
-    for (int i = 0; i < ST_N; i++) g_st.today[i] = u_get(&p);
-    for (int i = 0; i < ST_N; i++) g_st.total[i] = u_get(&p);
-    for (int k = 0; k < 3; k++)
-        for (int i = 0; i < 7; i++) g_st.week[k][i] = u_get(&p);
-    /* Who wrote today, kept too: a reload must not count them again. */
-    char sk[32] = "seen.", sv[16 * 12 + 4];
-    b_cat(sk, call, sizeof sk);
-    n = hal_kv_get(sk, b_len(sk), sv, sizeof sv - 1);
-    if (n >= sizeof sv) n = 0;
-    sv[n] = 0;
-    for (const char *q = sv; *q && g_st.seen_n < 16;) {
-        unsigned k = 0;
-        while (*q && *q != ',') { if (k + 1 < sizeof g_st.seen[0]) g_st.seen[g_st.seen_n][k++] = *q; q++; }
-        g_st.seen[g_st.seen_n][k] = 0;
-        if (k) g_st.seen_n++;
-        if (*q == ',') q++;
+    int depth = 0;
+    for (; *p; p++) {
+        if (*p == '"') { for (p++; *p && *p != '"'; p++) if (*p == '\\' && p[1]) p++; continue; }
+        if (*p == '[' || *p == '{') depth++;
+        else if (*p == ']' || *p == '}') { if (depth == 0) return 0; depth--; }
+        else if (*p == ',' && depth == 0) { p++; while (*p == ' ') p++; return p; }
     }
+    return 0;
 }
 
-static void stats_save(void)
+static unsigned arr_len(const char *json, const char *key)
 {
-    char k[32] = "stats.", v[512] = "";
-    b_cat(k, g_st.call, sizeof k);
-    u_put(v, g_st.day, sizeof v);
-    for (int i = 0; i < ST_N; i++) u_put(v, g_st.today[i], sizeof v);
-    for (int i = 0; i < ST_N; i++) u_put(v, g_st.total[i], sizeof v);
-    for (int k2 = 0; k2 < 3; k2++)
-        for (int i = 0; i < 7; i++) u_put(v, g_st.week[k2][i], sizeof v);
-    hal_kv_set(k, b_len(k), v, b_len(v));
-    char sk[32] = "seen.", sv[16 * 12 + 4] = "";
-    b_cat(sk, g_st.call, sizeof sk);
-    for (unsigned i = 0; i < g_st.seen_n && i < 16; i++) {
-        if (i) b_cat(sv, ",", sizeof sv);
-        b_cat(sv, g_st.seen[i], sizeof sv);
-    }
-    hal_kv_set(sk, b_len(sk), sv, b_len(sv));
-}
-
-/* A new day: today's figures move into the week, oldest out. */
-static void stats_roll(void)
-{
-    static const int wk[3] = {ST_MSG, ST_OUT, ST_PEOPLE};
-    unsigned d = today_num();
-    if (g_st.day == d) return;
-    unsigned gap = g_st.day && d > g_st.day ? d - g_st.day : 7;
-    for (unsigned s = 0; s < gap && s < 7; s++) {
-        for (int k = 0; k < 3; k++) {
-            for (int i = 0; i < 6; i++) g_st.week[k][i] = g_st.week[k][i + 1];
-            g_st.week[k][6] = s == 0 ? g_st.today[wk[k]] : 0;
-        }
-    }
-    for (int i = 0; i < ST_N; i++) g_st.today[i] = 0;
-    g_st.seen_n = 0;
-    g_st.day = d;
-}
-
-/* Count one [what] for [call]'s bot; [who] counts towards People. */
-static void stat(const char *call, int what, const char *who)
-{
-    stats_load(call);
-    stats_roll();
-    g_st.today[what]++;
-    g_st.total[what]++;
-    if (who && who[0]) {
-        int known = 0;
-        for (unsigned i = 0; i < g_st.seen_n && i < 16; i++)
-            if (b_eq(g_st.seen[i], who)) known = 1;
-        if (!known) {
-            b_cpy(g_st.seen[g_st.seen_n % 16], who, sizeof g_st.seen[0]);
-            g_st.seen_n++;
-            g_st.today[ST_PEOPLE]++;
-            g_st.total[ST_PEOPLE]++;
-        }
-    }
-    stats_save();
+    unsigned n = 0;
+    for (const char *p = arr_first(json, key); p; p = arr_next(p)) n++;
+    return n;
 }
 
 /* ── Speaking ─────────────────────────────────────────────────────────── */
@@ -432,36 +324,6 @@ static void one_line(char *out, unsigned cap, const char *text, unsigned max)
     }
     while (o && out[o - 1] == ' ') o--;
     out[o] = 0;
-}
-
-static void on_packet(const char *row)
-{
-    char bot[12], type[12], from[16], id[8];
-    if (!j_get(row, "bot", bot, sizeof bot) || !j_get(row, "type", type, sizeof type) ||
-        !j_get(row, "from", from, sizeof from) || !j_get(row, "id", id, sizeof id))
-        return;
-    bot_t *b = bot_of(bot);
-    if (!b) { load_bots(); b = bot_of(bot); }
-    if (!b || !b->on) return;
-    stat(bot, b_eq(type, "command") ? ST_CMD : ST_MSG, from);
-    {
-        /* What they wrote, for the Messages screen: every bot, script too. */
-        char said[96] = "";
-        if (b_eq(type, "command")) {
-            char c[32] = "";
-            pkt_field(row, "cmd", c, sizeof c);
-            b_cpy(said, "/", sizeof said);
-            b_cat(said, c, sizeof said);
-        } else {
-            static char t[300];
-            t[0] = 0;
-            j_get(row, "text", t, sizeof t);
-            one_line(said, sizeof said, t[0] ? t : "(sealed)", 90);
-        }
-        log_add(bot, from, said);
-    }
-    /* Its script answers, in its own engine (BotRunner); its answers are
-     * counted by the host. A bot without a built script says nothing. */
 }
 
 /* ── Screens ──────────────────────────────────────────────────────────── */
@@ -631,88 +493,67 @@ static void draw_stats(const char *call)
     int first = 1;
     bot_t *b = bot_of(call);
     if (!b) return;
-    stats_load(call);
-    stats_roll();
-    int script = b->script;
-    static char su[4096];
-    int has_u = 0;
-    su[0] = 0;
-    {
-        /* The host's figures: what its script said and what it cost,
-         * which the script cannot alter. */
-        char req[64] = "{\"op\":\"usage\",\"call\":\"";
-        b_cat(req, call, sizeof req);
-        b_cat(req, "\"}", sizeof req);
-        int32_t n = hal_bots(req, b_len(req), su, sizeof su - 1);
-        if (n > 0) { su[n] = 0; has_u = script; } else su[0] = 0;
-    }
+    usage_load(call);
     b_cpy(g_io, "{\"type\":\"ui.stats.set\",\"field\":\"l_cards\",\"tiles\":[", sizeof g_io);
-
-    all_time(h, sizeof h, g_st.total[ST_MSG], " all time; the last 8 days");
-    card(&first, "msg", "Messages today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",
-         g_st.week[0], g_st.today[ST_MSG], 0);
-    /* Answers: the script's, counted by the host (and any a bot gave
-     * before scripts, counted here). */
-    all_time(h, sizeof h, g_st.total[ST_OUT] + num_of(su, "out"), " all time");
-    card(&first, "out", "Answers today", g_st.today[ST_OUT] + num_of(su, "outToday"), "", h,
-         "send", "#81C784", 0, 0, 0);
-    all_time(h, sizeof h, g_st.total[ST_PEOPLE], " all time");
-    card(&first, "people", "People today", g_st.today[ST_PEOPLE], "", h, "people", "#BA68C8",
-         0, 0, 0);
-
-    if (has_u) {
-        /* What the host counted, which the script cannot alter. */
-        unsigned calls = num_of(su, "calls"), ms = num_of(su, "ms");
-        unsigned errors = num_of(su, "errors");
-        char hint[96] = "longest ";
-        b_num(hint, num_of(su, "worstMs"), sizeof hint);
-        b_cat(hint, " ms, ", sizeof hint);
-        b_num(hint, calls, sizeof hint);
-        b_cat(hint, " runs", sizeof hint);
-        card(&first, "speed", "Script time", calls ? ms / calls : 0, "ms a run", hint,
-             "timer", "#4DB6AC", 0, 0, 0);
-        char last[160];
-        j_get(su, "lastError", last, sizeof last);
-        card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
-             "error", "#EF5350", 0, 0, errors > 0);
+    unsigned week[7] = {0};
+    {
+        unsigned i = 0;
+        for (const char *p = arr_first(g_usage, "week"); p && i < 7; p = arr_next(p), i++) {
+            const char *q = p;
+            while (*q >= '0' && *q <= '9') { week[i] = week[i] * 10 + (unsigned)(*q - '0'); q++; }
+        }
     }
+    all_time(h, sizeof h, num_of(g_usage, "in"), " all time; the last 8 days");
+    card(&first, "msg", "Messages today", num_of(g_usage, "inToday"), "", h, "chat", "#4FC3F7",
+         week, num_of(g_usage, "inToday"), 0);
+    all_time(h, sizeof h, num_of(g_usage, "out"), " all time");
+    card(&first, "out", "Answers today", num_of(g_usage, "outToday"), "", h, "send", "#81C784",
+         0, 0, 0);
+    all_time(h, sizeof h, arr_len(g_usage, "people"), " all time");
+    card(&first, "people", "People today", arr_len(g_usage, "peopleToday"), "", h, "people",
+         "#BA68C8", 0, 0, 0);
+    unsigned calls = num_of(g_usage, "calls"), ms = num_of(g_usage, "ms");
+    unsigned errors = num_of(g_usage, "errors");
+    char hint[96] = "longest ";
+    b_num(hint, num_of(g_usage, "worstMs"), sizeof hint);
+    b_cat(hint, " ms, ", sizeof hint);
+    b_num(hint, calls, sizeof hint);
+    b_cat(hint, " runs", sizeof hint);
+    card(&first, "speed", "Script time", calls ? ms / calls : 0, "ms a run", hint,
+         "timer", "#4DB6AC", 0, 0, 0);
+    char last[160];
+    j_get(g_usage, "lastError", last, sizeof last);
+    card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
+         "error", "#EF5350", 0, 0, errors > 0);
     b_cat(g_io, "]}", sizeof g_io);
     say(g_io);
 }
 
 static void draw_log(const char *call)
 {
-    char k[32] = "log.";
-    b_cat(k, call, sizeof k);
-    uint32_t n = hal_kv_get(k, b_len(k), g_logbuf, sizeof g_logbuf - 1);
-    if (n >= sizeof g_logbuf) n = 0;
-    g_logbuf[n] = 0;
+    usage_load(call);
     details_begin("b_log", "");
-    for (char *p = g_logbuf; *p;) {
-        char *e = p;
-        while (*e && *e != '\n') e++;
-        char keep = *e;
-        *e = 0;
-        char *w = p, *t;
-        while (*w && *w != '|') w++;
-        if (*w) {
-            *w++ = 0;
-            t = w;
-            while (*t && *t != '|') t++;
-            if (*t) {
-                *t++ = 0;
-                const char *q = p;
-                unsigned when = u_get(&q);
-                char label[48], a[24];
-                ago(a, sizeof a, when);
-                b_cpy(label, w, sizeof label);
-                b_cat(label, " - ", sizeof label);
-                b_cat(label, a, sizeof label);
-                detail(label, t);
-            }
+    for (const char *p = arr_first(g_usage, "recent"); p; p = arr_next(p)) {
+        /* one {ts, from, text} object */
+        const char *e = p;
+        int depth = 0;
+        for (; *e; e++) {
+            if (*e == '"') { for (e++; *e && *e != '"'; e++) if (*e == '\\' && e[1]) e++; continue; }
+            if (*e == '{') depth++;
+            else if (*e == '}' && --depth == 0) { e++; break; }
         }
-        *e = keep;
-        p = keep ? e + 1 : e;
+        static char one[600];
+        unsigned k = (unsigned)(e - p) < sizeof one - 1 ? (unsigned)(e - p) : sizeof one - 1;
+        for (unsigned i = 0; i < k; i++) one[i] = p[i];
+        one[k] = 0;
+        char from[16] = "", text[300] = "", a[24], label[48];
+        j_get(one, "from", from, sizeof from);
+        j_get(one, "text", text, sizeof text);
+        ago(a, sizeof a, num_of(one, "ts"));
+        b_cpy(label, from, sizeof label);
+        b_cat(label, " - ", sizeof label);
+        b_cat(label, a, sizeof label);
+        detail(label, text);
     }
     details_end("b_log");
 }
@@ -1053,8 +894,9 @@ static unsigned built_hash(const char *call)
 {
     char v[16] = "";
     kv_read("built", call, v, sizeof v);
-    const char *p = v;
-    return u_get(&p);
+    unsigned h = 0;
+    for (const char *p = v; *p >= '0' && *p <= '9'; p++) h = h * 10u + (unsigned)(*p - '0');
+    return h;
 }
 
 static void script_note(const char *title, const char *line)
@@ -1371,13 +1213,8 @@ static int describe_answer(const char *msg, unsigned n)
 /* Does [call]'s script wait for its owner's yes? [body] gets what it uses. */
 static int needs_approval(const char *call, char *body, unsigned cap)
 {
-    static char u[4096];
-    char req[64] = "{\"op\":\"usage\",\"call\":\"";
-    b_cat(req, call, sizeof req);
-    b_cat(req, "\"}", sizeof req);
-    int32_t n = hal_bots(req, b_len(req), u, sizeof u - 1);
-    if (n <= 0) return 0;
-    u[n] = 0;
+    if (!usage_load(call)) return 0;
+    const char *u = g_usage;
     char approved[8] = "true";
     j_get(u, "approved", approved, sizeof approved);
     if (b_eq(approved, "true")) return 0;
@@ -1629,9 +1466,11 @@ static void drain_events(void)
         g_topic[sizeof g_topic - 1] = 0;
         if (b_eq(g_topic, "xprs.message")) {
             test_heard(g_ev);
-        } else if (b_eq(g_topic, "xprs.bot")) {
-            on_packet(g_ev);
-            if (g_sel[0] && hal_ui_attached()) {
+        } else if (b_starts(g_topic, "core.bots") && b_starts(g_ev, "{\"usage\"")) {
+            /* The host counted a packet: redraw what shows it, nothing else. */
+            char who[16] = "";
+            j_get(g_ev, "usage", who, sizeof who);
+            if (g_sel[0] && b_eq(who, g_sel) && hal_ui_attached()) {
                 if (g_screen == SC_LOG) draw_log(g_sel);
                 else if (g_screen == SC_BOT) draw_stats(g_sel);
             }
@@ -1657,8 +1496,7 @@ static void drain_events(void)
 /* ── Entry points ─────────────────────────────────────────────────────── */
 int32_t module_init(void)
 {
-    static const char t1[] = "xprs.bot", t2[] = "core.bots";
-    hal_event_subscribe(t1, sizeof t1 - 1);
+    static const char t2[] = "core.bots";
     hal_event_subscribe(t2, sizeof t2 - 1);
     load_bots();
     draw_list();

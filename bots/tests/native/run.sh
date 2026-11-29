@@ -7,7 +7,7 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../.."
 OUT="${TMPDIR:-/tmp}"
-cc -O0 -g -DBOTS_NATIVE_TEST -I"$SRC" -I"$SRC/../hal" -Wno-attributes -Wall -Wextra \
+cc -O0 -g -I"$SRC" -I"$SRC/../hal" -Wno-attributes -Wall -Wextra \
   "$HERE/test_bots.c" "$SRC/main.c" -o "$OUT/bots_test"
 "$OUT/bots_test"
 cc -O0 -g -I"$SRC" -I"$SRC/../hal" -I"$SRC/../sdk" -Wno-attributes -Wall -Wextra \

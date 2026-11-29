@@ -73,15 +73,16 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
     return (int32_t)l;
 }
 
-static int g_approved;          /* the owner said yes to what the script uses */
+static int g_approved;
+static char g_usage_extra[2048];  /* the figures the host reports */          /* the owner said yes to what the script uses */
 int32_t hal_bots(const char *req, uint32_t n, char *out, uint32_t cap)
 {
     if (strstr(req, "\"op\":\"approve\"")) g_approved = 1;
     /* As the host: a rebuild using the same things stays approved. */
     if (strstr(req, "\"usage\"")) {
-        const char *u = g_approved
-            ? "{\"script\":true,\"approved\":true,\"uses\":[\"web\"],\"in\":0,\"out\":0}"
-            : "{\"script\":true,\"approved\":false,\"uses\":[\"web\"],\"in\":0,\"out\":0}";
+        static char u[4096];
+        snprintf(u, sizeof u, "{\"script\":true,\"approved\":%s,\"uses\":[\"web\"]%s}",
+                 g_approved ? "true" : "false", g_usage_extra);
         uint32_t l = (uint32_t)strlen(u);
         if (l > cap) return -(int32_t)l;
         memcpy(out, u, l);
@@ -185,19 +186,6 @@ static int ui_has(const char *needle)
 }
 
 
-static void packet(const char *type, const char *id, const char *from,
-                   const char *fields, const char *text)
-{
-    char row[2048];
-    snprintf(row, sizeof row,
-             "{\"bot\":\"X2WX7K\",\"id\":\"%s\",\"type\":\"%s\",\"from\":\"%s\","
-             "\"ts\":\"2026-11-28_12:00:00\",\"sig\":\"verified\",\"sealed\":false,"
-             "\"bearer\":\"ble\"%s%s%s,\"fields\":[[\"t\",\"%s\"],[\"f\",\"%s\"]%s]}",
-             id, type, from, text ? ",\"text\":\"" : "", text ? text : "",
-             text ? "\"" : "", type, from, fields);
-    event("xprs.bot", row);
-}
-
 int main(void)
 {
     module_init();
@@ -253,28 +241,28 @@ int main(void)
     event("core.bots", "{\"bots\":1}");
     CHECK(ui_has("\"tags\":[\"running\"]"), "the list shows it running");
 
-    /* Without a built script it says nothing; what people wrote is counted
-     * and listed all the same. */
+    /* The figures are the host's (it sees every packet, open or not): the
+     * page draws them, and redraws when the host says it counted one. */
+    strcpy(g_usage_extra, ",\"in\":14,\"inToday\":3,\"out\":9,\"outToday\":2,"
+           "\"week\":[0,0,0,1,0,5,4],\"people\":[\"X1ABCD\",\"X1EFGH\",\"X1RUI9\",\"X1ZZZZ\"],"
+           "\"peopleToday\":[\"X1ABCD\",\"X1EFGH\"],\"calls\":30,\"ms\":90,\"worstMs\":12,"
+           "\"errors\":0,\"recent\":[{\"ts\":1795899700,\"from\":\"X1EFGH\",\"text\":\"will it rain tomorrow?\"},"
+           "{\"ts\":1795896400,\"from\":\"X1ABCD\",\"text\":\"/forecast\"}]");
     g_ui_n = 0;
-    packet("command", "747ae8", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
-    packet("message", "555555", "X1EFGH", "", "will it rain tomorrow?");
-    packet("message", "777777", "X2OTHR", "", "hello");
-    CHECK(g_said_n == 0, "a bot without a built script says nothing");
-    CHECK(ui_has("\"label\":\"Messages today\",\"value\":\"2\""), "messages are counted, and redrawn while its page is open");
-    CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "people are counted once each");
-    {
-        /* As after a reload: what was counted is read back from the store. */
-        extern void bots_test_forget(void);
-        bots_test_forget();
-        g_ui_n = 0;
-        packet("message", "565656", "X1EFGH", "", "again");
-        CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "and once each across a reload");
-    }
-    CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "messages show a week's trend");
+    event("core.bots", "{\"usage\":\"X2WX7K\"}");
+    CHECK(ui_has("\"label\":\"Messages today\",\"value\":\"3\"") && ui_has("\"hint\":\"14 all time"),
+          "the host's count of messages is drawn when it says it counted one");
+    CHECK(ui_has("\"spark\":[0,0,0,1,0,5,4,3]"), "with the week's trend");
+    CHECK(ui_has("\"label\":\"Answers today\",\"value\":\"2\"") && ui_has("\"label\":\"People today\",\"value\":\"2\"")
+          && ui_has("\"hint\":\"4 all time\""), "answers and people too");
+    CHECK(ui_has("\"label\":\"Script time\",\"value\":\"3\""), "and what a run costs");
+    CHECK(!ui_has("\"field\":\"bots\""), "a count redraws the figures, not the list");
     g_ui_n = 0;
     message("{\"command\":\"b_logs\"}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("will it rain tomorrow?") && ui_has("/forecast"),
-          "the messages screen lists what people wrote");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") &&
+          ui_has("\"label\":\"X1EFGH - 5 min ago\",\"value\":\"will it rain tomorrow?\"") &&
+          ui_has("\"label\":\"X1ABCD - 1 h ago\",\"value\":\"/forecast\""),
+          "the messages screen lists what people wrote, newest first, with when");
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back returns to the bot's figures");
