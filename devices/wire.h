@@ -110,3 +110,15 @@ unsigned dv_b64(const unsigned char *in, unsigned n, char *out, unsigned cap);
 unsigned dv_b64_dec(const char *in, unsigned char *out, unsigned cap);
 
 #endif
+
+/* The owner's station API (firmware docs/station-api.md): its answers carry
+ * `zd:<name>=<part>/<part>,...`. dv_zd_next reads the next item from *p
+ * (advancing it): its name, and its raw value (parts still joined by `/`,
+ * still escaped). 0 when there is none left. dv_zd_part copies part [idx]
+ * of a raw value, unescaped (%XX); 0 when there is no such part. */
+int dv_zd_next(const char **p, char *name, unsigned ncap, char *val, unsigned vcap);
+int dv_zd_part(const char *val, int idx, char *out, unsigned cap);
+/* A byte count as a person reads it: "812 KB", "4.2 MB", "118 GB". */
+void dv_bytes_words(unsigned long long b, char *out, unsigned cap);
+/* A decimal number at the start of [s], 0 when there is none. */
+unsigned long long dv_ull(const char *s);

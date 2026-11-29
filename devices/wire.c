@@ -567,3 +567,72 @@ unsigned dv_b64_dec(const char *in, unsigned char *out, unsigned cap)
     }
     return n;
 }
+
+/* ── The owner's station API: `zd:` items ─────────────────────────────── */
+int dv_zd_next(const char **p, char *name, unsigned ncap, char *val, unsigned vcap)
+{
+    const char *s = *p;
+    while (s && *s == ',') s++;
+    if (!s || !*s) return 0;
+    unsigned n = 0, v = 0;
+    while (*s && *s != '=' && *s != ',') { if (n + 1 < ncap) name[n++] = *s; s++; }
+    name[n] = 0;
+    if (*s == '=') s++;
+    while (*s && *s != ',') { if (v + 1 < vcap) val[v++] = *s; s++; }
+    val[v] = 0;
+    *p = s;
+    return 1;
+}
+
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int dv_zd_part(const char *val, int idx, char *out, unsigned cap)
+{
+    const char *s = val;
+    for (int i = 0; i < idx; i++) {
+        while (*s && *s != '/') s++;
+        if (!*s) { if (cap) out[0] = 0; return 0; }
+        s++;
+    }
+    unsigned k = 0;
+    while (*s && *s != '/') {
+        char c = *s++;
+        if (c == '%' && s[0] && s[1] && hexv(s[0]) >= 0 && hexv(s[1]) >= 0) {
+            c = (char)(hexv(s[0]) * 16 + hexv(s[1]));
+            s += 2;
+        }
+        if (k + 1 < cap) out[k++] = c;
+    }
+    out[k] = 0;
+    return 1;
+}
+
+unsigned long long dv_ull(const char *s)
+{
+    unsigned long long n = 0;
+    while (s && *s >= '0' && *s <= '9') n = n * 10 + (unsigned)(*s++ - '0');
+    return n;
+}
+
+void dv_bytes_words(unsigned long long b, char *out, unsigned cap)
+{
+    static const char *const unit[] = { "bytes", "KB", "MB", "GB", "TB" };
+    int u = 0;
+    unsigned long long whole = b, tenth = 0;
+    while (whole >= 1024 && u < 4) {
+        tenth = (whole % 1024) * 10 / 1024;
+        whole /= 1024;
+        u++;
+    }
+    out[0] = 0;
+    dv_cat_u(out, whole, cap);
+    if (u > 0 && whole < 10 && tenth) { dv_cat(out, ".", cap); dv_cat_u(out, tenth, cap); }
+    dv_cat(out, " ", cap);
+    dv_cat(out, unit[u], cap);
+}

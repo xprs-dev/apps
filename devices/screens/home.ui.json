@@ -179,6 +179,18 @@
   "children": [
    {
     "$": "field",
+    "name": "tile_figs",
+    "$type": "stats"
+   },
+   {
+    "$": "field",
+    "name": "tile_list",
+    "$type": "people",
+    "empty": "",
+    "inline": true
+   },
+   {
+    "$": "field",
     "name": "tile_info",
     "$type": "details",
     "empty": "",
@@ -198,6 +210,36 @@
     "name": "tile_room_take",
     "label": "Take new people again",
     "icon": "person_add"
+   },
+   {
+    "$": "action",
+    "name": "tile_ask",
+    "label": "Ask it again",
+    "icon": "refresh"
+   },
+   {
+    "$": "action",
+    "name": "tile_limit",
+    "label": "Set the space limit",
+    "icon": "tune"
+   },
+   {
+    "$": "action",
+    "name": "tile_clear",
+    "label": "Clear other people's messages",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Clear other people's messages?",
+    "confirm-text": "The messages it keeps for the network go. Its owners' own messages, what they follow and mail held for somebody away stay."
+   },
+   {
+    "$": "action",
+    "name": "tile_restart",
+    "label": "Restart it",
+    "icon": "restart_alt",
+    "confirm": true,
+    "confirm-label": "Restart it?",
+    "confirm-text": "It is off the air for about a minute, then back with everything it had."
    }
   ]
  },

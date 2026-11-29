@@ -136,6 +136,9 @@ static void forget_wanted(void)
 #define g_topic dv_topic
 #define g_buf   dv_buf
 static char g_out[8192];
+/* The owner's API answers (below, "The owner's station API"), read by the
+ * station figures too. */
+static char g_zfor[16], g_znet[1400];
 static char g_host[1536];         /* one hal_xprs_station answer */
 static char g_heard[65536];       /* one hal_xprs_stations answer. A busy place
                                    * is far past 16 KB: with 71 stations heard
@@ -1178,6 +1181,19 @@ static void stats_tiles(void)
         } else if (dv_eq(p, "0")) dv_cpy(h, "hears no station now", sizeof h);
         card("peers", "Reaches", p, dv_eq(p, "1") ? "station" : "stations", h, "hub", "#BA68C8", 0);
     }
+    if (self && s->mine) {
+        /* This device is heard by nobody here, so it has no "Heard over":
+         * its own addresses are the network figure, and open the same page. */
+        char n[12], v[96], cnt[8] = "", wifi[48] = "";
+        unsigned k = 0;
+        const char *q = dv_eq(g_zfor, s->call) ? g_znet : "";
+        while (dv_zd_next(&q, n, sizeof n, v, sizeof v)) {
+            if (dv_eq(n, "ip")) k++;
+            else if (dv_eq(n, "wifi")) { dv_cpy(wifi, "on ", sizeof wifi); char t[40]; dv_zd_part(v, 0, t, sizeof t); dv_cat(wifi, t, sizeof wifi); }
+        }
+        if (k) dv_cat_u(cnt, k, sizeof cnt);
+        card("net", "Network", cnt, k == 1 ? "address" : "addresses", wifi[0] ? wifi : "tap for its addresses", "router", "#81C784", 0);
+    }
     if (!self) {   /* Heard: over what, how strong, how lately, on how many lanes. */
         char b[24], lanes[64] = "";
         int rssi = 0;
@@ -1267,6 +1283,391 @@ static void row_num(const char *label, const char *key, const char *mine)
     det_row(label, v[0] ? v : mine);
 }
 
+/* ── The owner's station API (firmware docs/station-api.md) ──────────────
+ * What an owner asks a station beyond XPRS.md: cmd:znet (its addresses),
+ * cmd:zstore (its disk, its limit, clearing other people's messages),
+ * cmd:zrestart, cmd:zcaps (which of these it answers). Every kind of station
+ * answers them the same way, a board, a phone or a server. An answer is
+ * `zd:` items over one or more results (206 pages, the last 200), so they
+ * are collected by the ask's id until the 200. One ask is out at a time,
+ * with one more waiting behind it (the caps, then what the page needs).
+ * Asked only while a page that shows the answer is open: over LoRa each
+ * page of an answer is airtime. Kept for the selected station only. */
+static void listen(void);
+static void stamp_for(st_t *s, char *ts, unsigned cap);
+static char g_api_id[8], g_api_call[16], g_api_what[8];
+static char g_api_next[96], g_api_next_what[8];
+static char g_api_acc[1400];
+static unsigned long long g_api_ms;
+static char g_zstore[700], g_zcaps[240];  /* about g_zfor, with g_znet */
+static unsigned long long g_znet_ms, g_zstore_ms;
+static int g_zcaps_asked, g_zbusy;
+static unsigned long long g_zfail_ms;  /* the last ask nobody answered */
+static char g_zmsg[140];             /* what it last refused or failed, said */
+static char g_addr[12][64];          /* the addresses listed, by row id a<n> */
+static char g_addr_url[12][96];
+
+static void api_for(const st_t *s)
+{
+    if (dv_eq(g_zfor, s->call)) return;
+    dv_cpy(g_zfor, s->call, sizeof g_zfor);
+    g_znet[0] = g_zstore[0] = g_zcaps[0] = g_zmsg[0] = 0;
+    g_znet_ms = g_zstore_ms = g_zfail_ms = 0;
+    g_zcaps_asked = g_zbusy = 0;
+}
+
+static void api_send(st_t *s, const char *cmd, const char *what)
+{
+    api_for(s);
+    if (g_api_id[0]) {
+        /* One out at a time; the newest wish waits behind it. */
+        dv_cpy(g_api_next, cmd, sizeof g_api_next);
+        dv_cpy(g_api_next_what, what, sizeof g_api_next_what);
+        return;
+    }
+    if (!g_me[0]) who_am_i();
+    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    stamp_for(s, ts, sizeof ts);
+    if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd) < 0) return;
+    if (hal_xprs_send(w, dv_len(w)) != 0) {
+        dv_cpy(g_zmsg, "This phone could not send the question.", sizeof g_zmsg);
+        return;
+    }
+    dv_id(w, dv_len(w), g_api_id);
+    dv_cpy(g_api_call, s->call, sizeof g_api_call);
+    dv_cpy(g_api_what, what, sizeof g_api_what);
+    g_api_acc[0] = 0;
+    g_api_ms = hal_time_ms();
+    g_zmsg[0] = 0;
+    g_zbusy = 0;
+    listen();
+}
+
+/* What it answers, from its zcaps (an empty list: not asked, or an old
+ * station that never answered, and then every button is offered and the
+ * answer says what it cannot do). */
+static int api_can(const char *name, const char *val)
+{
+    if (!g_zcaps[0]) return 1;
+    const char *p = g_zcaps;
+    char n[12], v[24];
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v))
+        if (dv_eq(n, name) && dv_eq(v, val)) return 1;
+    return 0;
+}
+
+static void api_done(void)
+{
+    g_api_id[0] = 0;
+    listen();
+    if (g_api_next[0]) {
+        char c[96], w[8];
+        dv_cpy(c, g_api_next, sizeof c);
+        dv_cpy(w, g_api_next_what, sizeof w);
+        g_api_next[0] = 0;
+        int i = find(g_api_call);
+        if (i >= 0) api_send(&g_st[i], c, w);
+    }
+}
+
+/* A result to the ask out now: [code] and its `zd:` and `m:`. */
+static void api_result(const char *wire, const char *code, const char *m)
+{
+    char zd[260] = "";
+    dv_field(wire, "zd", zd, sizeof zd);
+    if (zd[0]) {
+        if (g_api_acc[0]) dv_cat(g_api_acc, ",", sizeof g_api_acc);
+        dv_cat(g_api_acc, zd, sizeof g_api_acc);
+    }
+    if (dv_eq(code, "206")) return;               /* a page: more to come */
+    if (dv_eq(code, "202") && dv_eq(g_api_what, "restart")) {
+        /* A restart's last word: nobody is left to say 200. */
+        dv_cpy(g_zmsg, "It is restarting. It will be back in a minute.", sizeof g_zmsg);
+        api_done();
+        goto redraw;
+    }
+    if (dv_eq(code, "202")) { g_zbusy = 1; goto redraw; }
+    if (dv_eq(code, "200")) {
+        if (dv_eq(g_api_what, "net")) { dv_cpy(g_znet, g_api_acc, sizeof g_znet); g_znet_ms = hal_time_ms(); }
+        else if (dv_eq(g_api_what, "store")) { dv_cpy(g_zstore, g_api_acc, sizeof g_zstore); g_zstore_ms = hal_time_ms(); }
+        else if (dv_eq(g_api_what, "caps")) dv_cpy(g_zcaps, g_api_acc, sizeof g_zcaps);
+        else if (dv_eq(g_api_what, "restart")) dv_cpy(g_zmsg, "It is restarting.", sizeof g_zmsg);
+        g_zbusy = 0;
+    } else {
+        g_zbusy = 0;
+        dv_cpy(g_zmsg, dv_eq(code, "403") ? "Refused: only its owners may ask this."
+                     : dv_eq(code, "501") ? "It cannot do that." : "It said no.", sizeof g_zmsg);
+        if (m && m[0]) {
+            dv_cat(g_zmsg, " ", sizeof g_zmsg);
+            dv_cat(g_zmsg, m, sizeof g_zmsg);
+        }
+    }
+    api_done();
+redraw:
+    if (dv_eq(g_screen, "Detail") && g_sel >= 0 && dv_eq(g_st[g_sel].call, g_zfor))
+        push_tile(g_tile);
+}
+
+/* The courier gave up on the ask: no answer at all is what a station whose
+ * firmware predates this API says, so the page says that. */
+static int api_status(const char *id, const char *state)
+{
+    if (!g_api_id[0] || !dv_eq(id, g_api_id)) return 0;
+    if (!dv_eq(state, "unanswered") && !dv_eq(state, "unfinished")) return 1;
+    g_zfail_ms = hal_time_ms();
+    if (dv_eq(g_api_what, "caps")) g_zcaps[0] = 0;
+    else dv_cpy(g_zmsg, "No answer. It may be out of reach, or need an update to answer this.", sizeof g_zmsg);
+    g_zbusy = 0;
+    api_done();
+    if (dv_eq(g_screen, "Detail")) push_tile(g_tile);
+    return 1;
+}
+
+/* Ask for what [what] needs when its answer is missing or older than a
+ * minute; the caps first, once. Only of a station that is ours. */
+static void api_want(st_t *s, const char *what)
+{
+    if (!s->mine) return;
+    api_for(s);
+    /* Already out, already waiting, or it gave no answer a moment ago (the
+     * page redraws on every answer; it must not ask again each time). */
+    if ((g_api_id[0] && dv_eq(g_api_what, what)) ||
+        (g_api_next[0] && dv_eq(g_api_next_what, what))) return;
+    unsigned long long now = hal_time_ms();
+    if (g_zfail_ms && now - g_zfail_ms < 300000ULL) return;
+    if (!g_zcaps_asked) { g_zcaps_asked = 1; api_send(s, "cmd:zcaps", "caps"); }
+    if (dv_eq(what, "net") && (!g_znet_ms || now - g_znet_ms > 60000ULL))
+        api_send(s, "cmd:znet", "net");
+    if (dv_eq(what, "store") && (!g_zstore_ms || now - g_zstore_ms > 60000ULL))
+        api_send(s, "cmd:zstore", "store");
+}
+
+/* "as of 3 min ago", or "asking..." while the ask is out. */
+static void api_age(unsigned long long at, const char *what, char *out, unsigned cap)
+{
+    out[0] = 0;
+    if (g_api_id[0] && dv_eq(g_api_what, what)) { dv_cpy(out, "asking...", cap); return; }
+    if (!at) return;
+    ago_words(hal_time_ms() - at, out, cap);
+}
+
+static int has_char(const char *s, char c)
+{
+    for (; s && *s; s++) if (*s == c) return 1;
+    return 0;
+}
+
+static const char *net_kind_words(const char *k)
+{
+    if (dv_eq(k, "cable")) return "Cable";
+    if (dv_eq(k, "wifi")) return "WiFi";
+    if (dv_eq(k, "hotspot")) return "Its hotspot";
+    if (dv_eq(k, "usb")) return "USB";
+    if (dv_eq(k, "vpn")) return "VPN";
+    if (dv_eq(k, "cell")) return "Mobile data";
+    return "Network";
+}
+
+static const char *net_kind_icon(const char *k)
+{
+    /* Only names the host draws (geoui_renderer _icon). */
+    if (dv_eq(k, "wifi")) return "wifi";
+    if (dv_eq(k, "hotspot")) return "cell_tower";
+    if (dv_eq(k, "usb")) return "usb";
+    if (dv_eq(k, "vpn")) return "lock";
+    if (dv_eq(k, "cell")) return "smartphone";
+    return "router";
+}
+
+/* Only on its own network: IPv6 fe80::/10 or IPv4 169.254/16. */
+static int link_local(const char *a)
+{
+    return dv_starts(a, "fe8") || dv_starts(a, "fe9") || dv_starts(a, "fea") ||
+           dv_starts(a, "feb") || dv_starts(a, "FE8") || dv_starts(a, "169.254.");
+}
+
+/* The page of the station's addresses: one row per address, then its ways
+ * in from outside. A row opens its web page's link to copy, scan or open. */
+static void net_list(const st_t *s)
+{
+    char web[8] = "", n[12], v[160], a[3][64];
+    const char *p = g_znet;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v))
+        if (dv_eq(n, "port")) {
+            dv_zd_part(v, 0, a[0], sizeof a[0]);
+            if (dv_eq(a[0], "web")) dv_zd_part(v, 1, web, sizeof web);
+        }
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"tile_list\",\"sections\":[", sizeof g_out);
+    int first = 1, rows = 0, sec = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        /* Addresses first, then the ways in from outside. */
+        p = g_znet;
+        int opened = 0;
+        while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+            char title[96] = "", sub[96] = "", tags[96] = "", url[96] = "", icon[24] = "";
+            if (pass == 0 && dv_eq(n, "ip")) {
+                for (int k = 0; k < 3; k++) dv_zd_part(v, k + 1, a[k], sizeof a[k]);
+                char kind[12];
+                dv_zd_part(v, 0, kind, sizeof kind);
+                dv_cpy(title, a[1], sizeof title);
+                dv_cpy(sub, net_kind_words(kind), sizeof sub);
+                dv_cat(sub, " (", sizeof sub); dv_cat(sub, a[0], sizeof sub); dv_cat(sub, ")", sizeof sub);
+                if (a[2][0]) { dv_cat(sub, ", /", sizeof sub); dv_cat(sub, a[2], sizeof sub); }
+                tag(tags, sizeof tags, "", has_char(a[1], ':') ? "IPv6" : "IPv4");
+                if (link_local(a[1])) tag(tags, sizeof tags, "", "this network only");
+                if (web[0]) {
+                    int six = has_char(a[1], ':');
+                    dv_cpy(url, "http://", sizeof url);
+                    if (six) dv_cat(url, "[", sizeof url);
+                    dv_cat(url, a[1], sizeof url);
+                    if (six) dv_cat(url, "]", sizeof url);
+                    if (!dv_eq(web, "80")) { dv_cat(url, ":", sizeof url); dv_cat(url, web, sizeof url); }
+                    dv_cat(url, "/", sizeof url);
+                }
+                dv_cpy(icon, net_kind_icon(kind), sizeof icon);
+            } else if (pass == 1 && dv_eq(n, "name")) {
+                dv_zd_part(v, 0, title, sizeof title);
+                dv_cpy(sub, "its name on the internet", sizeof sub);
+                dv_cpy(url, "https://", sizeof url); dv_cat(url, title, sizeof url); dv_cat(url, "/", sizeof url);
+                dv_cpy(icon, "public", sizeof icon);
+            } else if (pass == 1 && dv_eq(n, "pub")) {
+                dv_zd_part(v, 0, title, sizeof title);
+                char port[8];
+                dv_zd_part(v, 1, port, sizeof port);
+                dv_cpy(sub, "its public address", sizeof sub);
+                if (port[0]) { dv_cat(sub, ", port ", sizeof sub); dv_cat(sub, port, sizeof sub); }
+                dv_cpy(icon, "globe", sizeof icon);
+            } else continue;
+            if (rows >= 12) continue;
+            if (!opened) {
+                if (sec++) dv_cat(g_out, "]},", sizeof g_out);
+                dv_cat(g_out, pass == 0 ? "{\"title\":\"Addresses\",\"items\":[" : "{\"title\":\"From the internet\",\"items\":[", sizeof g_out);
+                opened = 1;
+                first = 1;
+            }
+            char id[4] = "a";
+            dv_cat_u(id, (unsigned)rows, sizeof id);
+            dv_cpy(g_addr[rows], title, sizeof g_addr[rows]);
+            dv_cpy(g_addr_url[rows], url, sizeof g_addr_url[rows]);
+            rows++;
+            item_full(id, title, sub, tags, 0, icon, "", &first);
+        }
+    }
+    if (sec) dv_cat(g_out, "]}", sizeof g_out);
+    dv_cat(g_out, "]}", sizeof g_out);
+    say(g_out);
+    flag_hidden("tile_list", !rows);
+    (void)s;
+}
+
+/* Its network in words, inside the Detail's rows (det_begin is open). */
+static void net_rows(void)
+{
+    char n[12], v[160], age[32];
+    const char *p;
+    det_section("Its network");
+    api_age(g_znet_ms, "net", age, sizeof age);
+    det_row("Read", age);
+    p = g_znet;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+        char t[64];
+        dv_zd_part(v, 0, t, sizeof t);
+        if (dv_eq(n, "wifi")) det_row("WiFi network", t);
+        else if (dv_eq(n, "ap")) det_row("Its hotspot", t);
+        else if (dv_eq(n, "none")) det_row("Addresses", "on no network: it is reached over its radios only");
+        else if (dv_eq(n, "nat") && dv_eq(t, "cgnat"))
+            det_row("From outside", "not reachable: its mobile carrier shares one address among many");
+        else if (dv_eq(n, "port")) {
+            char port[8], l[40] = "Port: ";
+            dv_zd_part(v, 1, port, sizeof port);
+            dv_cat(l, dv_eq(t, "web") ? "web page" : dv_eq(t, "rns") ? "Reticulum" : t, sizeof l);
+            det_row(l, port);
+        }
+    }
+}
+
+/* The disk, as one card (used of total, the bar), then where the space goes. */
+static void store_card(const st_t *s)
+{
+    char n[12], v[96], part[3][24], w[48], hint[96];
+    const char *p = g_zstore;
+    unsigned long long total = 0, freeb = 0, fit = 0;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+        if (dv_eq(n, "vol") && !total) {
+            for (int k = 0; k < 3; k++) dv_zd_part(v, k, part[k], sizeof part[k]);
+            total = dv_ull(part[1]);
+            freeb = dv_ull(part[2]);
+        } else if (dv_eq(n, "fit")) fit = dv_ull(v);
+    }
+    tiles_begin("tile_figs");
+    g_tile_wide = 1;
+    if (total) {
+        char used[24], tot[24], prog[8] = "0.";
+        unsigned long long u = total > freeb ? total - freeb : 0;
+        unsigned pm = (unsigned)(u * 1000ULL / total);
+        dv_bytes_words(u, used, sizeof used);
+        dv_bytes_words(total, tot, sizeof tot);
+        if (pm >= 1000) dv_cpy(prog, "1", sizeof prog);
+        else { if (pm < 100) dv_cat(prog, "0", sizeof prog); if (pm < 10) dv_cat(prog, "0", sizeof prog); dv_cat_u(prog, pm, sizeof prog); }
+        dv_bytes_words(freeb, w, sizeof w);
+        dv_cpy(hint, w, sizeof hint);
+        dv_cat(hint, " free", sizeof hint);
+        if (fit) {
+            char f[24];
+            thousands(fit, f, sizeof f);
+            dv_cat(hint, ", room for about ", sizeof hint);
+            dv_cat(hint, f, sizeof hint);
+            dv_cat(hint, " more messages", sizeof hint);
+        }
+        char label[48] = "Used of ";
+        dv_cat(label, tot, sizeof label);
+        tile("disk", label, used, "", hint, prog, pm > 900);
+    }
+    tiles_end();
+    g_tile_wide = 0;
+    flag_hidden("tile_figs", !total);
+    flag_hidden("tile_limit", !s->mine || !api_can("store", "limit"));
+    flag_hidden("tile_clear", !s->mine || !api_can("store", "clear"));
+}
+
+/* Its disk in words, inside the Detail's rows (det_begin is open). */
+static void store_rows(void)
+{
+    char n[12], v[96], w[48], age[32], volname[16] = "";
+    unsigned long long limit = 0;
+    const char *p = g_zstore;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+        if (dv_eq(n, "vol") && !volname[0]) dv_zd_part(v, 0, volname, sizeof volname);
+        else if (dv_eq(n, "limit")) limit = dv_ull(v);
+    }
+    det_section("Its disk");
+    api_age(g_zstore_ms, "store", age, sizeof age);
+    det_row("Read", age);
+    if (volname[0]) det_row("Kept on", dv_eq(volname, "phone") ? "the phone's own storage, shared with its other apps"
+                                   : dv_eq(volname, "sd") ? "its SD card" : dv_eq(volname, "flash") ? "its own flash memory"
+                                   : "its data folder");
+    if (limit) { dv_bytes_words(limit, w, sizeof w); det_row("Limit for other people's messages", w); }
+    det_section("What it keeps");
+    static const char *const shelf[][2] = {
+        { "mine", "Its owners' own" }, { "followed", "People and groups they follow" },
+        { "others", "Other people's, for the network" }, { "mail", "Held for people who are away" },
+    };
+    for (int k = 0; k < 4; k++) {
+        p = g_zstore;
+        while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+            if (!dv_eq(n, shelf[k][0])) continue;
+            char rows[24], b[24], line[64];
+            dv_zd_part(v, 0, rows, sizeof rows);
+            dv_zd_part(v, 1, b, sizeof b);
+            thousands(dv_ull(rows), line, sizeof line);
+            dv_cat(line, dv_ull(rows) == 1 ? " message, " : " messages, ", sizeof line);
+            dv_bytes_words(dv_ull(b), w, sizeof w);
+            dv_cat(line, w, sizeof line);
+            det_row(shelf[k][1], line);
+        }
+    }
+}
+
 /* The Detail screen for tile [id] of the selected station: every fact this
  * device holds behind that figure, where it came from, and the switch that
  * changes it when there is one. Nothing is asked here: opening the station
@@ -1281,8 +1682,45 @@ static void push_tile(const char *id)
     int arch = has_word(serve, "archive");
     int closed = dv_eq(s->pol_room, "no");
     dv_cpy(g_tile, id, sizeof g_tile);
+    /* What the station says of itself through the owner's API, for the
+     * figures that have more behind them: drawn before the rows, which
+     * build in the same buffer. Asked when missing or a minute old. */
+    int net = dv_eq(id, "signal") || dv_eq(id, "bearers") || dv_eq(id, "net");
+    int store = dv_eq(id, "room") || dv_eq(id, "count") || dv_eq(id, "mail");
+    int up = dv_eq(id, "up") || dv_eq(id, "life") || dv_eq(id, "fw");
+    if (net && s->mine) { api_want(s, "net"); net_list(s); }
+    else flag_hidden("tile_list", 1);
+    if (store && s->mine) { api_want(s, "store"); store_card(s); }
+    else {
+        flag_hidden("tile_figs", 1);
+        flag_hidden("tile_limit", 1);
+        flag_hidden("tile_clear", 1);
+    }
+    /* The room switch belongs to the room's page; every other figure's page
+     * showed both its buttons, under a figure that had nothing to do with
+     * them (the station page's "Up for" opened "Stop taking new people"). */
+    flag_hidden("tile_room_stop", 1);
+    flag_hidden("tile_room_take", 1);
+    flag_hidden("tile_restart", !(up && s->mine && api_can("cmd", "zrestart")));
+    flag_hidden("tile_ask", !((net || store) && s->mine));
     det_begin("tile_info");
-    if (dv_eq(id, "room")) {
+    if (g_zmsg[0] && (net || store || up) && dv_eq(g_zfor, s->call)) {
+        det_section("Its answer");
+        det_row("Said", g_zmsg);
+    } else if (g_zbusy && (store || up)) {
+        det_section("Its answer");
+        det_row("Said", "working on it...");
+    }
+    if (store && s->mine) store_rows();
+    if (net && s->mine) net_rows();
+    if (dv_eq(id, "room") && s->mine && g_zstore_ms && dv_eq(g_zfor, s->call)) {
+        /* Its own answer is drawn above; of the rest only the room switch
+         * says something new. */
+        det_section("For other people");
+        det_row("Takes new people", !arch ? "no: it keeps nobody's messages" : closed ? "no, its owner closed it" : "yes");
+        flag_hidden("tile_room_stop", !arch || closed);
+        flag_hidden("tile_room_take", !arch || !closed);
+    } else if (dv_eq(id, "room")) {
         det_section("Disk");
         if (s->room[0] && size_bytes(s->room)) {
             char est[48];
@@ -1351,7 +1789,7 @@ static void push_tile(const char *id)
         det_section("Firmware");
         fw_of(s, have, v, sizeof v);
         det_row("Runs", v[0] ? v : (s->soft ? "the XPRS app or server" : ""));
-        det_row("Newest published", g_latest);
+        det_row("Newest published", s->soft ? "" : g_latest);
         if (behind(v)) det_row("Update", s->mine ? "available: Update firmware on the station's page" : "available to its owner");
         if (installed_words(s->call, v, sizeof v)) det_row("Installed", v);
         if (s->lora[0]) {
@@ -1407,6 +1845,7 @@ static void listen(void)
         if (g_st[i].ask_pol) asking = 1;
     }
     if (g_key_for[0]) keying = 1;        /* waiting to hear the new board */
+    if (g_api_id[0]) asked = 1;          /* the owner's API, an ask out */
     sub(&g_sub_res, asked, "xprs.result");
     sub(&g_sub_tx, asked, "xprs.status.tx");
     sub(&g_sub_ids, keying, "xprs.identity");
@@ -1912,6 +2351,11 @@ static void on_result(const char *row)
     m[0] = 0;
     dv_field(wire, "m", m, sizeof m);
 
+    /* The owner's API: answered by the station asked, by the ask's id. */
+    if (g_api_id[0] && dv_eq(r, g_api_id)) {
+        if (dv_eq(from, g_api_call)) api_result(wire, code, m);
+        return;
+    }
     int i = -1;
     for (int j = 0; j < g_nst; j++)
         if (g_st[j].pend_id[0] && dv_eq(g_st[j].pend_id, r)) { i = j; break; }
@@ -2109,6 +2553,7 @@ static void on_status(const char *row)
 {
     char id[8], state[16];
     if (!dv_json(row, "id", id, sizeof id) || !dv_json(row, "state", state, sizeof state)) return;
+    if (api_status(id, state)) return;
     for (int i = 0; i < g_nst; i++) {
         st_t *s = &g_st[i];
         if (!s->pend_id[0] || !dv_eq(s->pend_id, id)) continue;
@@ -3538,6 +3983,67 @@ void st_command(void)
         } else do_wifi(s, ssid, pass);
         for (unsigned i = 0; pass[i]; i++) pass[i] = 0;
         field_set("wifi_pass", "");
+    } else if (dv_eq(cmd, "tile_list_tap")) {
+        /* An address: its web page's link to open, copy or scan. */
+        char id[8] = "";
+        fields("tile_list_id", id, sizeof id);
+        unsigned k = id[0] == 'a' ? (unsigned)dv_ull(id + 1) : 99;
+        if (k >= 12 || !g_addr[k][0]) return;
+        const char *url = g_addr_url[k];
+        dv_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"", sizeof g_out);
+        dv_jesc(g_out, g_addr[k], sizeof g_out);
+        dv_cat(g_out, "\",\"body\":\"", sizeof g_out);
+        dv_jesc(g_out, url[0] ? (link_local(g_addr[k]) ? "Its web page, from a device on the same network."
+                                                       : "Its web page at this address.")
+                              : "It serves no web page here.", sizeof g_out);
+        dv_cat(g_out, "\",\"copy\":\"", sizeof g_out);
+        dv_jesc(g_out, url[0] ? url : g_addr[k], sizeof g_out);
+        if (url[0]) {
+            dv_cat(g_out, "\",\"qr\":\"", sizeof g_out); dv_jesc(g_out, url, sizeof g_out);
+            dv_cat(g_out, "\",\"open\":\"", sizeof g_out); dv_jesc(g_out, url, sizeof g_out);
+        }
+        dv_cat(g_out, "\",\"confirm\":\"Close\"}", sizeof g_out);
+        say(g_out);
+    } else if (dv_eq(cmd, "tile_ask")) {
+        /* Ask again now, whatever was said a moment ago. */
+        g_zfail_ms = 0;
+        g_znet_ms = g_zstore_ms = 0;
+        g_zmsg[0] = 0;
+        push_tile(g_tile);
+    } else if (dv_eq(cmd, "tile_limit")) {
+        dv_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"zlimit\",\"title\":\"Space for other people's messages\","
+                      "\"body\":\"The most it keeps of messages it holds for the network, in MB. "
+                      "Lowering it removes the oldest of them. Its owners' own messages, what they follow "
+                      "and mail held for somebody are never removed.\",\"input\":{\"hint\":\"MB, e.g. 500 or 0.5\",\"max\":8},"
+                      "\"confirm\":\"Set\"}", sizeof g_out);
+        say(g_out);
+    } else if (dv_eq(cmd, "prompt")) {
+        char id[12] = "", in[16] = "", z[48] = "cmd:zstore zd:limit=";
+        fields("prompt_id", id, sizeof id);
+        if (!dv_eq(id, "zlimit")) return;
+        fields("prompt_input", in, sizeof in);
+        /* MB, decimals allowed: a board's whole store is under 1 MB. */
+        int ok = in[0] != 0, dots = 0, nonzero = 0;
+        for (const char *q = in; *q; q++) {
+            if (*q == '.' || *q == ',') dots++;
+            else if (*q < '0' || *q > '9') ok = 0;
+            else if (*q != '0') nonzero = 1;
+        }
+        if (!ok || dots > 1 || !nonzero) {
+            dv_cpy(g_zmsg, "The limit is a number of MB, like 500 or 0.5.", sizeof g_zmsg);
+            push_tile(g_tile);
+            return;
+        }
+        for (char *q = in; *q; q++) if (*q == ',') *q = '.';
+        dv_cat(z, in, sizeof z);
+        api_send(s, z, "store");
+        push_tile(g_tile);
+    } else if (dv_eq(cmd, "tile_clear")) {
+        api_send(s, "cmd:zstore zd:clear=others", "store");
+        push_tile(g_tile);
+    } else if (dv_eq(cmd, "tile_restart")) {
+        api_send(s, "cmd:zrestart", "restart");
+        push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_room_stop") || dv_eq(cmd, "tile_room_take") ||
                dv_eq(cmd, "room_stop") || dv_eq(cmd, "room_take")) {
         int stop = dv_eq(cmd, "room_stop") || dv_eq(cmd, "tile_room_stop");

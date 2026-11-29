@@ -1509,6 +1509,93 @@ static void test_new_boards_are_identified_once(void)
     g_prefetch = was;
 }
 
+/* The owner's station API (firmware docs/station-api.md): a figure opens
+ * what the station says of itself, asked while the page is open. */
+static void test_the_owners_api(void)
+{
+    g_mock_owned = "[\"X3HOME\"]";
+    command("{\"command\":\"ready\",\"fields\":{}}");
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3HOME\"}}");
+    int i = find("X3HOME");
+    CHECK(i >= 0 && g_st[i].mine, "an owned station");
+    g_st[i].pend_id[0] = 0;
+    char id[7];
+
+    /* LAN: what it answers, then every address, over two pages. */
+    cap_clear();
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"signal\"}}");
+    CHECK(strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), " cmd:zcaps"), "asks what it answers: %s", last_aired());
+    CHECK(subscribed("xprs.result"), "and listens for the answer");
+    last_id(id);
+    result("X3HOME", id, "code:200 zd:cmd=znet,cmd=zstore,cmd=zrestart,store=limit,store=clear,api=1");
+    CHECK(strstr(last_aired(), " cmd:znet"), "then its network: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "code:206 zd:ip=cable/eth0/192.168.1.148/24,ip=wifi/wlan0/fe80::1/64");
+    CHECK(cap_count("192.168.1.148") == 0, "a page is kept until the last");
+    result("X3HOME", id, "code:200 zd:port=web/8510,port=rns/4242,name=x3home.xprs.dev,wifi=Casa%20do%20Mar");
+    const char *l = cap_last("\"field\":\"tile_list\"");
+    CHECK(l && strstr(l, "\"title\":\"192.168.1.148\"") && strstr(l, "Cable (eth0)"), "an address per row: %s", l ? l : "");
+    CHECK(l && strstr(l, "fe80::1") && strstr(l, "this network only"), "a link-local one says so");
+    CHECK(l && strstr(l, "x3home.xprs.dev") && strstr(l, "From the internet"), "its name, apart");
+    const char *d = cap_last("\"field\":\"tile_info\"");
+    CHECK(d && strstr(d, "Casa do Mar") && strstr(d, "\"label\":\"Port: web page\",\"value\":\"8510\""), "its WiFi and ports: %s", d ? d : "");
+    CHECK(!subscribed("xprs.result"), "and stops listening");
+    int aired = g_aired_n;
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"signal\"}}");
+    CHECK(g_aired_n == aired, "opened again within a minute: not asked again");
+    command("{\"command\":\"tile_list_tap\",\"fields\":{\"tile_list_id\":\"a0\"}}");
+    const char *pr = cap_last("ui.prompt");
+    CHECK(pr && strstr(pr, "\"open\":\"http://192.168.1.148:8510/\"") && strstr(pr, "\"qr\":"), "a row opens its web page: %s", pr ? pr : "");
+    command("{\"command\":\"tile_list_tap\",\"fields\":{\"tile_list_id\":\"a1\"}}");
+    pr = cap_last("ui.prompt");
+    CHECK(pr && strstr(pr, "http://[fe80::1]:8510/"), "an IPv6 address in brackets");
+
+    /* The disk: one card, the bar, and a limit it refuses. */
+    cap_clear();
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
+    CHECK(strstr(last_aired(), " cmd:zstore") && !strstr(last_aired(), "zd:"), "asks its disk: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "code:200 zd:vol=data/214748364800/2147483648,limit=524288000,mine=10/4000,others=1000/314572800,mail=3/1200,fit=524288");
+    const char *f = cap_last("\"field\":\"tile_figs\"");
+    CHECK(f && strstr(f, "Used of 200 GB") && strstr(f, "\"value\":\"198 GB\"") && strstr(f, "\"progress\":0.99"), "used of total, the bar: %s", f ? f : "");
+    CHECK(f && strstr(f, "2 GB free, room for about 524,288 more messages"), "and what still fits");
+    d = cap_last("\"field\":\"tile_info\"");
+    CHECK(d && strstr(d, "Held for people who are away") && strstr(d, "3 messages, 1.1 KB"), "where the space goes: %s", d ? d : "");
+    CHECK(cap_count("\"field\":\"tile_clear__hidden\",\"value\":false") >= 1, "clear is offered");
+    command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"900000\"}}");
+    CHECK(strstr(last_aired(), " cmd:zstore zd:limit=900000"), "a limit asked: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "code:400 m:at most 2348 MB");
+    CHECK(cap_count("at most 2348 MB") >= 1, "and its refusal said");
+    command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"0,5\"}}");
+    CHECK(strstr(last_aired(), " cmd:zstore zd:limit=0.5"), "a board's half MB, typed with a comma: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "code:400 m:at most 0.6 MB");
+    aired = g_aired_n;
+    command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"0\"}}");
+    CHECK(g_aired_n == aired && cap_count("like 500 or 0.5") >= 1, "nothing is not a limit");
+
+    /* Up for: restart, refused by a phone; then a station that says nothing. */
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"up\"}}");
+    CHECK(cap_count("\"field\":\"tile_restart__hidden\",\"value\":false") >= 1, "restart is offered");
+    CHECK(cap_last("\"field\":\"tile_room_stop__hidden\"") && strstr(cap_last("\"field\":\"tile_room_stop__hidden\""), "true"),
+          "and not the room switch, which is the disk's");
+    command("{\"command\":\"tile_restart\",\"fields\":{}}");
+    CHECK(strstr(last_aired(), " cmd:zrestart"), "restart asked");
+    last_id(id);
+    result("X3HOME", id, "code:501 m:a phone or a desktop cannot restart itself");
+    CHECK(cap_count("cannot restart itself") >= 1, "a phone says it cannot");
+    command("{\"command\":\"tile_ask\",\"fields\":{}}");
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
+    last_id(id);
+    status_tx(id, "unanswered");
+    CHECK(cap_count("need an update to answer this") >= 1, "no answer: maybe an old station");
+    aired = g_aired_n;
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
+    CHECK(g_aired_n == aired, "and not asked again at once");
+    g_mock_owned = "";
+}
+
 int main(void)
 {
     module_init();
@@ -1552,6 +1639,7 @@ int main(void)
     test_this_device_is_listed_as_yours();
     test_administrators_are_set_by_an_owner();
     test_a_station_owned_elsewhere_is_listed_unheard();
+    test_the_owners_api();
     printf("stations: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }
