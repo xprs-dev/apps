@@ -13,8 +13,11 @@ cc -O0 -g -I"$SRC" -I"$SRC/../hal" -Wno-attributes -Wall -Wextra \
 cc -O0 -g -I"$SRC" -I"$SRC/../hal" -I"$SRC/../sdk" -Wno-attributes -Wall -Wextra \
   -Wno-unused-function "$HERE/test_script.c" -o "$OUT/bots_script_test"
 "$OUT/bots_script_test"
+cc -O0 -g -I"$SRC" -I"$SRC/../hal" -I"$SRC/../sdk" -Wno-attributes -Wall -Wextra \
+  -Wno-unused-function "$HERE/test_groups.c" -o "$OUT/bots_groups_test"
+"$OUT/bots_groups_test"
 # Every template compiles (it is what a person starts from).
-for t in hello echo watch digest; do
+for t in hello echo watch digest chat guard; do
   cc -c -I"$SRC/../hal" -Wno-attributes -Wall -Wextra -Werror -Wno-unused-function \
     "$SRC/t_$t.c" -o "$OUT/bots_t_$t.o"
 done

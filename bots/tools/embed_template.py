@@ -7,7 +7,9 @@ root = os.path.join(here, '..')
 names = [('hello', 'Hello, with a database and the web'),
          ('echo', 'Echo'),
          ('watch', 'Web watcher'),
-         ('digest', 'Daily digest')]
+         ('digest', 'Daily digest'),
+         ('chat', 'Chat'),
+         ('guard', 'Spam guard')]
 out = ['/* Generated from t_*.c by tools/embed_template.py: do not edit. */']
 
 

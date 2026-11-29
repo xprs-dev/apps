@@ -276,6 +276,18 @@
                 "name": "s_tpl_digest",
                 "label": "Start from: daily digest",
                 "icon": "description"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_chat",
+                "label": "Start from: chat",
+                "icon": "description"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_guard",
+                "label": "Start from: spam guard",
+                "icon": "description"
               }
             ]
           }
@@ -286,7 +298,7 @@
         "name": "s_say",
         "$type": "string",
         "label": "",
-        "hint": "Write to the bot, e.g. /status",
+        "hint": "Write to the bot, e.g. hello or /status",
         "submit": "s_say"
       },
       {

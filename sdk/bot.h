@@ -38,6 +38,11 @@
  *                            answer); of the first row, given db_query's
  *   append_json(dst, text, cap)  add text made safe inside "..." of JSON
  *                            (db_exec's params)
+ *   watch_groups(fn)         fn(post_t *p) for every post in the owner's
+ *                            groups (p->group, from, id, text)
+ *   hide_post(p)             hide that post, where the owner moderates
+ *
+ * A chat bot needs no "/": on_message gets every word written to it.
  *
  * No clock but every_minute, no sockets, no radio: messages travel as
  * the core decides. A script that runs too long is stopped by the host.
@@ -322,6 +327,7 @@ static int http_get(const char *url, http_done_t done, void *ctx)
     bot__http[slot].id = id;
     bot__http[slot].done = done;
     bot__http[slot].ctx = ctx;
+    bot__answered = 1;  /* the answer may come with the page: not left unanswered */
     return 0;
 }
 
@@ -372,6 +378,7 @@ static int ask_ai(const char *question, ai_done_t done, void *ctx)
     if (wapp_ai_ask(id, 0, question) != 0) return -1;
     bot__ai[slot].done = done;
     bot__ai[slot].ctx = ctx;
+    bot__answered = 1;  /* the answer may come with the AI's: not left unanswered */
     return 0;
 }
 
@@ -405,6 +412,75 @@ static void bot__unanswered(const char *what, const char *from)
     bot__cat(l, " from ", sizeof l);
     bot__cat(l, from, sizeof l);
     bot_log(l);
+}
+
+/* ── groups: the posts of the owner's groups, and hiding spam ─────────── */
+typedef struct {
+    const char *group;  /* "X5ABCD" (a closed group) or an open group's name */
+    const char *from;   /* who posted it */
+    const char *id;     /* its identifier, for hide_post */
+    const char *text;   /* its words */
+    const char *row;    /* the whole post as the core handed it */
+} post_t;
+
+typedef void (*post_fn)(post_t *p);
+static post_fn bot__on_post;
+
+/* From now on [fn] is called with every post this phone reads in its
+ * groups (not the owner's own, not the bot's). Usually called in setup. */
+static void watch_groups(post_fn fn)
+{
+    static const char t[] = "xprs.message";
+    if (!bot__on_post) hal_event_subscribe(t, sizeof t - 1);
+    bot__on_post = fn;
+}
+
+/* Hide a post from the group (XPRS.md 10.4.1 removal; for an open group,
+ * 10.10.4). Works where the owner is a moderator or the admin; the act is
+ * signed as the owner's station. 1 when it went out. */
+static int hide_post(post_t *p)
+{
+    int32_t r = hal_xprs_group_moderate(p->group, bot__len(p->group), p->id, bot__len(p->id),
+                                        "", 0, 2u);
+    if (r == -2) {
+        char l[96] = "hide_post: you are not a moderator of ";
+        bot__cat(l, p->group, sizeof l);
+        bot_log(l);
+    }
+    return r == 0;
+}
+
+/* A group's name: a closed group's X5 callsign, or an open group's name
+ * (letters, never a person's or a station's callsign X1.. X4..). */
+static int bot__is_group(const char *to)
+{
+    if (!to[0]) return 0;
+    if (to[0] == 'X' && to[1] >= '0' && to[1] <= '9') return to[1] == '5';
+    return 1;
+}
+
+static void bot__post(const char *row)
+{
+    static char to[64], from[16], id[24], text[1200];
+    static char seen[16][24];
+    static unsigned seen_n;
+    bot__get(row, "to", to, sizeof to);
+    const char *g = to[0] == '#' ? to + 1 : to;
+    if (!bot__is_group(g)) return;
+    if (!bot__get(row, "call", from, sizeof from) || !from[0]) bot__get(row, "from", from, sizeof from);
+    if (!from[0] || bot__eq(from, bot__owner) || bot__eq(from, bot__me)) return;
+    bot__get(row, "id", id, sizeof id);
+    if (!id[0]) return;
+    for (unsigned i = 0; i < 16; i++) if (bot__eq(seen[i], id)) return;  /* heard twice */
+    bot__cpy(seen[seen_n++ % 16], id, sizeof seen[0]);
+    if (!bot__get(row, "content", text, sizeof text) || !text[0]) {
+        char sealed[8];
+        bot__get(row, "sealed", sealed, sizeof sealed);
+        if (bot__eq(sealed, "true")) return;  /* a private group this phone cannot read */
+        field(row, "m", text, sizeof text);
+    }
+    post_t p = { g, from, id, text, row };
+    bot__on_post(&p);
 }
 
 static void bot__packet(const char *row)
@@ -475,6 +551,7 @@ int32_t module_handle_event(void)
         bot__ev[n] = 0;
         bot__topic[sizeof bot__topic - 1] = 0;
         if (bot__eq(bot__topic, "xprs.bot")) bot__packet(bot__ev);
+        else if (bot__eq(bot__topic, "xprs.message") && bot__on_post) bot__post(bot__ev);
     }
     return 0;
 }

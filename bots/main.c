@@ -1488,7 +1488,9 @@ static int needs_approval(const char *call, char *body, unsigned cap)
             if (any) b_cat(body, ", ", cap);
             b_cat(body, b_eq(w, "web") ? "the web (it fetches pages)" :
                         b_eq(w, "database") ? "a database of its own" :
-                        b_eq(w, "ai") ? "the AI you set up" : w, cap);
+                        b_eq(w, "ai") ? "the AI you set up" :
+                        b_eq(w, "groups") ? "your groups' posts (it reads them, and may hide them "
+                                            "where you moderate)" : w, cap);
             any = 1;
         }
     }
@@ -1759,9 +1761,11 @@ static void drain_events(void)
                 if (b && g_screen == SC_BOT) draw_state(b);
                 else if (b && g_screen == SC_SCRIPT) script_state(g_sel);
                 /* What waited for it to be switched on goes now. */
+                char w[600];
                 if (b && b->on && g_pending[0] && b_eq(g_test_bot, g_sel)
-                    && !g_building && built_hash(g_sel) == src_hash(g_src))
-                    run_and_say(g_sel);
+                    && !g_building && built_hash(g_sel) == src_hash(g_src)
+                    && !(b->script && needs_approval(g_sel, w, sizeof w)))
+                    run_and_say(g_sel);  /* never a second "Let it run?" */
             }
         }
     }

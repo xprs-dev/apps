@@ -159,9 +159,15 @@
   `reply`, `result`, `send_to`, `http_get` (answered on `http.done`),
   `ask_ai` (through `wapp_ai.h`), `db_exec` / `db_query` (its own zx
   database), `kv_get` / `kv_set`, `field(row, key)`, `starts`, `append`,
-  `number`, `me()`, `owner()`. A new helper a script needs goes here, not in
-  a template.
-- `bots/t_*.c`: the templates (hello, echo, web watcher, daily digest),
+  `number`, `me()`, `owner()`, `watch_groups(fn)` (every post in the
+  owner's groups, from `xprs.message`, both the packet shape and the core's
+  opened-sealed shape) and `hide_post(p)` (`hal_xprs_group_moderate` kind 2).
+  A new helper a script needs goes here, not in a template.
+- `bots/tests/native/host_stub.h`: the stand-in host for a script's native
+  tests (queues for events and host messages, a counting database, one web
+  answer, the last group act); include it after the script.
+- `bots/t_*.c`: the templates (hello, echo, web watcher, daily digest, chat,
+  spam guard),
   embedded by `bots/tools/embed_template.py`; `tests/native/run.sh`
   compiles each and runs the hello one against a stand-in host.
 - Bots wapp: `card(...)` writes one score card; `test_watch(on)` holds a

@@ -28,6 +28,25 @@ static void got_answer(int ok, const char *answer, void *ctx)
     if (ok) send_to(owner(), answer);
 }
 
+static void spam_check(post_t *p)
+{
+    for (const char *t = p->text; *t; t++) {
+        if (starts(t, "airdrop")) {
+            hide_post(p);
+            return;
+        }
+    }
+}
+
+static void post_seen(post_t *p)
+{
+    char seen[120] = "post by ";
+    append(seen, p->from, sizeof seen);
+    append(seen, " in ", sizeof seen);
+    append(seen, p->group, sizeof seen);
+    bot_log(seen);
+}
+
 void on_message(msg_t *m)
 {
     char line[700] = "You said: ";
@@ -42,6 +61,13 @@ void on_message(msg_t *m)
     char greeting[100] = "Hello ";
     append(greeting, m->from, sizeof greeting);
     reply(m, greeting);
+    /* Answer: Chat: answer a word anywhere */
+    for (const char *w = m->text; *w; w++) {
+        if (starts(w, "price")) {
+            reply(m, "It costs 5 euros.");
+            return;
+        }
+    }
     /* Text: Join words */
     char joined[200] = "You wrote: ";
     append(joined, m->text, sizeof joined);
@@ -144,6 +170,10 @@ void setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS notes (who TEXT, text TEXT, ts INTEGER)", 0);
     /* Database: Make an index */
     db_exec("CREATE INDEX IF NOT EXISTS notes_by_who ON notes (who)", 0);
+    /* Groups: Hide spam in your groups */
+    watch_groups(spam_check);
+    /* Groups: Log who posts in your groups */
+    watch_groups(post_seen);
 }
 
 void on_stop(void) { }

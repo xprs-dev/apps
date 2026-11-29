@@ -42,6 +42,12 @@
           "about": "Writes first, without being asked. owner() is you, who made the bot.",
           "in": "minute",
           "code": "send_to(owner(), \"Something happened\");"
+        },
+        {
+          "label": "Chat: answer a word anywhere",
+          "about": "No / needed: looks for a word anywhere in what was written, answers, and stops there.",
+          "in": "message",
+          "code": "for (const char *w = m->text; *w; w++) {\n    if (starts(w, \"price\")) {\n        reply(m, \"It costs 5 euros.\");\n        return;\n    }\n}"
         }
       ]
     },
@@ -189,6 +195,25 @@
           "in": "message",
           "top": "/* Called with what the AI answered. */\nstatic void got_answer(int ok, const char *answer, void *ctx)\n{\n    (void)ctx;\n    if (ok) send_to(owner(), answer);\n}",
           "code": "ask_ai(m->text, got_answer, 0);"
+        }
+      ]
+    },
+    {
+      "name": "Groups",
+      "items": [
+        {
+          "label": "Hide spam in your groups",
+          "about": "Reads every post in your groups and hides the ones with a word, where you are a moderator or the admin. Put it in setup.",
+          "in": "setup",
+          "top": "static void spam_check(post_t *p)\n{\n    for (const char *t = p->text; *t; t++) {\n        if (starts(t, \"airdrop\")) {\n            hide_post(p);\n            return;\n        }\n    }\n}",
+          "code": "watch_groups(spam_check);"
+        },
+        {
+          "label": "Log who posts in your groups",
+          "about": "A line in the Output for every post: who, and in which group. Put it in setup.",
+          "in": "setup",
+          "top": "static void post_seen(post_t *p)\n{\n    char seen[120] = \"post by \";\n    append(seen, p->from, sizeof seen);\n    append(seen, \" in \", sizeof seen);\n    append(seen, p->group, sizeof seen);\n    bot_log(seen);\n}",
+          "code": "watch_groups(post_seen);"
         }
       ]
     }
