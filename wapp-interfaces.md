@@ -950,6 +950,11 @@ a long settings screen can be a few plain sections whose fields come and go
 with a choice (an enum's `apply` tells the wapp at once). The Bots wapp's
 Edit screen is the example.
 
+A group with `"style": "columns"` puts its children side by side on a
+window at least 900 px wide and one under the other on a phone, with no
+heading or card: an editor and what it is tried with, both in view (the
+Bots wapp's Script screen).
+
 ### 14.1 `$type="menu"`
 
 A `<group $type="menu">` collapses into a single icon button. When

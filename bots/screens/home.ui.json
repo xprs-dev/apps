@@ -282,18 +282,25 @@
         "empty": ""
       },
       {
-        "$": "field",
-        "name": "s_code",
-        "$type": "code",
-        "label": "",
-        "language": "c"
-      },
-      {
-        "$": "field",
-        "name": "s_chat",
-        "$type": "chat",
-        "label": "Try it",
-        "hint": "Write to the bot, as anybody would"
+        "$": "group",
+        "name": "s_work",
+        "style": "columns",
+        "children": [
+          {
+            "$": "field",
+            "name": "s_code",
+            "$type": "code",
+            "label": "",
+            "language": "c"
+          },
+          {
+            "$": "field",
+            "name": "s_chat",
+            "$type": "chat",
+            "label": "Try it",
+            "hint": "Write to the bot, as anybody would"
+          }
+        ]
       }
     ]
   },
