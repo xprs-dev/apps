@@ -366,21 +366,26 @@
     "icon": "people",
     "hidden": true,
     "search": true,
-    "toolbar": true,
     "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "pick_done",
+            "label": "Done",
+            "icon": "check"
+          }
+        ]
+      },
       {
         "$": "field",
         "name": "pick",
         "$type": "people",
         "empty_title": "Nobody to choose yet",
         "empty": "People in your People list, and people heard lately, show up here."
-      },
-      {
-        "$": "action",
-        "name": "pick_done",
-        "label": "Done",
-        "style": "primary",
-        "icon": "check"
       }
     ]
   },

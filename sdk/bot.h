@@ -402,6 +402,11 @@ int32_t module_handle_event(void)
             if (!bot__started && bot__me[0]) { bot__started = 1; setup(); }
         } else if (bot__eq(type, "bot.stop")) {
             on_stop();
+        } else if (bot__eq(type, "bot.packet")) {
+            /* A packet that came while this script was starting: the host
+             * held it and hands it over now, as it would have been heard. */
+            static char row[8192];
+            if (bot__get(bot__msg, "row", row, sizeof row) && bot__started) bot__packet(row);
         } else if (bot__eq(type, "http.done")) {
             char v[16];
             bot__get(bot__msg, "id", v, sizeof v);

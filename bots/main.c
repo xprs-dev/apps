@@ -820,12 +820,15 @@ static void draw_stats(const char *call)
     int script = b->script;
     static char su[4096];
     int has_u = 0;
-    if (script) {
+    su[0] = 0;
+    {
+        /* The host's figures: what a script said (and cost), which the
+         * script cannot alter. Kept when it goes back to replies. */
         char req[64] = "{\"op\":\"usage\",\"call\":\"";
         b_cat(req, call, sizeof req);
         b_cat(req, "\"}", sizeof req);
         int32_t n = hal_bots(req, b_len(req), su, sizeof su - 1);
-        if (n > 0) { su[n] = 0; has_u = 1; }
+        if (n > 0) { su[n] = 0; has_u = script; } else su[0] = 0;
     }
     char body[600];
     int waiting = b->on && script && needs_approval(call, body, sizeof body);
@@ -846,15 +849,11 @@ static void draw_stats(const char *call)
     all_time(h, sizeof h, g_st.total[ST_MSG], " all time; the last 8 days");
     card(&first, "msg", "Messages today", g_st.today[ST_MSG], "", h, "chat", "#4FC3F7",
          g_st.week[0], g_st.today[ST_MSG], 0);
-    if (has_u) {
-        all_time(h, sizeof h, num_of(su, "out"), " all time");
-        card(&first, "out", "Answers today", num_of(su, "outToday"), "", h, "send",
-             "#81C784", 0, 0, 0);
-    } else {
-        all_time(h, sizeof h, g_st.total[ST_OUT], " all time");
-        card(&first, "out", "Answers today", g_st.today[ST_OUT], "", h, "send", "#81C784",
-             0, 0, 0);
-    }
+    /* Answers: its replies and the AI's (counted here) and its script's
+     * (counted by the host), whichever way it answered. */
+    all_time(h, sizeof h, g_st.total[ST_OUT] + num_of(su, "out"), " all time");
+    card(&first, "out", "Answers today", g_st.today[ST_OUT] + num_of(su, "outToday"), "", h,
+         "send", "#81C784", 0, 0, 0);
     all_time(h, sizeof h, g_st.total[ST_PEOPLE], " all time");
     card(&first, "people", "People today", g_st.today[ST_PEOPLE], "", h, "people", "#BA68C8",
          0, 0, 0);
@@ -1058,7 +1057,8 @@ static void tidy_calls(char *out, unsigned cap, const char *list)
 static int is_person_call(const char *c)
 {
     unsigned n = b_len(c);
-    return n >= 4 && n <= 9 && c[0] == 'X' && (c[1] == '1' || c[1] == '2');
+    /* X1 is a person; X2 is a bot (XPRS.md 3.3), never somebody to choose. */
+    return n >= 4 && n <= 9 && c[0] == 'X' && c[1] == '1';
 }
 
 static void pick_add(const char *call, const char *name, int known)
