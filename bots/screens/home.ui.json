@@ -93,6 +93,20 @@
             "name": "e_save",
             "label": "Save",
             "icon": "check"
+          },
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "tip": "More",
+            "children": [
+              {
+                "$": "action",
+                "name": "b_delete",
+                "label": "Delete this bot",
+                "icon": "delete"
+              }
+            ]
           }
         ]
       },
@@ -187,12 +201,6 @@
             "icon": "people"
           }
         ]
-      },
-      {
-        "$": "action",
-        "name": "b_delete",
-        "label": "Delete this bot",
-        "icon": "delete"
       }
     ]
   },
@@ -332,8 +340,8 @@
           {
             "$": "action",
             "name": "d_write",
-            "label": "Write it",
-            "icon": "psychology"
+            "label": "Write the script",
+            "icon": "send"
           }
         ]
       },
@@ -350,7 +358,7 @@
         "$": "field",
         "name": "d_out",
         "$type": "details",
-        "empty": ""
+        "empty": "The AI writes a script from this into the editor. Nothing runs until you read it and press play."
       }
     ]
   }
