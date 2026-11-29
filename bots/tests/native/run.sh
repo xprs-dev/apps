@@ -1,7 +1,7 @@
 #!/bin/sh
 # Native tests for the Bots wapp (not part of the wasm build):
 #   the real main.c against a stand-in host, then the bot SDK (sdk/bot.h)
-#   with the template script (template.c).
+#   with the hello template, then every template compiled.
 # Run:  sh tests/native/run.sh
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,3 +13,9 @@ cc -O0 -g -I"$SRC" -I"$SRC/../hal" -Wno-attributes -Wall -Wextra \
 cc -O0 -g -I"$SRC" -I"$SRC/../hal" -I"$SRC/../sdk" -Wno-attributes -Wall -Wextra \
   -Wno-unused-function "$HERE/test_script.c" -o "$OUT/bots_script_test"
 "$OUT/bots_script_test"
+# Every template compiles (it is what a person starts from).
+for t in hello echo watch digest; do
+  cc -c -I"$SRC/../hal" -Wno-attributes -Wall -Wextra -Werror -Wno-unused-function \
+    "$SRC/t_$t.c" -o "$OUT/bots_t_$t.o"
+done
+echo "templates compile"

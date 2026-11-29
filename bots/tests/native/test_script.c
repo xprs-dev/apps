@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../../template.c"
+#include "../../t_hello.c"
 
 /* ── the stand-in host ────────────────────────────────────────────────── */
 static char g_said[16][1024];

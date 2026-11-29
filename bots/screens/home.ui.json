@@ -296,6 +296,12 @@
             "icon": "build"
           },
           {
+            "$": "action",
+            "name": "s_test",
+            "label": "Test",
+            "icon": "send"
+          },
+          {
             "$": "group",
             "$type": "menu",
             "icon": "more_vert",
@@ -303,8 +309,32 @@
             "children": [
               {
                 "$": "action",
-                "name": "s_template",
-                "label": "Start again from the template",
+                "name": "s_describe",
+                "label": "Describe it to the AI",
+                "icon": "psychology"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_hello",
+                "label": "Template: hello, with a database and the web",
+                "icon": "refresh"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_echo",
+                "label": "Template: echo",
+                "icon": "refresh"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_watch",
+                "label": "Template: web watcher",
+                "icon": "refresh"
+              },
+              {
+                "$": "action",
+                "name": "s_tpl_digest",
+                "label": "Template: daily digest",
                 "icon": "refresh"
               },
               {
@@ -322,6 +352,14 @@
         "name": "s_out",
         "$type": "details",
         "empty": ""
+      },
+      {
+        "$": "field",
+        "name": "s_try",
+        "$type": "string",
+        "label": "Test with",
+        "default": "hello",
+        "max": 160
       },
       {
         "$": "field",
@@ -355,6 +393,42 @@
         "label": "Done",
         "style": "primary",
         "icon": "check"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Describe",
+    "icon": "psychology",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "d_write",
+            "label": "Write it",
+            "icon": "psychology"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "d_text",
+        "$type": "text",
+        "multiline": true,
+        "lines": 8,
+        "label": "What should the bot do?",
+        "hint": "Answer /price with the bitcoin price from a public web page, and tell me every morning how many people wrote."
+      },
+      {
+        "$": "field",
+        "name": "d_out",
+        "$type": "details",
+        "empty": ""
       }
     ]
   }

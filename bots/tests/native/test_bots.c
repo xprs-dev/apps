@@ -28,6 +28,22 @@ static char g_msgq[8][40000];
 static int g_msg_n;
 
 int32_t hal_ui_attached(void) { return 1; }
+static char g_xmsg_to[16], g_xmsg_text[256];
+static int g_subs_msg;
+int32_t hal_xprs_message(const char *to, uint32_t tl, const char *t, uint32_t l, uint32_t priv,
+                         char *id, uint32_t cap)
+{
+    (void)priv;
+    snprintf(g_xmsg_to, sizeof g_xmsg_to, "%.*s", (int)tl, to);
+    snprintf(g_xmsg_text, sizeof g_xmsg_text, "%.*s", (int)l, t);
+    snprintf(id, cap, "abc123");
+    return 1;
+}
+int32_t hal_event_unsubscribe(const char *t, uint32_t n)
+{
+    if (n == 12 && !memcmp(t, "xprs.message", 12)) g_subs_msg = 0;
+    return 0;
+}
 uint64_t hal_time_epoch(void) { return 1795900000ull; }
 
 /* The owner's People list and who was heard, as the host hands them. */
@@ -113,7 +129,11 @@ uint32_t hal_msg_recv(char *b, uint32_t cap)
     return l;
 }
 
-int32_t hal_event_subscribe(const char *t, uint32_t n) { (void)t; (void)n; return 0; }
+int32_t hal_event_subscribe(const char *t, uint32_t n)
+{
+    if (n == 12 && !memcmp(t, "xprs.message", 12)) g_subs_msg = 1;
+    return 0;
+}
 uint32_t hal_event_available(void) { return g_ev_n ? 1 : 0; }
 
 uint32_t hal_event_recv(char *t, uint32_t tc, char *d, uint32_t dc)
@@ -296,7 +316,46 @@ int main(void)
     g_ui_n = 0;
     event("core.bots", "{\"build\":\"X2WX7K\",\"ok\":true,\"ms\":640,\"log\":\"\"}");
     CHECK(ui_has("Built in 640 ms"), "a good build says so");
+
+    /* Templates: one menu entry each. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_tpl_watch\"}");
+    CHECK(ui_has("Web watcher") && ui_has("void every_minute(void)"), "a template fills the editor");
+
+    /* Test: the owner writes to the bot, and its answer shows here. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_test\",\"fields\":{\"s_try\":\"/status\"}}");
+    CHECK(!strcmp(g_xmsg_to, "X2WX7K") && !strcmp(g_xmsg_text, "/status"), "Test writes to the bot");
+    CHECK(g_subs_msg == 1, "and listens for its answer only now");
+    g_ui_n = 0;
+    event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\",\"text\":\"Watching: nothing\"}");
+    CHECK(ui_has("The bot answered") && ui_has("Watching: nothing"), "the answer is shown on the Script screen");
+
+    /* Describe it: the AI writes the script into the editor. */
+    g_ui_n = 0;
+    message("{\"command\":\"s_describe\"}");
+    CHECK(ui_has("\"name\":\"Describe\""), "Describe it opens");
+    g_ui_n = 0;
+    message("{\"command\":\"d_write\",\"fields\":{\"d_text\":\"answer /ping with pong\"}}");
+    CHECK(ui_has("\"widget\":\"ai.chat\"") && ui_has("answer /ping with pong") && ui_has("void on_command(cmd_t *c)"),
+          "the AI is asked, with the rules and an example");
+    {
+        char req[32] = "", resp[600];
+        for (int i = 0; i < g_ui_n; i++) {
+            const char *p = strstr(g_ui[i], "\"req_id\":\"");
+            if (p) sscanf(p + 10, "%31[^\"]", req);
+        }
+        g_ui_n = 0;
+        snprintf(resp, sizeof resp,
+                 "{\"type\":\"widget.response\",\"req_id\":\"%s\",\"result\":{\"text\":"
+                 "\"```c\\n#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){}\\n```\",\"stop\":\"end\"}}", req);
+        message(resp);
+    }
+    CHECK(ui_has("\"name\":\"Script\"") && ui_has("void setup(void){}") && !ui_has("```"),
+          "its script lands in the editor without the fences");
+    CHECK(ui_has("Written by the AI"), "and says who wrote it");
     message("{\"command\":\"screen_closed\"}");
+    CHECK(g_subs_msg == 0, "leaving the script stops listening for answers");
 
     /* Choosing people instead of typing callsigns. */
     g_ui_n = 0;

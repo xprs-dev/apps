@@ -29,6 +29,9 @@
  *   kv_get(key, out, cap) / kv_set(key, value)   small values
  *   bot_log(text)            a line in the bot's Log
  *   me()                     the bot's callsign
+ *   owner()                  its owner's callsign (who made it)
+ *   append(dst, src, cap)    add text to a buffer, never past cap
+ *   number(dst, n, cap)      add a number to a buffer
  *   field(row, key, out, cap)  any field of the packet (msg_t.row,
  *                            cmd_t.row): "cmd", "arg", "r", "ts", ...
  *
@@ -140,9 +143,27 @@ static int field(const char *row, const char *key, char *out, unsigned cap)
 }
 
 /* ── who the bot is ───────────────────────────────────────────────────── */
-static char bot__me[16];
+static char bot__me[16], bot__owner[16];
 static int bot__started;
 static const char *me(void) { return bot__me; }
+static const char *owner(void) { return bot__owner; }
+
+static void append(char *dst, const char *src, unsigned cap) { bot__cat(dst, src, cap); }
+
+static void number(char *dst, long n, unsigned cap)
+{
+    char t[24];
+    unsigned j = 0;
+    int neg = n < 0;
+    unsigned long v = neg ? (unsigned long)(-n) : (unsigned long)n;
+    do { t[j++] = (char)('0' + v % 10); v /= 10; } while (v && j < sizeof t - 1);
+    if (neg) bot__cat(dst, "-", cap);
+    char r[24];
+    unsigned k = 0;
+    while (j) r[k++] = t[--j];
+    r[k] = 0;
+    bot__cat(dst, r, cap);
+}
 
 /* ── saying ───────────────────────────────────────────────────────────── */
 
@@ -377,6 +398,7 @@ int32_t module_handle_event(void)
         bot__get(bot__msg, "type", type, sizeof type);
         if (bot__eq(type, "bot.start")) {
             bot__get(bot__msg, "call", bot__me, sizeof bot__me);
+            bot__get(bot__msg, "owner", bot__owner, sizeof bot__owner);
             if (!bot__started && bot__me[0]) { bot__started = 1; setup(); }
         } else if (bot__eq(type, "bot.stop")) {
             on_stop();

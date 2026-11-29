@@ -1,5 +1,5 @@
 /* A bot's script. Five functions; bot.h says what each helper does.
- * Build with the hammer icon, try it with Test, then Start. */
+ * Build it with the wrench, try it with Test, then Start. */
 #include "../sdk/bot.h"
 
 /* setup: once, when the bot starts. */
@@ -14,8 +14,8 @@ static int count(const char *who)
 {
     char params[64] = "[\"";
     char rows[128];
-    bot__cat(params, who, sizeof params);
-    bot__cat(params, "\"]", sizeof params);
+    append(params, who, sizeof params);
+    append(params, "\"]", sizeof params);
     db_exec("insert into seen(who, n) values(?, 1) "
             "on conflict(who) do update set n = n + 1", params);
     db_query("select n from seen where who = ?", params, rows, sizeof rows);
@@ -41,8 +41,8 @@ void on_message(msg_t *m)
 {
     char line[80] = "hello world, ";
     if (starts(m->text, "/weather")) {
-        bot__cpy(g_asked_from, m->from, sizeof g_asked_from);
-        bot__cpy(g_asked_id, m->id, sizeof g_asked_id);
+        g_asked_from[0] = 0; append(g_asked_from, m->from, sizeof g_asked_from);
+        g_asked_id[0] = 0; append(g_asked_id, m->id, sizeof g_asked_id);
         g_asked.from = g_asked_from;
         g_asked.id = g_asked_id;
         if (http_get("https://wttr.in/Lisbon?format=3", weather_in, &g_asked) != 0)
@@ -54,8 +54,8 @@ void on_message(msg_t *m)
         return;
     }
     int n = count(m->from);
-    if (n == 1) bot__cat(line, "nice to meet you", sizeof line);
-    else bot__cat(line, "you again", sizeof line);
+    if (n == 1) append(line, "nice to meet you", sizeof line);
+    else append(line, "you again", sizeof line);
     reply(m, line);
 }
 
