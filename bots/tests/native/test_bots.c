@@ -184,7 +184,6 @@ static int ui_has(const char *needle)
     return 0;
 }
 
-static const char *last_said(void) { return g_said_n ? g_said[g_said_n - 1] : ""; }
 
 static void packet(const char *type, const char *id, const char *from,
                    const char *fields, const char *text)
@@ -204,59 +203,49 @@ int main(void)
     module_init();
     CHECK(ui_has("\"field\":\"bots\",\"sections\":[]"), "no bots: an empty list is drawn");
 
-    /* New bot: the wapp asks the core, and opens the one that appears. */
+    /* New bot: the wapp asks the core, and opens its script. */
     message("{\"command\":\"new_bot\"}");
     CHECK(strstr(g_last_req, "\"op\":\"create\""), "New bot asks the core to create one");
     strcpy(g_list, "[{\"call\":\"X2WX7K\",\"nick\":\"bot\",\"about\":\"\",\"on\":false,"
                    "\"allow\":\"owner\",\"perHour\":30}]");
     event("core.bots", "{\"bots\":1}");
     CHECK(ui_has("\"id\":\"X2WX7K\"") && ui_has("\"tags\":[\"stopped\"]"), "the list shows it, stopped");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "and its page opens");
-    CHECK(ui_has("\"field\":\"l_cards\"") && ui_has("\"label\":\"Answers with replies\",\"value\":\"Stopped\""),
-          "the page is its figures, the state first");
-    CHECK(ui_has("\"field\":\"b_script__hidden\",\"value\":true"), "no script icon for a bot with replies");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\"") && ui_has("void on_message(msg_t *m)"),
+          "a new bot opens in the script editor, with a template");
+    CHECK(ui_has("Not built yet") && ui_has("answers nobody"), "which says it is not built yet");
 
-    /* Edit: a screen of its own, showing only what the way it answers needs. */
+    /* Back: its page, which is its figures. */
+    g_ui_n = 0;
+    message("{\"command\":\"screen_closed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\",\"title\":\"bot (X2WX7K)\""),
+          "back is the bot's page, titled with the callsign to write to");
+    CHECK(ui_has("\"field\":\"l_cards\"") && ui_has("\"label\":\"Messages today\""), "its figures");
+    CHECK(!ui_has("Answers with") && !ui_has("Runs a script") && !ui_has("Commands today"),
+          "and nothing about ways of answering");
+
+    /* Edit: about it, and who. */
     g_ui_n = 0;
     message("{\"command\":\"b_edit\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Edit\""), "Edit opens on its own icon");
-    CHECK(ui_has("\"field\":\"b_mode\",\"value\":\"words\"") && ui_has("\"field\":\"b_who\",\"value\":\"all\""),
-          "with how it answers and who it answers");
-    CHECK(ui_has("\"field\":\"b_prompt__hidden\",\"value\":true") &&
-          ui_has("\"field\":\"b_hello__hidden\",\"value\":false") &&
-          ui_has("\"field\":\"pick_open__hidden\",\"value\":true"),
-          "replies show their fields; the AI's and the people's are hidden");
+    CHECK(ui_has("\"field\":\"b_who\",\"value\":\"all\"") && ui_has("\"field\":\"e_people__hidden\",\"value\":true"),
+          "answering anybody, with no people to show");
+    CHECK(!ui_has("b_mode") && !ui_has("b_rules") && !ui_has("b_prompt"), "no replies, no AI: a bot is its script");
     g_ui_n = 0;
-    message("{\"command\":\"e_mode\",\"fields\":{\"b_mode\":\"ai\",\"b_who\":\"list\"}}");
-    CHECK(ui_has("\"field\":\"b_prompt__hidden\",\"value\":false") &&
-          ui_has("\"field\":\"b_hello__hidden\",\"value\":true") &&
-          ui_has("\"field\":\"pick_open__hidden\",\"value\":false"),
-          "choosing the AI and chosen people shows their fields at once");
-
-    /* Teach it and save. */
+    message("{\"command\":\"e_who\",\"fields\":{\"b_who\":\"list\"}}");
+    CHECK(ui_has("\"field\":\"e_people__hidden\",\"value\":false"), "choosing Chosen shows the people at once");
     g_ui_n = 0;
     message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather station of the valley\",\"b_about\":\"Says \\\"rain\\\"\","
-            "\"b_rules\":\"forecast = Rain from 16:00\\nOpen=The office opens at nine\","
-            "\"b_hello\":\"I only know commands. Write help.\",\"b_mode\":\"words\",\"b_prompt\":\"\","
             "\"b_who\":\"owner\",\"b_reach\":\"local\"}}");
     CHECK(strstr(g_last_req, "\"nick\":\"Weather station of the v\""), "Save sends the name, cut to 24 characters");
     CHECK(ui_has("A name is at most 24 characters"), "and says it was cut");
     CHECK(strstr(g_last_req, "\"about\":\"Says \\\"rain\\\"\""), "a quote in a field survives");
     CHECK(strstr(g_last_req, "\"talk\":\"owner\"") && strstr(g_last_req, "\"allow\":\"owner\""),
           "one answer to who: it answers and takes commands from the same people");
-    CHECK(strstr(g_last_req, "\"reach\":\"local\""), "and how far it is heard goes to the core");
-    CHECK(ui_has("\"ui.snack\",\"text\":\"Saved") && ui_has("\"ui.screen.open\",\"name\":\"Bot\""),
-          "and says Saved, back on its figures");
+    CHECK(strstr(g_last_req, "\"reach\":\"local\""), "and where it is heard goes to the core");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back on its figures");
     message("{\"command\":\"b_edit\"}");
-    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
-            "\"b_rules\":\"forecast = Rain from 16:00\\nOpen=The office opens at nine\","
-            "\"b_hello\":\"I only know commands. Write help.\",\"b_mode\":\"words\",\"b_prompt\":\"\","
-            "\"b_who\":\"all\",\"b_reach\":\"local\"}}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
     CHECK(strstr(g_last_req, "\"talk\":\"all\"") && strstr(g_last_req, "\"allow\":\"all\""), "Anybody is anybody, for both");
-
-    /* Stopped: it answers nothing. */
-    packet("command", "aaaaaa", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
-    CHECK(g_said_n == 0, "a stopped bot says nothing");
 
     message("{\"command\":\"b_start\"}");
     CHECK(strstr(g_last_req, "\"on\":true"), "Start switches it on in the core");
@@ -265,75 +254,16 @@ int main(void)
     event("core.bots", "{\"bots\":1}");
     CHECK(ui_has("\"tags\":[\"running\"]"), "the list shows it running");
 
-    /* Commands. */
-    packet("command", "747ae8", "X1ABCD", ",[\"cmd\",\"forecast\"],[\"arg\",\"lisbon\"]", 0);
-    CHECK(!strcmp(last_said(), "t:result f:X2WX7K d:X1ABCD r:747ae8 code:200 m:Rain from 16:00"),
-          "a taught word is answered 200 with its reply");
-    packet("command", "111111", "X1ABCD", ",[\"cmd\",\"OPEN\"]", 0);
-    CHECK(strstr(last_said(), "code:200 m:The office opens at nine"), "words match whatever their case");
-    packet("command", "222222", "X1ABCD", ",[\"cmd\",\"door-open\"]", 0);
-    CHECK(strstr(last_said(), "r:222222 code:404"), "an unknown word is 404");
-    packet("command", "333333", "X1ABCD", ",[\"cmd\",\"help\"]", 0);
-    CHECK(strstr(last_said(), "code:200 m:I know: forecast, Open"), "help lists the words");
-    packet("command", "444444", "X1ABCD", ",[\"cmd\",\"interpret\"],[\"m\",\"open the door\"]", 0);
-    CHECK(strstr(last_said(), "r:444444 code:404"), "interpret is 404 while the AI is off");
-
-    /* Messages. */
-    packet("message", "555555", "X1EFGH", "", "/forecast please");
-    CHECK(!strcmp(last_said(), "t:message f:X2WX7K d:X1EFGH r:555555 m:Rain from 16:00"),
-          "a message starting with a word gets the reply as a message");
-    packet("message", "666666", "X1EFGH", "", "hello there");
-    CHECK(strstr(last_said(), "r:666666 m:I only know commands. Write help."), "any other message gets the fixed line");
-    packet("message", "676767", "X1EFGH", "", "/");
-    CHECK(strstr(last_said(), "r:676767 m:I know: /forecast /open /help"),
-          "a bare slash is answered with the menu, as slash words");
-    packet("message", "686868", "X1EFGH", "", "/start");
-    CHECK(strstr(last_said(), "r:686868 m:I know: /forecast /open /help"), "and so is /start");
-    int before = g_said_n;
-    packet("message", "777777", "X2OTHR", "", "forecast");
-    CHECK(g_said_n == before, "another bot's message is never answered");
-
-    /* The AI: asked, and its answer sent when it comes. */
-    g_said_n = 0;
-    message("{\"command\":\"b_edit\"}");
-    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\","
-            "\"b_rules\":\"forecast = Rain from 16:00\",\"b_hello\":\"\",\"b_mode\":\"ai\","
-            "\"b_prompt\":\"You know the weather in Lisbon.\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
+    /* Without a built script it says nothing; what people wrote is counted
+     * and listed all the same. */
     g_ui_n = 0;
-    packet("message", "888888", "X1EFGH", "", "will it rain tomorrow?");
-    CHECK(g_said_n == 0, "with the AI on, nothing is said until it answers");
-    CHECK(ui_has("\"widget\":\"ai.chat\"") && ui_has("will it rain tomorrow?") &&
-          ui_has("You know the weather in Lisbon."), "the AI is asked, with what the owner told it");
-    {
-        /* The request id the wapp chose, handed back as the broker does. */
-        char req[32] = "", resp[512];
-        for (int i = 0; i < g_ui_n; i++) {
-            const char *p = strstr(g_ui[i], "\"req_id\":\"");
-            if (p) sscanf(p + 10, "%31[^\"]", req);
-        }
-        snprintf(resp, sizeof resp,
-                 "{\"type\":\"widget.response\",\"req_id\":\"%s\",\"result\":{\"text\":"
-                 "\"Yes,\\nfrom noon.\",\"stop\":\"end\"}}", req);
-        message(resp);
-    }
-    CHECK(!strcmp(last_said(), "t:message f:X2WX7K d:X1EFGH r:888888 m:Yes, from noon."),
-          "the AI's answer leaves as one line, replying to the message");
-    packet("command", "999999", "X1ABCD", ",[\"cmd\",\"interpret\"],[\"m\",\"is it cold\"]", 0);
-    CHECK(strstr(last_said(), "r:999999 code:202"), "interpret is accepted at once (202) with the AI on");
-
-    /* Its page: the figures, and they follow each packet while it is open. */
-    g_ui_n = 0;
-    packet("command", "abcdef", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
-    CHECK(ui_has("\"type\":\"ui.stats.set\",\"field\":\"l_cards\""), "a packet redraws the figures on the bot's page");
-    CHECK(ui_has("\"label\":\"Answers with the AI\",\"value\":\"Running\""), "the state card says how it answers");
-    CHECK(ui_has("heard nearby, answers anybody"), "and where it is heard, and by whom");
-    CHECK(ui_has("\"label\":\"Commands today\",\"value\":\"7\""), "commands are counted");
+    packet("command", "747ae8", "X1ABCD", ",[\"cmd\",\"forecast\"]", 0);
+    packet("message", "555555", "X1EFGH", "", "will it rain tomorrow?");
+    packet("message", "777777", "X2OTHR", "", "hello");
+    CHECK(g_said_n == 0, "a bot without a built script says nothing");
+    CHECK(ui_has("\"label\":\"Messages today\",\"value\":\"2\""), "messages are counted, and redrawn while its page is open");
     CHECK(ui_has("\"label\":\"People today\",\"value\":\"3\""), "people are counted once each");
-    CHECK(ui_has("\"label\":\"Asked the AI today\""), "a bot with the AI has the AI's card");
-    CHECK(!ui_has("Words it did not know") && !ui_has("Script time"), "and not the cards of another way");
     CHECK(ui_has("\"spark\":[0,0,0,0,0,0,0,"), "messages show a week's trend");
-
-    /* Messages: what people wrote, for every bot. */
     g_ui_n = 0;
     message("{\"command\":\"b_logs\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("will it rain tomorrow?") && ui_has("/forecast"),
@@ -342,17 +272,11 @@ int main(void)
     message("{\"command\":\"screen_closed\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back returns to the bot's figures");
 
-    /* A script: chosen on Edit, it opens the editor. */
+    /* The script: play builds; what the compiler said is listed. */
     g_ui_n = 0;
-    message("{\"command\":\"b_edit\"}");
-    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
-            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "choosing a script opens the editor");
-    CHECK(ui_has("\"field\":\"s_code\"") && ui_has("void on_message(msg_t *m)"), "with the template in it");
-    CHECK(ui_has("Not built yet"), "and says it is not built yet");
+    message("{\"command\":\"b_script\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "the script opens on its icon");
     CHECK(g_subs_msg == 1, "it listens for the bot's answers while open");
-
-    /* Play builds; what the compiler said is listed. */
     message("{\"command\":\"s_run\",\"fields\":{\"s_code\":\"#include \\\"../sdk/bot.h\\\"\\nvoid setup(void){ }\"}}");
     CHECK(strstr(g_last_req, "\"op\":\"build\"") && strstr(g_last_req, "void setup(void){ }"),
           "play builds what is in the editor");
@@ -433,14 +357,13 @@ int main(void)
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(g_subs_msg == 0, "leaving the script stops listening for answers");
-    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\"") && ui_has("\"field\":\"b_script__hidden\",\"value\":false") &&
-          ui_has("\"label\":\"Script time\""), "back on its figures, with the script's icon and cards");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\"") && ui_has("\"label\":\"Script time\""),
+          "back on its figures, with the script's cards");
 
     /* Choosing people: from Edit, and back to Edit. */
     message("{\"command\":\"b_edit\"}");
     g_ui_n = 0;
-    message("{\"command\":\"pick_open\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
-            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
+    message("{\"command\":\"pick_open\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"People\""), "the picker opens");
     CHECK(ui_has("\"title\":\"People I know\"") && ui_has("\"title\":\"Rui\",\"subtitle\":\"X1RUI9\""),
           "a person from the People list is offered under the callsign they were met with");
@@ -461,16 +384,9 @@ int main(void)
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Edit\"") && ui_has("\"label\":\"Chosen\",\"value\":\"X1RUI9\""),
           "Done returns to Edit with the chosen people in it");
     CHECK(ui_has("\"field\":\"b_who\",\"value\":\"list\""), "and the choice made before picking is still made");
-    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"\","
-            "\"b_hello\":\"\",\"b_mode\":\"script\",\"b_prompt\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
+    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_who\":\"list\",\"b_reach\":\"local\"}}");
     CHECK(strstr(g_last_req, "\"talk\":\"X1RUI9\"") && strstr(g_last_req, "\"allow\":\"X1RUI9\""),
           "and the bot is saved answering only them (and me)");
-
-    /* Back to replies: the script stops, its source is kept. */
-    message("{\"command\":\"b_edit\"}");
-    message("{\"command\":\"e_save\",\"fields\":{\"b_nick\":\"Weather\",\"b_about\":\"\",\"b_rules\":\"a = b\","
-            "\"b_hello\":\"\",\"b_mode\":\"words\",\"b_prompt\":\"\",\"b_who\":\"all\",\"b_reach\":\"local\"}}");
-    CHECK(strstr(g_last_req, "\"op\":\"unscript\""), "choosing replies again stops the script");
 
     /* Delete. */
     message("{\"command\":\"b_delete\"}");

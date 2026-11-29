@@ -134,69 +134,6 @@
       },
       {
         "$": "group",
-        "name": "e_answers",
-        "label": "How it answers",
-        "style": "plain",
-        "children": [
-          {
-            "$": "field",
-            "name": "b_mode",
-            "$type": "enum",
-            "label": "Fixed replies, the AI in its own words, or a program you write",
-            "default": "words",
-            "apply": "e_mode",
-            "children": [
-              {
-                "$": "option",
-                "name": "words",
-                "label": "Replies"
-              },
-              {
-                "$": "option",
-                "name": "ai",
-                "label": "The AI"
-              },
-              {
-                "$": "option",
-                "name": "script",
-                "label": "A script"
-              }
-            ]
-          },
-          {
-            "$": "field",
-            "name": "b_rules",
-            "$type": "text",
-            "multiline": true,
-            "lines": 6,
-            "label": "Command words, one per line: word = reply",
-            "hint": "forecast = Rain from 16:00"
-          },
-          {
-            "$": "field",
-            "name": "b_hello",
-            "$type": "string",
-            "label": "Reply to anything else (empty: say nothing)"
-          },
-          {
-            "$": "field",
-            "name": "b_prompt",
-            "$type": "text",
-            "multiline": true,
-            "lines": 4,
-            "label": "What the AI should know and do",
-            "hint": "You answer questions about our hiking club. We meet on Saturdays."
-          },
-          {
-            "$": "action",
-            "name": "e_script",
-            "label": "Open the script",
-            "icon": "code"
-          }
-        ]
-      },
-      {
-        "$": "group",
         "name": "e_who",
         "label": "Who can use it",
         "style": "plain",
