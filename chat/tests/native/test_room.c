@@ -49,7 +49,10 @@ static void member_of(const char *call) {
   module_handle_event();
 }
 
-#define TEST(name) static void name(void); static void run_##name(void) { printf("%s\n", #name); cap_clear(); log_clear(); name(); } static void name(void)
+/* After every test, whatever it was about: no bubble it produced shows wire
+ * syntax (leak_scan, below). */
+static int leak_scan(const char *where);
+#define TEST(name) static void name(void); static void run_##name(void) { printf("%s\n", #name); cap_clear(); log_clear(); name(); if (leak_scan(#name)) { printf("  FAIL %s: a bubble shows wire syntax\n", #name); g_fail++; } } static void name(void)
 
 static void fresh(void) {
   module_destroy();
@@ -2645,7 +2648,261 @@ TEST(any_room_can_be_silenced_with_the_same_switch) {
   CHECK(!cap_contains("\"type\":\"notify\""));
 }
 
+/* ── What a bubble shows: the words a person typed, never wire syntax ────
+ *
+ * The chat box writes a reply as "+<id> <words>" (ChatViewField._send). Every
+ * path that turns that into a bubble -- sent, received, sealed, plain, hidden
+ * text, a group, a room, reopened from the database, a row an older build
+ * stored with the marker still in it -- must show "<words>" and keep <id> as
+ * the bubble's parent. "+117916 Two times" in a 1:1 (2026-11-29) was a path
+ * nobody checked. leak_scan() reads EVERY bubble the host was given. */
+
+/* The "text" of a captured ui.convo.msg / ui.convo.reveal, unescaped enough
+ * to look at (quotes and backslashes only). */
+static int bubble_text(const char *row, char *out, unsigned cap) {
+  const char *p = strstr(row, "\"text\":\"");
+  out[0] = 0;
+  if (!p) return 0;
+  p += 8;
+  unsigned n = 0;
+  while (*p && *p != '"' && n + 1 < cap) {
+    if (*p == '\\' && p[1]) p++;
+    out[n++] = *p++;
+  }
+  out[n] = 0;
+  return 1;
+}
+
+static int is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+/* What must never be on a bubble. Returns why, or 0. */
+static const char *leak_in(const char *t) {
+  if (t[0] == '+') {               /* a reply marker: "+<4..64 hex> " */
+    unsigned n = 0;
+    while (is_hex(t[1 + n])) n++;
+    if (t[1 + n] == ' ' && (n == 4 || n == 6 || n == 64)) return "a reply marker";
+  }
+  if (strstr(t, "+like:") || strstr(t, "+unlike:")) return "a vote marker";
+  if (strstr(t, "((") || strstr(t, "))")) return "hidden-text brackets";
+  static const char *wire[] = { "t:message", " r:", " xr:", " sig:", " root:", " am:", "x:sealed", 0 };
+  for (int i = 0; wire[i]; i++) if (strstr(t, wire[i])) return "wire syntax";
+  if (!strncmp(t, "xr:", 3) || !strncmp(t, "r:", 2)) return "wire syntax";
+  return 0;
+}
+
+/* Every bubble the render tests checked, kept for the app's own test
+ * (app/test/chat_bubbles_render_test.dart draws them): CHAT_BUBBLES names
+ * the file, tests/native/bubbles.json. */
+static char *g_bub[400]; static int g_bub_n;
+static void bubbles_keep(const char *row) {
+  for (int i = 0; i < g_bub_n; i++) if (!strcmp(g_bub[i], row)) return;
+  if (g_bub_n < 400) g_bub[g_bub_n++] = strdup(row);
+}
+static void bubbles_write(void) {
+  const char *path = getenv("CHAT_BUBBLES");
+  if (!path || !g_bub_n) return;
+  FILE *f = fopen(path, "w");
+  if (!f) return;
+  fprintf(f, "[\n");
+  for (int i = 0; i < g_bub_n; i++) fprintf(f, "%s%s\n", g_bub[i], i + 1 < g_bub_n ? "," : "");
+  fprintf(f, "]\n");
+  fclose(f);
+}
+
+/* Every bubble the host was given since the last cap_clear(). */
+static int leak_scan(const char *where) {
+  int bad = 0;
+  for (int i = 0; i < cap_n(); i++) {
+    const char *row = cap_nth(i);
+    if (!strstr(row, "\"ui.convo.msg\"") && !strstr(row, "\"ui.convo.reveal\"")) continue;
+    char t[1000];
+    if (!bubble_text(row, t, sizeof(t))) continue;
+    if (strstr(row, "\"ui.convo.msg\"")) bubbles_keep(row);
+    const char *why = leak_in(t);
+    if (why) { printf("  LEAK (%s) %s: \"%s\"\n", where, why, t); bad++; }
+  }
+  return bad;
+}
+
+/* The newest bubble whose text contains [words]. */
+static const char *bubble_with(const char *words) {
+  for (int i = cap_n() - 1; i >= 0; i--) {
+    const char *m = cap_nth(i);
+    char t[1000];
+    if (strstr(m, "\"ui.convo.msg\"") && bubble_text(m, t, sizeof(t)) && strstr(t, words)) return m;
+  }
+  return 0;
+}
+
+/* The bubble for [words] shows exactly [shown] and answers [parent] ("" for none). */
+static int bubble_is(const char *words, const char *shown, const char *parent) {
+  const char *m = bubble_with(words);
+  if (!m) { printf("  no bubble with \"%s\"\n", words); return 0; }
+  char t[1000]; bubble_text(m, t, sizeof(t));
+  if (strcmp(t, shown)) { printf("  shows \"%s\", want \"%s\"\n", t, shown); return 0; }
+  char want[40];
+  snprintf(want, sizeof(want), "\"parent\":\"%s\"", parent);
+  if (parent[0] && !strstr(m, want)) { printf("  \"%s\" lost its parent %s: %s\n", shown, parent, m); return 0; }
+  if (!parent[0] && strstr(m, "\"parent\":")) { printf("  \"%s\" got a parent it never had: %s\n", shown, m); return 0; }
+  return 1;
+}
+
+/* A 1:1 as the core hands it over, opened. */
+static void dm_in(const char *from, const char *id, const char *content, int sealed, int obf) {
+  char row[1400];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"%s\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"%s\",\"title\":\"%s\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":%s%s}",
+    id, from, content, from, sealed ? "true" : "false", obf ? ",\"obfuscated\":true" : "");
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+
+static void send_in(const char *convo, const char *input) {
+  char cmd[1200];
+  snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_input\":\"%s\"}", convo, input);
+  inbox_set(cmd);
+  module_handle_event();
+}
+
+static void open_room(const char *convo) {
+  char cmd[200];
+  snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_open\",\"rooms_convo\":\"%s\"}", convo);
+  inbox_set(cmd);
+  module_handle_event();
+}
+
+/* The screenshot: a reply in a sealed 1:1, sent. */
+TEST(a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words) {
+  fresh();
+  open_room("X14TNT"); cap_clear();
+  send_in("X14TNT", "+117916 Two times");
+  CHECK(bubble_is("Two times", "Two times", "117916"));
+  CHECK(leak_scan("sent, sealed 1:1") == 0);
+}
+
+TEST(a_sent_reply_in_a_plain_one_to_one_shows_only_the_words) {
+  fresh();
+  open_room("X14TNT");
+  inbox_set("{\"command\":\"rooms_private\",\"rooms_convo\":\"X14TNT\"}");
+  module_handle_event();
+  CHECK(!room_is_private("X14TNT"));
+  cap_clear();
+  send_in("X14TNT", "+117916 Two times");
+  CHECK(bubble_is("Two times", "Two times", "117916"));
+  CHECK(leak_scan("sent, plain 1:1") == 0);
+}
+
+/* The other side of the screenshot: the same words arriving. */
+TEST(a_received_reply_in_a_one_to_one_shows_only_the_words) {
+  fresh();
+  dm_in("X14TNT", "a00001", "+117916 Two times", 1, 0);
+  CHECK(bubble_is("Two times", "Two times", "117916"));
+  dm_in("X14TNT", "a00002", "+117917 plain reply", 0, 0);
+  CHECK(bubble_is("plain reply", "plain reply", "117917"));
+  CHECK(leak_scan("received 1:1") == 0);
+}
+
+/* Hidden text: the reply's marker is not part of what was hidden. */
+TEST(a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker) {
+  fresh();
+  dm_in("X14TNT", "a00003", "+117916 meet at " BAR3, 1, 1);
+  CHECK(bubble_is("meet at", "meet at " BAR3, "117916"));
+  /* Our own: the core echoes the barred copy on xprs.redacted. */
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"id\":\"b00001\",\"m\":\"+117916 see you " BAR3 "\"}");
+  module_handle_event();
+  CHECK(bubble_is("see you", "see you " BAR3, "117916"));
+  CHECK(leak_scan("hidden-text 1:1") == 0);
+}
+
+/* What an older build already stored with the marker in the words (the
+ * user's phone holds such rows): drawn as the reply it was. */
+TEST(a_reply_stored_with_its_marker_is_drawn_as_a_reply) {
+  fresh();
+  room_msg_t m = {0};
+  m.room = "X14TNT"; m.title = "X14TNT"; m.mid = "c00001"; m.dir = "out";
+  m.sender = "X1SELF"; m.body = "+117916 stored by an older build"; m.parent = "";
+  m.via = ""; m.auth = "verified"; m.rid = ""; m.status = ""; m.enc = 1; m.replay = 1;
+  room_admit(&m);
+  m.mid = "c00002"; m.dir = "in"; m.sender = "X14TNT"; m.body = "+ab12 a four-letter one";
+  room_admit(&m);
+  cap_clear();
+  open_room("X14TNT");
+  CHECK(bubble_is("stored by an older build", "stored by an older build", "117916"));
+  CHECK(bubble_with("a four-letter one") && leak_in("a four-letter one") == 0);
+  CHECK(leak_scan("reopened 1:1") == 0);
+}
+
+/* Reopening repaints from the database: nothing comes back with a marker. */
+TEST(a_one_to_one_reopened_shows_the_same_words) {
+  fresh();
+  send_in("X14TNT", "+117916 Two times");
+  dm_in("X14TNT", "a00004", "+117916 Good afternoon!", 1, 0);
+  module_destroy(); module_init(); module_handle_event();
+  cap_clear();
+  open_room("X14TNT");
+  CHECK(bubble_is("Two times", "Two times", "117916"));
+  CHECK(bubble_is("Good afternoon!", "Good afternoon!", "117916"));
+  CHECK(leak_scan("1:1 after restart") == 0);
+}
+
+/* Words that only look like a marker are words. */
+TEST(words_that_look_like_a_marker_stay_as_typed) {
+  fresh();
+  dm_in("X14TNT", "a00005", "+1234567 back tomorrow", 1, 0);
+  CHECK(bubble_is("back tomorrow", "+1234567 back tomorrow", ""));
+  send_in("X14TNT", "+49 6221 123456 call me");
+  CHECK(bubble_is("call me", "+49 6221 123456 call me", ""));
+  dm_in("X14TNT", "a00006", "+ok see you", 1, 0);
+  CHECK(bubble_is("see you", "+ok see you", ""));
+}
+
+/* Every other kind of conversation, sent and received. */
+TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
+  fresh();
+  /* Closed group. */
+  member_of("X5GRPA");
+  open_room("#X5GRPA"); cap_clear();
+  send_in("#X5GRPA", "+117916 group out");
+  CHECK(bubble_is("group out", "group out", "117916"));
+  event_push("xprs.message",
+    "{\"id\":\"g00001\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X1PEER\",\"sig\":\"verified\",\"to\":\"X5GRPA\",\"content\":\"+117916 group in\",\"title\":\"#X5GRPA\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":true}");
+  module_handle_event();
+  CHECK(bubble_is("group in", "group in", "117916"));
+  CHECK(leak_scan("closed group") == 0);
+  /* Open group. */
+  open_room("#PICNIC"); cap_clear();
+  send_in("#PICNIC", "+117916 picnic out");
+  CHECK(bubble_is("picnic out", "picnic out", "117916"));
+  CHECK(leak_scan("open group") == 0);
+  /* The rooms by range: sent, and an older build's reply heard with the
+   * marker in its words. */
+  const char *rooms[] = { "#LOCAL", "#REGIONAL", "#GLOBAL" };
+  const char *scopes[] = { "local", "regional", "global" };
+  for (int i = 0; i < 3; i++) {
+    open_room(rooms[i]); cap_clear();
+    char words[40], in[60], id[8];
+    snprintf(words, sizeof(words), "range out %d", i);
+    snprintf(in, sizeof(in), "+117916 %s", words);
+    send_in(rooms[i], in);
+    CHECK(bubble_is(words, words, "117916"));
+    snprintf(words, sizeof(words), "range in %d", i);
+    snprintf(in, sizeof(in), "+117916 %s", words);
+    snprintf(id, sizeof(id), "r0000%d", i);
+    local_packet("X1PEER", id, in, scopes[i]);
+    CHECK(bubble_is(words, words, "117916"));
+    CHECK(leak_scan(rooms[i]) == 0);
+  }
+}
+
 int main(void) {
+  run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
+  run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
+  run_a_received_reply_in_a_one_to_one_shows_only_the_words();
+  run_a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker();
+  run_a_reply_stored_with_its_marker_is_drawn_as_a_reply();
+  run_a_one_to_one_reopened_shows_the_same_words();
+  run_words_that_look_like_a_marker_stay_as_typed();
+  run_a_reply_in_every_kind_of_room_shows_only_the_words();
   run_a_group_admin_is_offered_a_new_folder_from_the_group_itself();
   run_public_groups_are_ranked_three_ways_and_a_row_opens_the_group();
   run_the_global_room_is_quiet_until_a_person_asks();
@@ -2734,6 +2991,7 @@ int main(void) {
   run_a_request_to_join_reaches_the_moderator_who_accepts_it();
   run_a_new_group_is_public_unless_the_toggle_says_private();
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
+  bubbles_write();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }

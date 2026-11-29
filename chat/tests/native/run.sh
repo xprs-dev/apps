@@ -15,4 +15,4 @@ cc -O0 -g -I"$SRC" -I"$SRC/../hal" -Wno-attributes -Wall \
   "$HERE/test_room.c" "$HERE/hal_mock.c" \
   "$SRC/main.c" "$SRC/room.c" "$SRC/db.c" "$SRC/thread.c" "$SRC/xprs.c" \
   "$SDK/hal_db_zx.c" -o /tmp/chat_native_test_bin
-exec /tmp/chat_native_test_bin
+CHAT_BUBBLES="$HERE/bubbles.json" exec /tmp/chat_native_test_bin

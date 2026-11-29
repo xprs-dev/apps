@@ -1,5 +1,6 @@
 #include "room.h"
 #include "db.h"
+#include "thread.h"
 #include "xprs.h"
 #include "xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
@@ -516,6 +517,11 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
     if (v->deleted) { emit_remove(id, mid); return; }
     body = v->text; enc = v->enc; rid = v->rid; status = v->status;
   }
+  /* A reply marker is never drawn: a row an older build stored with it still
+   * in the words is shown as the reply it was (room_admit keeps new ones out). */
+  char mpar[8];
+  if (body && reply_marker_split(body, mpar, &body) && (!parent || !parent[0]) && mpar[0])
+    parent = mpar;
   char t[8]; fmt_time_at(t, ts);
   char dstr[12]; fmt_date_at(dstr, ts);
   /* 1400: a 900-byte body doubles under escaping in the worst case, and the
@@ -929,8 +935,17 @@ void room_bump_idle(const char *id) {
 }
 
 /* ── THE DOOR ─────────────────────────────────────────────────────── */
-int room_admit(const room_msg_t *m) {
-  if (!m->room || !m->mid || !m->mid[0] || !m->body) return 0;
+int room_admit(const room_msg_t *m0) {
+  if (!m0->room || !m0->mid || !m0->mid[0] || !m0->body) return 0;
+  /* The one door: words that still carry the chat box's reply marker
+   * ("+117916 Two times", a 1:1 reply's sealed words, an older build's) are
+   * stored as the words and their parent, whichever path brought them. */
+  room_msg_t mm = *m0; const room_msg_t *m = &mm;
+  char mpar[8];
+  if (!m0->sys && reply_marker_split(m0->body, mpar, &mm.body) &&
+      (!m0->parent || !m0->parent[0]) && mpar[0]) {
+    mm.parent = mpar;
+  }
   if (!room_renderable(m->room)) return 0;
   int in = s_eq(m->dir, "in");
   if (in && !m->sys && is_blocked(m->sender)) return 0;

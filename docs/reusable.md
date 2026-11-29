@@ -109,6 +109,18 @@
   show only items that are on. Shown on a map with `"chat": false` too
   (top left, under the search box if there is one).
 
+- **`reply_marker_split`** (chat/thread.c): the chat box's reply marker
+  `+<4|6|64 hex> ` taken off words, the id kept as the parent; anything
+  else ("+1234567 back tomorrow") stays words. Chat calls it in `room_admit`
+  (every path into the store) and `emit_msg` (every bubble drawn), so no
+  path can show one. Any wapp drawing ChatViewField rows reuses it.
+- **Bubble leak check** (chat/tests/native/test_room.c `leak_scan`, app
+  test/chat_bubbles_render_test.dart `leak`): after every native chat test
+  no `ui.convo.msg` may show a reply or vote marker, `((`/`))`, or wire
+  fields; the bubbles are saved to tests/native/bubbles.json and the app
+  test draws them through ConversationStore + ChatViewField and reads the
+  screen back. A wapp with a conversation view copies the pair.
+
 - **Moderation in rooms that belong to nobody** (Chat, XPRS.md 10.10.3): the
   three closed-group verbs (`hal_xprs_group_moderation`,
   `hal_xprs_group_role_at`, `hal_xprs_group_moderate`) answer for the group

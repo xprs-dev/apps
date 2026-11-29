@@ -87,6 +87,17 @@ int thread_parse(const char *wire, char parent[5], const char **disp) {
   return 1;
 }
 
+int reply_marker_split(const char *text, char parent[8], const char **rest) {
+  parent[0] = 0; *rest = text;
+  if (!text || text[0] != '+') return 0;
+  unsigned n = 0;
+  while (t_hex(text[1 + n])) n++;
+  if (text[1 + n] != ' ' || !(n == 4 || n == 6 || n == 64)) return 0;
+  if (n != 64) { for (unsigned i = 0; i < n; i++) parent[i] = text[1 + i]; parent[n] = 0; }
+  *rest = text + 1 + n + 1;
+  return 1;
+}
+
 int like_parse(const char *wire, char tgt[5], int *unlike) {
   tgt[0] = 0; *unlike = 0;
   for (int i = 0; i < 4; i++) if (!t_hex(wire[i])) return 0;

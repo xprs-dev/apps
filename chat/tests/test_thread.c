@@ -280,3 +280,28 @@ WAPP_TEST(direct_round_trip_reply_then_like) {
   WAPP_EXPECT_TRUE(anylike_parse(legacy, tgt, &ul));
   WAPP_EXPECT_STR_EQ(tgt, a_mid);
 }
+
+/* Today's ids are 6 hex (section 5): "+117916 Two times" reached a 1:1 bubble
+ * as text on 2026-11-29 because only the 4-hex form was known here. */
+WAPP_TEST(reply_marker_split_takes_every_marker_and_no_words) {
+  char parent[8]; const char *rest;
+  WAPP_EXPECT_TRUE(reply_marker_split("+117916 Two times", parent, &rest));
+  WAPP_EXPECT_STR_EQ(parent, "117916");
+  WAPP_EXPECT_STR_EQ(rest, "Two times");
+  WAPP_EXPECT_TRUE(reply_marker_split("+9eb5 OK", parent, &rest));
+  WAPP_EXPECT_STR_EQ(parent, "9eb5");
+  WAPP_EXPECT_STR_EQ(rest, "OK");
+  WAPP_EXPECT_TRUE(reply_marker_split(
+      "+9eb53a4af55e5da04cdcc44842502041e8d5e2460f123358c31a17f8a31993dd OK", parent, &rest));
+  WAPP_EXPECT_STR_EQ(parent, "");
+  WAPP_EXPECT_STR_EQ(rest, "OK");
+  /* Words, not markers: left exactly as typed. */
+  const char *words[] = { "+1234567 back tomorrow", "+49 6221 123456", "+12345 later",
+                          "+117916", "+11791 x", "+117916x", "+11791G x", "+ABCDEF x",
+                          "+ok see you", "Two times", "", 0 };
+  for (int i = 0; words[i]; i++) {
+    WAPP_EXPECT_TRUE(!reply_marker_split(words[i], parent, &rest));
+    WAPP_EXPECT_STR_EQ(rest, words[i]);
+    WAPP_EXPECT_STR_EQ(parent, "");
+  }
+}

@@ -58,4 +58,13 @@ int votemark_parse(const char *wire, char mid[70], int *unlike,
 char *votemark_wire(char *out, unsigned osz, const char *mid, int unlike,
                     const char *ck);
 
+/* The chat box's reply marker, "+<id> <words>", taken off words that still
+ * carry it: <id> is 6 hex (a section 5 id, today's), 4 hex (an older derived
+ * id) or 64 hex (an older build's transport hash, unresolvable: parent "").
+ * Anything else is words ("+1234567 back tomorrow", "+49 6221 ..."). On a
+ * marker copies the id into [parent], points *rest after it and returns 1;
+ * otherwise parent = "", *rest = text, 0. Used where a message enters the
+ * store and where a bubble is drawn, so no path can show one. */
+int reply_marker_split(const char *text, char parent[8], const char **rest);
+
 #endif /* CHAT_THREAD_H */
