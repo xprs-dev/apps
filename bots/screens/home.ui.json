@@ -220,6 +220,142 @@
   },
   {
     "$": "screen",
+    "name": "Received",
+    "icon": "chat",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "r_cards",
+        "$type": "stats"
+      },
+      {
+        "$": "group",
+        "label": "By day",
+        "children": [
+          {
+            "$": "field",
+            "name": "r_days",
+            "$type": "stats"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "r_recent",
+        "$type": "details",
+        "empty": "Nobody has written to it yet."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Answers",
+    "icon": "send",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "a_cards",
+        "$type": "stats"
+      },
+      {
+        "$": "group",
+        "label": "By day",
+        "children": [
+          {
+            "$": "field",
+            "name": "a_days",
+            "$type": "stats"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "a_recent",
+        "$type": "details",
+        "empty": "It has not answered anybody yet."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Writers",
+    "icon": "people",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "w_cards",
+        "$type": "stats"
+      },
+      {
+        "$": "field",
+        "name": "w_list",
+        "$type": "people",
+        "empty_title": "Nobody yet",
+        "empty": "Everybody who writes to it shows up here, with how often and when."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Speed",
+    "icon": "timer",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "p_cards",
+        "$type": "stats"
+      },
+      {
+        "$": "group",
+        "label": "How long runs take",
+        "children": [
+          {
+            "$": "field",
+            "name": "p_runs",
+            "$type": "stats"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Errors",
+    "icon": "error",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "x_script",
+            "label": "Script",
+            "icon": "code"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "x_cards",
+        "$type": "stats"
+      },
+      {
+        "$": "field",
+        "name": "x_list",
+        "$type": "details",
+        "empty": "No errors so far."
+      }
+    ]
+  },
+  {
+    "$": "screen",
     "name": "Script",
     "icon": "code",
     "hidden": true,

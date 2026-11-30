@@ -152,10 +152,10 @@ static int g_n;
 static char g_sel[12];           /* the bot whose page is open, or "" */
 /* The screen on top. The host shows one screen over the list at a time, so
  * the wapp reopens the one under it when the host says it closed. */
-enum { SC_LIST, SC_BOT, SC_EDIT, SC_LOG, SC_SCRIPT, SC_DESCRIBE, SC_PEOPLE };
+enum { SC_LIST, SC_BOT, SC_EDIT, SC_LOG, SC_SCRIPT, SC_DESCRIBE, SC_PEOPLE, SC_PANEL };
 static int g_screen;
 static int g_open_new;           /* open the bot that appears next */
-static char g_io[8192];          /* host answers and outgoing messages */
+static char g_io[32768];         /* host answers and outgoing messages */
 static char g_ev[4096];          /* one event's data */
 static char g_topic[48];
 static char g_msg[49152];        /* one message from the page or a provider */
@@ -251,7 +251,7 @@ static void taught_load(const char *call)
 
 /* ── What the host counted (hal_bots "usage"): the runner sees every packet
  * for a scripted bot, whether this wapp is open or not ─────────────────── */
-static char g_usage[24576];
+static char g_usage[65536];
 
 static int usage_load(const char *call)
 {
@@ -416,7 +416,8 @@ static void draw_list(void)
     say(g_io);
 }
 
-/* One score card for ui.stats.set. */
+/* One score card for ui.stats.set; with g_card_tap set it opens a panel. */
+static int g_card_tap;
 static void card_s(int *first, const char *id, const char *label, const char *value,
                    const char *unit, const char *hint, const char *icon,
                    const char *color, const unsigned *spark7, unsigned today, int alert,
@@ -440,6 +441,7 @@ static void card_s(int *first, const char *id, const char *label, const char *va
     b_cat(g_io, "\"", sizeof g_io);
     if (alert) b_cat(g_io, ",\"alert\":true", sizeof g_io);
     if (wide) b_cat(g_io, ",\"wide\":true", sizeof g_io);
+    if (g_card_tap) b_cat(g_io, ",\"tap\":true", sizeof g_io);
     if (spark7) {
         b_cat(g_io, ",\"spark\":[", sizeof g_io);
         for (int i = 0; i < 7; i++) { b_num(g_io, spark7[i], sizeof g_io); b_cat(g_io, ",", sizeof g_io); }
@@ -488,6 +490,15 @@ static const char *who_of(bot_t *b)
     return b_eq(b->talk, "owner") ? "owner" : "list";
 }
 
+/* A count from the host's view, or the length of the list older hosts sent. */
+static unsigned count_of(const char *nkey, const char *list)
+{
+    char v[16];
+    if (j_get(g_usage, nkey, v, sizeof v) && v[0]) return num_of(g_usage, nkey);
+    return arr_len(g_usage, list);
+}
+
+/* Every card opens a panel of its own (panels.c). */
 static void draw_stats(const char *call)
 {
     char h[96];
@@ -496,6 +507,7 @@ static void draw_stats(const char *call)
     if (!b) return;
     usage_load(call);
     b_cpy(g_io, "{\"type\":\"ui.stats.set\",\"field\":\"l_cards\",\"tiles\":[", sizeof g_io);
+    g_card_tap = 1;
     unsigned week[7] = {0};
     {
         unsigned i = 0;
@@ -510,8 +522,8 @@ static void draw_stats(const char *call)
     all_time(h, sizeof h, num_of(g_usage, "out"), " all time");
     card(&first, "out", "Answers today", num_of(g_usage, "outToday"), "", h, "send", "#81C784",
          0, 0, 0);
-    all_time(h, sizeof h, arr_len(g_usage, "people"), " all time");
-    card(&first, "people", "People today", arr_len(g_usage, "peopleToday"), "", h, "people",
+    all_time(h, sizeof h, count_of("peopleN", "people"), " all time");
+    card(&first, "people", "People today", count_of("peopleTodayN", "peopleToday"), "", h, "people",
          "#BA68C8", 0, 0, 0);
     unsigned calls = num_of(g_usage, "calls"), ms = num_of(g_usage, "ms");
     unsigned errors = num_of(g_usage, "errors");
@@ -526,9 +538,12 @@ static void draw_stats(const char *call)
     j_get(g_usage, "lastError", last, sizeof last);
     card(&first, "errors", "Script errors", errors, "", errors ? last : "none so far",
          "error", "#EF5350", 0, 0, errors > 0);
+    g_card_tap = 0;
     b_cat(g_io, "]}", sizeof g_io);
     say(g_io);
 }
+
+static char g_log_from[16];    /* Log shows only this writer's, or all */
 
 static void draw_log(const char *call)
 {
@@ -549,6 +564,7 @@ static void draw_log(const char *call)
         one[k] = 0;
         char from[16] = "", text[300] = "", a[24], label[48];
         j_get(one, "from", from, sizeof from);
+        if (g_log_from[0] && !b_eq(from, g_log_from)) continue;
         j_get(one, "text", text, sizeof text);
         ago(a, sizeof a, num_of(one, "ts"));
         b_cpy(label, from, sizeof label);
@@ -597,6 +613,8 @@ static void open_bot(const char *call)
     open_screen("Bot", name_of(call), "");
     draw_state(b);
 }
+
+#include "panels.c"
 
 static char g_chosen[160];       /* the callsigns chosen, comma-separated */
 
@@ -1617,7 +1635,8 @@ static void on_command(void)
             if (was == SC_DESCRIBE) { script_open(g_sel); return; }
             if (was == SC_EDIT) { save_bot(g_sel, 1); open_bot(g_sel); return; }
             if (was == SC_SCRIPT) { script_take(g_sel); test_watch(0); open_bot(g_sel); return; }
-            if (was == SC_LOG) { open_bot(g_sel); return; }
+            if (was == SC_LOG && g_log_from[0]) { g_log_from[0] = 0; panel_open(g_sel, "people"); return; }
+            if (was == SC_LOG || was == SC_PANEL) { open_bot(g_sel); return; }
         }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
         g_screen = SC_LIST;
@@ -1659,7 +1678,24 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "pick_done")) { pick_back(); return; }
+    if (b_eq(cmd, "l_cards_tap")) {
+        char id[16] = "";
+        if (j_get(g_msg, "l_cards_id", id, sizeof id) && id[0]) panel_open(g_sel, id);
+        return;
+    }
+    if (b_eq(cmd, "w_list_tap")) {
+        /* A writer: their messages, back to the writers. */
+        char id[16] = "";
+        if (!j_get(g_msg, "w_list_id", id, sizeof id) || !id[0]) return;
+        b_cpy(g_log_from, id, sizeof g_log_from);
+        g_screen = SC_LOG;
+        open_screen("Log", id, ": messages");
+        draw_log(g_sel);
+        return;
+    }
+    if (b_eq(cmd, "x_script")) { script_open(g_sel); return; }
     if (b_eq(cmd, "b_logs")) {
+        g_log_from[0] = 0;
         g_screen = SC_LOG;
         open_screen("Log", name_of(g_sel), ": messages");
         draw_log(g_sel);
@@ -1748,6 +1784,7 @@ static void drain_events(void)
             if (g_sel[0] && b_eq(who, g_sel) && hal_ui_attached()) {
                 if (g_screen == SC_LOG) draw_log(g_sel);
                 else if (g_screen == SC_BOT) draw_stats(g_sel);
+                else if (g_screen == SC_PANEL) panel_draw(g_sel);
                 else if (g_screen == SC_SCRIPT) out_draw();
             }
         } else if (b_starts(g_topic, "core.bots")) {

@@ -3,5 +3,5 @@
 MODULE_NAME := app
 MODULE_SRCS := main.c
 # Rebuilt when the templates or the Insert examples change alone.
-MODULE_DEPS := template_c.h snippets.h
+MODULE_DEPS := template_c.h snippets.h panels.c
 include ../sdk/Makefile.common

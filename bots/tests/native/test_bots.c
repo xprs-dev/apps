@@ -84,13 +84,13 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
 }
 
 static int g_approved;
-static char g_usage_extra[2048];  /* the figures the host reports */          /* the owner said yes to what the script uses */
+static char g_usage_extra[6144];  /* the figures the host reports */          /* the owner said yes to what the script uses */
 int32_t hal_bots(const char *req, uint32_t n, char *out, uint32_t cap)
 {
     if (strstr(req, "\"op\":\"approve\"")) g_approved = 1;
     /* As the host: a rebuild using the same things stays approved. */
     if (strstr(req, "\"usage\"")) {
-        static char u[4096];
+        static char u[8192];
         snprintf(u, sizeof u, "{\"script\":true,\"approved\":%s,\"uses\":[\"web\"]%s}",
                  g_approved ? "true" : "false", g_usage_extra);
         uint32_t l = (uint32_t)strlen(u);
@@ -276,6 +276,91 @@ int main(void)
     g_ui_n = 0;
     message("{\"command\":\"screen_closed\"}");
     CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back returns to the bot's figures");
+
+    /* Every card opens a panel of its own with the details behind it. */
+    CHECK(ui_has("\"id\":\"msg\"") && ui_has("\"tap\":true"), "the cards can be tapped");
+    strcat(g_usage_extra, ",\"weekOut\":[0,0,0,1,0,2,3],\"answers\":[{\"ts\":1795899820,\"to\":\"X1EFGH\","
+           "\"text\":\"Sunny, 21 C\"}],\"peopleN\":4,\"peopleTodayN\":2,"
+           "\"who\":[{\"c\":\"X1EFGH\",\"n\":7,\"f\":1795850000,\"l\":1795899700},"
+           "{\"c\":\"X1ABCD\",\"n\":3,\"f\":1795000000,\"l\":1795896400},"
+           "{\"c\":\"X1RUI9\",\"n\":1,\"f\":1794000000,\"l\":1794000000},"
+           "{\"c\":\"X1ZZZZ\",\"n\":0,\"f\":0,\"l\":0}],"
+           "\"runs\":[20,6,3,1,0],\"worstAt\":1795896400,\"starts\":2,\"startedAt\":1795899000,"
+           "\"builds\":5,\"builtAt\":1795898990,\"lastBuild\":\"built in 800 ms\","
+           "\"stops\":1,\"errorsToday\":1,\"errorLog\":[{\"ts\":1795899400,"
+           "\"text\":\"Runtime error in on_message: out of bounds memory access\"}]");
+    g_ui_n = 0;
+    message("{\"command\":\"l_cards_tap\",\"l_cards_id\":\"msg\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Received\""), "Messages opens its panel");
+    CHECK(ui_has("\"label\":\"Last 8 days\",\"value\":\"13\"") &&
+              ui_has("\"label\":\"Busiest day\",\"value\":\"5\",\"hint\":\"Thu 26 Nov\""),
+          "with the last 8 days and the busiest of them");
+    CHECK(ui_has("\"field\":\"r_days\"") && ui_has("\"label\":\"Yesterday\",\"value\":\"4\"") &&
+              ui_has("\"label\":\"Thu 26 Nov\",\"value\":\"5\"") && ui_has("\"progress\":1}") &&
+              ui_has("\"progress\":0.800}"),
+          "each day with a bar against the busiest");
+    CHECK(ui_has("\"field\":\"r_recent\"") && ui_has("will it rain tomorrow?"), "and the latest messages");
+    g_ui_n = 0;
+    message("{\"command\":\"screen_closed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Bot\""), "back from a panel is the bot's page");
+
+    g_ui_n = 0;
+    message("{\"command\":\"l_cards_tap\",\"l_cards_id\":\"out\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Answers\"") &&
+              ui_has("\"label\":\"Answered\",\"value\":\"64%\",\"hint\":\"9 answers to 14 messages\"") &&
+              ui_has("\"label\":\"Last answer\",\"value\":\"3 min ago\"") &&
+              ui_has("\"label\":\"to X1EFGH - 3 min ago\",\"value\":\"Sunny, 21 C\"") &&
+              ui_has("\"field\":\"a_days\""),
+          "Answers: how many were answered, by day, and the latest answers");
+
+    g_ui_n = 0;
+    message("{\"command\":\"l_cards_tap\",\"l_cards_id\":\"people\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Writers\"") &&
+              ui_has("\"label\":\"All time\",\"value\":\"4\"") &&
+              ui_has("\"label\":\"New today\",\"value\":\"1\"") &&
+              ui_has("\"label\":\"Writes the most\",\"value\":\"X1EFGH\",\"hint\":\"7 messages\""),
+          "People: today, all time, new today, who writes the most");
+    CHECK(ui_has("\"field\":\"w_list\"") &&
+              ui_has("\"id\":\"X1EFGH\",\"title\":\"X1EFGH\",\"subtitle\":\"7 messages - 5 min ago - since Sat 28 Nov\",\"tags\":[\"new\"]") &&
+              ui_has("\"subtitle\":\"1 message - ") &&
+              ui_has("\"id\":\"X1ZZZZ\",\"title\":\"X1ZZZZ\",\"subtitle\":\"wrote earlier\"}"),
+          "and everybody who wrote, how often and when (or that they wrote before it was kept)");
+    g_ui_n = 0;
+    message("{\"command\":\"w_list_tap\",\"w_list_id\":\"X1ABCD\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Log\"") && ui_has("/forecast") &&
+              !ui_has("will it rain tomorrow?"),
+          "a person's row shows only their messages");
+    g_ui_n = 0;
+    message("{\"command\":\"screen_closed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Writers\""), "and back returns to the writers");
+    g_ui_n = 0;
+    message("{\"command\":\"screen_closed\"}");
+    message("{\"command\":\"b_logs\"}");
+    CHECK(ui_has("will it rain tomorrow?") && ui_has("/forecast"), "the Messages screen is everybody's again");
+    message("{\"command\":\"screen_closed\"}");
+
+    g_ui_n = 0;
+    message("{\"command\":\"l_cards_tap\",\"l_cards_id\":\"speed\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Speed\"") &&
+              ui_has("\"label\":\"Slowest run\",\"value\":\"12\",\"unit\":\"ms\",\"hint\":\"1 h ago\"") &&
+              ui_has("\"label\":\"Builds\",\"value\":\"5\",\"hint\":\"built in 800 ms, 16 min ago\"") &&
+              ui_has("\"label\":\"Under 10 ms\",\"value\":\"20\",\"hint\":\"66% of 30 runs timed\""),
+          "Script time: the slowest, builds, and how long runs take");
+
+    g_ui_n = 0;
+    message("{\"command\":\"l_cards_tap\",\"l_cards_id\":\"errors\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Errors\"") &&
+              ui_has("\"label\":\"Switched off\",\"value\":\"1\"") &&
+              ui_has("\"label\":\"10 min ago\",\"value\":\"Runtime error in on_message: out of bounds memory access\",\"mono\":true"),
+          "Errors: each with when, and how often it was switched off");
+    g_ui_n = 0;
+    event("core.bots", "{\"usage\":\"X2WX7K\"}");
+    CHECK(ui_has("\"field\":\"x_cards\"") && !ui_has("\"field\":\"l_cards\""),
+          "fresh figures redraw the open panel");
+    g_ui_n = 0;
+    message("{\"command\":\"x_script\"}");
+    CHECK(ui_has("\"ui.screen.open\",\"name\":\"Script\""), "and the script is a tap away");
+    message("{\"command\":\"screen_closed\"}");
 
     /* The script: play builds; what the compiler said is listed. */
     g_ui_n = 0;

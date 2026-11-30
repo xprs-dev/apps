@@ -193,3 +193,11 @@
   compiles each and runs the hello one against a stand-in host.
 - Bots wapp: `card(...)` writes one score card; `test_watch(on)` holds a
   subscription only while the Script screen is open.
+- `bots/panels.c` (a panel per score card): `bar_tile` (a stats tile with a
+  progress bar, part of a whole), `draw_days` (eight days as bars against
+  the busiest), `day_name` ("Sun 29 Nov" from days since 1970, Hinnant's
+  civil_from_days, also in chat/xprs.c and files/main.c: a candidate for
+  the SDK), `obj_at` (one {..} of a JSON array copied out, so `j_get` reads
+  only it), `ints_of` (a JSON array of numbers), `detail_mono`. The pattern
+  for any dashboard: tiles with `tap:true`, `<field>_tap` opens a hidden
+  screen of its own, Back returns to the page.
