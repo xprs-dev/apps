@@ -2,7 +2,7 @@
   {
     "$": "screen",
     "name": "Collections",
-    "icon": "folder_special",
+    "icon": "folder",
     "tip": "Folders of files that change over time: made here, followed or kept from other stations.",
     "children": [
       {
@@ -36,7 +36,7 @@
   {
     "$": "screen",
     "name": "Collection",
-    "icon": "folder_special",
+    "icon": "folder",
     "hidden": true,
     "children": [
       {
@@ -46,9 +46,15 @@
         "children": [
           {
             "$": "action",
+            "name": "c_search",
+            "label": "Search",
+            "icon": "search"
+          },
+          {
+            "$": "action",
             "name": "c_up",
             "label": "Up",
-            "icon": "arrow_upward"
+            "icon": "up"
           },
           {
             "$": "action",
@@ -96,13 +102,13 @@
                 "$": "action",
                 "name": "c_any",
                 "label": "Fetch new files on any network",
-                "icon": "sync"
+                "icon": "download"
               },
               {
                 "$": "action",
                 "name": "c_unfollow",
                 "label": "Stop following",
-                "icon": "remove_circle"
+                "icon": "close"
               },
               {
                 "$": "action",
@@ -113,24 +119,6 @@
             ]
           }
         ]
-      },
-      {
-        "$": "field",
-        "name": "c_info",
-        "$type": "details"
-      },
-      {
-        "$": "field",
-        "name": "c_q",
-        "$type": "string",
-        "label": "Search this collection",
-        "hint": "words in a name, title, description or subtitles"
-      },
-      {
-        "$": "action",
-        "name": "c_find",
-        "label": "Search",
-        "icon": "search"
       },
       {
         "$": "field",
@@ -156,14 +144,9 @@
             "$": "action",
             "name": "f_open",
             "label": "Open",
-            "icon": "open_in_new"
+            "icon": "open"
           }
         ]
-      },
-      {
-        "$": "field",
-        "name": "f_info",
-        "$type": "details"
       },
       {
         "$": "field",
@@ -270,14 +253,14 @@
         "$": "action",
         "name": "n_pick",
         "label": "Choose the folder",
-        "icon": "folder_open"
+        "icon": "folder"
       }
     ]
   },
   {
     "$": "screen",
     "name": "Folder",
-    "icon": "folder_open",
+    "icon": "folder",
     "hidden": true,
     "children": [
       {
@@ -289,7 +272,7 @@
             "$": "action",
             "name": "d_up",
             "label": "Up",
-            "icon": "arrow_upward"
+            "icon": "up"
           },
           {
             "$": "action",
@@ -301,15 +284,32 @@
       },
       {
         "$": "field",
-        "name": "d_where",
-        "$type": "details"
-      },
-      {
-        "$": "field",
         "name": "dirs",
         "$type": "people",
         "empty_title": "No folders here",
         "empty": "Use this folder, or go up."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Search",
+    "icon": "search",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "c_q",
+        "$type": "string",
+        "label": "Words",
+        "hint": "in a name, title, description or subtitles"
+      },
+      {
+        "$": "action",
+        "name": "c_find",
+        "label": "Search",
+        "icon": "search",
+        "style": "primary"
       }
     ]
   }
