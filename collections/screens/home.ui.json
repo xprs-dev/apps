@@ -1,0 +1,316 @@
+[
+  {
+    "$": "screen",
+    "name": "Collections",
+    "icon": "folder_special",
+    "tip": "Folders of files that change over time: made here, followed or kept from other stations.",
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "new_coll",
+            "label": "New from a folder",
+            "icon": "create_new_folder"
+          },
+          {
+            "$": "action",
+            "name": "follow_open",
+            "label": "Follow",
+            "icon": "add"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "colls",
+        "$type": "people",
+        "empty_title": "No collections yet",
+        "empty": "Follow one with its id and the station that holds it, or make one from a folder on a computer."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Collection",
+    "icon": "folder_special",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "c_up",
+            "label": "Up",
+            "icon": "arrow_upward"
+          },
+          {
+            "$": "action",
+            "name": "c_add",
+            "label": "Add files",
+            "icon": "note_add"
+          },
+          {
+            "$": "action",
+            "name": "c_keep",
+            "label": "Keep a copy",
+            "icon": "download"
+          },
+          {
+            "$": "action",
+            "name": "c_ask",
+            "label": "Check for news",
+            "icon": "refresh"
+          },
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "tip": "More",
+            "children": [
+              {
+                "$": "action",
+                "name": "c_share",
+                "label": "Share its id",
+                "icon": "share"
+              },
+              {
+                "$": "action",
+                "name": "c_notify",
+                "label": "Only tell me what is new",
+                "icon": "notifications"
+              },
+              {
+                "$": "action",
+                "name": "c_wifi",
+                "label": "Fetch new files on Wi-Fi",
+                "icon": "wifi"
+              },
+              {
+                "$": "action",
+                "name": "c_any",
+                "label": "Fetch new files on any network",
+                "icon": "sync"
+              },
+              {
+                "$": "action",
+                "name": "c_unfollow",
+                "label": "Stop following",
+                "icon": "remove_circle"
+              },
+              {
+                "$": "action",
+                "name": "c_forget",
+                "label": "Remove from this list",
+                "icon": "delete"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "c_info",
+        "$type": "details"
+      },
+      {
+        "$": "field",
+        "name": "c_q",
+        "$type": "string",
+        "label": "Search this collection",
+        "hint": "words in a name, title, description or subtitles"
+      },
+      {
+        "$": "action",
+        "name": "c_find",
+        "label": "Search",
+        "icon": "search"
+      },
+      {
+        "$": "field",
+        "name": "c_items",
+        "$type": "people",
+        "empty_title": "Nothing here yet",
+        "empty": "A followed collection fills as its holder answers. Check for news to ask now."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "File",
+    "icon": "description",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "f_open",
+            "label": "Open",
+            "icon": "open_in_new"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "f_info",
+        "$type": "details"
+      },
+      {
+        "$": "field",
+        "name": "f_comp",
+        "$type": "people",
+        "empty_title": "No companions",
+        "empty": "Subtitles, a cover or stills beside this file show here."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Follow",
+    "icon": "add",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "fo_go",
+            "label": "Follow",
+            "icon": "check"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "fo_id",
+        "$type": "string",
+        "label": "Collection id",
+        "hint": "ends in .zx"
+      },
+      {
+        "$": "field",
+        "name": "fo_holder",
+        "$type": "string",
+        "label": "Station that holds it",
+        "hint": "X3..."
+      },
+      {
+        "$": "field",
+        "name": "fo_mode",
+        "$type": "enum",
+        "label": "New files",
+        "default": "notify",
+        "children": [
+          {
+            "$": "option",
+            "name": "notify",
+            "label": "Only tell me"
+          },
+          {
+            "$": "option",
+            "name": "wifi",
+            "label": "Fetch on Wi-Fi"
+          },
+          {
+            "$": "option",
+            "name": "any",
+            "label": "Fetch on any network"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "New",
+    "icon": "create_new_folder",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "n_go",
+            "label": "Create",
+            "icon": "check"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "n_name",
+        "$type": "string",
+        "label": "Name",
+        "hint": "Field talks"
+      },
+      {
+        "$": "field",
+        "name": "n_folder",
+        "$type": "string",
+        "label": "Folder",
+        "hint": "/home/me/talks"
+      },
+      {
+        "$": "action",
+        "name": "n_pick",
+        "label": "Choose the folder",
+        "icon": "folder_open"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Folder",
+    "icon": "folder_open",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "d_up",
+            "label": "Up",
+            "icon": "arrow_upward"
+          },
+          {
+            "$": "action",
+            "name": "d_use",
+            "label": "Use this folder",
+            "icon": "check"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "d_where",
+        "$type": "details"
+      },
+      {
+        "$": "field",
+        "name": "dirs",
+        "$type": "people",
+        "empty_title": "No folders here",
+        "empty": "Use this folder, or go up."
+      }
+    ]
+  }
+]

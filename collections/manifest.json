@@ -1,0 +1,28 @@
+{
+  "id": "tools.xprs.collections",
+  "version": "0.1.0",
+  "kind": "app",
+  "title": "Collections",
+  "description": "Collections: folders of files that change over time, made here, followed or kept from other stations.",
+  "summary": "A collection is a tree of files kept in one sealed archive that grows version by version. Make one from a folder and anybody can follow it: they see what is new and fetch what they want. Keep a whole copy and you serve it too. Every version is signed by its admin, so a copy cannot be changed on the way.",
+  "icon": "media/icons/collections.svg",
+  "color": "#5D4037",
+  "tags": ["xprs", "files", "collections", "sharing"],
+  "entry_ui": "screens/home.ui.json",
+  "tick_interval_ms": 0,
+  "permissions": ["collections.share"],
+  "platforms": ["android", "linux", "windows", "macos"],
+  "hardware": ["N/A", "intel", "arm"],
+  "provides": {
+    "functions": [],
+    "events": [],
+    "variables": [],
+    "functionalities": []
+  },
+  "requires": {
+    "hal": ["collections", "event", "file", "kv", "log", "media", "msg"],
+    "events": [],
+    "libraries": [],
+    "variables": []
+  }
+}

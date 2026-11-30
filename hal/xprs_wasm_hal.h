@@ -1632,6 +1632,45 @@ int32_t hal_bots(const char *req, uint32_t req_len, char *out, uint32_t out_cap)
 __attribute__((import_module("hal"), import_name("bot_say")))
 int32_t hal_bot_say(const char *wire, uint32_t wire_len);
 
+/* ── Collections (docs/plan-collections.md; permission `collections.share`)
+ *
+ * A collection is a tree of files that changes over time, kept in one
+ * sealed zx archive and named by its id (`<b64u>.zx`). On this device a
+ * collection is own (made here from a folder, signed with the person's key
+ * and served from here), kept (a whole copy, each new version fetched and
+ * checked) or followed (its holder is asked what is new).
+ *
+ * hal_collections takes a JSON request. Written at once:
+ *   {"op":"list"}            [{"id","role":"own|kept|followed","name",
+ *                            "holder","prefix","version","files","news",
+ *                            "mode":"notify|wifi|any","check"}]
+ *   {"op":"caps"}            {"write":true} when this host makes
+ *                            collections from its folders
+ *   {"op":"result","req":R}  the answer to request R, once (-3: not ready)
+ * Answered later; `core.collections` says {"ready":R}, then read it with
+ * op result:
+ *   {"op":"create","req":R,"name":..,"folder":"/abs"}  {"id","path"}
+ *   {"op":"add","req":R,"id":..,"from":"/abs","at":"Docs"} {"version"}
+ *   {"op":"browse","req":R,"id":..,"prefix":"Docs/"}
+ *       {"folders":[{"name","files"}],"files":[{"path","name","size",
+ *        "ref","title"}],"more":bool}: one folder level, folders first
+ *   {"op":"describe","req":R,"id":..,"path":..}
+ *       {"file":{"path","name","size","ref","title","description",
+ *        "tags"},"companions":[...]}: the subtitles, cover, stills
+ *   {"op":"search","req":R,"id":..,"q":"words"}  {"files":[...]}
+ *   {"op":"open","req":R,"id":..,"path":..}  {"opened":bool}: a file of an
+ *       own or kept collection, handed to the system's viewer
+ *   A failure answers {"error":".."}.
+ * Queued (0): follow {id,holder,prefix,mode}, keep {id,holder},
+ * unfollow / ask / clear {id,prefix}, mode {id,prefix,mode}, forget {id}.
+ * The list changes on `core.collections` ({"list":n}). A file is opened
+ * with hal_media_add_source (callsign of the holder), hal_media_fetch and
+ * hal_media_open, as any file.
+ * Returns bytes written, 0 queued, -1 malformed, -3 not ready, or the
+ * negated size needed. */
+__attribute__((import_module("hal"), import_name("collections")))
+int32_t hal_collections(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
+
 /* What an ADDRESS names, by the core's one rule: "user" (X1), "bot" (X2, a program,
  * XPRS.md 3.3), "station" (X3 or a licence), "device" (X4), "foreign" (a node of another network,
  * MT/MC and eight hex, XPRS.md 3.2), "closed" (an X5 closed group) or "open"
