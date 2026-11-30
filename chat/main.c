@@ -1494,7 +1494,13 @@ static void on_xr_redacted(const char *row) {
   /* Sent before the core took the marker as `r:`: the words still begin
    * with it. */
   if (!parent[0]) strip_reply6(m, parent);
-  admit(convo, id, "out", g_call, m, parent, "", "verified", jbool(row, "sealed"), 0, "", "", 0, 1, "");
+  /* A sealed one went as a 1:1 does, with custody and a receipt: its ticks
+   * are keyed on its identifier, as send_text keys them, so the receipt
+   * finds the bubble. */
+  int sealed = jbool(row, "sealed");
+  if (sealed) room_tx_note(id, convo);
+  admit(convo, id, "out", g_call, m, parent, "", "verified", sealed, 0,
+        sealed ? id : "", sealed ? "sent" : "", 0, 1, "");
 }
 
 /* ── Statuses at the head of the list (XPRS.md 27) ────────────────────

@@ -2830,11 +2830,20 @@ TEST(a_hidden_text_one_to_one_is_sealed_or_not_sent) {
   CHECK(b && bubble_is("pin", "pin " BAR3, "117916"));
   CHECK(b && !strstr(b, "\"plain\":true"));
   CHECK(b && strstr(b, "\"obfuscated\":true"));
+  CHECK(b && strstr(b, "\"status\":\"sent\""));
   CHECK(leak_scan("sealed hidden-text 1:1") == 0);
+  /* It went with custody and a receipt: the receipt ticks it (bench
+   * 2026-11-30: delivered and read reached the core, the bubble stayed
+   * without ticks). */
+  cap_clear();
+  event_push("xprs.status.tx", "{\"id\":\"b00002\",\"peer\":\"X14TNT\",\"state\":\"delivered\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"rid\":\"b00002\"") && cap_contains("\"status\":\"delivered\""));
   cap_clear();
   open_room("X14TNT");
   b = bubble_with("pin");
   CHECK(b && !strstr(b, "\"plain\":true"));
+  CHECK(b && strstr(b, "\"status\":\"delivered\""));
   /* Refused: the key is not known yet, or it is too long once sealed. */
   cap_clear();
   event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"ok\":false,\"reason\":\"no_key\"}");
