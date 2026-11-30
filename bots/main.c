@@ -215,37 +215,40 @@ static void load_bots(void)
     }
 }
 
-/* ── Per bot, kept here (kv) ──────────────────────────────────────────── */
+/* ── Per bot, kept in the bot (its store, hal_bots get/set) ───────────── */
 static char g_who[8];            /* all, list or owner: who it answers */
 static char g_loaded[12];        /* whose g_who that is */
+static char g_req[32768];        /* a request to the host: the source JSON-escaped */
 
-static void kv_key(char *k, unsigned cap, const char *what, const char *call)
+/* One of the bot's own keys: draft, source (as last built) or who. */
+static void bot_get(const char *call, const char *key, char *out, unsigned cap)
 {
-    b_cpy(k, what, cap);
-    b_cat(k, ".", cap);
-    b_cat(k, call, cap);
-}
-
-static void kv_read(const char *what, const char *call, char *out, unsigned cap)
-{
-    char k[32];
-    kv_key(k, sizeof k, what, call);
-    uint32_t n = hal_kv_get(k, b_len(k), out, cap - 1);
-    if (n >= cap) n = 0;
+    char r[96] = "{\"op\":\"get\",\"call\":\"";
+    b_cat(r, call, sizeof r);
+    b_cat(r, "\",\"key\":\"", sizeof r);
+    b_cat(r, key, sizeof r);
+    b_cat(r, "\"}", sizeof r);
+    int32_t n = hal_bots(r, b_len(r), out, cap - 1);
+    if (n < 0 || (uint32_t)n >= cap) n = 0;
     out[n] = 0;
 }
 
-static void kv_write(const char *what, const char *call, const char *v)
+static void bot_set(const char *call, const char *key, const char *value)
 {
-    char k[32];
-    kv_key(k, sizeof k, what, call);
-    hal_kv_set(k, b_len(k), v, b_len(v));
+    b_cpy(g_req, "{\"op\":\"set\",\"call\":\"", sizeof g_req);
+    b_cat(g_req, call, sizeof g_req);
+    b_cat(g_req, "\",\"key\":\"", sizeof g_req);
+    b_cat(g_req, key, sizeof g_req);
+    b_cat(g_req, "\",\"value\":\"", sizeof g_req);
+    b_jesc(g_req, value, sizeof g_req);
+    b_cat(g_req, "\"}", sizeof g_req);
+    hal_bots(g_req, b_len(g_req), 0, 0);
 }
 
 static void taught_load(const char *call)
 {
     if (b_eq(g_loaded, call)) return;
-    kv_read("who", call, g_who, sizeof g_who);
+    bot_get(call, "who", g_who, sizeof g_who);
     b_cpy(g_loaded, call, sizeof g_loaded);
 }
 
@@ -876,22 +879,17 @@ static void pick_back(void)
 
 /* ── The script (sdk/bot.h): edited here, built by the host ────────────── */
 static char g_src[24576];        /* the source in the editor */
-static char g_req[32768];        /* a build request: the source JSON-escaped */
 
+/* The draft is the bot's (its store), so it goes wherever the bot goes. */
 static void script_load(const char *call)
 {
-    char k[32] = "script.";
-    b_cat(k, call, sizeof k);
-    uint32_t n = hal_kv_get(k, b_len(k), g_src, sizeof g_src - 1);
-    if (n == 0 || n >= sizeof g_src) b_cpy(g_src, k_template, sizeof g_src);
-    else g_src[n] = 0;
+    bot_get(call, "draft", g_src, sizeof g_src);
+    if (!g_src[0]) b_cpy(g_src, k_template, sizeof g_src);
 }
 
 static void script_save(const char *call)
 {
-    char k[32] = "script.";
-    b_cat(k, call, sizeof k);
-    hal_kv_set(k, b_len(k), g_src, b_len(g_src));
+    bot_set(call, "draft", g_src);
 }
 
 /* What is in the editor, kept as the draft: leaving the screen loses nothing. */
@@ -908,14 +906,13 @@ static unsigned src_hash(const char *t)
     return h ? h : 1;
 }
 
-/* The source that was last built into the bot, by its hash. */
+/* The source that was last built into the bot (kept with its module), by
+ * its hash. */
 static unsigned built_hash(const char *call)
 {
-    char v[16] = "";
-    kv_read("built", call, v, sizeof v);
-    unsigned h = 0;
-    for (const char *p = v; *p >= '0' && *p <= '9'; p++) h = h * 10u + (unsigned)(*p - '0');
-    return h;
+    static char built[24576];
+    bot_get(call, "source", built, sizeof built);
+    return built[0] ? src_hash(built) : 0;
 }
 
 /* ── The test, above the editor: the last thing written to the bot and its
@@ -1352,12 +1349,7 @@ static void script_built(const char *ev)
     j_get(ev, "ms", ms, sizeof ms);
     j_get(ev, "log", log, sizeof log);
     if (b_eq(ok, "true")) {
-        if (g_building) {
-            char v[16] = "";
-            b_num(v, g_building, sizeof v);
-            kv_write("built", call, v);
-            g_building = 0;
-        }
+        g_building = 0;
         load_bots();
         if (g_screen != SC_SCRIPT || !b_eq(call, g_sel)) return;
         char line[96] = "Built in ";
@@ -1555,7 +1547,7 @@ static void save_bot(const char *call, int quiet)
     if (!b_eq(who, "list") && !b_eq(who, "owner")) b_cpy(who, "all", sizeof who);
     b_cpy(g_who, who, sizeof g_who);
     b_cpy(g_loaded, call, sizeof g_loaded);
-    kv_write("who", call, who);
+    bot_set(call, "who", who);
 
     /* One answer to "who": it answers and takes commands from the same
      * people. Chosen with nobody chosen yet is only me, for now. */
@@ -1758,8 +1750,6 @@ static void on_command(void)
         b_cat(g_io, g_sel, sizeof g_io);
         b_cat(g_io, "\"}", sizeof g_io);
         hal_bots(g_io, b_len(g_io), 0, 0);
-        kv_write("who", g_sel, "");
-        kv_write("built", g_sel, "");
         g_sel[0] = 0;
         g_screen = SC_LIST;
         say("{\"type\":\"ui.screen.close\"}");

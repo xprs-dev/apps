@@ -193,6 +193,12 @@
   compiles each and runs the hello one against a stand-in host.
 - Bots wapp: `card(...)` writes one score card; `test_watch(on)` holds a
   subscription only while the Script screen is open.
+- Bots wapp: `bot_get` / `bot_set` (main.c) read and write a bot's own
+  keys (draft, source, who) through `hal_bots` `get` / `set`: the wapp
+  keeps nothing per bot. App side, `BotStore` (lib/wapp/bot_store.dart)
+  is "a thing is one zx file": host KV + the module's KV + its tables, and
+  `WappEngine.ownStore` / `ownKv` / `refuseSql` run a module inside a store
+  its host owns (reuse for anything else meant to be carried whole).
 - `bots/panels.c` (a panel per score card): `bar_tile` (a stats tile with a
   progress bar, part of a whole), `draw_days` (eight days as bars against
   the busiest), `day_name` ("Sun 29 Nov" from days since 1970, Hinnant's

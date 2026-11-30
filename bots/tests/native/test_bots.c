@@ -85,8 +85,61 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
 
 static int g_approved;
 static char g_usage_extra[6144];  /* the figures the host reports */          /* the owner said yes to what the script uses */
+uint32_t hal_kv_get(const char *k, uint32_t kl, char *v, uint32_t cap);
+int32_t hal_kv_set(const char *k, uint32_t kl, const char *v, uint32_t vl);
+
+/* The string under "key" in a request, unescaped. */
+static void jstr(const char *j, const char *key, char *out, size_t cap)
+{
+    char pat[24];
+    size_t o = 0;
+    snprintf(pat, sizeof pat, "\"%s\":\"", key);
+    const char *p = strstr(j, pat);
+    out[0] = 0;
+    if (!p) return;
+    for (p += strlen(pat); *p && *p != '"' && o + 1 < cap; p++) {
+        if (*p == '\\' && p[1]) {
+            p++;
+            out[o++] = *p == 'n' ? '\n' : *p == 't' ? '\t' : *p;
+        } else {
+            out[o++] = *p;
+        }
+    }
+    out[o] = 0;
+}
+
+/* The host keeps a bot's own keys in the bot (BotStore): here as
+ * "bot.<call>.<key>" in the stand-in KV. A build keeps its source as the
+ * draft, and as the source built once it built (built_ok). */
+static char g_building_src[16384], g_building_call[16];
+static int bot_keys(const char *req, char *out, uint32_t cap, int32_t *ret)
+{
+    int get = strstr(req, "\"op\":\"get\"") != 0, set = strstr(req, "\"op\":\"set\"") != 0;
+    int build = strstr(req, "\"op\":\"build\"") != 0;
+    if (!get && !set && !build) return 0;
+    char call[16], key[16], k[48];
+    static char v[16384];
+    jstr(req, "call", call, sizeof call);
+    if (build) strcpy(key, "draft"); else jstr(req, "key", key, sizeof key);
+    snprintf(k, sizeof k, "bot.%s.%s", call, key);
+    if (get) { *ret = (int32_t)hal_kv_get(k, (uint32_t)strlen(k), out, cap); return 1; }
+    jstr(req, build ? "source" : "value", v, sizeof v);
+    hal_kv_set(k, (uint32_t)strlen(k), v, (uint32_t)strlen(v));
+    if (build) {
+        snprintf(g_building_src, sizeof g_building_src, "%s", v);
+        snprintf(g_building_call, sizeof g_building_call, "%s", call);
+        return 0; /* the request is still recorded */
+    }
+    *ret = 0;
+    return 1;
+}
+
 int32_t hal_bots(const char *req, uint32_t n, char *out, uint32_t cap)
 {
+    {
+        int32_t r;
+        if (bot_keys(req, out, cap, &r)) return r;
+    }
     if (strstr(req, "\"op\":\"approve\"")) g_approved = 1;
     /* As the host: a rebuild using the same things stays approved. */
     if (strstr(req, "\"usage\"")) {
@@ -177,6 +230,12 @@ static int g_fail;
 
 static void event(const char *topic, const char *data)
 {
+    /* As the host: a build that succeeded keeps its source with its module. */
+    if (strstr(data, "\"build\"") && strstr(data, "\"ok\":true") && g_building_call[0]) {
+        char k[48];
+        snprintf(k, sizeof k, "bot.%s.source", g_building_call);
+        hal_kv_set(k, (uint32_t)strlen(k), g_building_src, (uint32_t)strlen(g_building_src));
+    }
     snprintf(g_evq[g_ev_n].t, sizeof g_evq[0].t, "%s", topic);
     snprintf(g_evq[g_ev_n].d, sizeof g_evq[0].d, "%s", data);
     g_ev_n++;
