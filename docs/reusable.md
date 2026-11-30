@@ -16,6 +16,10 @@
   `module_handle_event`, before draining core events, do the fill and clear
   the flag (`fill_page` in social/main.c, `catchup_once` in chat/main.c). A
   background engine has no page and nothing pending.
+- **`upcase` in `chat/main.c`**: ASCII letters to uppercase in place, for
+  callsigns and group names (uppercase on the wire, typed and linked in any
+  case). The same loop is open-coded in chat's member search and prompts;
+  lift it into the SDK when another wapp needs it.
 - **`hal_media_put_bytes`**: bytes a wapp holds (a picture it downloaded)
   into the media store as a token, with the same preview a picked file gets.
   No temporary file needed.

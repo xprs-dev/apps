@@ -961,6 +961,29 @@ static const char *prompt_with(const char *idpre) {
     if (strstr(m, "ui.prompt") && strstr(m, idpre)) return m; }
   return 0;
 }
+TEST(a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name) {
+  fresh();
+  mock_og_reset(0);
+  inbox_set("{\"command\":\"rooms_newgroup\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgkind:\",\"prompt_value\":\"open\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"ognew:\",\"prompt_input\":\"PortuGal\"}");
+  module_handle_event();
+  CHECK(room_known("#PORTUGAL"));
+  /* A link or a host that names it in another case opens the same room. */
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#portugal\"}");
+  module_handle_event();
+  CHECK(!room_known("#portugal"));
+  CHECK(room_known("#PORTUGAL"));
+  /* Its link: xprs.dev/in/<name>, no /g/. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_share\",\"rooms_convo\":\"#PORTUGAL\"}");
+  module_handle_event();
+  { const char *m = prompt_with("xgshare:");
+    CHECK(m && strstr(m, "https://xprs.dev/in/portugal") && !strstr(m, "/in/g/")); }
+}
+
 TEST(an_open_group_is_made_by_naming_it_and_looks_after_itself) {
   fresh();
   mock_og_reset(0);
@@ -2986,6 +3009,7 @@ int main(void) {
   run_a_group_post_is_corrected_with_a_wire_the_core_signs();
   run_a_moderators_edit_replaces_the_text_and_says_who();
   run_a_public_rooms_moderator_removes_and_everybody_sees_it_go();
+  run_a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name();
   run_an_open_group_is_made_by_naming_it_and_looks_after_itself();
   run_moderation_is_final_for_the_author_and_ranked();
   run_a_voided_moderator_edit_brings_the_original_back_but_a_removal_stays_gone();

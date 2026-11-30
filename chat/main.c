@@ -2484,16 +2484,15 @@ static void remove_member(const char *arg) {
   g_mp_roster_ok = 0;
   push_members_page(0, 1, 1);
 }
-/* A link to a group, for passing on: xprs.dev/in/<x5 callsign> for a group
- * with a callsign, xprs.dev/in/g/<name> for an open group, whose name could
- * be mistaken for a station's. The same two forms the web chat writes
- * (portal chat_page.html groupLink). Opened where XPRS is installed it opens
- * this chat on the group; in a browser, the web chat of a station that keeps
- * the group. */
+/* A link to a group, for passing on: xprs.dev/in/<name>, the X5 callsign of
+ * a closed group or the name of an open one, which is never named like a
+ * callsign (XPRS.md 7.3), so it is not mistaken for a station's. The form the
+ * web chat writes (portal chat_page.html groupLink). Opened where XPRS is
+ * installed it opens this chat on the group; in a browser, the web chat of a
+ * station that keeps the group. */
 static void group_link(const char *gid, char *out, unsigned osz) {
   const char *name = gid[0] == '#' ? gid + 1 : gid;
   s_cpy(out, "https://xprs.dev/in/", osz);
-  if (!(name[0] == 'X' && name[1] == '5')) s_cat(out, "g/", osz);
   unsigned n = s_len(out);
   for (unsigned i = 0; name[i] && n + 1 < osz; i++) {
     char c = name[i];
@@ -2675,9 +2674,18 @@ static int cmd_field(const char *buf, const char *key, char *out, unsigned m) {
   return jstr(buf, k, out, m);
 }
 
+/* ASCII letters to uppercase, in place: callsigns and group names. */
+static void upcase(char *s) {
+  for (; *s; s += 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
+}
+
 static void do_open(const char *buf) {
   char convo[48] = ""; cmd_field(buf, "convo", convo, sizeof(convo));
   if (!convo[0]) return;
+  /* A group's name is uppercase on the wire (XPRS.md 7.3) and is typed and
+   * linked in any case: "#portugal" asked for is the room "#PORTUGAL", never
+   * a second one beside it. */
+  if (convo[0] == '#') upcase(convo);
   /* Whether the host offers moderation, stated by the row the open sends. */
   room_set_mod(xgroup_is(convo) ? (my_role_in(convo) >= 3 ? 1 : 0)
                                 : (pubroom_is(convo) && pubroom_mod()) ? 2
