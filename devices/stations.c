@@ -1630,6 +1630,17 @@ static void store_card(const st_t *s)
     flag_hidden("tile_clear", !s->mine || !api_can("store", "clear"));
 }
 
+/* A board keeps one archive under one budget (flash or SD), not a
+   strangers' quota beside its owners' shelf (station-api.md 4). */
+static int store_is_board(void)
+{
+    char n[12], v[96], vol[16] = "";
+    const char *p = g_zstore;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v))
+        if (dv_eq(n, "vol")) { dv_zd_part(v, 0, vol, sizeof vol); break; }
+    return dv_eq(vol, "flash") || dv_eq(vol, "sd");
+}
+
 /* Its disk in words, inside the Detail's rows (det_begin is open). */
 static void store_rows(void)
 {
@@ -1646,7 +1657,7 @@ static void store_rows(void)
     if (volname[0]) det_row("Kept on", dv_eq(volname, "phone") ? "the phone's own storage, shared with its other apps"
                                    : dv_eq(volname, "sd") ? "its SD card" : dv_eq(volname, "flash") ? "its own flash memory"
                                    : "its data folder");
-    if (limit) { dv_bytes_words(limit, w, sizeof w); det_row("Limit for other people's messages", w); }
+    if (limit) { dv_bytes_words(limit, w, sizeof w); det_row(store_is_board() ? "Limit for all it keeps" : "Limit for other people's messages", w); }
     det_section("What it keeps");
     static const char *const shelf[][2] = {
         { "mine", "Its owners' own" }, { "followed", "People and groups they follow" },
@@ -4011,11 +4022,17 @@ void st_command(void)
         g_zmsg[0] = 0;
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_limit")) {
-        dv_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"zlimit\",\"title\":\"Space for other people's messages\","
-                      "\"body\":\"The most it keeps of messages it holds for the network, in MB. "
-                      "Lowering it removes the oldest of them. Its owners' own messages, what they follow "
-                      "and mail held for somebody are never removed.\",\"input\":{\"hint\":\"MB, e.g. 500 or 0.5\",\"max\":8},"
-                      "\"confirm\":\"Set\"}", sizeof g_out);
+        if (store_is_board())
+            dv_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"zlimit\",\"title\":\"Space for all it keeps\","
+                          "\"body\":\"The most it keeps in its memory, in MB. Lowering it lets other people's "
+                          "messages go first. It cannot go below what the mail it holds needs.\","
+                          "\"input\":{\"hint\":\"MB, e.g. 0.5\",\"max\":8},\"confirm\":\"Set\"}", sizeof g_out);
+        else
+            dv_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"zlimit\",\"title\":\"Space for other people's messages\","
+                          "\"body\":\"The most it keeps of messages it holds for the network, in MB. "
+                          "Lowering it removes the oldest of them. Its owners' own messages, what they follow "
+                          "and mail held for somebody are never removed.\",\"input\":{\"hint\":\"MB, e.g. 500 or 0.5\",\"max\":8},"
+                          "\"confirm\":\"Set\"}", sizeof g_out);
         say(g_out);
     } else if (dv_eq(cmd, "prompt")) {
         char id[12] = "", in[16] = "", z[48] = "cmd:zstore zd:limit=";
