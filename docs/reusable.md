@@ -16,6 +16,16 @@
   `module_handle_event`, before draining core events, do the fill and clear
   the flag (`fill_page` in social/main.c, `catchup_once` in chat/main.c). A
   background engine has no page and nothing pending.
+- **`hal_xprs_post` — say anything, in any room, one way** (`say()` in
+  `chat/main.c`, the like in `social/main.c`): the wapp names where (`to` a
+  callsign, X5 or open group's name, or `scope`) and what (`text`, `r` for a
+  reply, `react` like/unlike, `edit`, `withdraw`); the core composes the
+  packet. A room kind supplies only its address (`room_where`). Never build a
+  `t:message`/`t:reaction` string or write `"+<id> "`/`"+like:"` into the
+  words; `chat/tests/native/test_room.c` fails if chat's sources do.
+- **`room_for` in `chat/main.c`**: which room a heard packet belongs to, by
+  its address -- the same answer for a message, a reaction, a correction and
+  a withdrawal.
 - **`upcase` in `chat/main.c`**: ASCII letters to uppercase in place, for
   callsigns and group names (uppercase on the wire, typed and linked in any
   case). The same loop is open-coded in chat's member search and prompts;
@@ -161,7 +171,7 @@
   shows them from `hal_xprs_group_roster(name)` (each row has `by`, who
   appointed them), `og_under(call, top)` walks a line, and a dismissal reads
   the line BEFORE asking the core, then writes to each of them with
-  `hal_xprs_message`. All in `ui.prompt` dialogs (chips, input): no screen of
+  `hal_xprs_post`. All in `ui.prompt` dialogs (chips, input): no screen of
   its own. `opengroup_open` is the check and the opening of a `#name`.
 
 ## A bot's script (sdk/bot.h)

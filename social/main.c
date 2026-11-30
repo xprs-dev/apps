@@ -417,10 +417,10 @@ static void mine_save(void) {
 }
 
 /* ── Speaking on the air ─────────────────────────────────────────────────
- * Likes and replies go OUT from here: a like is a t:reaction (section 6.5)
- * naming the status's section-5 id, a reply is itself a t:status carrying
- * r: (section 27). The core signs and picks the bearers; the archive is the
- * core's too — this wapp only composes words. */
+ * Likes and replies go OUT from here: a like is a reaction (section 6.5) on
+ * the status's section-5 id (hal_xprs_post), a reply is itself a status
+ * carrying r: (section 27, hal_xprs_status). The core composes and signs
+ * both and picks the bearers; this wapp only says what. */
 static char g_call[CALL_MAX] = "";
 static const char *my_call(void) {
     if (!g_call[0]) {
@@ -1524,23 +1524,23 @@ int32_t module_handle_event(void) {
         push_follows();
 
     } else if (str_eq(cmd, "activity_like")) {
-        /* A like on a post: t:reaction add:like r:<id> (6.5); retracting one
-         * is remove:like. The core signs it and picks the bearers; the vote
+        /* A like on a post: a reaction (6.5) on its id; retracting one
+         * removes it. The core composes and signs it and picks the bearers; the vote
          * also lands in the local tally NOW rather than after the spool
          * round trip. */
         char mid[20] = "", set[8] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
         json_raw(buf, "activity_set", set, sizeof(set));
         if (mid[0] && my_call()[0]) {
+            /* Asked of the core like every like in every wapp
+             * (hal_xprs_post): said to everybody, on the status's id. */
             int unlike = set[0] == '0';
-            char ts[24]; stamp_now(ts, sizeof(ts));
-            char wire[160];
-            str_copy(wire, "t:reaction f:", sizeof(wire));
-            str_cat(wire, my_call(), sizeof(wire));
-            str_cat(wire, " ts:", sizeof(wire)); str_cat(wire, ts, sizeof(wire));
-            str_cat(wire, unlike ? " remove:like r:" : " add:like r:", sizeof(wire));
-            str_cat(wire, mid, sizeof(wire));
-            if (hal_xprs_send(wire, str_len(wire)) == 0)
+            char j[120] = "{\"scope\":\"global\",\"react\":\"";
+            str_cat(j, unlike ? "unlike" : "like", sizeof(j));
+            str_cat(j, "\",\"r\":\"", sizeof(j)); str_cat(j, mid, sizeof(j));
+            str_cat(j, "\"}", sizeof(j));
+            char rid[8];
+            if (hal_xprs_post(j, str_len(j), rid, sizeof(rid)) > 0)
                 push_react(mid, my_call(), !unlike, 1);
             else
                 hal_log(4, "[social] like refused by the core", 34);

@@ -1,20 +1,12 @@
 /*
- * Thread ids, reply markers and like votes. See thread.h.
+ * Derived message ids. See thread.h.
  *
- * Everything here is pure: no HAL, no globals, no allocation — the wire
- * conventions only, so both the send path and the receive path can agree and
- * tests/test_thread.c can pin them down.
+ * Pure: no HAL, no globals, no allocation, so tests/test_thread.c can pin it
+ * down.
  */
 #include <stdint.h>
 #include "thread.h"
 
-static int t_eq(const char *a, const char *b) {
-  while (*a && *a == *b) { a++; b++; }
-  return *a == 0 && *b == 0;
-}
-static int t_hex(char ch) {
-  return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
-}
 
 /* ── SHA-1 (RFC 3174) — only for short, stable message ids ────────────────
  * A reply references its parent by a 4-hex-char id both sender and receiver
@@ -67,98 +59,4 @@ void msg_id(const char *from, const char *text, char out[5]) {
   static const char hx[] = "0123456789abcdef";
   out[0] = hx[d[0] >> 4]; out[1] = hx[d[0] & 15];
   out[2] = hx[d[1] >> 4]; out[3] = hx[d[1] & 15]; out[4] = 0;
-}
-
-int thread_parse(const char *wire, char parent[5], const char **disp) {
-  parent[0] = 0; *disp = wire;
-  if (wire[0] != '+') return 0;
-  unsigned n = 0;
-  while (t_hex(wire[1 + n])) n++;
-  if (wire[1 + n] != ' ') return 0;
-  /* 64 hex = a marker from an older build that named its parent by a transport
-   * hash or a NOSTR event id. Only the receiver ever knew those, so the id is
-   * unresolvable — but the marker is still wire syntax and must not be shown.
-   * Strip it and thread nothing. Any other length is a coincidence, not a
-   * marker: "+1234567 back tomorrow" is a message. */
-  if (n == 64) { *disp = wire + 1 + n + 1; return 1; }
-  if (n != 4) return 0;
-  for (int i = 0; i < 4; i++) parent[i] = wire[1 + i];
-  parent[4] = 0; *disp = wire + 6;
-  return 1;
-}
-
-int reply_marker_split(const char *text, char parent[8], const char **rest) {
-  parent[0] = 0; *rest = text;
-  if (!text || text[0] != '+') return 0;
-  unsigned n = 0;
-  while (t_hex(text[1 + n])) n++;
-  if (text[1 + n] != ' ' || !(n == 4 || n == 6 || n == 64)) return 0;
-  if (n != 64) { for (unsigned i = 0; i < n; i++) parent[i] = text[1 + i]; parent[n] = 0; }
-  *rest = text + 1 + n + 1;
-  return 1;
-}
-
-int like_parse(const char *wire, char tgt[5], int *unlike) {
-  tgt[0] = 0; *unlike = 0;
-  for (int i = 0; i < 4; i++) if (!t_hex(wire[i])) return 0;
-  if (wire[4] != ':') return 0;
-  const char *v = wire + 5;
-  if (t_eq(v, "like")) *unlike = 0;
-  else if (t_eq(v, "unlike")) *unlike = 1;
-  else return 0;
-  for (int i = 0; i < 4; i++) tgt[i] = wire[i];
-  tgt[4] = 0;
-  return 1;
-}
-
-int roomlike_parse(const char *text, char mid[70], int *unlike) {
-  mid[0] = 0; *unlike = 0;
-  unsigned n = 0;
-  while (text[n] && text[n] != ':') {
-    if (!t_hex(text[n])) return 0;
-    n++;
-  }
-  if (n < 8 || n > 64 || text[n] != ':') return 0;
-  const char *v = text + n + 1;
-  if (t_eq(v, "like")) *unlike = 0;
-  else if (t_eq(v, "unlike")) *unlike = 1;
-  else return 0;
-  for (unsigned i = 0; i < n; i++) mid[i] = text[i];
-  mid[n] = 0;
-  return 1;
-}
-
-int votemark_parse(const char *wire, char mid[70], int *unlike,
-                   const char **ck) {
-  mid[0] = 0; *unlike = 0; *ck = "";
-  const char *p;
-  if (wire[0] != '+') return 0;
-  if (wire[1] == 'l' && wire[2] == 'i' && wire[3] == 'k' && wire[4] == 'e' &&
-      wire[5] == ':') { *unlike = 0; p = wire + 6; }
-  else if (wire[1] == 'u' && wire[2] == 'n' && wire[3] == 'l' && wire[4] == 'i' &&
-           wire[5] == 'k' && wire[6] == 'e' && wire[7] == ':') {
-    *unlike = 1; p = wire + 8;
-  } else return 0;
-  unsigned n = 0;
-  while (p[n] && p[n] != ' ' && n < 69) { mid[n] = p[n]; n++; }
-  if (n == 0) return 0;
-  mid[n] = 0;
-  /* The key is optional: a message with no text has none, and then the id is
-   * all there is to go on. */
-  *ck = p[n] == ' ' ? p + n + 1 : "";
-  return 1;
-}
-
-char *votemark_wire(char *out, unsigned osz, const char *mid, int unlike,
-                    const char *ck) {
-  unsigned i = 0;
-  const char *tag = unlike ? "+unlike:" : "+like:";
-  for (const char *p = tag; *p && i + 1 < osz; p++) out[i++] = *p;
-  for (const char *p = mid; *p && i + 1 < osz; p++) out[i++] = *p;
-  if (ck && ck[0]) {
-    if (i + 1 < osz) out[i++] = ' ';
-    for (const char *p = ck; *p && i + 1 < osz; p++) out[i++] = *p;
-  }
-  out[i] = 0;
-  return out;
 }

@@ -149,6 +149,79 @@ static char g_bcast_scope[16];
 const char* mock_bcast_scope(void){ return g_bcast_scope; }
 void mock_bcast_scope_clear(void){ g_bcast_scope[0]=0; }
 int32_t hal_xprs_broadcast(const char* t,uint32_t l,const char* s,uint32_t sl,const char* r,uint32_t rl,char* id,uint32_t cap){ if(g_hk_broadcast) return g_hk_broadcast(t,l,s,sl,r,rl,id,cap); (void)t;(void)l;(void)r;(void)rl; { uint32_t n=sl<sizeof(g_bcast_scope)-1?sl:sizeof(g_bcast_scope)-1; memcpy(g_bcast_scope,s,n); g_bcast_scope[n]=0; } snprintf(id,cap,"b%05d",++g_bcast_n); return 2; }
+/* hal_xprs_post: a stand-in for the core's XprsSend.post, the one door the
+ * wapp says anything through. It composes what the core composes and hands
+ * it to the doors above (and through them to sim.c's hooks), so a test reads
+ * the packet that would have gone and the sim carries it. mock_post_r() is
+ * the reply target of the post in flight, for the hooks that deliver it. */
+void xprs_stamp(char *out, unsigned max, unsigned long long epoch);
+void xprs_id(const char *wire, unsigned len, char out[7]);
+int32_t hal_xprs_edit(const char* to,uint32_t tl,const char* orig,uint32_t ol,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap);
+int32_t hal_xprs_withdraw(const char* to,uint32_t tl,const char* orig,uint32_t ol);
+static char g_post_r[72]; static char g_last_post[2400];
+const char* mock_post_r(void){ return g_post_r; }
+const char* mock_last_post(void){ return g_last_post; }
+/* The string (or bare number/bool) value of "k" in a flat JSON object. */
+static int pj(const char* j,const char* k,char* o,size_t cap){
+  char key[24]; snprintf(key,sizeof key,"\"%s\":",k); o[0]=0;
+  const char* p=strstr(j,key); if(!p) return 0; p+=strlen(key);
+  size_t n=0;
+  if(*p=='"'){ p+=1; while(*p&&*p!='"'&&n<cap-1){ if(*p=='\\'&&p[1]){ p+=1; o[n]= *p=='n'?'\n':*p; n+=1; p+=1; continue; } o[n]=*p; n+=1; p+=1; } }
+  else while(*p&&*p!=','&&*p!='}'&&n<cap-1){ o[n]=*p; n+=1; p+=1; }
+  o[n]=0; return 1;
+}
+static int mock_open_name(const char* a){ char k[24]; int32_t n=hal_xprs_kind(a,strlen(a),k,sizeof k); return n==4&&!memcmp(k,"open",4); }
+static void upper_in_place(char* c){ for(;*c;c+=1) *c=(char)toupper((unsigned char)*c); }
+int32_t hal_xprs_post(const char* j,uint32_t jl,char* id,uint32_t cap){
+  char js[2400]; snprintf(js,sizeof js,"%.*s",(int)jl,j); snprintf(g_last_post,sizeof g_last_post,"%s",js);
+  static char text[1000]; char to[24],sc[16],r[72],react[8],ed[16],wd[16],pass[80],want[8],hide[8];
+  pj(js,"to",to,sizeof to); pj(js,"scope",sc,sizeof sc); pj(js,"text",text,sizeof text);
+  pj(js,"r",r,sizeof r); pj(js,"react",react,sizeof react); pj(js,"edit",ed,sizeof ed);
+  pj(js,"withdraw",wd,sizeof wd); pj(js,"pass",pass,sizeof pass); pj(js,"want",want,sizeof want);
+  pj(js,"hide",hide,sizeof hide);
+  unsigned w=(unsigned)atoi(want);
+  upper_in_place(to);
+  snprintf(g_post_r,sizeof g_post_r,"%s",r);
+  int32_t rc;
+  if(!strcmp(hide,"true")){
+    char convo[32]; char up[16]; snprintf(up,sizeof up,"%s",sc[0]?sc:"local"); upper_in_place(up);
+    if(to[0]) snprintf(convo,sizeof convo,"%s%s",(to[0]=='X'&&to[1]=='5')||mock_open_name(to)?"#":"",to);
+    else snprintf(convo,sizeof convo,"#%s",up);
+    hal_xprs_redact(convo,strlen(convo),text,strlen(text),pass,strlen(pass));
+    g_post_r[0]=0; return 2;
+  }
+  int closed=to[0]=='X'&&to[1]=='5', open=to[0]&&!closed&&mock_open_name(to);
+  /* A person, or a closed group's words: the core's sealing doors. */
+  if(to[0]&&!open&&!react[0]&&!(wd[0]&&closed)){
+    if(wd[0]){ rc=hal_xprs_withdraw(to,strlen(to),wd,strlen(wd)); g_post_r[0]=0; return rc==0?2:0; }
+    if(ed[0]) rc=hal_xprs_edit(to,strlen(to),ed,strlen(ed),text,strlen(text),w&1u,id,cap);
+    else rc=hal_xprs_message(to,strlen(to),text,strlen(text),w,id,cap);
+    g_post_r[0]=0; return rc;
+  }
+  if(!to[0]&&!react[0]&&!wd[0]&&!ed[0]){
+    rc=hal_xprs_broadcast(text,strlen(text),sc,strlen(sc),r,strlen(r),id,cap);
+    g_post_r[0]=0; return rc;
+  }
+  /* Everything else is a plain packet, composed as XprsSend._plain does. */
+  char self[24]=""; uint32_t sl=hal_identity(self,sizeof self-1); self[sl]=0;
+  char ts[24]; xprs_stamp(ts,sizeof ts,(unsigned long long)hal_time_epoch());
+  static char wire[1300];
+  int n=snprintf(wire,sizeof wire,"t:%s f:%s",react[0]?"reaction":"message",self);
+  if(to[0]) n+=snprintf(wire+n,sizeof wire-n," d:%s",to);
+  n+=snprintf(wire+n,sizeof wire-n," ts:%s",ts);
+  if(!to[0]&&sc[0]&&strcmp(sc,"global")) n+=snprintf(wire+n,sizeof wire-n," scope:%s",sc);
+  if(react[0]) n+=snprintf(wire+n,sizeof wire-n," %s:like r:%s",strcmp(react,"like")?"remove":"add",r);
+  else if(wd[0]) n+=snprintf(wire+n,sizeof wire-n," r:%s remove:message",wd);
+  else if(ed[0]) n+=snprintf(wire+n,sizeof wire-n," edit:%s",ed);
+  else if(r[0]) n+=snprintf(wire+n,sizeof wire-n," r:%s",r);
+  if(text[0]) n+=snprintf(wire+n,sizeof wire-n," m:%s",text);
+  rc=hal_xprs_send(wire,(uint32_t)strlen(wire));
+  g_post_r[0]=0;
+  if(rc==-2) return -2;
+  if(rc!=0) return 0;
+  char wid[7]; xprs_id(wire,strlen(wire),wid); snprintf(id,cap,"%s",wid);
+  return 2;
+}
 static char g_reads[2048]; static int g_reads_n=0;
 const char* mock_reads(void){ return g_reads; }
 int mock_reads_count(void){ return g_reads_n; }

@@ -1262,8 +1262,12 @@ static void script_build(const char *call)
 /* Say [text] to the bot, as anybody would. */
 static void say_to_bot(const char *call, const char *text)
 {
-    char id[16] = "";
-    int32_t r = hal_xprs_message(call, b_len(call), text, b_len(text), 1u, id, sizeof id);
+    char id[16] = "", j[900] = "{\"to\":\"";
+    b_jesc(j, call, sizeof j);
+    b_cat(j, "\",\"text\":\"", sizeof j);
+    b_jesc(j, text, sizeof j);
+    b_cat(j, "\",\"want\":1}", sizeof j);
+    int32_t r = hal_xprs_post(j, b_len(j), id, sizeof id);
     if (r <= 0) {
         b_cpy(g_unsent, r == -1 ? "Its key is not known here yet." : "The core refused it.", sizeof g_unsent);
         out_draw();

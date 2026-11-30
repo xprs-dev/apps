@@ -809,7 +809,7 @@ uint32_t hal_lora_recv(char *buf, uint32_t buf_len);
  * schedule while appending no `via:` and paying no hop budget, and aired
  * frames under callsigns that were not this station's.
  *
- * A wapp says what it wants said with hal_xprs_message (or hal_xprs_send for
+ * A wapp says what it wants said with hal_xprs_post (or hal_xprs_send for
  * a packet it composed itself). What this radio hears arrives on the event
  * bus, demuxed, reassembled, unsealed and deduped, and only for the packet
  * types the wapp subscribed to. All that is left here is whether the adapter
@@ -1259,7 +1259,7 @@ uint32_t hal_relay_resolve_recv(char *out, uint32_t out_cap);
  * destination, which is a wapp choosing a transport -- and choosing the one
  * transport that cannot reach a station standing in the same room.
  *
- * hal_xprs_message replaced both: the wapp gives the words and the recipient,
+ * hal_xprs_post replaced both: the wapp gives the words and the recipient,
  * the core seals (9.2), signs, splits (6.6), ranks the bearers (12.0), parks a
  * custody copy and hands back the section 5 identifier. */
 
@@ -1804,7 +1804,7 @@ int32_t hal_mesh_set_pref(const char *kv, uint32_t kv_len);
  * NULL/0 for either.
  *
  * The section 5 identifier is written to [id_out] before anything is aired,
- * like hal_xprs_broadcast. Show your own row keyed on it AT ONCE: airing is
+ * like hal_xprs_post. Show your own row keyed on it AT ONCE: airing is
  * the core's business and takes as long as it takes, and the copy that comes
  * back — off the air, or out of the spool at the next flush — carries the
  * same identifier and collapses onto the row you already drew.
@@ -1863,121 +1863,34 @@ __attribute__((import_module("hal"), import_name("xprs_unlock")))
 int32_t hal_xprs_unlock(const char *id, uint32_t id_len,
                         const char *pass, uint32_t pass_len);
 
-/* AIR A MESSAGE WITH HIDDEN SPANS (9.2.1). The author marked secrets as
- * ((secret)); this hands the marked text and a passphrase to the core, which
- * turns each span into bars, builds the `xr:` blob, signs and airs the packet.
+/* SAY ANYTHING: THE ONE DOOR. Words, a reply, a like, a correction or a
+ * withdrawal, to a person, a group or everybody in reach -- every room kind
+ * through here, so each is composed ONE way (the core's XprsSend.post). A
+ * wapp names where and what in a JSON object and never builds the packet:
  *
- * [convo] is the conversation id, and it decides how the packet is addressed:
- * a station's callsign or a group's "#X5...." is addressed (`d:`), while
- * "#LOCAL" is the undirected room and goes out scoped instead (13.11.1:
- * `scope:local`, no `d:`). [text] is the marked text; [pass] is the author's
- * passphrase, or NULL/0 for the default. The wapp builds no wire, runs no
- * cipher, and does not decide how the bytes travel.
+ *   "to"        a callsign, a closed group's X5 callsign or an open group's
+ *               name; absent = everybody in reach under "scope"
+ *   "scope"     "local" | "regional" | "global" | ISO 3166-1 codes (9.11)
+ *   "text"      the words; a file token in them travels as `file:` (7.7)
+ *   "r"         the section 5 identifier they answer (7.4)
+ *   "react"     "like" | "unlike": a reaction (7.5) on "r" instead of words
+ *   "edit"      correct one's own message with that identifier (7.8.1)
+ *   "withdraw"  take one's own message with that identifier back (7.8.2)
+ *   "want"      1 seal, 2 hold for the recipient's key rather than refuse,
+ *               4 ask to join a closed group (10.3)
+ *   "hide"      true: the ((...)) spans of "text" are hidden behind "pass"
+ *               (9.2.1); the author's copy comes back on `xprs.redacted`
  *
- * ASYNCHRONOUS (same slow derivation): returns 0 at once, and the author's own
- * barred copy comes back on the `xprs.redacted` event
- *   {"convo":..,"id":..,"m":"<the barred text>","ok":true}
- * to admit as the outgoing bubble -- obfuscated like everyone else sees it, and
- * openable with one tap because the author's passphrase is now remembered.
- * A refusal (nothing marked, no room in a packet, no standing in that group)
- * arrives on the same event as {"convo":..,"ok":false} and carries no id: the
- * message did NOT go out, and the wapp should say so. */
-__attribute__((import_module("hal"), import_name("xprs_redact")))
-int32_t hal_xprs_redact(const char *convo, uint32_t convo_len,
-                        const char *text, uint32_t text_len,
-                        const char *pass, uint32_t pass_len);
-
-/* SAY SOMETHING TO SOMEBODY. THE ONLY WAY A WAPP TRANSMITS.
+ * Returns 1 sealed, 2 plain, 3 plain to another
+ * network, 4 held for the recipient's key, -1 no key, -2 not a member of
+ * that closed group, -3 can never be sealed, 0 malformed. On success the
+ * section 5 identifier is written to [id_out] (pass at least 7 bytes).
  *
- * The wapp supplies the words and the recipient's callsign. The core composes
- * the packet, seals it (9.2) when [want_private] and it holds the recipient's
- * key, signs it (9.1), splits it (6.6), ranks the bearers on 12.0 evidence,
- * parks a custody copy and remembers the section 5 identifier so a receipt can
- * find it later. Not one of those is a content decision.
- *
- * [want_private] is a set of bits. Bit 0 (1) asks for the sealed form. Bit 1
- * (2) asks the core to KEEP the message while the recipient's key is unknown
- * instead of refusing it: the core holds the words in its encrypted outbox,
- * goes looking for the key (q:identity to the station, `cmd:history
- * kind:identity` to the chosen archivers, XPRS.md 12.12.1), and seals and
- * sends the message the moment the key arrives. The wapp is not told how.
- * Bit 2 (4): [to] is a closed group this station is NOT a member of, and the
- * words are its request to join (10.3): sent in the clear past the membership
- * door, shown only to the group's admin and moderators. A closed group's
- * ordinary post is sealed to its reading key when the group is private and
- * goes in the clear when it is public (10.7.1).
- *
- * Returns  1 sealed, 2 plain,
- *          3 plain, to a node of another network (section 3.2, `MT...`)
- *            through a gateway: the words cross a channel anybody can read,
- *          4 held (bit 1 set, no key yet): [id_out] receives a HELD id of the
- *            same shape as a section 5 identifier. Key the bubble on it. When
- *            the message goes, `xprs.status.tx` arrives with `id` = the held
- *            id, `state` "sent", `newId` = the real identifier and `sealed`
- *            true: move the bubble to newId. `state` "expired" means it was
- *            given up on. hal_xprs_withdraw on a held id takes it back
- *            without anything having been aired (to send it in the open,
- *            withdraw it and send again with bit 0 clear),
- *         -1 privacy asked for and not possible -- the recipient's key has not
- *            been heard; the core has just asked for it (18.1), so try again
- *            shortly,
- *         -3 privacy asked for a node of another network, which can never be
- *            sealed (9.11.5); nothing was sent, and asking again will not
- *            change that,
- *          0 malformed.
- *
- * -1 IS AN ANSWER, NOT AN ERROR, AND NEVER A DOWNGRADE. Section 12.8 makes
- * plaintext a disclosure, so a request to seal that cannot be met is refused
- * out loud rather than quietly sent in the clear. Label the bubble with the
- * RETURN VALUE, never with what was asked for.
- *
- * On success [id_out] receives the section 5 identifier: 6 lowercase hex and a
- * terminator, so pass a buffer of at least 7. That is what to key the bubble
- * on -- the core's outbox uses the same value, and a t:receipt names it in
- * `r:`, so the tick finds its message without any correlation token of your
- * own invention. */
-__attribute__((import_module("hal"), import_name("xprs_message")))
-int32_t hal_xprs_message(const char *to, uint32_t to_len,
-                         const char *text, uint32_t text_len,
-                         uint32_t want_private,
-                         char *id_out, uint32_t id_cap);
-
-/* SAY SOMETHING TO EVERYBODY IN REACH. The undirected half of xprs_message.
- *
- * You supply the words, how far they may travel, and what they answer. The
- * core composes the t:message (no `d:`, which is what makes it a broadcast),
- * signs it (9.1), splits it (6.6) and applies 13.11's reach rule when it picks
- * the bearers.
- *
- * [scope] is 13.11: "local" for the bearers in range now (13.11.1 -- Bluetooth,
- * the local network, ESP-NOW and LoRa where the operator says their LoRa is
- * local, and NEVER the internet), "global" for everywhere, or ISO 3166-1
- * alpha-2 codes. Pass NULL/0 for "local". It can only narrow where the words
- * go; it never names a lane, and the core still chooses the bearers.
- *
- * [reply_to] is the section 5 identifier this post answers (6.4), NULL/0 for
- * none.
- *
- * THERE IS NO want_private. Section 9.2 seals to ONE public key, and a
- * broadcast has no recipient -- so this door does not offer a promise it could
- * never keep, which is different from xprs_message, where asking is meaningful
- * and the refusal is the answer.
- *
- *   returns  2 plain (the only form a broadcast has),
- *            0 malformed: no profile, empty text, or a scope word that is
- *              neither local, global nor a country code.
- *
- * Never 1 and never -1: both are answers about sealing.
- *
- * On success [id_out] receives the section 5 identifier -- 6 lowercase hex and
- * a terminator, so pass at least 7. NO RECEIPT WILL EVER NAME IT: 13.7.1
- * excludes a broadcast, because nobody was addressed and so nobody owes one.
- * It is what a t:reaction's `r:` names, and what to key your own bubble on. */
-__attribute__((import_module("hal"), import_name("xprs_broadcast")))
-int32_t hal_xprs_broadcast(const char *text, uint32_t text_len,
-                           const char *scope, uint32_t scope_len,
-                           const char *reply_to, uint32_t reply_len,
-                           char *id_out, uint32_t id_cap);
+ * Never write "+<id> " or "+like:" into the words: a reply is "r" and a like
+ * is "react". Words carrying them are drawn as words by every other reader. */
+__attribute__((import_module("hal"), import_name("xprs_post")))
+int32_t hal_xprs_post(const char *json, uint32_t json_len,
+                      char *id_out, uint32_t id_cap);
 
 /* A person opened a message: the one receipt a wapp owns (XPRS.md 13.7).
  *
@@ -2111,30 +2024,6 @@ int32_t hal_xprs_group_appoint(const char *group, uint32_t group_len,
  * refused (not the admin). */
 __attribute__((import_module("hal"), import_name("xprs_group_private")))
 int32_t hal_xprs_group_private(const char *group, uint32_t group_len, int32_t on);
-
-/* Correct a message this station sent to `to` (XPRS.md 7.8.1). Exactly
- * hal_xprs_message, plus `orig`, the section 5 identifier of the ORIGINAL it
- * corrects (never an earlier edit): the core builds `edit:<orig>`, seals it as
- * the original was (`want_private`), splits, signs and airs it as a packet of
- * its own. Same return codes as hal_xprs_message; the id written to `id_out`
- * is the EDIT's, the one a receipt names. A group or an open room is corrected
- * by a wire through hal_xprs_send, the way it is posted to. */
-__attribute__((import_module("hal"), import_name("xprs_edit")))
-int32_t hal_xprs_edit(const char *to, uint32_t to_len,
-                      const char *orig, uint32_t orig_len,
-                      const char *text, uint32_t text_len,
-                      uint32_t want_private, char *id_out, uint32_t id_cap);
-
-/* Withdraw a message this station sent to `to` (XPRS.md 7.8.2): `r:<orig>
- * remove:message`, a packet with no body that travels as the original did. A
- * carrier holding the original discards its copy on hearing it. 0 = aired,
- * -1 = not a valid request. A group or an open room is withdrawn from by a
- * wire through hal_xprs_send. `orig` may also be a HELD id (hal_xprs_message
- * returned 4): the message never left, so it is dropped from the core's
- * outbox, nothing is aired, and the answer is 0. */
-__attribute__((import_module("hal"), import_name("xprs_withdraw")))
-int32_t hal_xprs_withdraw(const char *to, uint32_t to_len,
-                          const char *orig, uint32_t orig_len);
 
 /* The edits and removals of other people's publications that are in force in
  * ONE closed group (XPRS.md 10.4.1), as a JSON array

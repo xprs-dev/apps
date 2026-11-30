@@ -31,6 +31,8 @@ const char *last_status_id(void);
 const char *last_wire(void);
 int  status_calls(void);
 int  send_calls(void);
+int  post_calls(void);
+const char *last_post(void);
 void history_set(const char *json);
 const char *last_query(void);
 void ui_attached(int on);
@@ -415,8 +417,10 @@ int main(void) {
     inbox_set("{\"command\":\"activity_like\",\"activity_mid\":\"abc123\","
               "\"activity_set\":\"1\"}");
     module_handle_event();
-    check(send_calls() == 1, "a like is a t:reaction on the air");
-    check(strstr(last_wire(), "add:like r:abc123") != NULL, "naming the post");
+    check(post_calls() == 1 && send_calls() == 0,
+          "a like is asked of the core's one door, never composed here");
+    check(strstr(last_post(), "\"react\":\"like\"") && strstr(last_post(), "\"r\":\"abc123\"") &&
+          strstr(last_post(), "\"scope\":\"global\""), "a like on the post, said to everybody");
     check(cap_contains("\"type\":\"ui.activity.react\""),
           "and the tally moves without waiting for the spool");
 

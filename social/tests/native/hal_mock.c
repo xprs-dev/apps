@@ -120,9 +120,11 @@ static char g_last_wire[600];
 static int  g_send_calls = 0;
 static int  g_status_fail = 0;
 static int  g_id_seq = 0;
+static void mock_post_reset(void);
 void publish_clear(void) {
     g_last_text[0] = g_last_reply[0] = g_last_wire[0] = '\0';
     g_status_calls = g_send_calls = 0;
+    mock_post_reset();
 }
 void status_fails(int on) { g_status_fail = on; }
 const char *last_status_text(void) { return g_last_text; }
@@ -171,6 +173,17 @@ int32_t hal_xprs_status_edit(const char *text, uint32_t tlen,
     snprintf(g_last_id, sizeof(g_last_id), "edit%03d", ++g_id_seq);
     if (id_cap > 0) snprintf(id_out, id_cap, "%s", g_last_id);
     return 0;
+}
+/* The one door (hal_xprs_post): what the wapp asked to be said, verbatim. */
+static int g_post_calls; static char g_last_post[512];
+static void mock_post_reset(void) { g_post_calls = 0; g_last_post[0] = 0; }
+int post_calls(void) { return g_post_calls; }
+const char *last_post(void) { return g_last_post; }
+int32_t hal_xprs_post(const char *json, uint32_t len, char *id_out, uint32_t id_cap) {
+    g_post_calls++;
+    snprintf(g_last_post, sizeof(g_last_post), "%.*s", (int)len, json);
+    if (id_cap > 0) snprintf(id_out, id_cap, "p%05d", ++g_id_seq);
+    return 2;
 }
 int32_t hal_xprs_send(const char *wire, uint32_t len) {
     g_send_calls++;

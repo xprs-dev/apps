@@ -30,12 +30,22 @@ static int g_msg_n;
 int32_t hal_ui_attached(void) { return 1; }
 static char g_xmsg_to[16], g_xmsg_text[256];
 static int g_subs_msg;
-int32_t hal_xprs_message(const char *to, uint32_t tl, const char *t, uint32_t l, uint32_t priv,
-                         char *id, uint32_t cap)
+/* The one door: the person and the words, read back out of the ask. */
+static void jfield(const char *j, const char *k, char *o, unsigned cap)
 {
-    (void)priv;
-    snprintf(g_xmsg_to, sizeof g_xmsg_to, "%.*s", (int)tl, to);
-    snprintf(g_xmsg_text, sizeof g_xmsg_text, "%.*s", (int)l, t);
+    char key[24]; snprintf(key, sizeof key, "\"%s\":\"", k);
+    const char *p = strstr(j, key); o[0] = 0;
+    if (!p) return;
+    p += strlen(key);
+    unsigned n = 0;
+    while (*p && *p != '"' && n + 1 < cap) { if (*p == '\\' && p[1]) p++; o[n++] = *p++; }
+    o[n] = 0;
+}
+int32_t hal_xprs_post(const char *j, uint32_t l, char *id, uint32_t cap)
+{
+    char js[1000]; snprintf(js, sizeof js, "%.*s", (int)l, j);
+    jfield(js, "to", g_xmsg_to, sizeof g_xmsg_to);
+    jfield(js, "text", g_xmsg_text, sizeof g_xmsg_text);
     snprintf(id, cap, "abc123");
     return 1;
 }

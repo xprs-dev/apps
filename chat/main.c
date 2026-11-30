@@ -24,9 +24,9 @@
  *
  * It says what it wants said and to whom:
  *
- *     hal_xprs_broadcast(text, scope, reply_to, &id)     a room by range
- *     hal_xprs_message(to, text, private, &id)           a 1:1
- *     hal_xprs_send(wire)                                a composed packet
+ *     hal_xprs_post({to | scope, text, r, react, ...})   anything said, in
+ *                                                        any room (say())
+ *     hal_xprs_send(wire)                                a packet sent again
  *     hal_xprs_read(id)                                  a person read it
  *
  * and the core composes, seals (9.2), signs (9.1), splits (6.6), ranks the
@@ -513,12 +513,15 @@ static void group_refused(const char *gid, const char *text) {
   hal_msg_send(m, s_len(m));
 }
 /* The request, as an ordinary message to the group (10.3), past the core's
- * membership door (bit 4 of hal_xprs_message). */
+ * membership door (want bit 4). */
+static int32_t say(const char *room, const char *text, const char *r,
+                   const char *react, const char *edit, const char *withdraw,
+                   const char *pass, unsigned want, char id[8]);
 static void group_ask(const char *gid) {
   if (!xgroup_is(gid)) return;
   const char *text = g_ask_text[0] ? g_ask_text : wtr("msg.ask_default", "I would like to join.");
   char mid[8] = "";
-  int32_t form = hal_xprs_message(gid + 1, s_len(gid + 1), text, s_len(text), 4u, mid, sizeof(mid));
+  int32_t form = say(gid, text, "", 0, 0, 0, 0, 4u, mid);
   g_ask_text[0] = 0;
   if (form <= 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
   sysnote(gid, wtr("msg.ask_sent", "Your request to join was sent to the group's admin and moderators."));
@@ -555,22 +558,6 @@ static void join_request_note(const char *gid, const char *from, const char *tex
   s_cat(tag, ":", sizeof(tag)); s_cat(tag, from, sizeof(tag));
   notify_view("info", line, view, tag);
 }
-/* A reply marker on a wire with room for a section 5 id: "+<6hex> text". */
-static int strip_reply6(char *text, char parent[8]) {
-  parent[0] = 0;
-  if (!(text[0] == '+' && s_len(text) > 8 && text[7] == ' ')) return 0;
-  for (int i = 1; i <= 6; i++) {
-    char c = text[i];
-    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
-  }
-  for (int i = 0; i < 6; i++) parent[i] = text[1 + i];
-  parent[6] = 0;
-  unsigned k = 0, n = 8;
-  while (text[n]) text[k++] = text[n++];
-  text[k] = 0;
-  return 1;
-}
-
 /* ── Refilling the two broadcast rooms from the core's archive ────────
  *
  * XprsArchive keeps every heard packet for a year, and an undirected message
@@ -744,14 +731,172 @@ static void key_wait_offer(const char *room) {
   hal_msg_send(pm, s_len(pm));
 }
 
+/* ── Saying anything: ONE door ──────────────────────────────────────────
+ *
+ * Words, a reply, a like, a correction, a withdrawal: whatever the room, the
+ * wapp names WHERE and WHAT and the core composes the packet (hal_xprs_post,
+ * XprsSend.post). Where is all a room kind supplies (room_where). This wapp
+ * once built a reaction three ways and a post two, one per room kind, and the
+ * kind that had no copy -- an open group -- aired its likes as the words
+ * "+like:<id>", drawn as a message by every other reader. Nothing in this
+ * file composes a t:message or a t:reaction, and tests/native/test_room.c
+ * fails if anything does. */
+static char g_redact_parent[8];      /* the reply target of g_redact_text */
+
+/* Where [room] is: a scope for a room by range (9.11), else whom it is said
+ * to -- a person's callsign, a closed group's X5, an open group's name. */
+static void room_where(const char *room, char *j, unsigned cap) {
+  if (xroom_is(room)) {
+    s_cat(j, "\"scope\":\"", cap); s_cat(j, xroom_scope(room), cap);
+  } else {
+    s_cat(j, "\"to\":\"", cap); jesc(j, cap, room[0] == '#' ? room + 1 : room);
+  }
+  s_cat(j, "\"", cap);
+}
+static void j_str(char *j, unsigned cap, const char *k, const char *v) {
+  if (!v || !v[0]) return;
+  s_cat(j, ",\"", cap); s_cat(j, k, cap); s_cat(j, "\":\"", cap);
+  jesc(j, cap, v); s_cat(j, "\"", cap);
+}
+/* What the core is asked to do with what is said in [room]: a 1:1 is sealed
+ * by default (6.4) and a closed group always (13.11.3), and both wait in the
+ * core's outbox for a key rather than go plain. */
+static unsigned room_want(const char *room) {
+  if (xgroup_is(room)) return 3u;
+  if (xprs_is_station(room)) return room_is_private(room) ? 3u : 0u;
+  return 0u;
+}
+/* One request to the core. [react] "like"/"unlike" on [r]; [edit] or
+ * [withdraw] one's own message; [pass] non-null hides the ((...)) spans. */
+static int32_t say(const char *room, const char *text, const char *r,
+                   const char *react, const char *edit, const char *withdraw,
+                   const char *pass, unsigned want, char id[8]) {
+  static char j[2400];
+  s_cpy(j, "{", sizeof(j));
+  room_where(room, j, sizeof(j));
+  j_str(j, sizeof(j), "text", text);
+  j_str(j, sizeof(j), "r", r);
+  j_str(j, sizeof(j), "react", react);
+  j_str(j, sizeof(j), "edit", edit);
+  j_str(j, sizeof(j), "withdraw", withdraw);
+  if (pass) { s_cat(j, ",\"hide\":true", sizeof(j)); j_str(j, sizeof(j), "pass", pass); }
+  char nb[8]; u_itoa(want, nb);
+  s_cat(j, ",\"want\":", sizeof(j)); s_cat(j, nb, sizeof(j)); s_cat(j, "}", sizeof(j));
+  id[0] = 0;
+  return hal_xprs_post(j, s_len(j), id, 8);
+}
+
+/* What the core's answer means to the person, for every room alike. 1 when
+ * the words left (or wait for a key: 4), 0 when they did not and was said. */
+static int said(const char *room, const char *text, int32_t rc) {
+  if (rc == -2) { group_refused(room, text); return 0; }
+  if (rc == -1) {
+    /* A core from before the outbox: it refused, and the words did not go. */
+    sysnote(room, wtr("msg.no_key_note", "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment."));
+    notify("warning", wtr("msg.no_key", "No key for this contact yet"));
+    return 0;
+  }
+  if (rc == -3) {
+    /* The core's verdict, not ours: the recipient is on another network
+     * (XPRS.md 3.2) and nothing to it can ever be sealed, so asking again
+     * would be refused again. Turn the room plain and say so; the words the
+     * person typed were not sent and they choose whether to send them. */
+    room_set_private(room, 0);
+    const char *net = xprs_network_name(room);
+    char line[400], warn[120];
+    s_cpy(line, wtr("msg.foreign_sealed_a", "This contact is on "), sizeof line);
+    s_cat(line, net, sizeof line);
+    s_cat(line, wtr("msg.foreign_sealed_b", ", which cannot open a sealed message. Your message was NOT sent. The conversation is now plain text and crosses a public channel anyone nearby can read; send again if that is fine."), sizeof line);
+    s_cpy(warn, wtr("msg.not_sent_foreign_a", "Not sent: a "), sizeof warn);
+    s_cat(warn, net, sizeof warn);
+    s_cat(warn, wtr("msg.not_sent_foreign_b", " contact cannot be sealed to"), sizeof warn);
+    sysnote(room, line);
+    notify("warning", warn);
+    return 0;
+  }
+  if (rc <= 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return 0; }
+  if (rc == 3) {
+    /* Plain, through a gateway onto another network's public channel. Said
+     * once per conversation while the wapp runs, not on every bubble. */
+    static char told[8][16]; static unsigned told_n;
+    for (unsigned i = 0; i < told_n && i < 8; i++) if (s_eq(told[i], room)) return 1;
+    s_cpy(told[told_n % 8], room, sizeof told[0]);
+    told_n++;
+    const char *net = xprs_network_name(room);
+    char line[320];
+    s_cpy(line, wtr("msg.gateway_a", "Sent through a gateway to "), sizeof line);
+    s_cat(line, net, sizeof line);
+    s_cat(line, wtr("msg.gateway_b", ", on a public channel: anyone nearby with a "), sizeof line);
+    s_cat(line, net, sizeof line);
+    s_cat(line, wtr("msg.gateway_c", " radio can read it."), sizeof line);
+    sysnote(room, line);
+  }
+  return 1;
+}
+
+/* A message to a person is receipted (13.7): its ticks follow its id. */
+static int room_receipted(const char *room) { return xprs_is_station(room) && !xgroup_is(room); }
+
+static void send_message(const char *id, const char *text, const char *parent) {
+  if (!id[0] || !text[0] || !room_renderable(id)) return;
+
+  /* 9.2.1: a message with ((...)) spans is aired obfuscated. The core builds
+   * the bars and the `xr:` blob (it needs a passphrase); the wapp only asks for
+   * one, then hands over the marked text and what it answers. */
+  if (s_find(text, "((") && s_find(text, "))")) {
+    s_cpy(g_redact_text, text, sizeof(g_redact_text));
+    s_cpy(g_redact_parent, parent, sizeof(g_redact_parent));
+    char pm[560] = "{\"type\":\"ui.prompt\",\"id\":\"xrmk:";
+    s_cat(pm, id, sizeof(pm));
+    s_cat(pm, "\",\"title\":\"", sizeof(pm));
+    jesc(pm, sizeof(pm), wtr("prompt.hide_title", "Hide part of this message"));
+    s_cat(pm, "\",\"body\":\"", sizeof(pm));
+    jesc(pm, sizeof(pm), wtr("prompt.hide_body", "Enter a passphrase (leave blank for the default), or pick one you have used before."));
+    s_cat(pm, "\",\"passphrases\":true,\"confirm\":\"", sizeof(pm));
+    jesc(pm, sizeof(pm), wtr("prompt.hide", "Hide"));
+    s_cat(pm, "\",\"input\":{\"hint\":\"", sizeof(pm));
+    jesc(pm, sizeof(pm), wtr("prompt.passphrase_hint", "passphrase"));
+    s_cat(pm, "\",\"max\":64}}", sizeof(pm));
+    hal_msg_send(pm, s_len(pm));
+    return;
+  }
+
+  char mid[8];
+  int32_t rc = say(id, text, parent, 0, 0, 0, 0, room_want(id), mid);
+  if (!said(id, text, rc)) return;
+  if (rc == 4 && mid[0]) {
+    /* No key yet: the words wait in the core's outbox and leave sealed when
+     * it lands. Never plain. */
+    room_tx_note(mid, id);
+    admit(id, mid, "out", g_call, text, parent, "", "verified", xgroup_is(id), 0, mid, "key", 0, 0, "");
+    if (xgroup_is(id))
+      sysnote(id, wtr("msg.group_key_wait", "This group's key has not reached this device yet. Your message waits and is sent sealed as soon as it arrives."));
+    else
+      key_wait_offer(id);
+    return;
+  }
+  int rec = room_receipted(id) && mid[0];
+  if (rec) room_tx_note(mid, id);
+  admit(id, mid, "out", g_call, text, parent, "", "verified", rc == 1, 0,
+        rec ? mid : "", rec ? "sent" : "", 0, 0, "");
+}
+
+/* A heart, or taking it back (7.5): a reaction on [mid], wherever it is. */
+static void like_message(const char *id, const char *mid, int unlike) {
+  if (!id[0] || !mid[0] || !room_renderable(id)) return;
+  char rid[8];
+  if (!said(id, "", say(id, "", mid, unlike ? "unlike" : "like", 0, 0, 0, 0u, rid))) return;
+  room_react(id, mid, g_call, unlike, 1);   /* our own heart, now */
+}
+
 /* Take one waiting message back from the core's outbox and send it in the
  * open instead. 1 sent. Nothing had been aired, so nothing is withdrawn on
  * the wire (the core just drops its copy). */
 static int send_held_plain(const char *room, const char *held, const char *body) {
   if (!held[0] || !body[0]) return 0;
-  if (hal_xprs_withdraw(room, s_len(room), held, s_len(held)) != 0) return 0;
   char nid[8] = "";
-  int32_t form = hal_xprs_message(room, s_len(room), body, s_len(body), 0u, nid, sizeof(nid));
+  if (say(room, "", "", 0, 0, held, 0, 0u, nid) <= 0) return 0;
+  int32_t form = say(room, body, "", 0, 0, 0, 0, 0u, nid);
   if (form <= 0 || !nid[0]) {
     notify("warning", wtr("msg.could_not_send", "Could not send"));
     return 0;
@@ -775,263 +920,12 @@ static void send_room_plain(const char *room) {
   if (sent) notify("info", wtr("msg.sent_plain", "Sent unsealed"));
 }
 
-static void send_message(const char *id, const char *text_in) {
-  char text[900];
-  s_cpy(text, text_in, sizeof(text));
-  if (!id[0] || !text[0] || !room_renderable(id)) return;
-
-  /* 9.2.1: a message with ((...)) spans is aired obfuscated. The core builds
-   * the bars and the `xr:` blob (it needs a passphrase); the wapp only asks for
-   * one and hands over the marked text. Every room it can be said in: a 1:1, a
-   * closed group, and the Local room -- where the core airs it undirected
-   * (scope:local, no d:) instead of addressed. Local used to fall through to
-   * the plain broadcast below, which aired the secret in the clear. */
-  if ((xroom_is(id) || xgroup_is(id) || xprs_is_station(id)) &&
-      s_find(text, "((") && s_find(text, "))")) {
-    s_cpy(g_redact_text, text, sizeof(g_redact_text));
-    char pm[560] = "{\"type\":\"ui.prompt\",\"id\":\"xrmk:";
-    s_cat(pm, id, sizeof(pm));
-    s_cat(pm, "\",\"title\":\"", sizeof(pm));
-    jesc(pm, sizeof(pm), wtr("prompt.hide_title", "Hide part of this message"));
-    s_cat(pm, "\",\"body\":\"", sizeof(pm));
-    jesc(pm, sizeof(pm), wtr("prompt.hide_body", "Enter a passphrase (leave blank for the default), or pick one you have used before."));
-    s_cat(pm, "\",\"passphrases\":true,\"confirm\":\"", sizeof(pm));
-    jesc(pm, sizeof(pm), wtr("prompt.hide", "Hide"));
-    s_cat(pm, "\",\"input\":{\"hint\":\"", sizeof(pm));
-    jesc(pm, sizeof(pm), wtr("prompt.passphrase_hint", "passphrase"));
-    s_cat(pm, "\",\"max\":64}}", sizeof(pm));
-    hal_msg_send(pm, s_len(pm));
-    return;
-  }
-
-  /* A room by range: a t:message the core composes undirected with the
-   * room's scope, or a t:reaction (6.5) naming a bubble's section 5 id. */
-  if (xroom_is(id)) {
-    const char *scope = xroom_scope(id);
-    char lmid[70]; int unlike; const char *ck;
-    if (votemark_parse(text, lmid, &unlike, &ck)) {
-      char ts[24]; xprs_stamp(ts, sizeof(ts), hal_time_epoch());
-      char wire[300] = "t:reaction f:";
-      s_cat(wire, g_call, sizeof(wire));
-      s_cat(wire, " ts:", sizeof(wire)); s_cat(wire, ts, sizeof(wire));
-      if (!s_eq(scope, "global")) {      /* global is the absent field */
-        s_cat(wire, " scope:", sizeof(wire)); s_cat(wire, scope, sizeof(wire));
-      }
-      s_cat(wire, unlike ? " remove:like" : " add:like", sizeof(wire));
-      s_cat(wire, " r:", sizeof(wire)); s_cat(wire, lmid, sizeof(wire));
-      if (hal_xprs_send(wire, s_len(wire)) != 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-      room_react(id, lmid, g_call, unlike, 1);
-      return;
-    }
-    char parent[8]; strip_reply6(text, parent);
-    if (!text[0]) return;
-    char mid[8] = "";
-    if (hal_xprs_broadcast(text, s_len(text), scope, s_len(scope), parent, s_len(parent),
-                           mid, sizeof(mid)) != 2 || !mid[0]) {
-      notify("warning", wtr("msg.could_not_send", "Could not send"));
-      return;
-    }
-    admit(id, mid, "out", g_call, text, parent, "", "verified", 0, 0, "", "", 0, 0, "");
-    return;
-  }
-
-  /* A closed group (26): an ordinary t:message addressed to the GROUP's
-   * callsign. The core signs after us and the section 5 id is taken with
-   * sig: removed, so these bytes are the id. */
-  if (xgroup_is(id)) {
-    /* A heart on a group post is a REACTION (6.5): the same directed
-     * t:reaction a 1:1 sends, with the group as d: -- a closed group is an
-     * address (13.11.3). It used to ride inside m: as "+like:..", which made
-     * it a message: filed as a bubble here (hidden as noise, so the sender's
-     * own heart never appeared) and a message row on the far side. */
-    {
-      char lmid[70]; int unlike; const char *ck;
-      if (votemark_parse(text, lmid, &unlike, &ck)) {
-        char ts[24]; xprs_stamp(ts, sizeof(ts), hal_time_epoch());
-        char wire[300] = "t:reaction f:";
-        s_cat(wire, g_call, sizeof(wire));
-        s_cat(wire, " ts:", sizeof(wire)); s_cat(wire, ts, sizeof(wire));
-        s_cat(wire, " d:", sizeof(wire)); s_cat(wire, id + 1, sizeof(wire));
-        s_cat(wire, unlike ? " remove:like" : " add:like", sizeof(wire));
-        s_cat(wire, " r:", sizeof(wire)); s_cat(wire, lmid, sizeof(wire));
-        int32_t rc = hal_xprs_send(wire, s_len(wire));
-        if (rc == -2) { group_refused(id, ""); return; }
-        if (rc != 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-        room_react(id, lmid, g_call, unlike, 1);   /* our own heart, now */
-        return;
-      }
-    }
-    /* The words are SEALED to the group's reading key (the core's: XPRS.md
-     * 13.11.3, "only x: keeps content private"), so a post goes through the
-     * core's message door, which composes, seals, splits and names it. A
-     * reply's marker rides inside the sealed words, as in a 1:1. */
-    static char full[900]; s_cpy(full, text, sizeof(full));
-    char parent[8]; strip_reply6(text, parent);
-    if (!text[0]) return;
-    char gmid[8] = "";
-    int32_t form = hal_xprs_message(id + 1, s_len(id + 1), full, s_len(full),
-                                    3u, gmid, sizeof(gmid));
-    if (form == -2) { group_refused(id, full); return; }
-    if (form == 4 && gmid[0]) {
-      /* This device has not been handed the group's key yet: the words wait
-       * in the core's outbox and leave sealed when it lands. Never plain. */
-      room_tx_note(gmid, id);
-      admit(id, gmid, "out", g_call, text, parent, "", "verified", 1, 0, gmid, "key", 0, 0, "");
-      sysnote(id, wtr("msg.group_key_wait", "This group's key has not reached this device yet. Your message waits and is sent sealed as soon as it arrives."));
-      return;
-    }
-    if (form <= 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-    admit(id, gmid, "out", g_call, text, parent, "", "verified", form == 1, 0, "", "", 0, 0, "");
-    return;
-  }
-
-  /* An open group (6.3): a bulletin addressed to the group name. A heart
-   * rides the same path as text ("<id>:like"), and is a reaction, not words. */
-  if (id[0] == '#') {
-    char wire[900];
-    /* A reply names its parent in `r:` (7.4), as in a closed group: the
-     * composer's "+<6hex> " marker is taken off the words. The older path
-     * knew only a 4-hex marker and sent the 6-hex one as part of the text. */
-    static char rbody[900]; s_cpy(rbody, text, sizeof(rbody));
-    char rpar[8] = ""; strip_reply6(rbody, rpar);
-    if (rpar[0] && rbody[0]) {
-      char ts[24]; xprs_stamp(ts, sizeof(ts), hal_time_epoch());
-      s_cpy(wire, "t:message f:", sizeof(wire));
-      s_cat(wire, g_call, sizeof(wire));
-      s_cat(wire, " d:", sizeof(wire)); s_cat(wire, id + 1, sizeof(wire));
-      s_cat(wire, " ts:", sizeof(wire)); s_cat(wire, ts, sizeof(wire));
-      s_cat(wire, " r:", sizeof(wire)); s_cat(wire, rpar, sizeof(wire));
-      s_cat(wire, " m:", sizeof(wire)); s_cat(wire, rbody, sizeof(wire));
-      if (hal_xprs_send(wire, s_len(wire)) != 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-      char rmid[7]; xprs_id(wire, s_len(wire), rmid);
-      admit(id, rmid, "out", g_call, rbody, rpar, "", "verified", 0, 0, "", "", 0, 0, "");
-      return;
-    }
-    if (!xprs_pack(wire, sizeof(wire), g_call, id, text, hal_time_epoch())) {
-      notify("warning", wtr("msg.could_not_send", "Could not send")); return;
-    }
-    if (hal_xprs_send(wire, s_len(wire)) != 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-    char lmid[70]; int unlike; const char *ck; char tgt[5];
-    if (votemark_parse(text, lmid, &unlike, &ck)) { room_react(id, lmid, g_call, unlike, 1); return; }
-    if (like_parse(text, tgt, &unlike)) { room_react(id, tgt, g_call, unlike, 1); return; }
-    char gmid[7]; xprs_id(wire, s_len(wire), gmid);
-    char parent[5]; const char *disp;
-    thread_parse(text, parent, &disp);
-    admit(id, gmid, "out", g_call, disp, parent, "", "verified", 0, 0, "", "", 0, 0, "");
-    return;
-  }
-
-  /* A 1:1 like/repost is a DIRECTED reaction (XPRS.md 6.5): the same packet as
-   * a Local-room vote, addressed with d: the peer instead of scope:local.
-   * `r:` names the bubble's section 5 id; the core signs (9.1) and delivers it.
-   * The heart rides the send path as a votemark ("+like:<id>"), so it is caught
-   * here before the text becomes a message. Stored in THIS conversation's own
-   * reactions table via room_react, exactly like every other room. */
-  {
-    char lmid[70]; int unlike; const char *ck;
-    if (votemark_parse(text, lmid, &unlike, &ck)) {
-      char ts[24]; xprs_stamp(ts, sizeof(ts), hal_time_epoch());
-      char wire[300] = "t:reaction f:";
-      s_cat(wire, g_call, sizeof(wire));
-      s_cat(wire, " ts:", sizeof(wire)); s_cat(wire, ts, sizeof(wire));
-      s_cat(wire, " d:", sizeof(wire)); s_cat(wire, id, sizeof(wire));
-      s_cat(wire, unlike ? " remove:like" : " add:like", sizeof(wire));
-      s_cat(wire, " r:", sizeof(wire)); s_cat(wire, lmid, sizeof(wire));
-      if (hal_xprs_send(wire, s_len(wire)) != 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-      room_react(id, lmid, g_call, unlike, 1);
-      return;
-    }
-  }
-
-  /* A 1:1. The return value says what ACTUALLY happened, and the bubble is
-   * labelled with that: a message that could not be sealed is never drawn
-   * as private (12.8). */
-  int priv = room_is_private(id);
-  char mid[8] = "";
-  /* Sealed by default (XPRS.md 6.4), and asking the core to KEEP the message
-   * while the key is unknown (bit 1) rather than refuse it: it waits in the
-   * core's outbox, the core looks for the key, and it leaves sealed. */
-  int32_t form = hal_xprs_message(id, s_len(id), text, s_len(text),
-                                  priv ? 3u : 0u, mid, sizeof(mid));
-  if (form == 4 && mid[0]) {
-    room_tx_note(mid, id);
-    admit(id, mid, "out", g_call, text, "", "", "verified", 0, 0, mid, "key", 0, 0, "");
-    key_wait_offer(id);
-    return;
-  }
-  if (form == -1) {
-    /* A core from before the outbox: it refused, and the words did not go. */
-    sysnote(id, wtr("msg.no_key_note", "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment."));
-    notify("warning", wtr("msg.no_key", "No key for this contact yet"));
-    return;
-  }
-  if (form == -3) {
-    /* The core's verdict, not ours: the recipient is on another network
-     * (XPRS.md 3.2) and nothing to it can ever be sealed, so asking again
-     * would be refused again. Turn the room plain and say so; the words the
-     * person typed were not sent and they choose whether to send them. */
-    room_set_private(id, 0);
-    {
-      const char *net = xprs_network_name(id);
-      char line[400], warn[120];
-      s_cpy(line, wtr("msg.foreign_sealed_a", "This contact is on "), sizeof line);
-      s_cat(line, net, sizeof line);
-      s_cat(line, wtr("msg.foreign_sealed_b", ", which cannot open a sealed message. Your message was NOT sent. The conversation is now plain text and crosses a public channel anyone nearby can read; send again if that is fine."), sizeof line);
-      s_cpy(warn, wtr("msg.not_sent_foreign_a", "Not sent: a "), sizeof warn);
-      s_cat(warn, net, sizeof warn);
-      s_cat(warn, wtr("msg.not_sent_foreign_b", " contact cannot be sealed to"), sizeof warn);
-      sysnote(id, line);
-      notify("warning", warn);
-    }
-    return;
-  }
-  if (form <= 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
-  if (form == 3) {
-    /* Plain, through a gateway onto another network's public channel. Said
-     * once per conversation while the wapp runs, not on every bubble. */
-    static char told[8][16]; static unsigned told_n;
-    int seen = 0;
-    for (unsigned i = 0; i < told_n && i < 8; i++) if (s_eq(told[i], id)) { seen = 1; break; }
-    if (!seen) {
-      s_cpy(told[told_n % 8], id, sizeof told[0]);
-      told_n++;
-      const char *net = xprs_network_name(id);
-      char line[320];
-      s_cpy(line, wtr("msg.gateway_a", "Sent through a gateway to "), sizeof line);
-      s_cat(line, net, sizeof line);
-      s_cat(line, wtr("msg.gateway_b", ", on a public channel: anyone nearby with a "), sizeof line);
-      s_cat(line, net, sizeof line);
-      s_cat(line, wtr("msg.gateway_c", " radio can read it."), sizeof line);
-      sysnote(id, line);
-    }
-  }
-  if (mid[0]) room_tx_note(mid, id);
-  admit(id, mid[0] ? mid : "", "out", g_call, text, "", "", "verified", form == 1, 0,
-        mid, "sent", 0, 0, "");
-}
-
 /* ── Correcting and withdrawing what was said (XPRS.md 7.8, 10.4.1) ───── */
 
 /* What we are in closed group [gid] now: 0 none .. 4 admin. */
 static int my_role_in(const char *gid) {
   return (int)hal_xprs_group_role_at(gid + 1, s_len(gid + 1), g_call, s_len(g_call),
                                      (uint32_t)hal_time_epoch());
-}
-
-/* The wire of our own correction or withdrawal of something said to a closed
- * group or a room by range. The core signs it, like every post made this way.
- * [edit] gives the new words; without it this is a withdrawal. */
-static int wire_for_room(const char *id, const char *orig, const char *text, char *wire, unsigned cap) {
-  char ts[24]; xprs_stamp(ts, sizeof(ts), hal_time_epoch());
-  s_cpy(wire, "t:message f:", cap); s_cat(wire, g_call, cap);
-  if (xgroup_is(id)) { s_cat(wire, " d:", cap); s_cat(wire, id + 1, cap); }
-  s_cat(wire, " ts:", cap); s_cat(wire, ts, cap);
-  if (xroom_is(id) && !s_eq(xroom_scope(id), "global")) {
-    s_cat(wire, " scope:", cap); s_cat(wire, xroom_scope(id), cap);
-  }
-  if (text) { s_cat(wire, " edit:", cap); s_cat(wire, orig, cap); s_cat(wire, " m:", cap); s_cat(wire, text, cap); }
-  else { s_cat(wire, " r:", cap); s_cat(wire, orig, cap); s_cat(wire, " remove:message", cap); }
-  return s_len(wire) <= 250;
 }
 
 static void edit_message(const char *id, const char *orig, const char *text_in) {
@@ -1057,35 +951,18 @@ static void edit_message(const char *id, const char *orig, const char *text_in) 
     room_moderation_sync(id);
     return;
   }
+  /* One's own: corrected the way it was said (sealed where it was), in
+   * every room alike, by the core. */
   char eid[8] = "";
-  int enc = 0;
-  if (xprs_is_station(id) && !xgroup_is(id)) {
-    int32_t form = hal_xprs_edit(id, s_len(id), orig, s_len(orig), text, s_len(text),
-                                 room_is_private(id) ? 1u : 0u, eid, sizeof(eid));
-    if (form == -1) { notify("warning", wtr("msg.no_key_not_edited", "No key for this contact yet. Not edited")); return; }
-    if (form == -3) { notify("warning", wtr("msg.sealed_not_edited", "This contact cannot open a sealed message. Not edited")); return; }
-    if (form <= 0 || !eid[0]) { notify("warning", wtr("msg.could_not_edit", "Could not edit")); return; }
-    enc = form == 1;
-    room_tx_note(eid, id);
-  } else if (xgroup_is(id)) {
-    /* A closed group's correction is sealed as its posts are (the core). */
-    int32_t form = hal_xprs_edit(id + 1, s_len(id + 1), orig, s_len(orig), text, s_len(text),
-                                 1u, eid, sizeof(eid));
-    if (form == -2) { group_refused(id, ""); return; }
-    if (form <= 0 || !eid[0]) { notify("warning", wtr("msg.could_not_edit", "Could not edit")); return; }
-    enc = form == 1;
-  } else if (xroom_is(id)) {
-    char wire[400];
-    if (!wire_for_room(id, orig, text, wire, sizeof(wire))) { notify("warning", wtr("msg.too_long", "Message too long")); return; }
-    int32_t rc = hal_xprs_send(wire, s_len(wire));
-    if (rc != 0) { notify("warning", wtr("msg.could_not_edit", "Could not edit")); return; }
-    xprs_id(wire, s_len(wire), eid);
-  } else {
-    notify("warning", wtr("msg.no_edit_here", "Editing is not available in this room"));
-    return;
-  }
-  room_version_add(id, orig, eid, VER_EDIT, g_call, now, text, enc, eid[0] && xprs_is_station(id) ? eid : "",
-                   xprs_is_station(id) ? "sent" : "", 0);
+  int32_t form = say(id, text, "", 0, orig, 0, 0, room_want(id) & 1u, eid);
+  if (form == -1) { notify("warning", wtr("msg.no_key_not_edited", "No key for this contact yet. Not edited")); return; }
+  if (form == -3) { notify("warning", wtr("msg.sealed_not_edited", "This contact cannot open a sealed message. Not edited")); return; }
+  if (form == -2) { group_refused(id, ""); return; }
+  if (form <= 0 || !eid[0]) { notify("warning", wtr("msg.could_not_edit", "Could not edit")); return; }
+  int rec = room_receipted(id);
+  if (rec) room_tx_note(eid, id);
+  room_version_add(id, orig, eid, VER_EDIT, g_call, now, text, form == 1, rec ? eid : "",
+                   rec ? "sent" : "", 0);
 }
 
 /* Regional and Global (10.10.3): their moderators are the keys published
@@ -1136,18 +1013,11 @@ static void unsend_message(const char *id, const char *orig) {
     room_moderation_sync(id);
     return;
   }
-  if (xprs_is_station(id) && !xgroup_is(id)) {
-    if (hal_xprs_withdraw(id, s_len(id), orig, s_len(orig)) != 0) { notify("warning", wtr("msg.could_not_delete", "Could not delete")); return; }
-  } else if (xgroup_is(id) || xroom_is(id)) {
-    char wire[300];
-    if (!wire_for_room(id, orig, 0, wire, sizeof(wire))) { notify("warning", wtr("msg.could_not_delete", "Could not delete")); return; }
-    int32_t rc = hal_xprs_send(wire, s_len(wire));
+  /* One's own: taken back where it was said, in every room alike. */
+  { char wid[8];
+    int32_t rc = say(id, "", "", 0, 0, orig, 0, 0u, wid);
     if (rc == -2) { notify("warning", wtr("msg.accept_first", "You can post here once you accept the invitation")); return; }
-    if (rc != 0) { notify("warning", wtr("msg.could_not_delete", "Could not delete")); return; }
-  } else {
-    notify("warning", wtr("msg.no_delete_here", "Deleting is not available in this room"));
-    return;
-  }
+    if (rc <= 0) { notify("warning", wtr("msg.could_not_delete", "Could not delete")); return; } }
   char vid[12] = "w"; s_cat(vid, orig, sizeof(vid));
   room_version_add(id, orig, vid, VER_WITHDRAW, g_call, now, "", 0, "", "", 0);
 }
@@ -1177,6 +1047,28 @@ static void body_add_file(char *body, unsigned cap, const char *ref) {
   s_cat(body, ref, cap);
 }
 
+/* ASCII letters to uppercase, in place: callsigns and group names. */
+static void upcase(char *s) {
+  for (; *s; s += 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
+}
+
+/* THE ROOM a packet belongs to, from whom it was said to: nobody (undirected,
+ * the room its scope names, 9.11, when heard in range), this station (the
+ * conversation with [from]), or a group this station has a room for. What
+ * travels in the clear is public by its nature (10.7.1), so the address is
+ * all that decides; a closed group's SEALED words reach members only, which
+ * is the content shape's to check. One answer for a message,
+ * a reaction, a correction and a withdrawal alike: they were routed three
+ * ways, and the way reactions took had no open groups in it. [buf] holds the
+ * answer when it is not a fixed room. 0 = no room here. */
+static const char *room_for(const char *to, const char *scope, int in_range,
+                            const char *from, char *buf, unsigned cap) {
+  if (!to[0]) return in_range ? xroom_of(scope) : 0;
+  if (is_self_call(to)) { s_cpy(buf, from, cap); return buf; }
+  s_cpy(buf, "#", cap); s_cat(buf, to, cap); upcase(buf);
+  return room_known(buf) ? buf : 0;
+}
+
 /* A packet delivered as HEARD: the wire's fields, its section 5 identifier
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
@@ -1204,35 +1096,25 @@ static void on_core_packet(const char *topic, const char *row) {
   if (!id[0]) return;   /* no identifier, no dedup, no bubble */
   const char *auth = s_eq(sigv, "verified") ? "verified" : "";
 
+  char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
+  char rbuf[24];
+  const char *room = room_for(to, scope, jbool_def(row, "inRange", 1), from, rbuf, sizeof(rbuf));
   if (s_eq(topic, "xprs.reaction")) {
-    /* Three shapes of the SAME packet (6.5): a Local-room vote (scope:local,
-     * no d:) lands in #LOCAL; a 1:1 reaction addressed to us (d: our callsign)
-     * lands in the conversation with the reactor; a reaction addressed to a
-     * closed group we have a room for (d: X5...) lands in that group. Each is
-     * stored in that room's own reactions table; `r:` names the bubble's
-     * section 5 id either way. Who may react in a group is the core's door,
-     * like a post. */
-    char scope[16] = "", r[16] = "", add[16] = "", rem[16] = "";
-    jstr(row, "scope", scope, sizeof(scope));
+    /* A like (7.5), in whichever room it was said: `r:` names the bubble's
+     * section 5 id. Who may react in a group is the core's door, like a post. */
+    char r[16] = "", add[16] = "", rem[16] = "";
     jfield(row, "r", r, sizeof(r));
     jfield(row, "add", add, sizeof(add));
     jfield(row, "remove", rem, sizeof(rem));
-    if (!r[0]) return;
+    if (!room || !r[0] || is_blocked(from)) return;
     if (!(s_eq(add, "like") || s_eq(rem, "like"))) return;
-    if (is_blocked(from)) return;
-    if (!to[0]) {
-      const char *xroom = jbool_def(row, "inRange", 1) ? xroom_of(scope) : 0;
-      if (xroom) room_react(xroom, r, from, rem[0] ? 1 : 0, 0);
-    } else if (to[0] && is_self_call(to)) {
-      room_react(from, r, from, rem[0] ? 1 : 0, 0);
-    } else if (to[0]) {
-      char gid[24] = "#"; s_cat(gid, to, sizeof(gid));
-      if (xgroup_is(gid) && room_known(gid) && xgroup_may_post(gid + 1))
-        room_react(gid, r, from, rem[0] ? 1 : 0, 0);
-    }
+    room_react(room, r, from, rem[0] ? 1 : 0, 0);
     return;
   }
   if (!s_eq(topic, "xprs.message")) return;
+  /* Words to a person arrive opened, in the other shape (content): only a
+   * room by range's and a group's are read here. */
+  if (to[0] && !(room && room[0] == '#')) return;
   /* 7.8: a withdrawal, or a correction, of something said to a room or a
    * group. Only a verified one counts (9.7.1 gives the reason: a withdrawal
    * that can be forged deletes other people's words), and whether its sender
@@ -1245,14 +1127,7 @@ static void on_core_packet(const char *topic, const char *row) {
     jfield(row, "r", rr, sizeof(rr));
     if (s_eq(rm, "message") || ed[0]) {
       if (!s_eq(sigv, "verified") || is_blocked(from)) return;
-      char gid2[24] = "#"; s_cat(gid2, to, sizeof(gid2));
-      const char *room2 = 0;
-      if (!to[0]) {
-        char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
-        room2 = jbool_def(row, "inRange", 1) ? xroom_of(scope) : 0;
-      } else if (room_known(gid2)) {
-        room2 = gid2;
-      }
+      const char *room2 = room;
       if (!room2) return;
       uint64_t ts2 = 0;
       { char t[24]; if (jfield(row, "ts", t, sizeof(t))) ts2 = xprs_parse_stamp(t); }
@@ -1274,58 +1149,19 @@ static void on_core_packet(const char *topic, const char *row) {
   if (!jfield(row, "m", m, sizeof(m)) && !fref[0]) return;
   if (!m[0] && !fref[0]) return;
   body_add_file(m, sizeof(m), fref);
-  /* A closed group's callsign is an X5 station by 6.3's naming, but a post to
-   * it is a PLAIN BROADCAST (13.11.3, "a group is an address, not a boundary")
-   * and renders HERE like an open-group bulletin, filtered by the roster
-   * (26.7). The one that renders from the other shape (content) is a 1:1 with
-   * an ordinary station, so only that bails. */
-  char gid[24] = "#"; s_cat(gid, to, sizeof(gid));
-  int closed = xgroup_is(gid);
-  if (xprs_is_station(to) && !closed) return;
+  /* Undirected traffic goes to the room its scope names (9.11): heard out of
+   * range, or under a scope word nobody knows, it is in no room, dropped
+   * without a log line (performance.md 8.10). A group's post goes to the
+   * group's room while this station may read it (26.7); a 1:1 arrives in the
+   * other shape (content). */
+  if (!room) return;
   char parent[8] = ""; jfield(row, "r", parent, sizeof(parent));
   uint64_t ts = 0;
   { char t[24]; if (jfield(row, "ts", t, sizeof(t))) ts = xprs_parse_stamp(t); }
-
-  if (!to[0]) {
-    /* UNDIRECTED TRAFFIC GOES TO THE ROOM ITS SCOPE NAMES (9.11). With no
-     * d: there is no custody, no ack and no retry. A packet heard out of
-     * range, or with a scope word nobody knows, is in no room. Dropped
-     * without a log line: on a busy mesh that is a lot of the air, and a
-     * line per packet is a bet that the event is rare (performance.md
-     * 8.10). */
-    char scope[16] = "";
-    jstr(row, "scope", scope, sizeof(scope));
-    const char *xroom = jbool_def(row, "inRange", 1) ? xroom_of(scope) : 0;
-    if (!xroom) return;
-    /* A hidden-text reply aired by an older build carries its reply marker
-     * in the words ("+432195 ..."): show the reply, not the marker. */
-    if (obf && !parent[0]) strip_reply6(m, parent);
-    admit(xroom, id, "in", from, m, parent, bearer, auth, 0, ts, "", "", 0, obf, path);
-    return;
-  }
-
-  /* An open-group bulletin, or a closed group's plain post. Only for a group
-   * we are in: the room exists (a closed group we belong to got its room the
-   * moment it existed). Who may post in a closed group is the CORE's to
-   * decide, at its receive door (26.7): a post that reaches this wapp is one
-   * it may show. */
-  if (!room_known(gid)) return;
-  /* A closed group's talk is shown to its members (26.7). Somebody removed,
-   * or only invited, keeps the room and what it held, and sees nothing new:
-   * the words still crossed the air in clear, so this is what the screen
-   * says, not a lock (XPRS.md 10.7). */
-  /* Somebody outside the group asking to join (10.3): the core hands it only
-   * to the group's admin and moderators. Kept as a request, not a post. */
-  if (closed && jbool(row, "request")) { join_request_note(gid, from, m, ts); return; }
-  /* A post in the clear is public by its nature (10.7.1): anybody who opened
-   * the group reads it. A private group's posts are sealed, and only its
-   * members' devices can open those. */
-  char lmid[70]; int unlike; const char *ck; char tgt[5];
-  if (votemark_parse(m, lmid, &unlike, &ck)) { room_react(gid, lmid, from, unlike, 0); return; }
-  if (like_parse(m, tgt, &unlike)) { room_react(gid, tgt, from, unlike, 0); return; }
-  char par4[5]; const char *disp;
-  thread_parse(m, par4, &disp);
-  admit(gid, id, "in", from, disp, parent[0] ? parent : par4, bearer, auth, 0, ts, "", "", 0, obf, path);
+  /* Somebody outside a closed group asking to join (10.3): the core hands it
+   * only to the group's admin and moderators. Kept as a request, not a post. */
+  if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
+  admit(room, id, "in", from, m, parent, bearer, auth, 0, ts, "", "", 0, obf, path);
 }
 
 static void on_core_event(const char *topic, const char *row) {
@@ -1393,17 +1229,12 @@ static void on_core_event(const char *topic, const char *row) {
    * correspondence. */
   if (s_eq(content, "?PRIV1") || s_eq(content, "?PRIV0") || s_pre(content, "?ACK ")) return;
 
-  const char *room;
-  if (title[0] == '#') {
-    /* A closed group's post, addressed to the group. Membership is the
-     * core's answer; a post it delivered is one we may see. */
-    if (!xgroup_is(title)) return;
-    /* Shown to members only (26.7), as on the packet path. */
-    if (!xgroup_may_post(title + 1)) return;
-    room = title;
-  } else {
-    room = call;
-  }
+  /* The same answer the packet shape gets (room_for): a closed group's post
+   * to the group's room, a 1:1 to the conversation with its sender. A group's
+   * words opened by the core reach its members only (26.7). */
+  char rbuf[24];
+  const char *room = room_for(title[0] == '#' ? title + 1 : g_call, "", 1, call, rbuf, sizeof(rbuf));
+  if (!room || (title[0] == '#' && !(xgroup_is(room) && xgroup_may_post(room + 1)))) return;
   char mid[24];
   if (id[0]) s_cpy(mid, id, sizeof(mid));
   /* No identifier from the core: derive one. A caption-less picture has no
@@ -1411,10 +1242,11 @@ static void on_core_event(const char *topic, const char *row) {
   else { char dk[5]; msg_id(call, content[0] ? content : fref, dk); s_cpy(mid, "c:", sizeof(mid)); s_cat(mid, dk, sizeof(mid)); }
   uint64_t ts = (uint64_t)jint(row, "ts");
   if (ts > 100000000000ULL) ts /= 1000;   /* milliseconds from some sources */
-  char parent[8] = "";
+  /* 7.4: what it answers, from `r:`, which a sealed message carries in its
+   * envelope as a plain one does. */
+  char parent[8] = ""; jstr(row, "r", parent, sizeof(parent));
   static char body[900];
   s_cpy(body, content, sizeof(body));
-  if (room[0] == '#') strip_reply6(body, parent);
   body_add_file(body, sizeof(body), fref);
   /* 7.8.1: a correction of something the sender said, not a message. The core
    * has opened it and says whether it verified (a sealed one always does: it
@@ -1491,9 +1323,6 @@ static void on_xr_redacted(const char *row) {
   if (!convo[0] || !id[0]) return;
   char parent[8] = "";
   jstr(row, "parent", parent, sizeof(parent));
-  /* Sent before the core took the marker as `r:`: the words still begin
-   * with it. */
-  if (!parent[0]) strip_reply6(m, parent);
   /* A sealed one went as a 1:1 does, with custody and a receipt: its ticks
    * are keyed on its identifier, as send_text keys them, so the receipt
    * finds the bubble. */
@@ -2118,13 +1947,13 @@ static void ogmods_dismiss(const char *arg) {
     char nid[8] = "";
     /* Sealed when their key is known, in the clear otherwise: the word
      * has to reach them. */
-    int32_t form = hal_xprs_message(line[i], s_len(line[i]), note, s_len(note), 1u, nid, sizeof(nid));
-    if (form <= 0) form = hal_xprs_message(line[i], s_len(line[i]), note, s_len(note), 0u, nid, sizeof(nid));
-    if (form > 0 && nid[0]) admit(line[i], nid, "out", g_call, note, "", "", "verified", 0, 0, "", "", 0, form == 1, "");
+    int32_t form = say(line[i], note, "", 0, 0, 0, 0, 1u, nid);
+    if (form <= 0) form = say(line[i], note, "", 0, 0, 0, 0, 0u, nid);
+    if (form > 0 && nid[0]) admit(line[i], nid, "out", g_call, note, "", "", "verified", form == 1, 0, "", "", 0, 0, "");
   }
-  char say[96]; s_cpy(say, call, sizeof(say)); s_cat(say, " ", sizeof(say));
-  s_cat(say, wtr("msg.og_dismissed", "is no longer a moderator here"), sizeof(say));
-  notify("info", say);
+  char told[96]; s_cpy(told, call, sizeof(told)); s_cat(told, " ", sizeof(told));
+  s_cat(told, wtr("msg.og_dismissed", "is no longer a moderator here"), sizeof(told));
+  notify("info", told);
 }
 
 /* A new open group: a name, and it is open. Nothing is created anywhere;
@@ -2674,11 +2503,6 @@ static int cmd_field(const char *buf, const char *key, char *out, unsigned m) {
   return jstr(buf, k, out, m);
 }
 
-/* ASCII letters to uppercase, in place: callsigns and group names. */
-static void upcase(char *s) {
-  for (; *s; s += 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
-}
-
 static void do_open(const char *buf) {
   char convo[48] = ""; cmd_field(buf, "convo", convo, sizeof(convo));
   if (!convo[0]) return;
@@ -2841,10 +2665,19 @@ void module_handle_event(void) {
   }
 
   if (s_eq(cmd, "rooms_send") || s_eq(cmd, "conversations_send")) {
-    char id[48] = ""; static char text[900];
+    char id[48] = "", parent[8] = ""; static char text[900];
     cmd_field(buf, "convo", id, sizeof(id));
     cmd_field(buf, "input", text, sizeof(text));
-    if (id[0] && text[0]) send_message(id, text);
+    cmd_field(buf, "parent", parent, sizeof(parent));
+    if (id[0] && text[0]) send_message(id, text, parent);
+  }
+  /* A heart on a bubble, or taking it back (the host's onLike). */
+  else if (s_eq(cmd, "rooms_like") || s_eq(cmd, "conversations_like")) {
+    char id[48] = "", mid[24] = "", on[8] = "";
+    cmd_field(buf, "convo", id, sizeof(id));
+    cmd_field(buf, "mid", mid, sizeof(mid));
+    cmd_field(buf, "on", on, sizeof(on));
+    like_message(id, mid, s_eq(on, "0") || s_eq(on, "false"));
   }
   else if (s_eq(cmd, "rooms_edit")) {
     char id[48] = "", mid[24] = ""; static char text[900];
@@ -3283,10 +3116,10 @@ void module_handle_event(void) {
     else if (s_pre(pid, "xrmk:")) {
       /* The passphrase to obfuscate the message the author is composing. */
       char pw[80] = ""; jstr(buf, "prompt_input", pw, sizeof(pw));
+      char rid[8];
       if (g_redact_text[0])
-        hal_xprs_redact(pid + 5, s_len(pid + 5), g_redact_text,
-                        s_len(g_redact_text), pw, s_len(pw));
-      g_redact_text[0] = 0;
+        say(pid + 5, g_redact_text, g_redact_parent, 0, 0, 0, pw, room_want(pid + 5), rid);
+      g_redact_text[0] = 0; g_redact_parent[0] = 0;
     }
   }
   /* The host's answer to ui.pick.picture: a thumbnail it made, by token. */

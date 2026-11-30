@@ -73,6 +73,16 @@ static void local_packet(const char *from, const char *id, const char *text, con
   module_handle_event();
 }
 
+/* The same, answering [r] in its `r:` field. */
+static void local_reply(const char *from, const char *id, const char *text, const char *scope, const char *r) {
+  char row[1200];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"\",\"fields\":[[\"t\",\"message\"],[\"f\",\"%s\"],[\"ts\",\"2026-09-04_10:00:00\"],[\"r\",\"%s\"],[\"m\",\"%s\"]],\"forUs\":false,\"sealed\":false,\"scope\":\"%s\",\"bearer\":\"ble\",\"sig\":\"verified\"}",
+    id, from, from, r, text, scope);
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+
 /* XPRS.md 9.11: the three rooms by range, and nothing else, by default. */
 TEST(the_rooms_by_range_exist_by_default_and_nothing_else) {
   fresh();
@@ -263,12 +273,12 @@ TEST(each_room_sends_with_its_own_scope) {
   module_handle_event();
   CHECK(strcmp(mock_bcast_scope(), "global") == 0);
   local_packet("X1PEER", "vvv333", "worth one", "regional");
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#REGIONAL\",\"rooms_input\":\"+like:vvv333\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"vvv333\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
   CHECK(w && strstr(w, "scope:regional"));
   local_packet("X1PEER", "vvv444", "worth two", "global");
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#GLOBAL\",\"rooms_input\":\"+like:vvv444\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#GLOBAL\",\"rooms_mid\":\"vvv444\",\"rooms_on\":\"1\"}");
   module_handle_event();
   w = mock_last_wire();
   CHECK(w && strstr(w, "t:reaction") && !strstr(w, "scope:"));
@@ -284,7 +294,7 @@ TEST(the_local_room_sends_and_votes_with_scope_local) {
   CHECK(strcmp(mock_bcast_scope(), "local") == 0);
   CHECK(cap_contains("\"id\":\"#LOCAL\""));
   local_packet("X1PEER", "vvv222", "worth one", "local");
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#LOCAL\",\"rooms_input\":\"+like:vvv222\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#LOCAL\",\"rooms_mid\":\"vvv222\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
   CHECK(w && strstr(w, "t:reaction"));
@@ -984,6 +994,93 @@ TEST(a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name) {
     CHECK(m && strstr(m, "https://xprs.dev/in/portugal") && !strstr(m, "/in/g/")); }
 }
 
+/* ONE DOOR, every room kind (hal_xprs_post). A like and a reply are asked
+ * for the same way in Local, Regional, Global, an open group, a closed group
+ * and a 1:1, and only WHERE differs. The open group had no copy of its own
+ * once, and its likes went on the air as the words "+like:<id>". */
+static void open_lisboa(void) {
+  inbox_set("{\"command\":\"rooms_newgroup\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgkind:\",\"prompt_value\":\"open\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"ognew:\",\"prompt_input\":\"lisboa\"}");
+  module_handle_event();
+}
+const char* mock_last_post(void);
+TEST(a_like_and_a_reply_are_asked_for_one_way_in_every_room) {
+  fresh();
+  mock_og_reset(0);
+  member_of("X5ROOM");
+  open_lisboa();
+  static const char *rooms[] = { "#LOCAL", "#REGIONAL", "#GLOBAL", "#LISBOA", "#X5ROOM", "X1PEER" };
+  static const char *where[] = { "\"scope\":\"local\"", "\"scope\":\"regional\"", "\"scope\":\"global\"",
+                                 "\"to\":\"LISBOA\"", "\"to\":\"X5ROOM\"", "\"to\":\"X1PEER\"" };
+  for (int i = 0; i < 6; i++) {
+    char c[400];
+    cap_clear();
+    snprintf(c, sizeof c, "{\"command\":\"rooms_like\",\"rooms_convo\":\"%s\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"1\"}", rooms[i]);
+    inbox_set(c); module_handle_event();
+    const char *j = mock_last_post();
+    CHECK(strstr(j, where[i]) && strstr(j, "\"react\":\"like\"") && strstr(j, "\"r\":\"abc123\""));
+    CHECK(!strstr(j, "\"text\""));                /* a like has no words */
+    CHECK(cap_contains("ui.convo.react"));        /* our own heart, at once */
+    CHECK(cap_count("ui.convo.msg") == 0);        /* never a bubble */
+    cap_clear();
+    snprintf(c, sizeof c, "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_parent\":\"abc123\",\"rooms_input\":\"see you there\"}", rooms[i]);
+    inbox_set(c); module_handle_event();
+    j = mock_last_post();
+    CHECK(strstr(j, where[i]) && strstr(j, "\"r\":\"abc123\"") && strstr(j, "\"text\":\"see you there\""));
+    CHECK(!strstr(j, "+abc123"));                 /* the parent is never words */
+  }
+  /* The open group's like, as the core composes it: a t:reaction to the
+   * group's name, no words. */
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#LISBOA\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"0\"}");
+  module_handle_event();
+  const char *w = mock_last_wire();
+  CHECK(strstr(w, "t:reaction") && strstr(w, "d:LISBOA") && strstr(w, "remove:like") && strstr(w, "r:abc123"));
+  CHECK(!strstr(w, "m:"));
+}
+
+/* A like from anywhere -- the web page, another phone -- in an open group
+ * counts on the post. Reactions were routed apart from messages and the open
+ * group was not among their rooms. */
+TEST(a_like_in_an_open_group_counts_wherever_it_came_from) {
+  fresh();
+  mock_og_reset(0);
+  open_lisboa();
+  cap_clear();
+  event_push("xprs.reaction",
+    "{\"id\":\"rx09\",\"type\":\"reaction\",\"from\":\"X1PEER\",\"to\":\"LISBOA\",\"fields\":[[\"t\",\"reaction\"],[\"f\",\"X1PEER\"],[\"d\",\"LISBOA\"],[\"r\",\"def456\"],[\"add\",\"like\"]],\"sealed\":false,\"bearer\":\"lan\",\"sig\":\"verified\"}");
+  module_handle_event();
+  CHECK(cap_contains("ui.convo.react") && cap_contains("#LISBOA") && cap_contains("def456"));
+}
+
+/* Nothing in this wapp composes a packet that says something: that is the
+ * core's, through hal_xprs_post. A copy per room kind is how one kind went
+ * without, and this fails the day another appears. */
+static int src_has(const char *file, const char *needle) {
+  char path[600]; snprintf(path, sizeof path, "%s", __FILE__);
+  char *cut = strstr(path, "tests/native/test_room.c");
+  if (!cut) return -1;
+  snprintf(cut, sizeof path - (size_t)(cut - path), "%s", file);
+  FILE *f = fopen(path, "r"); if (!f) return -1;
+  static char buf[400000]; size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
+  return strstr(buf, needle) != 0;
+}
+TEST(no_wapp_source_composes_a_message_or_a_reaction) {
+  static const char *files[] = { "main.c", "room.c", "db.c", "thread.c", "xprs.c", 0 };
+  /* As code writes them: a literal ending where a field would follow. */
+  static const char *forms[] = { "\"t:reaction f:", "\"t:message f:", "\" add:like", "\" remove:like",
+                                 "\"+like:\"", "\"+unlike:\"", "hal_xprs_message(", "hal_xprs_broadcast(",
+                                 "hal_xprs_edit(", "hal_xprs_withdraw(", "hal_xprs_redact(", 0 };
+  for (int i = 0; files[i]; i++)
+    for (int k = 0; forms[k]; k++) {
+      int has = src_has(files[i], forms[k]);
+      CHECK(has == 0);
+      if (has) printf("  %s composes %s\n", files[i], forms[k]);
+    }
+}
+
 TEST(an_open_group_is_made_by_naming_it_and_looks_after_itself) {
   fresh();
   mock_og_reset(0);
@@ -1334,9 +1431,9 @@ TEST(actions_reach_their_handlers) {
   /* Now a bulletin for it lands; one for a group we are not in does not. */
   cap_clear();
   event_push("xprs.message",
-    "{\"id\":\"jjj000\",\"type\":\"message\",\"from\":\"X1PEER\",\"to\":\"NEWS\",\"fields\":[[\"t\",\"message\"],[\"f\",\"X1PEER\"],[\"d\",\"NEWS\"],[\"m\",\"+9eb5 news words\"]],\"scope\":\"global\",\"bearer\":\"lan\"}");
+    "{\"id\":\"jjj000\",\"type\":\"message\",\"from\":\"X1PEER\",\"to\":\"NEWS\",\"fields\":[[\"t\",\"message\"],[\"f\",\"X1PEER\"],[\"d\",\"NEWS\"],[\"r\",\"9eb5a1\"],[\"m\",\"news words\"]],\"scope\":\"global\",\"bearer\":\"lan\"}");
   module_handle_event();
-  CHECK(cap_contains("\"id\":\"#NEWS\"") && cap_contains("\"text\":\"news words\"") && cap_contains("\"parent\":\"9eb5\""));
+  CHECK(cap_contains("\"id\":\"#NEWS\"") && cap_contains("\"text\":\"news words\"") && cap_contains("\"parent\":\"9eb5a1\""));
   cap_clear();
   event_push("xprs.message",
     "{\"id\":\"kkk111\",\"type\":\"message\",\"from\":\"X1PEER\",\"to\":\"OTHER\",\"fields\":[[\"t\",\"message\"],[\"f\",\"X1PEER\"],[\"d\",\"OTHER\"],[\"m\",\"nope\"]],\"scope\":\"global\"}");
@@ -1637,7 +1734,7 @@ TEST(a_1to1_like_is_a_directed_reaction_65) {
   fresh();
   /* The heart on a 1:1 bubble rides rooms_send as a votemark; it must leave as
    * a DIRECTED t:reaction (XPRS.md 6.5), not a message and not a Local vote. */
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"X1PEER\",\"rooms_input\":\"+like:abc123\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"X1PEER\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
   CHECK(w && strstr(w, "t:reaction"));
@@ -1656,7 +1753,7 @@ TEST(a_closed_group_like_is_a_directed_reaction_with_a_local_echo_65) {
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5ROOM\"}");
   module_handle_event();
   cap_clear();
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5ROOM\",\"rooms_input\":\"+like:abc123 9f\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#X5ROOM\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
   CHECK(w && strstr(w, "t:reaction") && strstr(w, "d:X5ROOM") && strstr(w, "add:like") && strstr(w, "r:abc123"));
@@ -1665,7 +1762,7 @@ TEST(a_closed_group_like_is_a_directed_reaction_with_a_local_echo_65) {
   CHECK(cap_count("ui.convo.msg") == 0);      /* not a bubble */
 
   cap_clear();
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5ROOM\",\"rooms_input\":\"+unlike:abc123 9f\"}");
+  inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#X5ROOM\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"0\"}");
   module_handle_event();
   w = mock_last_wire();
   CHECK(w && strstr(w, "remove:like") && strstr(w, "d:X5ROOM"));
@@ -2532,7 +2629,7 @@ TEST(a_reply_in_an_open_group_names_its_parent_in_r_and_keeps_every_word) {
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#PICNIC\"}");
   module_handle_event();
   cap_clear(); mock_clear_wire();
-  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#PICNIC\",\"rooms_input\":\"+c51151 Great, I will bring a frisbee\"}");
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#PICNIC\",\"rooms_parent\":\"c51151\",\"rooms_input\":\"Great, I will bring a frisbee\"}");
   module_handle_event();
   const char *w = mock_last_wire();
   CHECK(w && strstr(w, "d:PICNIC") && strstr(w, " r:c51151 "));
@@ -2770,19 +2867,20 @@ static int bubble_is(const char *words, const char *shown, const char *parent) {
   return 1;
 }
 
-/* A 1:1 as the core hands it over, opened. */
-static void dm_in(const char *from, const char *id, const char *content, int sealed, int obf) {
+/* A 1:1 as the core hands it over, opened, answering [r] ("" for none). */
+static void dm_in(const char *from, const char *id, const char *content, int sealed, int obf, const char *r) {
   char row[1400];
   snprintf(row, sizeof(row),
-    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"%s\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"%s\",\"title\":\"%s\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":%s%s}",
-    id, from, content, from, sealed ? "true" : "false", obf ? ",\"obfuscated\":true" : "");
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"%s\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"%s\",\"r\":\"%s\",\"title\":\"%s\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":%s%s}",
+    id, from, content, r, from, sealed ? "true" : "false", obf ? ",\"obfuscated\":true" : "");
   event_push("xprs.message", row);
   module_handle_event();
 }
 
-static void send_in(const char *convo, const char *input) {
+/* Words typed in [convo], answering [parent] ("" for none): two fields. */
+static void send_in(const char *convo, const char *parent, const char *input) {
   char cmd[1200];
-  snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_input\":\"%s\"}", convo, input);
+  snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_parent\":\"%s\",\"rooms_input\":\"%s\"}", convo, parent, input);
   inbox_set(cmd);
   module_handle_event();
 }
@@ -2798,7 +2896,7 @@ static void open_room(const char *convo) {
 TEST(a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words) {
   fresh();
   open_room("X14TNT"); cap_clear();
-  send_in("X14TNT", "+117916 Two times");
+  send_in("X14TNT", "117916", "Two times");
   CHECK(bubble_is("Two times", "Two times", "117916"));
   CHECK(leak_scan("sent, sealed 1:1") == 0);
 }
@@ -2810,7 +2908,7 @@ TEST(a_sent_reply_in_a_plain_one_to_one_shows_only_the_words) {
   module_handle_event();
   CHECK(!room_is_private("X14TNT"));
   cap_clear();
-  send_in("X14TNT", "+117916 Two times");
+  send_in("X14TNT", "117916", "Two times");
   CHECK(bubble_is("Two times", "Two times", "117916"));
   CHECK(leak_scan("sent, plain 1:1") == 0);
 }
@@ -2818,9 +2916,9 @@ TEST(a_sent_reply_in_a_plain_one_to_one_shows_only_the_words) {
 /* The other side of the screenshot: the same words arriving. */
 TEST(a_received_reply_in_a_one_to_one_shows_only_the_words) {
   fresh();
-  dm_in("X14TNT", "a00001", "+117916 Two times", 1, 0);
+  dm_in("X14TNT", "a00001", "Two times", 1, 0, "117916");
   CHECK(bubble_is("Two times", "Two times", "117916"));
-  dm_in("X14TNT", "a00002", "+117917 plain reply", 0, 0);
+  dm_in("X14TNT", "a00002", "plain reply", 0, 0, "117917");
   CHECK(bubble_is("plain reply", "plain reply", "117917"));
   CHECK(leak_scan("received 1:1") == 0);
 }
@@ -2828,10 +2926,10 @@ TEST(a_received_reply_in_a_one_to_one_shows_only_the_words) {
 /* Hidden text: the reply's marker is not part of what was hidden. */
 TEST(a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker) {
   fresh();
-  dm_in("X14TNT", "a00003", "+117916 meet at " BAR3, 1, 1);
+  dm_in("X14TNT", "a00003", "meet at " BAR3, 1, 1, "117916");
   CHECK(bubble_is("meet at", "meet at " BAR3, "117916"));
   /* Our own: the core echoes the barred copy on xprs.redacted. */
-  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"id\":\"b00001\",\"m\":\"+117916 see you " BAR3 "\"}");
+  event_push("xprs.redacted", "{\"convo\":\"X14TNT\",\"id\":\"b00001\",\"m\":\"see you " BAR3 "\",\"parent\":\"117916\"}");
   module_handle_event();
   CHECK(bubble_is("see you", "see you " BAR3, "117916"));
   CHECK(leak_scan("hidden-text 1:1") == 0);
@@ -2883,29 +2981,11 @@ TEST(a_hidden_text_one_to_one_is_sealed_or_not_sent) {
   CHECK(cap_said("Could not send"));
 }
 
-/* What an older build already stored with the marker in the words (the
- * user's phone holds such rows): drawn as the reply it was. */
-TEST(a_reply_stored_with_its_marker_is_drawn_as_a_reply) {
-  fresh();
-  room_msg_t m = {0};
-  m.room = "X14TNT"; m.title = "X14TNT"; m.mid = "c00001"; m.dir = "out";
-  m.sender = "X1SELF"; m.body = "+117916 stored by an older build"; m.parent = "";
-  m.via = ""; m.auth = "verified"; m.rid = ""; m.status = ""; m.enc = 1; m.replay = 1;
-  room_admit(&m);
-  m.mid = "c00002"; m.dir = "in"; m.sender = "X14TNT"; m.body = "+ab12 a four-letter one";
-  room_admit(&m);
-  cap_clear();
-  open_room("X14TNT");
-  CHECK(bubble_is("stored by an older build", "stored by an older build", "117916"));
-  CHECK(bubble_with("a four-letter one") && leak_in("a four-letter one") == 0);
-  CHECK(leak_scan("reopened 1:1") == 0);
-}
-
 /* Reopening repaints from the database: nothing comes back with a marker. */
 TEST(a_one_to_one_reopened_shows_the_same_words) {
   fresh();
-  send_in("X14TNT", "+117916 Two times");
-  dm_in("X14TNT", "a00004", "+117916 Good afternoon!", 1, 0);
+  send_in("X14TNT", "117916", "Two times");
+  dm_in("X14TNT", "a00004", "Good afternoon!", 1, 0, "117916");
   module_destroy(); module_init(); module_handle_event();
   cap_clear();
   open_room("X14TNT");
@@ -2917,11 +2997,11 @@ TEST(a_one_to_one_reopened_shows_the_same_words) {
 /* Words that only look like a marker are words. */
 TEST(words_that_look_like_a_marker_stay_as_typed) {
   fresh();
-  dm_in("X14TNT", "a00005", "+1234567 back tomorrow", 1, 0);
+  dm_in("X14TNT", "a00005", "+1234567 back tomorrow", 1, 0, "");
   CHECK(bubble_is("back tomorrow", "+1234567 back tomorrow", ""));
-  send_in("X14TNT", "+49 6221 123456 call me");
+  send_in("X14TNT", "", "+49 6221 123456 call me");
   CHECK(bubble_is("call me", "+49 6221 123456 call me", ""));
-  dm_in("X14TNT", "a00006", "+ok see you", 1, 0);
+  dm_in("X14TNT", "a00006", "+ok see you", 1, 0, "");
   CHECK(bubble_is("see you", "+ok see you", ""));
 }
 
@@ -2931,33 +3011,30 @@ TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
   /* Closed group. */
   member_of("X5GRPA");
   open_room("#X5GRPA"); cap_clear();
-  send_in("#X5GRPA", "+117916 group out");
+  send_in("#X5GRPA", "117916", "group out");
   CHECK(bubble_is("group out", "group out", "117916"));
   event_push("xprs.message",
-    "{\"id\":\"g00001\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X1PEER\",\"sig\":\"verified\",\"to\":\"X5GRPA\",\"content\":\"+117916 group in\",\"title\":\"#X5GRPA\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":true}");
+    "{\"id\":\"g00001\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X1PEER\",\"sig\":\"verified\",\"to\":\"X5GRPA\",\"content\":\"group in\",\"r\":\"117916\",\"title\":\"#X5GRPA\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\",\"sealed\":true}");
   module_handle_event();
   CHECK(bubble_is("group in", "group in", "117916"));
   CHECK(leak_scan("closed group") == 0);
   /* Open group. */
   open_room("#PICNIC"); cap_clear();
-  send_in("#PICNIC", "+117916 picnic out");
+  send_in("#PICNIC", "117916", "picnic out");
   CHECK(bubble_is("picnic out", "picnic out", "117916"));
   CHECK(leak_scan("open group") == 0);
-  /* The rooms by range: sent, and an older build's reply heard with the
-   * marker in its words. */
+  /* The rooms by range: sent, and heard with its parent in r:. */
   const char *rooms[] = { "#LOCAL", "#REGIONAL", "#GLOBAL" };
   const char *scopes[] = { "local", "regional", "global" };
   for (int i = 0; i < 3; i++) {
     open_room(rooms[i]); cap_clear();
-    char words[40], in[60], id[8];
+    char words[40], id[8];
     snprintf(words, sizeof(words), "range out %d", i);
-    snprintf(in, sizeof(in), "+117916 %s", words);
-    send_in(rooms[i], in);
+    send_in(rooms[i], "117916", words);
     CHECK(bubble_is(words, words, "117916"));
     snprintf(words, sizeof(words), "range in %d", i);
-    snprintf(in, sizeof(in), "+117916 %s", words);
     snprintf(id, sizeof(id), "r0000%d", i);
-    local_packet("X1PEER", id, in, scopes[i]);
+    local_reply("X1PEER", id, words, scopes[i], "117916");
     CHECK(bubble_is(words, words, "117916"));
     CHECK(leak_scan(rooms[i]) == 0);
   }
@@ -2969,7 +3046,6 @@ int main(void) {
   run_a_received_reply_in_a_one_to_one_shows_only_the_words();
   run_a_hidden_text_reply_in_a_one_to_one_shows_its_bars_not_its_marker();
   run_a_hidden_text_one_to_one_is_sealed_or_not_sent();
-  run_a_reply_stored_with_its_marker_is_drawn_as_a_reply();
   run_a_one_to_one_reopened_shows_the_same_words();
   run_words_that_look_like_a_marker_stay_as_typed();
   run_a_reply_in_every_kind_of_room_shows_only_the_words();
@@ -3010,6 +3086,9 @@ int main(void) {
   run_a_moderators_edit_replaces_the_text_and_says_who();
   run_a_public_rooms_moderator_removes_and_everybody_sees_it_go();
   run_a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name();
+  run_a_like_and_a_reply_are_asked_for_one_way_in_every_room();
+  run_a_like_in_an_open_group_counts_wherever_it_came_from();
+  run_no_wapp_source_composes_a_message_or_a_reaction();
   run_an_open_group_is_made_by_naming_it_and_looks_after_itself();
   run_moderation_is_final_for_the_author_and_ranked();
   run_a_voided_moderator_edit_brings_the_original_back_but_a_removal_stays_gone();

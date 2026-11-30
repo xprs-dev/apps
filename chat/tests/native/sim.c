@@ -206,12 +206,16 @@ static void react_row(char* row,int cap,const char* from,const char* to,const ch
    "\"sealed\":false,\"sig\":\"verified\",\"fields\":[[\"t\",\"reaction\"],[\"r\",\"%s\"],[\"%s\",\"like\"]]}",
    id,from,to,scope,r,kindkey);
 }
+/* The reply target of what is being sent (hal_mock's hal_xprs_post). */
+const char* mock_post_r(void);
 static void msg_packet(char* row,int cap,const char* from,const char* to,const char* scope,
                        const char* id,const char* body){
+  const char* r=mock_post_r();
+  char rf[96]=""; if(r&&r[0]) snprintf(rf,sizeof rf,"[\"r\",\"%s\"],",r);
   snprintf(row,cap,
    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"%s\",\"scope\":\"%s\","
    "\"sealed\":false,\"bearer\":\"lan\",\"sig\":\"verified\",\"fields\":[[\"t\",\"message\"],"
-   "[\"f\",\"%s\"],[\"ts\",\"" STAMP "\"],[\"m\",\"", id,from,to,scope,from);
+   "[\"f\",\"%s\"],[\"ts\",\"" STAMP "\"],%s[\"m\",\"", id,from,to,scope,from,rf);
   jesc_into(row,cap,body); strncat(row,"\"]]}",cap-strlen(row)-1);
 }
 
@@ -250,10 +254,11 @@ static int32_t hk_send(const char* w, uint32_t l){
       enqueue_members(g,from,"xprs.reaction",row);
       return 0;
     }
-    if(d[0]){                                        /* 1:1 reaction */
+    if(d[0]){                                        /* 1:1, or an open group */
       int ni=node_by_call(d);
       react_row(row,sizeof row,from,d,"",id,r,kindkey);
       if(ni>=0) enqueue(ni,"xprs.reaction",row);
+      else for(int i=0;i<NN;i++) if(strcmp(N[i].call,from)) enqueue(i,"xprs.reaction",row);
       return 0;
     }
     return 0;
@@ -283,7 +288,16 @@ static int32_t hk_send(const char* w, uint32_t l){
      * broadcast packet to everyone else. Kept simple; closed groups + 1:1 are
      * the flows these tests care about. */
     char row[1400];
-    msg_packet(row,sizeof row,from,d,d[0]?"":"local",id,m);
+    char ed[8]="", rm[16]="";
+    wfield(w,"edit:",ed,sizeof ed); wfield(w,"remove:",rm,sizeof rm);
+    if(ed[0]||rm[0]){                                /* a correction or a withdrawal */
+      snprintf(row,sizeof row,
+        "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"%s\",\"scope\":\"%s\","
+        "\"sealed\":false,\"bearer\":\"lan\",\"sig\":\"verified\",\"fields\":[[\"t\",\"message\"],"
+        "[\"f\",\"%s\"],[\"ts\",\"" STAMP "\"],[\"r\",\"%s\"],[\"edit\",\"%s\"],[\"remove\",\"%s\"],[\"m\",\"",
+        id,from,d,d[0]?"":"local",from,r,ed,rm);
+      jesc_into(row,sizeof row,m); strncat(row,"\"]]}",sizeof row-strlen(row)-1);
+    } else msg_packet(row,sizeof row,from,d,d[0]?"":"local",id,m);
     for(int i=0;i<NN;i++) if(strcmp(N[i].call,from)) enqueue(i,"xprs.message",row);
     return 0;
   }
@@ -326,8 +340,8 @@ static int32_t hk_message(const char* to,uint32_t tl,const char* text,uint32_t l
   if(ni>=0){
     char row[1400];
     snprintf(row,sizeof row,
-      "{\"call\":\"%s\",\"id\":\"%s\",\"ts\":%llu,\"sig\":\"verified\",\"bearer\":\"rns\",\"content\":\"",
-      from,mid,(unsigned long long)hal_time_epoch());
+      "{\"call\":\"%s\",\"id\":\"%s\",\"ts\":%llu,\"sig\":\"verified\",\"bearer\":\"rns\",\"r\":\"%s\",\"content\":\"",
+      from,mid,(unsigned long long)hal_time_epoch(),mock_post_r());
     char body[1000]; body[0]=0; jesc_into(body,sizeof body,text);
     strncat(row,body,sizeof row-strlen(row)-3); strncat(row,"\"}",sizeof row-strlen(row)-1);
     enqueue(ni,"xprs.message",row);
@@ -697,7 +711,7 @@ static int cap_field(const char* needle,const char* key,char* out,int osz){
 }
 static void like(int ni,const char* room,const char* mid){
   char c[200]; snprintf(c,sizeof c,
-    "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_input\":\"+like:%s\"}",room,mid); ui(ni,c);
+    "{\"command\":\"rooms_like\",\"rooms_convo\":\"%s\",\"rooms_mid\":\"%s\",\"rooms_on\":\"1\"}",room,mid); ui(ni,c);
 }
 
 /* ─────────────────────────── scenarios ──────────────────────────── */
@@ -1001,6 +1015,51 @@ static void t_direct_react(void){
   cap_clear(); pump(A); open_room(A,"X1BOBB");
   CHECK(cap_contains("ui.convo.react"));            /* delivered to A */
   (void)A;
+}
+
+/* A reply and a like, between two phones, in an open group and in a 1:1: the
+ * same two asks in both (hal_xprs_post), and both arrive as what they are --
+ * a reply threaded under its parent, a heart on the post, never words. */
+static void reply(int ni, const char* id, const char* parent, const char* text){
+  char c[1200]; snprintf(c,sizeof c,
+    "{\"command\":\"rooms_send\",\"rooms_convo\":\"%s\",\"rooms_parent\":\"%s\",\"rooms_input\":\"%s\"}",id,parent,text); ui(ni,c);
+}
+static void join_open(int ni, const char* name){
+  ui(ni,"{\"command\":\"rooms_newgroup\"}");
+  ui(ni,"{\"command\":\"prompt\",\"prompt_id\":\"xgkind:\",\"prompt_value\":\"open\"}");
+  char c[200]; snprintf(c,sizeof c,"{\"command\":\"prompt\",\"prompt_id\":\"ognew:\",\"prompt_input\":\"%s\"}",name); ui(ni,c);
+}
+static void t_reply_and_like_everywhere(void){
+  printf("open group and 1:1 — a reply threads and a like counts on the other phone\n");
+  reset_world();
+  int A=add_node("X1ANNA"), B=add_node("X1BOBB");
+  join_open(A,"lisboa"); join_open(B,"LisBoa");
+  cap_clear();
+  send(A,"#LISBOA","who is coming");
+  char mid[24]; CHECK(cap_field("ui.convo.msg","mid",mid,sizeof mid));
+  pump(B); open_room(B,"#LISBOA");
+  CHECK(cap_contains("who is coming"));
+  cap_clear();
+  reply(B,"#LISBOA",mid,"me");
+  like(B,"#LISBOA",mid);
+  cap_clear(); pump(A); open_room(A,"#LISBOA");
+  { const char* m=cap_find("\"text\":\"me\"");
+    CHECK(m && strstr(m,"\"parent\":\"") && strstr(m,mid)); }
+  CHECK(cap_contains("ui.convo.react"));
+  CHECK(!cap_contains("+like"));
+
+  /* The same two asks in a 1:1. */
+  cap_clear();
+  send(A,"X1BOBB","lunch?");
+  char m2[24]; CHECK(cap_field("ui.convo.msg","mid",m2,sizeof m2));
+  pump(B); open_room(B,"X1ANNA");
+  cap_clear();
+  reply(B,"X1ANNA",m2,"yes");
+  like(B,"X1ANNA",m2);
+  cap_clear(); pump(A); open_room(A,"X1BOBB");
+  { const char* m=cap_find("\"text\":\"yes\"");
+    CHECK(m && strstr(m,"\"parent\":\"") && strstr(m,m2)); }
+  CHECK(cap_contains("ui.convo.react"));
 }
 
 /* A redacted message: obfuscated with a tip, opened only by a tap, and only
@@ -1362,6 +1421,7 @@ int main(void){
   t_group();
   t_group_react();
   t_direct_react();
+  t_reply_and_like_everywhere();
   t_obfuscated();
   t_compose_obf();
   t_compose_obf_local();
