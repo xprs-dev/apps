@@ -83,7 +83,7 @@
               {
                 "$": "action",
                 "name": "c_share",
-                "label": "Share its id",
+                "label": "Share",
                 "icon": "share"
               },
               {

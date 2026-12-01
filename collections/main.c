@@ -844,6 +844,15 @@ static void on_command(void)
             return;
         }
         if (!holder[0]) { snack("Which station holds it?"); return; }
+        for (const char *r = a_first(g_list); r; r = a_next(r)) {
+            char rid[80], role[12];
+            o_get(r, "id", rid, sizeof rid);
+            o_get(r, "role", role, sizeof role);
+            if (b_eq(rid, id) && !b_eq(role, "followed")) {
+                snack(b_eq(role, "own") ? "That one is yours: it is under Made here" : "A copy of it is kept here already");
+                return;
+            }
+        }
         b_cpy(g_id, id, sizeof g_id);
         b_cpy(g_holder, holder, sizeof g_holder);
         if (act("follow", "mode", mode[0] ? mode : "notify") != 0) { snack("Could not follow"); return; }
