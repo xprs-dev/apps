@@ -209,3 +209,19 @@
   only it), `ints_of` (a JSON array of numbers), `detail_mono`. The pattern
   for any dashboard: tiles with `tap:true`, `<field>_tap` opens a hidden
   screen of its own, Back returns to the page.
+
+
+## Files in a list (apps/collections)
+
+- **`kind_of(name)` in `collections/main.c`**: a file's icon, tile colour
+  (`tint`) and word ("Video", "Subtitles", "PDF") from its extension. Rows
+  write `icon`+`tint`, subtitle `"<word> · <size>"`; folders `folder`/`amber`
+  with `"chevron": true`. Lift it into the SDK when a second wapp lists files.
+- **One back arrow in a panel**: after `ui.screen.open`, send
+  `ui.nav {back:true,title}`; the arrow then arrives as `nav_back`: go up a
+  folder, at the top `ui.screen.close`. No "Up" action, no ".." row.
+- **The host's picker (`fs.pick` → `fs.picked {path,name,dir}`)** instead of
+  a folder chooser of the wapp's own; a name after it with `ui.prompt`
+  `input.value` written in.
+- **An info dialog**: `ui.prompt` with `cancel:"Close"` and no `confirm`, so
+  it has one button.

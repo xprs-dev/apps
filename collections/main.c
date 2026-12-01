@@ -87,26 +87,34 @@ static void b_size(char *d, unsigned long long v, unsigned cap)
 }
 
 
-/* The icon a row of this file name shows (the host draws a type, not an
- * avatar, for things that are not people). */
-static const char *icon_for(const char *name)
+/* What a file is by its name: the icon, the tile's colour and a word for
+ * it, as a file manager shows kinds of file. */
+struct kind { const char *icon, *tint, *label; };
+static struct kind kind_of(const char *name)
 {
     const char *dot = 0;
     for (const char *c = name; *c; c++) if (*c == '.') dot = c;
-    if (!dot) return "insert_drive_file";
     char e[8] = "";
     unsigned i = 0;
-    for (const char *c = dot + 1; *c && i + 1 < sizeof e; c++) e[i++] = (char)((*c >= 'A' && *c <= 'Z') ? *c + 32 : *c);
+    if (dot)
+        for (const char *c = dot + 1; *c && i + 1 < sizeof e; c++) e[i++] = (char)((*c >= 'A' && *c <= 'Z') ? *c + 32 : *c);
     e[i] = 0;
-    static const char *video[] = {"mp4", "webm", "mkv", "mov", "avi", "m4v", 0};
-    static const char *image[] = {"jpg", "jpeg", "png", "webp", "gif", "avif", 0};
-    static const char *audio[] = {"mp3", "flac", "ogg", "opus", "wav", "m4a", 0};
-    static const char *text[] = {"txt", "md", "srt", "vtt", "ass", "nfo", "pdf", 0};
-    for (int k = 0; video[k]; k++) if (b_eq(e, video[k])) return "movie";
-    for (int k = 0; image[k]; k++) if (b_eq(e, image[k])) return "image";
-    for (int k = 0; audio[k]; k++) if (b_eq(e, audio[k])) return "music_note";
-    for (int k = 0; text[k]; k++) if (b_eq(e, text[k])) return "description";
-    return "insert_drive_file";
+    static const struct { const char *ext, *icon, *tint, *label; } k[] = {
+        {"mp4", "movie", "red", "Video"}, {"webm", "movie", "red", "Video"}, {"mkv", "movie", "red", "Video"},
+        {"mov", "movie", "red", "Video"}, {"avi", "movie", "red", "Video"}, {"m4v", "movie", "red", "Video"},
+        {"jpg", "image", "purple", "Picture"}, {"jpeg", "image", "purple", "Picture"}, {"png", "image", "purple", "Picture"},
+        {"webp", "image", "purple", "Picture"}, {"gif", "image", "purple", "Picture"}, {"avif", "image", "purple", "Picture"},
+        {"mp3", "music_note", "orange", "Audio"}, {"flac", "music_note", "orange", "Audio"}, {"ogg", "music_note", "orange", "Audio"},
+        {"opus", "music_note", "orange", "Audio"}, {"wav", "music_note", "orange", "Audio"}, {"m4a", "music_note", "orange", "Audio"},
+        {"srt", "description", "teal", "Subtitles"}, {"vtt", "description", "teal", "Subtitles"}, {"ass", "description", "teal", "Subtitles"},
+        {"pdf", "description", "pink", "PDF"}, {"epub", "description", "pink", "Book"},
+        {"txt", "description", "blue", "Text"}, {"md", "description", "blue", "Text"}, {"nfo", "description", "blue", "Text"},
+        {"zip", "insert_drive_file", "grey", "Archive"}, {"zx", "insert_drive_file", "grey", "Archive"},
+        {"gz", "insert_drive_file", "grey", "Archive"}, {"7z", "insert_drive_file", "grey", "Archive"},
+        {0, 0, 0, 0}};
+    for (int j = 0; k[j].ext; j++)
+        if (b_eq(e, k[j].ext)) return (struct kind){k[j].icon, k[j].tint, k[j].label};
+    return (struct kind){"insert_drive_file", "grey", "File"};
 }
 
 /* ── JSON in ──────────────────────────────────────────────────────────── */
@@ -233,14 +241,29 @@ static void open_screen(const char *name, const char *title)
     say(g_io);
 }
 
+/* The panel's one arrow: with back on, the host hands it to us (nav_back)
+ * and we go up a level, or out at the top. */
+static void nav(const char *title)
+{
+    b_cpy(g_io, "{\"type\":\"ui.nav\",\"back\":true,\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title, sizeof g_io);
+    b_cat(g_io, "\"}", sizeof g_io);
+    say(g_io);
+}
+
 /* "About" rows: a screen with a list shows the list alone, its sections
  * as tabs, so what is known about a thing is one more section of it. */
 static char g_about[4096];
 static unsigned g_about_n;
-static void about_begin(void) { g_about[0] = 0; g_about_n = 0; }
+static char g_about_txt[2048];
+static void about_begin(void) { g_about[0] = 0; g_about_n = 0; g_about_txt[0] = 0; }
 static void about(const char *label, const char *value)
 {
     if (!value[0]) return;
+    if (g_about_txt[0]) b_cat(g_about_txt, "\n", sizeof g_about_txt);
+    b_cat(g_about_txt, label, sizeof g_about_txt);
+    b_cat(g_about_txt, ": ", sizeof g_about_txt);
+    b_cat(g_about_txt, value, sizeof g_about_txt);
     if (g_about_n++) b_cat(g_about, ",", sizeof g_about);
     b_cat(g_about, "{\"icon\":\"info\",\"id\":\"i:", sizeof g_about);
     b_num(g_about, g_about_n, sizeof g_about);
@@ -250,16 +273,6 @@ static void about(const char *label, const char *value)
     b_jesc(g_about, label, sizeof g_about);
     b_cat(g_about, "\"}", sizeof g_about);
 }
-/* Appends the About section to g_io; [comma]: a section came before. */
-static void about_section(int comma)
-{
-    if (!g_about_n) return;
-    if (comma) b_cat(g_io, ",", sizeof g_io);
-    b_cat(g_io, "{\"title\":\"About\",\"items\":[", sizeof g_io);
-    b_cat(g_io, g_about, sizeof g_io);
-    b_cat(g_io, "]}", sizeof g_io);
-}
-
 /* ── The core ─────────────────────────────────────────────────────────── */
 
 /* A request answered later: [tag] gets a new request tag, the request goes
@@ -378,18 +391,19 @@ static void draw_list(void)
                 b_cat(g_io, ",", sizeof g_io);
             }
             any = 1;
-            b_cat(g_io, "{\"icon\":\"folder\",\"id\":\"", sizeof g_io);
+            b_cat(g_io, r == 0 ? "{\"icon\":\"folder\",\"tint\":\"blue\",\"chevron\":true,\"id\":\""
+                      : r == 1 ? "{\"icon\":\"folder\",\"tint\":\"green\",\"chevron\":true,\"id\":\""
+                               : "{\"icon\":\"folder\",\"tint\":\"purple\",\"chevron\":true,\"id\":\"", sizeof g_io);
             b_num(g_io, i, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             b_jesc(g_io, name[0] ? name : id, sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             if (b_atoi(files)) {
                 b_cat(g_io, files, sizeof g_io);
-                b_cat(g_io, " files, version ", sizeof g_io);
-                b_cat(g_io, v, sizeof g_io);
+                b_cat(g_io, b_eq(files, "1") ? " file" : " files", sizeof g_io);
             }
             if (holder[0]) {
-                b_cat(g_io, b_atoi(files) ? " - from " : "from ", sizeof g_io);
+                b_cat(g_io, b_atoi(files) ? "  \u00b7  from " : "from ", sizeof g_io);
                 b_cat(g_io, holder, sizeof g_io);
             }
             b_cat(g_io, "\"", sizeof g_io);
@@ -424,7 +438,6 @@ static void coll_info(void)
         o_get(p, "news", news, sizeof news);
     }
     about_begin();
-    about("Folder", g_prefix[0] ? g_prefix : "the top");
     about("Made here", b_eq(g_role, "own") ? "signed with your key and served from here" : "");
     about("Held by", g_holder);
     about("Kept", b_eq(g_role, "kept") ? "a whole copy, served from here too" : "");
@@ -435,9 +448,7 @@ static void coll_info(void)
                      : mode[0] ? "only told" : "");
     about("Signatures", b_eq(check, "ok") ? "every version signed by its admin"
                      : b_eq(check, "broken") ? "a version is NOT signed by its admin: nothing fetched" : "");
-    about("Id", g_id);
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
-    hidden("c_up", !g_prefix[0]);
     hidden("c_add", !(own && g_write));
     hidden("c_keep", !b_eq(g_role, "followed"));
     hidden("c_ask", own);
@@ -466,7 +477,7 @@ static void draw_items(void)
             o_get(p, "files", n, sizeof n);
             if (!first) b_cat(g_io, ",", sizeof g_io);
             first = 0;
-            b_cat(g_io, "{\"icon\":\"folder\",\"id\":\"d:", sizeof g_io);
+            b_cat(g_io, "{\"icon\":\"folder\",\"tint\":\"amber\",\"chevron\":true,\"id\":\"d:", sizeof g_io);
             b_jesc(g_io, name, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             b_jesc(g_io, name, sizeof g_io);
@@ -491,23 +502,40 @@ static void draw_items(void)
             o_get(p, "path", path, sizeof path);
             if (b_len(g_io) + 1200 > sizeof g_io) break;
             if (i) b_cat(g_io, ",", sizeof g_io);
+            struct kind k = kind_of(name);
             b_cat(g_io, "{\"icon\":\"", sizeof g_io);
-            b_cat(g_io, icon_for(name), sizeof g_io);
+            b_cat(g_io, k.icon, sizeof g_io);
+            b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+            b_cat(g_io, k.tint, sizeof g_io);
             b_cat(g_io, "\",\"id\":\"f:", sizeof g_io);
             b_num(g_io, i, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             b_jesc(g_io, title[0] ? title : name, sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+            b_cat(g_io, k.label, sizeof g_io);
+            b_cat(g_io, "  \u00b7  ", sizeof g_io);
             b_size(g_io, (unsigned long long)b_atoi(size), sizeof g_io);
-            if (title[0] || !b_starts(path, g_prefix) || b_len(path) - b_len(g_prefix) != b_len(name)) {
-                b_cat(g_io, " - ", sizeof g_io);
-                b_jesc(g_io, path, sizeof g_io);
+            if (title[0]) {   /* a title stands in for the name: the name beside it */
+                b_cat(g_io, "  \u00b7  ", sizeof g_io);
+                b_jesc(g_io, name, sizeof g_io);
+            }
+            if (!b_starts(path, g_prefix) || b_len(path) - b_len(g_prefix) != b_len(name)) {
+                /* found elsewhere: the folder it is in */
+                char dir[512];
+                b_cpy(dir, path, sizeof dir);
+                char *sl = 0;
+                for (char *c = dir; *c; c++) if (*c == '/') sl = c;
+                if (sl) {
+                    *sl = 0;
+                    b_cat(g_io, "  \u00b7  in ", sizeof g_io);
+                    b_jesc(g_io, dir, sizeof g_io);
+                }
             }
             b_cat(g_io, "\"}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
     }
-    about_section(sec);
+    (void)sec;
     b_cat(g_io, "]}", sizeof g_io);
     say(g_io);
 }
@@ -523,12 +551,26 @@ static void browse(void)
 static void draw_items(void);
 static void coll_info(void);
 
+static const char *coll_title(void)
+{
+    static char t[200];
+    unsigned n = b_len(g_prefix);
+    if (!n) return g_name[0] ? g_name : g_id;
+    b_cpy(t, g_prefix, sizeof t);
+    n = b_len(t);
+    if (n && t[n - 1] == '/') t[--n] = 0;
+    const char *last = t;
+    for (const char *c = t; *c; c++) if (*c == '/') last = c + 1;
+    return last;
+}
+
 /* Back to the collection's screen, as it was (screens do not stack: the
  * one under is opened again). */
 static void reopen_coll(void)
 {
     g_screen = SC_COLL;
-    open_screen("Collection", g_name[0] ? g_name : g_id);
+    open_screen("Collection", coll_title());
+    nav(coll_title());
     coll_info();
     draw_items();
 }
@@ -607,7 +649,8 @@ static void open_coll(unsigned i)
     if (!g_id[0]) { snack("Not ready yet"); return; }
     g_prefix[0] = 0;
     g_screen = SC_COLL;
-    open_screen("Collection", g_name[0] ? g_name : g_id);
+    open_screen("Collection", coll_title());
+    nav(coll_title());
     field_str("c_q", "");
     coll_info();
     browse();
@@ -628,19 +671,47 @@ static void draw_file(void)
         o_get(f, "ref", g_fref, sizeof g_fref);
     }
     b_size(sz, (unsigned long long)b_atoi(size), sizeof sz);
-    about_begin();
-    about("Title", title);
-    about("Name", name);
-    about("Description", desc);
-    about("Size", sz);
-    about("In the collection", g_fpath);
-    about("File", g_fref);
-    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"f_comp\",\"sections\":[", sizeof g_io);
-    about_section(0);
+    if (!name[0]) {
+        const char *sl = g_fpath;
+        for (const char *c = g_fpath; *c; c++) if (*c == '/') sl = c + 1;
+        b_cpy(name, sl, sizeof name);
+    }
+    struct kind k = kind_of(name);
+    /* The file itself, with what opens it. */
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"f_comp\",\"sections\":[{\"title\":\"\",\"items\":[{\"id\":\"self\",\"icon\":\"", sizeof g_io);
+    b_cat(g_io, k.icon, sizeof g_io);
+    b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+    b_cat(g_io, k.tint, sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title[0] ? title : name, sizeof g_io);
+    b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+    if (title[0]) { b_jesc(g_io, name, sizeof g_io); b_cat(g_io, "  \u00b7  ", sizeof g_io); }
+    b_cat(g_io, k.label, sizeof g_io);
+    if (sz[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_cat(g_io, sz, sizeof g_io); }
+    b_cat(g_io, "\",\"action\":\"f_open\",\"actionLabel\":\"Open\",\"actionStyle\":\"filled\"}]}", sizeof g_io);
+    /* Where it is and what it says. */
+    char where[512];
+    b_cpy(where, g_fpath, sizeof where);
+    {
+        char *sl = 0;
+        for (char *c = where; *c; c++) if (*c == '/') sl = c;
+        if (sl) *sl = 0; else where[0] = 0;
+    }
+    b_cat(g_io, ",{\"title\":\"About\",\"items\":[{\"id\":\"where\",\"icon\":\"folder\",\"tint\":\"amber\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, g_name[0] ? g_name : "Collection", sizeof g_io);
+    if (where[0]) { b_cat(g_io, " / ", sizeof g_io); b_jesc(g_io, where, sizeof g_io); }
+    b_cat(g_io, "\",\"subtitle\":\"Where it is\"}", sizeof g_io);
+    if (desc[0]) {
+        b_cat(g_io, ",{\"id\":\"desc\",\"icon\":\"info\",\"tint\":\"grey\",\"title\":\"", sizeof g_io);
+        b_jesc(g_io, desc, sizeof g_io);
+        b_cat(g_io, "\",\"subtitle\":\"Description\"}", sizeof g_io);
+    }
+    b_cat(g_io, "]}", sizeof g_io);
+    g_about_n = 1;   /* a section came before the companions */
     const char *cs = o_arr(g_file, "companions");
     if (a_first(cs)) {
         if (g_about_n) b_cat(g_io, ",", sizeof g_io);
-        b_cat(g_io, "{\"title\":\"With it\",\"items\":[", sizeof g_io);
+        b_cat(g_io, "{\"title\":\"Goes with it\",\"items\":[", sizeof g_io);
         unsigned i = 0;
         for (const char *p = a_first(cs); p; p = a_next(p), i++) {
             char n[200], s[24], s2[24] = "";
@@ -648,13 +719,18 @@ static void draw_file(void)
             o_get(p, "size", s, sizeof s);
             b_size(s2, (unsigned long long)b_atoi(s), sizeof s2);
             if (i) b_cat(g_io, ",", sizeof g_io);
+            struct kind k = kind_of(n);
             b_cat(g_io, "{\"icon\":\"", sizeof g_io);
-            b_cat(g_io, icon_for(n), sizeof g_io);
+            b_cat(g_io, k.icon, sizeof g_io);
+            b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+            b_cat(g_io, k.tint, sizeof g_io);
             b_cat(g_io, "\",\"id\":\"c:", sizeof g_io);
             b_num(g_io, i, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             b_jesc(g_io, n, sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+            b_cat(g_io, k.label, sizeof g_io);
+            b_cat(g_io, "  \u00b7  ", sizeof g_io);
             b_cat(g_io, s2, sizeof g_io);
             b_cat(g_io, "\"}", sizeof g_io);
         }
@@ -672,6 +748,7 @@ static void open_file(const char *path, const char *ref)
     char *slash = 0;
     for (char *c = g_fpath; *c; c++) if (*c == '/') slash = c;
     open_screen("File", slash ? slash + 1 : g_fpath);
+    nav(slash ? slash + 1 : g_fpath);
     /* What the collection says about it, where the collection is here; a
      * followed file is known by its line in the news. */
     b_cpy(g_file, "{\"file\":{\"name\":\"", sizeof g_file);
@@ -811,6 +888,23 @@ static void on_command(void)
         if (g_screen == SC_LIST) draw_list();
         return;
     }
+    if (b_eq(cmd, "nav_back")) {
+        if (g_screen == SC_FILE || g_screen == SC_SEARCH) { reopen_coll(); return; }
+        if (g_screen == SC_COLL && g_found) { g_found = 0; browse(); return; }
+        if (g_screen == SC_COLL && g_prefix[0]) {
+            unsigned n = b_len(g_prefix);
+            g_prefix[--n] = 0;
+            while (n && g_prefix[n - 1] != '/') g_prefix[--n] = 0;
+            nav(coll_title());
+            browse();
+            return;
+        }
+        say("{\"type\":\"ui.screen.close\"}");
+        g_screen = SC_LIST;
+        load_list();
+        draw_list();
+        return;
+    }
     if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
         int was = g_screen;
         if (was == SC_FILE || was == SC_SEARCH) { reopen_coll(); return; }
@@ -878,6 +972,7 @@ static void on_command(void)
             if (b_starts(id, "d:")) {
                 b_cat(g_prefix, id + 2, sizeof g_prefix);
                 b_cat(g_prefix, "/", sizeof g_prefix);
+                nav(coll_title());
                 coll_info();
                 browse();
             } else if (b_starts(id, "f:")) {
@@ -891,17 +986,20 @@ static void on_command(void)
             }
             return;
         }
-        if (b_eq(cmd, "c_up")) {
-            unsigned n = b_len(g_prefix);
-            if (n) g_prefix[--n] = 0;
-            while (n && g_prefix[n - 1] != '/') g_prefix[--n] = 0;
+        if (b_eq(cmd, "c_about")) {
             coll_info();
-            browse();
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"", sizeof g_io);
+            b_jesc(g_io, g_name[0] ? g_name : "This collection", sizeof g_io);
+            b_cat(g_io, "\",\"body\":\"", sizeof g_io);
+            b_jesc(g_io, g_about_txt, sizeof g_io);
+            b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
+            say(g_io);
             return;
         }
         if (b_eq(cmd, "c_search")) {
             g_screen = SC_SEARCH;
-            open_screen("Search", g_name[0] ? g_name : "Search");
+            open_screen("Search", "Search");
+            nav(g_name[0] ? g_name : "Search");
             return;
         }
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
@@ -931,7 +1029,7 @@ static void on_command(void)
             b_jesc(g_io, t, sizeof g_io);
             b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
             b_jesc(g_io, t, sizeof g_io);
-            b_cat(g_io, "\",\"confirm\":\"Close\"}", sizeof g_io);
+            b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
             say(g_io);
             return;
         }

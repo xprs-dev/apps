@@ -29,7 +29,8 @@
         "name": "colls",
         "$type": "people",
         "empty_title": "No collections yet",
-        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste it."
+        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste it.",
+        "layout": "headers"
       }
     ]
   },
@@ -49,12 +50,6 @@
             "name": "c_search",
             "label": "Search",
             "icon": "search"
-          },
-          {
-            "$": "action",
-            "name": "c_up",
-            "label": "Up",
-            "icon": "up"
           },
           {
             "$": "action",
@@ -80,6 +75,12 @@
             "icon": "more_vert",
             "tip": "More",
             "children": [
+              {
+                "$": "action",
+                "name": "c_about",
+                "label": "About",
+                "icon": "info"
+              },
               {
                 "$": "action",
                 "name": "c_share",
@@ -125,7 +126,8 @@
         "name": "c_items",
         "$type": "people",
         "empty_title": "Nothing here yet",
-        "empty": "A followed collection fills as its holder answers. Check for news to ask now."
+        "empty": "A followed collection fills as its holder answers. Check for news to ask now.",
+        "layout": "headers"
       }
     ]
   },
@@ -136,24 +138,12 @@
     "hidden": true,
     "children": [
       {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "f_open",
-            "label": "Open",
-            "icon": "open"
-          }
-        ]
-      },
-      {
         "$": "field",
         "name": "f_comp",
         "$type": "people",
         "empty_title": "No companions",
-        "empty": "Subtitles, a cover or stills beside this file show here."
+        "empty": "Subtitles, a cover or stills beside this file show here.",
+        "layout": "headers"
       }
     ]
   },
