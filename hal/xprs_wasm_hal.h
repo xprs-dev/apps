@@ -1661,7 +1661,13 @@ int32_t hal_bot_say(const char *wire, uint32_t wire_len);
  *   {"op":"open","req":R,"id":..,"path":..}  {"opened":bool}: a file of an
  *       own or kept collection, handed to the system's viewer
  *   A failure answers {"error":".."}.
+ *   {"op":"submissions","id":X6}  [{sub,from,ref,size,name,m,at}]: files
+ *       people sent to an own collection, waiting for a moderator
+ *   {"op":"accept","req":R,"id":X6,"sub":..}  {"version","path"}: fetched
+ *       from its sender and added, signed by the collection's key
  * Queued (0): follow {id,holder,prefix,mode,name}, keep {id,holder},
+ * submit {id,ref,size,name,at,note} (a file:token this device holds, sent
+ * to the X6), refuse {id,sub} (hide:message signed as the X6),
  * unfollow / ask / clear {id,prefix}, mode {id,prefix,mode}, forget {id}.
  * The list changes on `core.collections` ({"list":n}). A file is opened
  * with hal_media_add_source (callsign of the holder), hal_media_fetch and

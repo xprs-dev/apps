@@ -59,6 +59,12 @@
           },
           {
             "$": "action",
+            "name": "c_submit",
+            "label": "Send a file",
+            "icon": "upload"
+          },
+          {
+            "$": "action",
             "name": "c_keep",
             "label": "Keep a copy",
             "icon": "download"

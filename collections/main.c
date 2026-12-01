@@ -188,6 +188,7 @@ static char g_ev[1024];          /* one event's data */
 static char g_topic[48];
 static char g_list[32768];       /* hal_collections list */
 static char g_res[65536];        /* the last browse or search answer */
+static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
 enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH };
@@ -197,10 +198,12 @@ static int g_write;              /* caps.write: this host makes collections */
 static char g_id[80], g_role[12], g_holder[16], g_name[96], g_prefix[512];
 static char g_fpath[512], g_fref[96];
 static char g_dir[1024];         /* the folder a new collection is made from */
-enum { PICK_NONE, PICK_NEW, PICK_ADD };
+enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND };
 static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
+static char g_wait_accept[16];
+static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
 static char g_fetching[96];      /* a followed file being fetched to open */
 
 static void say(const char *json) { hal_msg_send(json, b_len(json)); }
@@ -454,6 +457,7 @@ static void coll_info(void)
                      : b_eq(check, "broken") ? "a version is NOT signed by its admin: nothing fetched" : "");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     hidden("c_add", !(own && g_write));
+    hidden("c_submit", own);
     hidden("c_keep", !b_eq(g_role, "followed"));
     hidden("c_ask", own);
     hidden("c_notify", own);
@@ -471,8 +475,49 @@ static void draw_items(void)
     if (!hal_ui_attached()) return;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"c_items\",\"sections\":[", sizeof g_io);
     int sec = 0;
+    /* Files people sent to an own collection, at its top (§2b.3). */
+    g_subs[0] = 0;
+    if (b_eq(g_role, "own") && !g_prefix[0] && !g_found) {
+        char req[160] = "{\"op\":\"submissions\",\"id\":\"";
+        b_cat(req, g_id, sizeof req);
+        b_cat(req, "\"}", sizeof req);
+        int n = hal_collections(req, b_len(req), g_subs, sizeof g_subs - 1);
+        g_subs[n > 0 ? n : 0] = 0;
+    }
+    if (a_first(g_subs)) {
+        b_cat(g_io, "{\"title\":\"Sent to you\",\"items\":[", sizeof g_io);
+        int first = 1;
+        for (const char *p = a_first(g_subs); p; p = a_next(p)) {
+            char sub[24], from[24], nm[160], m[300];
+            o_get(p, "sub", sub, sizeof sub);
+            o_get(p, "from", from, sizeof from);
+            o_get(p, "name", nm, sizeof nm);
+            o_get(p, "m", m, sizeof m);
+            for (char *c = nm; *c; c++) if (*c == '_') *c = ' ';
+            if (b_len(g_io) + 900 > sizeof g_io) break;
+            if (!first) b_cat(g_io, ",", sizeof g_io);
+            first = 0;
+            struct kind k = kind_of(nm);
+            b_cat(g_io, "{\"icon\":\"", sizeof g_io);
+            b_cat(g_io, k.icon, sizeof g_io);
+            b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+            b_cat(g_io, k.tint, sizeof g_io);
+            b_cat(g_io, "\",\"id\":\"s:", sizeof g_io);
+            b_jesc(g_io, sub, sizeof g_io);
+            b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+            b_jesc(g_io, nm, sizeof g_io);
+            b_cat(g_io, "\",\"subtitle\":\"from ", sizeof g_io);
+            b_jesc(g_io, from, sizeof g_io);
+            if (m[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_jesc(g_io, m, sizeof g_io); }
+            b_cat(g_io, "\",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Add it\"},"
+                        "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Refuse\"}]}", sizeof g_io);
+        }
+        b_cat(g_io, "]}", sizeof g_io);
+        sec++;
+    }
     const char *folders = o_arr(g_res, "folders");
     if (a_first(folders)) {
+        if (sec) b_cat(g_io, ",", sizeof g_io);
         b_cat(g_io, "{\"title\":\"Folders\",\"items\":[", sizeof g_io);
         int first = 1;
         for (const char *p = a_first(folders); p; p = a_next(p)) {
@@ -621,6 +666,22 @@ static void on_picked(void)
         b_cpy(g_dir, path, sizeof g_dir);
         if (!m_get(g_msg, "name", name, sizeof name)) name[0] = 0;
         ask_name(name);
+    } else if (why == PICK_SEND && g_screen == SC_COLL) {
+        uint32_t n = hal_media_put_file(path, b_len(path), g_send_ref, sizeof g_send_ref - 1);
+        if (!n) { snack("Could not read that file"); return; }
+        g_send_ref[n] = 0;
+        char meta[600];
+        uint32_t mn = hal_media_meta(g_send_ref, b_len(g_send_ref), meta, sizeof meta - 1);
+        meta[mn < sizeof meta ? mn : 0] = 0;
+        if (!o_get(meta, "size", g_send_size, sizeof g_send_size)) b_cpy(g_send_size, "0", sizeof g_send_size);
+        if (!m_get(g_msg, "name", g_send_name, sizeof g_send_name)) b_cpy(g_send_name, "file", sizeof g_send_name);
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"s_note\",\"title\":\"Send to ", sizeof g_io);
+        b_jesc(g_io, g_name[0] ? g_name : "this collection", sizeof g_io);
+        b_cat(g_io, "\",\"body\":\"", sizeof g_io);
+        b_jesc(g_io, g_send_name, sizeof g_io);
+        b_cat(g_io, " goes to whoever looks after it, who adds it or not. It is sent from this device: keep it on until then.\","
+                    "\"input\":{\"hint\":\"What it is, and where it goes\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
+        say(g_io);
     } else if (why == PICK_ADD && g_screen == SC_COLL) {
         char at[512];
         b_cpy(at, g_prefix, sizeof at);
@@ -635,7 +696,29 @@ static void on_picked(void)
 static void on_prompt(void)
 {
     char id[16], name[96];
-    if (!m_get(g_msg, "prompt_id", id, sizeof id) || !b_eq(id, "n_name")) return;
+    if (!m_get(g_msg, "prompt_id", id, sizeof id)) return;
+    if (b_eq(id, "s_note")) {
+        char note[200], at[512];
+        if (!m_get(g_msg, "prompt_input", note, sizeof note)) note[0] = 0;
+        b_cpy(at, g_prefix, sizeof at);
+        b_cpy(g_io, "{\"op\":\"submit\",\"id\":\"", sizeof g_io);
+        b_jesc(g_io, g_id, sizeof g_io);
+        b_cat(g_io, "\",\"ref\":\"", sizeof g_io);
+        b_jesc(g_io, g_send_ref, sizeof g_io);
+        b_cat(g_io, "\",\"size\":\"", sizeof g_io);
+        b_jesc(g_io, g_send_size, sizeof g_io);
+        b_cat(g_io, "\",\"name\":\"", sizeof g_io);
+        b_jesc(g_io, g_send_name, sizeof g_io);
+        b_cat(g_io, "\",\"at\":\"", sizeof g_io);
+        b_jesc(g_io, at, sizeof g_io);
+        b_cat(g_io, "\",\"note\":\"", sizeof g_io);
+        b_jesc(g_io, note, sizeof g_io);
+        b_cat(g_io, "\"}", sizeof g_io);
+        snack(hal_collections(g_io, b_len(g_io), 0, 0) == 0 ? "Sent. Whoever looks after it decides."
+                                                            : "Could not send it");
+        return;
+    }
+    if (!b_eq(id, "n_name")) return;
     if (!m_get(g_msg, "prompt_input", name, sizeof name)) name[0] = 0;
     if (!name[0]) {   /* left empty: the folder's name */
         const char *slash = g_dir;
@@ -826,6 +909,16 @@ static void on_ready(const char *tag)
             snack("Added as a new version");
             if (g_screen == SC_COLL) browse();
         }
+    } else if (g_wait_accept[0] && b_eq(tag, g_wait_accept)) {
+        char r[600], at[512];
+        g_wait_accept[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            o_get(r, "path", at, sizeof at);
+            b_cpy(g_io, "Added: ", sizeof g_io);
+            b_cat(g_io, at, sizeof g_io);
+            snack(g_io);
+            if (g_screen == SC_COLL) browse();
+        }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
         g_wait_open[0] = 0;
@@ -862,61 +955,40 @@ static void drain_events(void)
  * it is the name, the word after "at" the holder. Writes the id (with
  * ".zx"), the name ('' when none) and, when [holder] is given, the holder.
  * 0: no id in it. */
-static int is_b64u(char c)
-{
-    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
-}
+static int is_call(char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+
+/* The collection's X6 in [line] (an X6 and 2 to 5 letters or digits, a word
+ * of its own), the name before it, the holder after "at". 0: none. */
 static int shared_line(const char *line, char *id, unsigned idn, char *name, unsigned nn,
                        char *holder, unsigned hn)
 {
     const char *at = 0;
     unsigned n = 0;
-    for (const char *p = line; *p;) {
-        while (*p && !is_b64u(*p)) p++;
-        const char *q = p;
-        while (is_b64u(*q)) q++;
-        if (q - p >= 40 && (*q == 0 || *q == ' ' || *q == '\t' || *q == '\n' || *q == '.')) {
-            at = p;
-            n = (unsigned)(q - p);
-            break;
-        }
-        p = q;
+    for (const char *p = line; *p; p++) {
+        if (p[0] != 'X' || p[1] != '6' || (p > line && is_call(p[-1]))) continue;
+        unsigned k = 2;
+        while (is_call(p[k])) k++;
+        if (k >= 4 && k <= 7) { at = p; n = k; break; }
     }
-    if (!at || n + 4 > idn) return 0;
+    if (!at || n + 1 > idn) return 0;
     for (unsigned i = 0; i < n; i++) id[i] = at[i];
     id[n] = 0;
-    b_cat(id, ".zx", idn);
-    /* the name: before the id, without the separator */
+    /* the name: before the X6, without a separator ( \u00b7 - : ( ) */
     unsigned k = (unsigned)(at - line);
-    while (k && (line[k - 1] == ' ' || line[k - 1] == '\t' || line[k - 1] == '-' || line[k - 1] == ':'
-                 || line[k - 1] == '(' || (unsigned char)line[k - 1] >= 0x80)) {
-        /* a UTF-8 separator (the middle dot, a dash) is dropped whole */
-        if ((unsigned char)line[k - 1] >= 0x80) {
-            unsigned j = k;
-            while (j && ((unsigned char)line[j - 1] & 0xC0) == 0x80) j--;
-            if (!j) break;
-            j--;
-            const unsigned char *u = (const unsigned char *)line + j;
-            int sep = (u[0] == 0xC2 && u[1] == 0xB7) || (u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x94 || u[2] == 0x93));
-            if (!sep) break;
-            k = j;
-            continue;
-        }
-        k--;
-    }
+    while (k && (line[k - 1] == ' ' || line[k - 1] == '-' || line[k - 1] == ':' || line[k - 1] == '('
+                 || (unsigned char)line[k - 1] == 0xB7 || (unsigned char)line[k - 1] == 0xC2)) k--;
     unsigned s0 = 0;
-    while (s0 < k && (line[s0] == ' ' || line[s0] == '\t')) s0++;
+    while (s0 < k && line[s0] == ' ') s0++;
     unsigned m = 0;
     for (unsigned i = s0; i < k && m + 1 < nn; i++) name[m++] = line[i];
     name[m] = 0;
     if (holder) {
         const char *q = at + n;
-        if (q[0] == '.' && q[1] == 'z' && q[2] == 'x') q += 3;
         while (*q == ' ' || *q == ')') q++;
         if (q[0] == 'a' && q[1] == 't' && q[2] == ' ') q += 3;
         while (*q == ' ') q++;
         unsigned j = 0;
-        while (q[j] && q[j] != ' ' && q[j] != '\n' && q[j] != ')' && j + 1 < hn) { holder[j] = q[j]; j++; }
+        while (is_call(q[j]) && j + 1 < hn) { holder[j] = q[j]; j++; }
         holder[j] = 0;
     }
     return 1;
@@ -1048,6 +1120,20 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
+        if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "file", "Choose the file to send"); return; }
+        if (b_eq(cmd, "s_accept") || b_eq(cmd, "s_refuse")) {
+            char id[40];
+            if (!m_get(g_msg, "c_items_id", id, sizeof id) || !b_starts(id, "s:")) return;
+            if (b_eq(cmd, "s_accept")) {
+                ask(g_wait_accept, "accept", "id", g_id, "sub", id + 2, 0, 0);
+                snack("Fetching it from whoever sent it");
+            } else {
+                act("refuse", "sub", id + 2);
+                snack("Refused");
+                browse();
+            }
+            return;
+        }
         if (b_eq(cmd, "c_keep")) {
             if (act("keep", 0, 0) == 0) snack("Keeping a whole copy: each new version is fetched and checked");
             return;
@@ -1065,10 +1151,7 @@ static void on_command(void)
             }
             t[0] = 0;
             if (g_name[0]) { b_cpy(t, g_name, sizeof t); b_cat(t, " \u00b7 ", sizeof t); }
-            unsigned n0 = b_len(t);
             b_cat(t, g_id, sizeof t);
-            unsigned n = b_len(t);
-            if (n > n0 + 3 && b_eq(t + n - 3, ".zx")) t[n - 3] = 0;
             b_cat(t, " at ", sizeof t);
             b_cat(t, who, sizeof t);
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Share ", sizeof g_io);
