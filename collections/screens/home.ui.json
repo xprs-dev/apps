@@ -13,14 +13,14 @@
           {
             "$": "action",
             "name": "new_coll",
-            "label": "New from a folder",
-            "icon": "create_new_folder"
+            "label": "New collection",
+            "icon": "add"
           },
           {
             "$": "action",
             "name": "follow_open",
-            "label": "Follow",
-            "icon": "add"
+            "label": "Follow a collection",
+            "icon": "link"
           }
         ]
       },
@@ -29,7 +29,7 @@
         "name": "colls",
         "$type": "people",
         "empty_title": "No collections yet",
-        "empty": "Follow one with its id and the station that holds it, or make one from a folder on a computer."
+        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste it."
       }
     ]
   },
@@ -164,30 +164,17 @@
     "hidden": true,
     "children": [
       {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "fo_go",
-            "label": "Follow",
-            "icon": "check"
-          }
-        ]
-      },
-      {
         "$": "field",
         "name": "fo_id",
         "$type": "string",
-        "label": "Collection id",
-        "hint": "ends in .zx"
+        "label": "Collection",
+        "hint": "paste it as it was shared with you"
       },
       {
         "$": "field",
         "name": "fo_holder",
         "$type": "string",
-        "label": "Station that holds it",
+        "label": "Station that holds it (if not in the line)",
         "hint": "X3..."
       },
       {
@@ -213,81 +200,13 @@
             "label": "Fetch on any network"
           }
         ]
-      }
-    ]
-  },
-  {
-    "$": "screen",
-    "name": "New",
-    "icon": "create_new_folder",
-    "hidden": true,
-    "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "n_go",
-            "label": "Create",
-            "icon": "check"
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "n_name",
-        "$type": "string",
-        "label": "Name",
-        "hint": "Field talks"
-      },
-      {
-        "$": "field",
-        "name": "n_folder",
-        "$type": "string",
-        "label": "Folder",
-        "hint": "/home/me/talks"
       },
       {
         "$": "action",
-        "name": "n_pick",
-        "label": "Choose the folder",
-        "icon": "folder"
-      }
-    ]
-  },
-  {
-    "$": "screen",
-    "name": "Folder",
-    "icon": "folder",
-    "hidden": true,
-    "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "d_up",
-            "label": "Up",
-            "icon": "up"
-          },
-          {
-            "$": "action",
-            "name": "d_use",
-            "label": "Use this folder",
-            "icon": "check"
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "dirs",
-        "$type": "people",
-        "empty_title": "No folders here",
-        "empty": "Use this folder, or go up."
+        "name": "fo_go",
+        "label": "Follow",
+        "icon": "check",
+        "style": "primary"
       }
     ]
   },

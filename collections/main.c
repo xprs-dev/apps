@@ -181,19 +181,19 @@ static char g_topic[48];
 static char g_list[32768];       /* hal_collections list */
 static char g_res[65536];        /* the last browse or search answer */
 static char g_file[8192];        /* the last describe answer */
-static char g_dirs[32768];       /* hal_fs_listdir */
 
-enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_NEW, SC_FOLDER, SC_SEARCH };
+enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
 
 static char g_id[80], g_role[12], g_holder[16], g_name[96], g_prefix[512];
 static char g_fpath[512], g_fref[96];
-static char g_dir[1024];         /* the folder chooser's place */
+static char g_dir[1024];         /* the folder a new collection is made from */
+enum { PICK_NONE, PICK_NEW, PICK_ADD };
+static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 static char g_fetching[96];      /* a followed file being fetched to open */
-static char g_new_name[96];      /* New's name while the chooser is open */
 
 static void say(const char *json) { hal_msg_send(json, b_len(json)); }
 
@@ -533,12 +533,67 @@ static void reopen_coll(void)
     draw_items();
 }
 
-static void reopen_new(void)
+/* The host's file and folder picker; its answer comes as fs.picked. */
+static void pick(int why, const char *mode, const char *title)
 {
-    g_screen = SC_NEW;
-    open_screen("New", "New collection");
-    field_str("n_name", g_new_name);
-    field_str("n_folder", g_dir);
+    g_pick = why;
+    b_cpy(g_io, "{\"type\":\"fs.pick\",\"mode\":\"", sizeof g_io);
+    b_cat(g_io, mode, sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title, sizeof g_io);
+    b_cat(g_io, "\"}", sizeof g_io);
+    say(g_io);
+}
+
+/* A folder was picked for a new collection: its name, the folder's own
+ * name already written in, and one button. */
+static void ask_name(const char *suggest)
+{
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_name\",\"title\":\"Name the collection\","
+                "\"body\":\"Made from ", sizeof g_io);
+    b_jesc(g_io, g_dir, sizeof g_io);
+    b_cat(g_io, "\",\"input\":{\"hint\":\"Name\",\"max\":90,\"value\":\"", sizeof g_io);
+    b_jesc(g_io, suggest, sizeof g_io);
+    b_cat(g_io, "\"},\"confirm\":\"Create\"}", sizeof g_io);
+    say(g_io);
+}
+
+static void on_picked(void)
+{
+    char path[1024], name[96], dir[8];
+    int why = g_pick;
+    g_pick = PICK_NONE;
+    if (!m_get(g_msg, "path", path, sizeof path) || !path[0]) return;
+    if (why == PICK_NEW) {
+        m_get(g_msg, "dir", dir, sizeof dir);
+        if (!b_eq(dir, "true")) { snack("Choose a folder: its files make the collection"); return; }
+        b_cpy(g_dir, path, sizeof g_dir);
+        if (!m_get(g_msg, "name", name, sizeof name)) name[0] = 0;
+        ask_name(name);
+    } else if (why == PICK_ADD && g_screen == SC_COLL) {
+        char at[512];
+        b_cpy(at, g_prefix, sizeof at);
+        unsigned n = b_len(at);
+        if (n && at[n - 1] == '/') at[n - 1] = 0;
+        ask(g_wait_add, "add", "id", g_id, "from", path, "at", at);
+        snack("Adding: only what is new is stored");
+    }
+}
+
+/* The answer of the name prompt. */
+static void on_prompt(void)
+{
+    char id[16], name[96];
+    if (!m_get(g_msg, "prompt_id", id, sizeof id) || !b_eq(id, "n_name")) return;
+    if (!m_get(g_msg, "prompt_input", name, sizeof name)) name[0] = 0;
+    if (!name[0]) {   /* left empty: the folder's name */
+        const char *slash = g_dir;
+        for (const char *q = g_dir; *q; q++) if (*q == '/' && q[1]) slash = q + 1;
+        b_cpy(name, slash, sizeof name);
+    }
+    if (!g_dir[0]) return;
+    ask(g_wait_create, "create", "name", name, "folder", g_dir, 0, 0);
+    snack("Making it: every file is read once and stored once");
 }
 
 static void open_coll(unsigned i)
@@ -661,41 +716,6 @@ static void media_moved(void)
     }
 }
 
-/* ── New, Folder ──────────────────────────────────────────────────────── */
-static void draw_dirs(void)
-{
-    uint32_t n = hal_fs_listdir(g_dir, b_len(g_dir), g_dirs, sizeof g_dirs - 1);
-    g_dirs[n < sizeof g_dirs ? n : sizeof g_dirs - 1] = 0;
-    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"dirs\",\"sections\":[{\"title\":\"", sizeof g_io);
-    b_jesc(g_io, g_dir, sizeof g_io);
-    b_cat(g_io, "\",\"items\":[", sizeof g_io);
-    int first = 1;
-    for (const char *p = a_first(g_dirs); p; p = a_next(p)) {
-        char name[200], dir[8];
-        o_get(p, "name", name, sizeof name);
-        o_get(p, "dir", dir, sizeof dir);
-        if (!b_eq(dir, "true") || name[0] == '.') continue;
-        if (b_len(g_io) + 600 > sizeof g_io) break;
-        if (!first) b_cat(g_io, ",", sizeof g_io);
-        first = 0;
-        b_cat(g_io, "{\"icon\":\"folder\",\"id\":\"", sizeof g_io);
-        b_jesc(g_io, name, sizeof g_io);
-        b_cat(g_io, "\",\"title\":\"", sizeof g_io);
-        b_jesc(g_io, name, sizeof g_io);
-        b_cat(g_io, "\"}", sizeof g_io);
-    }
-    b_cat(g_io, "]}]}", sizeof g_io);
-    say(g_io);
-}
-
-static void dir_up(void)
-{
-    unsigned n = b_len(g_dir);
-    while (n > 1 && g_dir[n - 1] == '/') g_dir[--n] = 0;
-    while (n > 1 && g_dir[n - 1] != '/') g_dir[--n] = 0;
-    if (n > 1) g_dir[--n] = 0;
-}
-
 /* ── Answers ──────────────────────────────────────────────────────────── */
 static void on_ready(const char *tag)
 {
@@ -710,10 +730,8 @@ static void on_ready(const char *tag)
         g_wait_create[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
             snack("Made. It is served from here.");
-            say("{\"type\":\"ui.screen.close\"}");
-            g_screen = SC_LIST;
             load_list();
-            draw_list();
+            if (g_screen == SC_LIST) draw_list();
         }
     } else if (g_wait_add[0] && b_eq(tag, g_wait_add)) {
         char r[200];
@@ -752,6 +770,37 @@ static void drain_events(void)
     }
 }
 
+/* A collection as people pass it on: "<id> at <holder>", the id with or
+ * without its ".zx", spaces around. Writes the id (with ".zx") and, when
+ * [holder] is given and the line names one, the holder. 0: no id in it. */
+static int shared_line(const char *line, char *id, unsigned idn, char *holder, unsigned hn)
+{
+    while (*line == ' ' || *line == '\t' || *line == '\n') line++;
+    unsigned n = 0;
+    while (line[n] && line[n] != ' ' && line[n] != '\t' && line[n] != '\n') n++;
+    if (n > 3 && line[n - 3] == '.' && line[n - 2] == 'z' && line[n - 1] == 'x') n -= 3;
+    if (n < 8 || n + 4 > idn) return 0;
+    for (unsigned i = 0; i < n; i++) {
+        char c = line[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
+            return 0;
+        id[i] = c;
+    }
+    id[n] = 0;
+    b_cat(id, ".zx", idn);
+    if (holder) {
+        const char *q = line + n;
+        while (*q && *q != ' ') q++;
+        while (*q == ' ') q++;
+        if (q[0] == 'a' && q[1] == 't' && q[2] == ' ') q += 3;
+        while (*q == ' ') q++;
+        unsigned k = 0;
+        while (q[k] && q[k] != ' ' && q[k] != '\n' && k + 1 < hn) { holder[k] = q[k]; k++; }
+        holder[k] = 0;
+    }
+    return 1;
+}
+
 /* ── Commands from the page ───────────────────────────────────────────── */
 static void on_command(void)
 {
@@ -765,7 +814,6 @@ static void on_command(void)
     if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
         int was = g_screen;
         if (was == SC_FILE || was == SC_SEARCH) { reopen_coll(); return; }
-        if (was == SC_FOLDER) { reopen_new(); return; }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
         g_screen = SC_LIST;
         load_list();
@@ -777,19 +825,22 @@ static void on_command(void)
         if (m_get(g_msg, "colls_id", id, sizeof id)) open_coll(b_atoi(id));
         return;
     }
+    if (b_eq(cmd, "new_coll")) {
+        if (g_write) pick(PICK_NEW, "folder", "Choose the folder to share");
+        return;
+    }
     if (b_eq(cmd, "follow_open")) {
         g_screen = SC_FOLLOW;
         open_screen("Follow", "Follow a collection");
         return;
     }
     if (b_eq(cmd, "fo_go")) {
-        char id[80], holder[16], mode[12];
-        m_get(g_msg, "fo_id", id, sizeof id);
+        char line[200], id[80], holder[16], mode[12];
+        m_get(g_msg, "fo_id", line, sizeof line);
         m_get(g_msg, "fo_holder", holder, sizeof holder);
         m_get(g_msg, "fo_mode", mode, sizeof mode);
-        unsigned n = b_len(id);
-        if (n < 8 || !(id[n - 3] == '.' && id[n - 2] == 'z' && id[n - 1] == 'x')) {
-            snack("A collection id ends in .zx");
+        if (!shared_line(line, id, sizeof id, holder[0] ? 0 : holder, sizeof holder)) {
+            snack("Paste the collection as it was shared with you");
             return;
         }
         if (!holder[0]) { snack("Which station holds it?"); return; }
@@ -801,47 +852,6 @@ static void on_command(void)
         g_screen = SC_LIST;
         return;
     }
-    if (b_eq(cmd, "new_coll")) {
-        if (!g_write) return;
-        g_screen = SC_NEW;
-        open_screen("New", "New collection");
-        return;
-    }
-    if (b_eq(cmd, "n_pick")) {
-        char cur[1024];
-        m_get(g_msg, "n_name", g_new_name, sizeof g_new_name);
-        m_get(g_msg, "n_folder", cur, sizeof cur);
-        if (cur[0] == '/') b_cpy(g_dir, cur, sizeof g_dir);
-        else {
-            uint32_t n = hal_fs_home(g_dir, sizeof g_dir - 1);
-            g_dir[n < sizeof g_dir ? n : sizeof g_dir - 1] = 0;
-        }
-        g_screen = SC_FOLDER;
-        open_screen("Folder", "Choose the folder");
-        draw_dirs();
-        return;
-    }
-    if (b_eq(cmd, "dirs_tap")) {
-        char name[200];
-        if (!m_get(g_msg, "dirs_id", name, sizeof name)) return;
-        if (!(g_dir[0] == '/' && g_dir[1] == 0)) b_cat(g_dir, "/", sizeof g_dir);
-        b_cat(g_dir, name, sizeof g_dir);
-        draw_dirs();
-        return;
-    }
-    if (b_eq(cmd, "d_up")) { dir_up(); draw_dirs(); return; }
-    if (b_eq(cmd, "d_use")) { reopen_new(); return; }
-    if (b_eq(cmd, "n_go")) {
-        char name[96], folder[1024];
-        m_get(g_msg, "n_name", name, sizeof name);
-        m_get(g_msg, "n_folder", folder, sizeof folder);
-        if (!name[0]) { snack("Give it a name"); return; }
-        if (folder[0] != '/') { snack("Choose the folder it is made from"); return; }
-        ask(g_wait_create, "create", "name", name, "folder", folder, 0, 0);
-        snack("Making it: every file is read once and stored once");
-        return;
-    }
-
     if (b_eq(cmd, "c_find")) {
         char q[200];
         m_get(g_msg, "c_q", q, sizeof q);
@@ -885,19 +895,7 @@ static void on_command(void)
             open_screen("Search", g_name[0] ? g_name : "Search");
             return;
         }
-        if (b_eq(cmd, "c_add")) {
-            char cur[1024];
-            uint32_t n = hal_fs_home(cur, sizeof cur - 1);
-            cur[n < sizeof cur ? n : sizeof cur - 1] = 0;
-            b_cpy(g_dir, cur, sizeof g_dir);
-            /* The chooser hands its folder to Add when opened from here. */
-            g_screen = SC_FOLDER;
-            g_wait_add[0] = '+';
-            g_wait_add[1] = 0;
-            open_screen("Folder", "Add the files of a folder");
-            draw_dirs();
-            return;
-        }
+        if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
         if (b_eq(cmd, "c_keep")) {
             if (act("keep", 0, 0) == 0) snack("Keeping a whole copy: each new version is fetched and checked");
             return;
@@ -907,11 +905,25 @@ static void on_command(void)
         if (b_eq(cmd, "c_wifi")) { act("mode", "mode", "wifi"); snack("New files: fetched on Wi-Fi"); return; }
         if (b_eq(cmd, "c_any")) { act("mode", "mode", "any"); snack("New files: fetched on any network"); return; }
         if (b_eq(cmd, "c_share")) {
-            char t[200];
+            char who[16], t[200];
+            b_cpy(who, g_holder, sizeof who);
+            if (!who[0]) {
+                uint32_t n = hal_identity(who, sizeof who - 1);
+                who[n < sizeof who ? n : 0] = 0;
+            }
             b_cpy(t, g_id, sizeof t);
+            unsigned n = b_len(t);
+            if (n > 3 && b_eq(t + n - 3, ".zx")) t[n - 3] = 0;
             b_cat(t, " at ", sizeof t);
-            b_cat(t, g_holder[0] ? g_holder : "this station", sizeof t);
-            snack(t);
+            b_cat(t, who, sizeof t);
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Share ", sizeof g_io);
+            b_jesc(g_io, g_name[0] ? g_name : "this collection", sizeof g_io);
+            b_cat(g_io, "\",\"body\":\"Whoever gets this line follows it with Follow a collection.\\n\\n", sizeof g_io);
+            b_jesc(g_io, t, sizeof g_io);
+            b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
+            b_jesc(g_io, t, sizeof g_io);
+            b_cat(g_io, "\",\"confirm\":\"Close\"}", sizeof g_io);
+            say(g_io);
             return;
         }
         if (b_eq(cmd, "c_unfollow") || b_eq(cmd, "c_forget")) {
@@ -934,29 +946,6 @@ static void on_command(void)
             return;
         }
     }
-}
-
-/* The folder chooser opened from Add: its folder goes into the collection. */
-static int add_from_chooser(void)
-{
-    char cmd[32];
-    if (!(g_wait_add[0] == '+' && m_get(g_msg, "command", cmd, sizeof cmd))) return 0;
-    if (b_eq(cmd, "d_use")) {
-        reopen_coll();
-        char at[512];
-        b_cpy(at, g_prefix, sizeof at);
-        unsigned n = b_len(at);
-        if (n && at[n - 1] == '/') at[n - 1] = 0;
-        ask(g_wait_add, "add", "id", g_id, "from", g_dir, "at", at);
-        snack("Adding: only what is new is stored");
-        return 1;
-    }
-    if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
-        g_wait_add[0] = 0;
-        reopen_coll();
-        return 1;
-    }
-    return 0;
 }
 
 /* ── Entry points ─────────────────────────────────────────────────────── */
@@ -985,7 +974,11 @@ int32_t module_handle_event(void)
         if (n == 0) break;
         if (n >= sizeof g_msg) n = sizeof g_msg - 1;
         g_msg[n] = 0;
-        if (!add_from_chooser()) on_command();
+        char type[24];
+        if (m_get(g_msg, "type", type, sizeof type) && b_eq(type, "fs.picked")) { on_picked(); continue; }
+        char cmd[16];
+        if (m_get(g_msg, "command", cmd, sizeof cmd) && b_eq(cmd, "prompt")) { on_prompt(); continue; }
+        on_command();
     }
     return 0;
 }
