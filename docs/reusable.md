@@ -26,6 +26,12 @@
 - **`room_for` in `chat/main.c`**: which room a heard packet belongs to, by
   its address -- the same answer for a message, a reaction, a correction and
   a withdrawal.
+- **`xgroup_root` / `invite_into` in `chat/main.c`**: a folder's top group,
+  and letting somebody into a group and every folder below it the admin
+  keeps. Asking to join asks `xgroup_root`, and both a manual invite and a
+  yes to a request go through `invite_into`: one request, one answer for the
+  whole group (each roster is its own, XPRS.md 10.2). The web page has the
+  same pair (`groupRoot`, `acceptGroup` over `groupTreeOf`).
 - **`upcase` in `chat/main.c`**: ASCII letters to uppercase in place, for
   callsigns and group names (uppercase on the wire, typed and linked in any
   case). The same loop is open-coded in chat's member search and prompts;

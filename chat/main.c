@@ -247,6 +247,31 @@ static int xgroup_below(const char *call, const char *root) {
   }
   return 0;
 }
+/* The group at the top of [call]'s tree: [call] itself when it is no folder.
+ * Asking to join is asked of it, once for the group and all its folders. */
+static const char *xgroup_root(const char *call) {
+  int i = xgroup_find(call), hops = 0;
+  while (i >= 0 && g_xgroup[i].parent[0] && hops++ < XGROUP_MAX) {
+    int up = xgroup_find(g_xgroup[i].parent);
+    if (up < 0) return g_xgroup[i].parent;
+    i = up;
+  }
+  return i >= 0 ? g_xgroup[i].call : call;
+}
+/* Let [call] into group [g] and into the folders below it that we keep: a
+ * group's topics are part of the group, though each roster is its own
+ * (10.2). One way in, whether the admin invites or answers a request. */
+static int32_t invite_into(const char *g, const char *call) {
+  int32_t rc = hal_xprs_group_invite(g, s_len(g), call, s_len(call));
+  /* A member of the group asking from a folder: the group has nothing more
+   * to give, the folders still do. */
+  int any = rc == 0;
+  for (int i = 0; i < g_xgroup_n; i++)
+    if (s_eq(g_xgroup[i].role, "admin") && xgroup_below(g_xgroup[i].call, g) &&
+        hal_xprs_group_invite(g_xgroup[i].call, s_len(g_xgroup[i].call), call, s_len(call)) == 0)
+      any = 1;
+  return any ? 0 : rc;
+}
 /* room.h: where a room hangs on the rail. A folder names its parent's room
  * and how deep it sits below the root; everything else is a root (0). */
 int room_tree(const char *id, char *parent, unsigned cap) {
@@ -499,9 +524,12 @@ static void group_refused(const char *gid, const char *text) {
   }
   /* Not a member: the words can be this person's request to join (10.3). */
   s_cpy(g_ask_text, text ? text : "", sizeof(g_ask_text));
-  char t[48]; room_title(gid, t, sizeof(t));
+  /* Of the whole group, never of one folder: one request, one answer, and
+   * the admin's yes lets them into every folder too (invite_into). */
+  char top[10] = "#"; s_cat(top, xgroup_root(gid + 1), sizeof(top));
+  char t[48]; room_title(top, t, sizeof(t));
   char m[900] = "{\"type\":\"ui.prompt\",\"id\":\"xgask:";
-  jesc(m, sizeof(m), gid);
+  jesc(m, sizeof(m), top);
   s_cat(m, "\",\"title\":\"", sizeof(m));
   jesc(m, sizeof(m), wtr("prompt.ask_title", "Ask to join "));
   jesc(m, sizeof(m), t); s_cat(m, "?", sizeof(m));
@@ -2178,15 +2206,10 @@ static void invite_pick(const char *buf) {
     notify("warning", wtr("msg.invite_station_only", "A group cannot be invited, only a station"));
     return;
   }
-  if (hal_xprs_group_invite(g_invite_gid, s_len(g_invite_gid), call, s_len(call)) != 0) {
+  if (invite_into(g_invite_gid + 1, call) != 0) {
     notify("warning", wtr("msg.admin_invite", "Only the group's admin or a moderator can invite"));
     return;
   }
-  /* And into the folders below it that we keep: a group's topics are part of
-   * the group, though each roster is its own (10.2). */
-  for (int i = 0; i < g_xgroup_n; i++)
-    if (s_eq(g_xgroup[i].role, "admin") && xgroup_below(g_xgroup[i].call, g_invite_gid + 1))
-      hal_xprs_group_invite(g_xgroup[i].call, s_len(g_xgroup[i].call), call, s_len(call));
   char m[64] = "Invited "; s_cat(m, call, sizeof(m));
   notify("info", m);
   screen_close();
@@ -3078,7 +3101,7 @@ void module_handle_event(void) {
           gid[n] = 0;
           const char *call = bar + 1;
           if (s_eq(val, "yes")) {
-            if (hal_xprs_group_invite(gid + 1, s_len(gid + 1), call, s_len(call)) != 0) {
+            if (invite_into(gid + 1, call) != 0) {
               notify("warning", wtr("msg.admin_invite", "Only the group's admin or a moderator can invite"));
               return;
             }

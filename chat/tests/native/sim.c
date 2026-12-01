@@ -643,7 +643,7 @@ static int32_t hk_invite(const char* g,uint32_t gl,const char* c,uint32_t cl){
   if(!gr || strcmp(grp_role(gr,me),"admin")) return -1;
   char list[256]; snprintf(list,sizeof list,"%.*s",(int)cl,c);
   for(char* t=strtok(list,","); t; t=strtok(0,",")){
-    if(!grp_role(gr,t)[0]) group_put(gr,t,"invited");
+    if(!grp_role(gr,t)[0]||!strcmp(grp_role(gr,t),"reader")) group_put(gr,t,"invited");
   }
   groups_changed(gr);
   return 0;
@@ -1299,6 +1299,21 @@ static void t_folders(void){
   cap_clear();
   ui(D,"{\"command\":\"prompt\",\"prompt_id\":\"xgjoin:#X5GULF\",\"prompt_value\":\"\"}");
   CHECK(!strcmp(grp_role(g,"X1DAVE"),"member") && f && !strcmp(grp_role(f,"X1DAVE"),"member"));
+
+  /* E follows the public group and reads a folder: asking to join from the
+   * folder asks the WHOLE group, once, and the admin's yes lets E into the
+   * group and every folder it keeps (one request, not one per folder). */
+  { int E=add_node("X1EVEE");
+    group_put(g,"X1EVEE","reader"); group_put(f,"X1EVEE","reader");
+    cap_clear(); load(E); open_room(E,"#X5F001"); send(E,"#X5F001","may I write here?");
+    CHECK(cap_contains("xgask:#X5GULF") && !cap_contains("xgask:#X5F001"));
+    CHECK(cap_contains("Ask to join Gulf net"));
+    cap_clear();
+    ui(A,"{\"command\":\"prompt\",\"prompt_id\":\"xgreq:#X5GULF|X1EVEE\",\"prompt_value\":\"yes\"}");
+    CHECK(!strcmp(grp_role(g,"X1EVEE"),"invited") && !strcmp(grp_role(f,"X1EVEE"),"invited"));
+    cap_clear(); pump(E);
+    ui(E,"{\"command\":\"prompt\",\"prompt_id\":\"xgjoin:#X5GULF\",\"prompt_value\":\"\"}");
+    CHECK(!strcmp(grp_role(g,"X1EVEE"),"member") && !strcmp(grp_role(f,"X1EVEE"),"member")); }
 
   /* A restart keeps the tree: the rail comes back with the folder under its
    * group (the parent is the core's answer, read again at init). */

@@ -2024,7 +2024,7 @@ TEST(the_admin_invites_from_the_member_panel_and_the_core_signs) {
   cap_clear();
   inbox_set("{\"command\":\"inviteuser_tap\",\"inviteuser_id\":\"go:X1NEAR\"}");
   module_handle_event();
-  CHECK(strcmp(mock_invited(), "#X5MINE:X1NEAR") == 0);
+  CHECK(strcmp(mock_invited(), "X5MINE:X1NEAR") == 0);
   CHECK(cap_contains("Invited X1NEAR"));
   /* A group is not somebody to invite, typed or picked. */
   cap_clear();
