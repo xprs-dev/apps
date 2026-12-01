@@ -29,7 +29,7 @@
         "name": "colls",
         "$type": "people",
         "empty_title": "No collections yet",
-        "empty": "To follow a collection somebody shared with you, tap the link button and paste what they sent. On a computer, + makes one from a folder.",
+        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste what they sent.",
         "layout": "headers"
       }
     ]

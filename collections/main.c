@@ -371,7 +371,9 @@ static const char *row_at(unsigned i)
 static void draw_list(void)
 {
     if (!hal_ui_attached()) return;
-    hidden("new_coll", !g_write);
+    /* Every host makes collections: the host's own picker reaches the
+     * folders a phone can share too (it asks for the access it needs). */
+    hidden("new_coll", 0);
     static const char *roles[] = {"own", "kept", "followed"};
     static const char *titles[] = {"Made here", "Kept here", "Followed"};
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"colls\",\"sections\":[", sizeof g_io);
@@ -458,7 +460,7 @@ static void coll_info(void)
     about("Signatures", b_eq(check, "ok") ? "every version signed by its admin"
                      : b_eq(check, "broken") ? "a version is NOT signed by its admin: nothing fetched" : "");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
-    hidden("c_add", !(own && g_write));
+    hidden("c_add", !own);
     hidden("c_submit", own);
     hidden("c_mods", !own);
     hidden("c_keep", !b_eq(g_role, "followed"));
@@ -1120,7 +1122,7 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "new_coll")) {
-        if (g_write) pick(PICK_NEW, "folder", "Choose the folder to share");
+        pick(PICK_NEW, "folder", "Choose the folder to share");
         return;
     }
     if (b_eq(cmd, "follow_open")) {
