@@ -29,7 +29,7 @@
         "name": "colls",
         "$type": "people",
         "empty_title": "No collections yet",
-        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste it.",
+        "empty": "To follow a collection somebody shared with you, tap the link button and paste what they sent. On a computer, + makes one from a folder.",
         "layout": "headers"
       }
     ]
@@ -64,23 +64,23 @@
             "icon": "upload"
           },
           {
-            "$": "action",
-            "name": "c_keep",
-            "label": "Keep a copy",
-            "icon": "download"
-          },
-          {
-            "$": "action",
-            "name": "c_ask",
-            "label": "Check for news",
-            "icon": "refresh"
-          },
-          {
             "$": "group",
             "$type": "menu",
             "icon": "more_vert",
             "tip": "More",
             "children": [
+              {
+                "$": "action",
+                "name": "c_keep",
+                "label": "Keep a copy",
+                "icon": "download"
+              },
+              {
+                "$": "action",
+                "name": "c_ask",
+                "label": "Check for news",
+                "icon": "refresh"
+              },
               {
                 "$": "action",
                 "name": "c_about",

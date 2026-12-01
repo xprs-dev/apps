@@ -887,7 +887,7 @@ static void draw_file(void)
     say(g_io);
 }
 
-static void open_file(const char *path, const char *ref)
+static void open_file(const char *path, const char *ref, const char *size)
 {
     b_cpy(g_fpath, path, sizeof g_fpath);
     b_cpy(g_fref, ref, sizeof g_fref);
@@ -902,6 +902,8 @@ static void open_file(const char *path, const char *ref)
     b_jesc(g_file, slash ? slash + 1 : g_fpath, sizeof g_file);
     b_cat(g_file, "\",\"ref\":\"", sizeof g_file);
     b_jesc(g_file, ref, sizeof g_file);
+    b_cat(g_file, "\",\"size\":\"", sizeof g_file);
+    b_jesc(g_file, size, sizeof g_file);
     b_cat(g_file, "\"},\"companions\":[]}", sizeof g_file);
     draw_file();
     if (!b_eq(g_role, "followed")) ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
@@ -1178,10 +1180,11 @@ static void on_command(void)
                 const char *p = a_first(o_arr(g_res, "files"));
                 for (unsigned i = b_atoi(id + 2); p && i; i--) p = a_next(p);
                 if (!p) return;
-                char path[512], ref[96];
+                char path[512], ref[96], size[24] = "";
                 o_get(p, "path", path, sizeof path);
                 o_get(p, "ref", ref, sizeof ref);
-                open_file(path, ref);
+                o_get(p, "size", size, sizeof size);
+                open_file(path, ref, size);
             }
             return;
         }
