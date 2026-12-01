@@ -440,8 +440,9 @@ static void coll_info(void)
         o_get(q, "id", id, sizeof id);
         if (b_eq(id, g_id)) { p = q; break; }
     }
-    char v[12] = "", files[12] = "", mode[12] = "", check[12] = "", news[12] = "";
+    char v[12] = "", files[12] = "", mode[12] = "", check[12] = "", news[12] = "", keeping[8] = "";
     if (p) {
+        o_get(p, "keeping", keeping, sizeof keeping);
         o_get(p, "version", v, sizeof v);
         o_get(p, "files", files, sizeof files);
         o_get(p, "mode", mode, sizeof mode);
@@ -449,11 +450,12 @@ static void coll_info(void)
         o_get(p, "news", news, sizeof news);
     }
     about_begin();
-    about("Made here", b_eq(g_role, "own") ? "signed with your key and served from here" : "");
+    about("Made here", b_eq(g_role, "own") ? "its own key is on this device, which adds files and serves it" : "");
     about("Held by", g_holder);
-    about("Kept", b_eq(g_role, "kept") ? "a whole copy, served from here too" : "");
+    about("Kept", b_eq(g_role, "kept") ? "a whole copy, served from here too"
+                  : b_eq(keeping, "true") ? "a whole copy is asked for: it arrives as the holder sends it" : "");
     if (b_atoi(files)) about("Files", files);
-    if (b_atoi(v)) about("Version", v);
+    (void)v;
     if (b_atoi(news)) about("New since you looked", news);
     about("New files", b_eq(mode, "wifi") ? "fetched on Wi-Fi" : b_eq(mode, "any") ? "fetched on any network"
                      : mode[0] ? "only told" : "");
@@ -463,7 +465,7 @@ static void coll_info(void)
     hidden("c_add", !own);
     hidden("c_submit", own);
     hidden("c_mods", !own);
-    hidden("c_keep", !b_eq(g_role, "followed"));
+    hidden("c_keep", !b_eq(g_role, "followed") || b_eq(keeping, "true"));
     hidden("c_ask", own);
     hidden("c_notify", own);
     hidden("c_wifi", own);
@@ -984,7 +986,7 @@ static void on_ready(const char *tag)
         char r[400];
         g_wait_appoint[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("A moderator now: they see what people send, and add it or not");
+            snack("Asked: they moderate once they accept");
             if (g_screen == SC_MODS) draw_mods();
         }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
@@ -1219,7 +1221,7 @@ static void on_command(void)
         if (b_eq(cmd, "c_mods")) {
             g_screen = SC_MODS;
             open_screen("Moderators", g_name[0] ? g_name : "Moderators");
-            nav(g_name[0] ? g_name : "Moderators");
+            nav("Moderators");
             draw_mods();
             return;
         }
