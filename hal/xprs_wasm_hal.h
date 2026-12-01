@@ -1661,7 +1661,7 @@ int32_t hal_bot_say(const char *wire, uint32_t wire_len);
  *   {"op":"open","req":R,"id":..,"path":..}  {"opened":bool}: a file of an
  *       own or kept collection, handed to the system's viewer
  *   A failure answers {"error":".."}.
- * Queued (0): follow {id,holder,prefix,mode}, keep {id,holder},
+ * Queued (0): follow {id,holder,prefix,mode,name}, keep {id,holder},
  * unfollow / ask / clear {id,prefix}, mode {id,prefix,mode}, forget {id}.
  * The list changes on `core.collections` ({"list":n}). A file is opened
  * with hal_media_add_source (callsign of the holder), hal_media_fetch and

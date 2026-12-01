@@ -307,7 +307,9 @@ static int act(const char *op, const char *k, const char *v)
     b_jesc(req, g_id, sizeof req);
     b_cat(req, "\",\"holder\":\"", sizeof req);
     b_jesc(req, g_holder, sizeof req);
-    b_cat(req, "\",\"prefix\":\"\"", sizeof req);
+    b_cat(req, "\",\"prefix\":\"\",\"name\":\"", sizeof req);
+    b_jesc(req, g_name, sizeof req);
+    b_cat(req, "\"", sizeof req);
     if (k) {
         b_cat(req, ",\"", sizeof req);
         b_cat(req, k, sizeof req);
@@ -396,7 +398,9 @@ static void draw_list(void)
                                : "{\"icon\":\"folder\",\"tint\":\"purple\",\"chevron\":true,\"id\":\"", sizeof g_io);
             b_num(g_io, i, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
-            b_jesc(g_io, name[0] ? name : id, sizeof g_io);
+            if (name[0]) b_jesc(g_io, name, sizeof g_io);
+            else if (holder[0]) { b_cat(g_io, "A collection from ", sizeof g_io); b_jesc(g_io, holder, sizeof g_io); }
+            else b_cat(g_io, "A collection being made", sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             if (b_atoi(files)) {
                 b_cat(g_io, files, sizeof g_io);
@@ -555,7 +559,12 @@ static const char *coll_title(void)
 {
     static char t[200];
     unsigned n = b_len(g_prefix);
-    if (!n) return g_name[0] ? g_name : g_id;
+    if (!n) {
+        if (g_name[0]) return g_name;
+        b_cpy(t, "A collection from ", sizeof t);
+        b_cat(t, g_holder[0] ? g_holder : "here", sizeof t);
+        return t;
+    }
     b_cpy(t, g_prefix, sizeof t);
     n = b_len(t);
     if (n && t[n - 1] == '/') t[--n] = 0;
@@ -847,33 +856,68 @@ static void drain_events(void)
     }
 }
 
-/* A collection as people pass it on: "<id> at <holder>", the id with or
- * without its ".zx", spaces around. Writes the id (with ".zx") and, when
- * [holder] is given and the line names one, the holder. 0: no id in it. */
-static int shared_line(const char *line, char *id, unsigned idn, char *holder, unsigned hn)
+/* A collection as people pass it on: "Field days \u00b7 <id> at <holder>"
+ * (what Share writes), or only "<id> at <holder>"; the id with or without
+ * its ".zx". The id is the long run of base64url letters; what comes before
+ * it is the name, the word after "at" the holder. Writes the id (with
+ * ".zx"), the name ('' when none) and, when [holder] is given, the holder.
+ * 0: no id in it. */
+static int is_b64u(char c)
 {
-    while (*line == ' ' || *line == '\t' || *line == '\n') line++;
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+static int shared_line(const char *line, char *id, unsigned idn, char *name, unsigned nn,
+                       char *holder, unsigned hn)
+{
+    const char *at = 0;
     unsigned n = 0;
-    while (line[n] && line[n] != ' ' && line[n] != '\t' && line[n] != '\n') n++;
-    if (n > 3 && line[n - 3] == '.' && line[n - 2] == 'z' && line[n - 1] == 'x') n -= 3;
-    if (n < 8 || n + 4 > idn) return 0;
-    for (unsigned i = 0; i < n; i++) {
-        char c = line[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'))
-            return 0;
-        id[i] = c;
+    for (const char *p = line; *p;) {
+        while (*p && !is_b64u(*p)) p++;
+        const char *q = p;
+        while (is_b64u(*q)) q++;
+        if (q - p >= 40 && (*q == 0 || *q == ' ' || *q == '\t' || *q == '\n' || *q == '.')) {
+            at = p;
+            n = (unsigned)(q - p);
+            break;
+        }
+        p = q;
     }
+    if (!at || n + 4 > idn) return 0;
+    for (unsigned i = 0; i < n; i++) id[i] = at[i];
     id[n] = 0;
     b_cat(id, ".zx", idn);
+    /* the name: before the id, without the separator */
+    unsigned k = (unsigned)(at - line);
+    while (k && (line[k - 1] == ' ' || line[k - 1] == '\t' || line[k - 1] == '-' || line[k - 1] == ':'
+                 || line[k - 1] == '(' || (unsigned char)line[k - 1] >= 0x80)) {
+        /* a UTF-8 separator (the middle dot, a dash) is dropped whole */
+        if ((unsigned char)line[k - 1] >= 0x80) {
+            unsigned j = k;
+            while (j && ((unsigned char)line[j - 1] & 0xC0) == 0x80) j--;
+            if (!j) break;
+            j--;
+            const unsigned char *u = (const unsigned char *)line + j;
+            int sep = (u[0] == 0xC2 && u[1] == 0xB7) || (u[0] == 0xE2 && u[1] == 0x80 && (u[2] == 0x94 || u[2] == 0x93));
+            if (!sep) break;
+            k = j;
+            continue;
+        }
+        k--;
+    }
+    unsigned s0 = 0;
+    while (s0 < k && (line[s0] == ' ' || line[s0] == '\t')) s0++;
+    unsigned m = 0;
+    for (unsigned i = s0; i < k && m + 1 < nn; i++) name[m++] = line[i];
+    name[m] = 0;
     if (holder) {
-        const char *q = line + n;
-        while (*q && *q != ' ') q++;
-        while (*q == ' ') q++;
+        const char *q = at + n;
+        if (q[0] == '.' && q[1] == 'z' && q[2] == 'x') q += 3;
+        while (*q == ' ' || *q == ')') q++;
         if (q[0] == 'a' && q[1] == 't' && q[2] == ' ') q += 3;
         while (*q == ' ') q++;
-        unsigned k = 0;
-        while (q[k] && q[k] != ' ' && q[k] != '\n' && k + 1 < hn) { holder[k] = q[k]; k++; }
-        holder[k] = 0;
+        unsigned j = 0;
+        while (q[j] && q[j] != ' ' && q[j] != '\n' && q[j] != ')' && j + 1 < hn) { holder[j] = q[j]; j++; }
+        holder[j] = 0;
     }
     return 1;
 }
@@ -929,11 +973,11 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "fo_go")) {
-        char line[200], id[80], holder[16], mode[12];
+        char line[300], id[80], holder[16], mode[12], name[96];
         m_get(g_msg, "fo_id", line, sizeof line);
         m_get(g_msg, "fo_holder", holder, sizeof holder);
         m_get(g_msg, "fo_mode", mode, sizeof mode);
-        if (!shared_line(line, id, sizeof id, holder[0] ? 0 : holder, sizeof holder)) {
+        if (!shared_line(line, id, sizeof id, name, sizeof name, holder[0] ? 0 : holder, sizeof holder)) {
             snack("Paste the collection as it was shared with you");
             return;
         }
@@ -949,6 +993,7 @@ static void on_command(void)
         }
         b_cpy(g_id, id, sizeof g_id);
         b_cpy(g_holder, holder, sizeof g_holder);
+        b_cpy(g_name, name, sizeof g_name);
         if (act("follow", "mode", mode[0] ? mode : "notify") != 0) { snack("Could not follow"); return; }
         snack("Following. Its holder is asked now.");
         say("{\"type\":\"ui.screen.close\"}");
@@ -1018,9 +1063,12 @@ static void on_command(void)
                 uint32_t n = hal_identity(who, sizeof who - 1);
                 who[n < sizeof who ? n : 0] = 0;
             }
-            b_cpy(t, g_id, sizeof t);
+            t[0] = 0;
+            if (g_name[0]) { b_cpy(t, g_name, sizeof t); b_cat(t, " \u00b7 ", sizeof t); }
+            unsigned n0 = b_len(t);
+            b_cat(t, g_id, sizeof t);
             unsigned n = b_len(t);
-            if (n > 3 && b_eq(t + n - 3, ".zx")) t[n - 3] = 0;
+            if (n > n0 + 3 && b_eq(t + n - 3, ".zx")) t[n - 3] = 0;
             b_cat(t, " at ", sizeof t);
             b_cat(t, who, sizeof t);
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Share ", sizeof g_io);
