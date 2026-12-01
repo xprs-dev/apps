@@ -204,6 +204,7 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 static char g_wait_accept[16], g_wait_appoint[16];
 static int g_moderating;          /* this profile moderates the open collection */
+static int g_asked;               /* its X6 asked this profile to moderate it */
 static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
 static char g_fetching[96];      /* a followed file being fetched to open */
 
@@ -486,7 +487,15 @@ static void draw_items(void)
         int n = hal_collections(req, b_len(req), g_subs, sizeof g_subs - 1);
         g_subs[n > 0 ? n : 0] = 0;
     }
+    if (g_asked && !g_prefix[0] && !g_found) {
+        b_cat(g_io, "{\"title\":\"Asked of you\",\"items\":[{\"icon\":\"groups\",\"tint\":\"teal\",\"id\":\"ask\","
+                    "\"title\":\"Moderate this collection\",\"subtitle\":\"See what people send to it, and add it or refuse it\","
+                    "\"buttons\":[{\"icon\":\"check\",\"action\":\"o_yes\",\"tip\":\"Accept\"},"
+                    "{\"icon\":\"close\",\"action\":\"o_no\",\"tip\":\"Decline\"}]}]}", sizeof g_io);
+        sec++;
+    }
     if (a_first(g_subs)) {
+        if (sec) b_cat(g_io, ",", sizeof g_io);
         b_cat(g_io, "{\"title\":\"Sent to you\",\"items\":[", sizeof g_io);
         int first = 1;
         for (const char *p = a_first(g_subs); p; p = a_next(p)) {
@@ -749,13 +758,10 @@ static void draw_mods(void)
     list[n > 0 ? n : 0] = 0;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"m_list\",\"sections\":[{\"title\":\"Moderators\",\"items\":[", sizeof g_io);
     int first = 1;
-    for (const char *p = list; *p; p++) {
-        if (*p != '"') continue;
-        char call[24];
-        unsigned k = 0;
-        for (p++; *p && *p != '"' && k + 1 < sizeof call; p++) call[k++] = *p;
-        call[k] = 0;
-        if (!*p) break;
+    for (const char *p = a_first(list); p; p = a_next(p)) {
+        char call[24], asked[8] = "";
+        o_get(p, "call", call, sizeof call);
+        o_get(p, "asked", asked, sizeof asked);
         if (!call[0]) continue;
         if (!first) b_cat(g_io, ",", sizeof g_io);
         first = 0;
@@ -765,8 +771,9 @@ static void draw_mods(void)
         b_cat(g_io, call, sizeof g_io);
         b_cat(g_io, "\",\"title\":\"", sizeof g_io);
         b_cat(g_io, call, sizeof g_io);
-        b_cat(g_io, "\",\"subtitle\":\"adds or refuses what people send\","
-                    "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"No longer a moderator\"}]}", sizeof g_io);
+        b_cat(g_io, b_eq(asked, "true") ? "\",\"subtitle\":\"asked, not answered yet\",\"dim\":true,"
+                                         : "\",\"subtitle\":\"adds or refuses what people send\",", sizeof g_io);
+        b_cat(g_io, "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"No longer a moderator\"}]}", sizeof g_io);
     }
     b_cat(g_io, "]}]}", sizeof g_io);
     say(g_io);
@@ -783,6 +790,9 @@ static void open_coll(unsigned i)
     char mod[8] = "";
     o_get(p, "moderating", mod, sizeof mod);
     g_moderating = b_eq(mod, "true");
+    char asked[8] = "";
+    o_get(p, "asked", asked, sizeof asked);
+    g_asked = b_eq(asked, "true");
     if (!g_id[0]) { snack("Not ready yet"); return; }
     g_prefix[0] = 0;
     g_screen = SC_COLL;
@@ -1192,6 +1202,15 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
+        if (b_eq(cmd, "o_yes") || b_eq(cmd, "o_no")) {
+            int yes = b_eq(cmd, "o_yes");
+            act("answer", "yes", yes ? "true" : "false");
+            g_asked = 0;
+            g_moderating = yes;
+            snack(yes ? "You moderate it now: what people send shows here" : "Declined");
+            draw_items();
+            return;
+        }
         if (b_eq(cmd, "c_mods")) {
             g_screen = SC_MODS;
             open_screen("Moderators", g_name[0] ? g_name : "Moderators");
