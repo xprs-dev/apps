@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.collections",
-  "version": "0.4.8",
+  "version": "0.4.9",
   "kind": "app",
   "title": "Collections",
   "description": "Collections: folders of files that change over time, made here, followed or kept from other stations.",

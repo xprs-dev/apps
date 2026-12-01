@@ -979,7 +979,10 @@ static void on_ready(const char *tag)
         char r[400];
         g_wait_create[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("Made. It is served from here.");
+            char card[8] = "";
+            o_get(r, "card", card, sizeof card);
+            snack(b_eq(card, "true") ? "Made, and kept on the memory card its files are on. It is served from here."
+                                     : "Made. It is served from here.");
             load_list();
             if (g_screen == SC_LIST) draw_list();
         }
