@@ -89,6 +89,12 @@
               },
               {
                 "$": "action",
+                "name": "c_mods",
+                "label": "Moderators",
+                "icon": "groups"
+              },
+              {
+                "$": "action",
                 "name": "c_share",
                 "label": "Share",
                 "icon": "share"
@@ -225,6 +231,35 @@
         "label": "Search",
         "icon": "search",
         "style": "primary"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Moderators",
+    "icon": "groups",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "m_add",
+            "label": "Add a moderator",
+            "icon": "person_add"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "m_list",
+        "$type": "people",
+        "layout": "headers",
+        "empty_title": "Only you decide",
+        "empty": "Add moderators: they see what people send to this collection, and add it or refuse it."
       }
     ]
   }

@@ -191,7 +191,7 @@ static char g_res[65536];        /* the last browse or search answer */
 static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
-enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH };
+enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
 
@@ -202,7 +202,8 @@ enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND };
 static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
-static char g_wait_accept[16];
+static char g_wait_accept[16], g_wait_appoint[16];
+static int g_moderating;          /* this profile moderates the open collection */
 static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
 static char g_fetching[96];      /* a followed file being fetched to open */
 
@@ -458,6 +459,7 @@ static void coll_info(void)
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     hidden("c_add", !(own && g_write));
     hidden("c_submit", own);
+    hidden("c_mods", !own);
     hidden("c_keep", !b_eq(g_role, "followed"));
     hidden("c_ask", own);
     hidden("c_notify", own);
@@ -477,7 +479,7 @@ static void draw_items(void)
     int sec = 0;
     /* Files people sent to an own collection, at its top (§2b.3). */
     g_subs[0] = 0;
-    if (b_eq(g_role, "own") && !g_prefix[0] && !g_found) {
+    if ((b_eq(g_role, "own") || g_moderating) && !g_prefix[0] && !g_found) {
         char req[160] = "{\"op\":\"submissions\",\"id\":\"";
         b_cat(req, g_id, sizeof req);
         b_cat(req, "\"}", sizeof req);
@@ -697,6 +699,13 @@ static void on_prompt(void)
 {
     char id[16], name[96];
     if (!m_get(g_msg, "prompt_id", id, sizeof id)) return;
+    if (b_eq(id, "m_who")) {
+        char who[40];
+        if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
+        for (char *c = who; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        ask(g_wait_appoint, "appoint", "id", g_id, "who", who, 0, 0);
+        return;
+    }
     if (b_eq(id, "s_note")) {
         char note[200], at[512];
         if (!m_get(g_msg, "prompt_input", note, sizeof note)) note[0] = 0;
@@ -730,6 +739,39 @@ static void on_prompt(void)
     snack("Making it: every file is read once and stored once");
 }
 
+static void draw_mods(void)
+{
+    char req[160] = "{\"op\":\"moderators\",\"id\":\"";
+    b_cat(req, g_id, sizeof req);
+    b_cat(req, "\"}", sizeof req);
+    char list[2048];
+    int n = hal_collections(req, b_len(req), list, sizeof list - 1);
+    list[n > 0 ? n : 0] = 0;
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"m_list\",\"sections\":[{\"title\":\"Moderators\",\"items\":[", sizeof g_io);
+    int first = 1;
+    for (const char *p = list; *p; p++) {
+        if (*p != '"') continue;
+        char call[24];
+        unsigned k = 0;
+        for (p++; *p && *p != '"' && k + 1 < sizeof call; p++) call[k++] = *p;
+        call[k] = 0;
+        if (!*p) break;
+        if (!call[0]) continue;
+        if (!first) b_cat(g_io, ",", sizeof g_io);
+        first = 0;
+        b_cat(g_io, "{\"id\":\"", sizeof g_io);
+        b_cat(g_io, call, sizeof g_io);
+        b_cat(g_io, "\",\"call\":\"", sizeof g_io);
+        b_cat(g_io, call, sizeof g_io);
+        b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+        b_cat(g_io, call, sizeof g_io);
+        b_cat(g_io, "\",\"subtitle\":\"adds or refuses what people send\","
+                    "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"No longer a moderator\"}]}", sizeof g_io);
+    }
+    b_cat(g_io, "]}]}", sizeof g_io);
+    say(g_io);
+}
+
 static void open_coll(unsigned i)
 {
     const char *p = row_at(i);
@@ -738,6 +780,9 @@ static void open_coll(unsigned i)
     o_get(p, "role", g_role, sizeof g_role);
     o_get(p, "holder", g_holder, sizeof g_holder);
     o_get(p, "name", g_name, sizeof g_name);
+    char mod[8] = "";
+    o_get(p, "moderating", mod, sizeof mod);
+    g_moderating = b_eq(mod, "true");
     if (!g_id[0]) { snack("Not ready yet"); return; }
     g_prefix[0] = 0;
     g_screen = SC_COLL;
@@ -914,10 +959,19 @@ static void on_ready(const char *tag)
         g_wait_accept[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
             o_get(r, "path", at, sizeof at);
-            b_cpy(g_io, "Added: ", sizeof g_io);
+            char sent[8] = "";
+            o_get(r, "sent", sent, sizeof sent);
+            b_cpy(g_io, b_eq(sent, "true") ? "Accepted; the collection adds it: " : "Added: ", sizeof g_io);
             b_cat(g_io, at, sizeof g_io);
             snack(g_io);
             if (g_screen == SC_COLL) browse();
+        }
+    } else if (g_wait_appoint[0] && b_eq(tag, g_wait_appoint)) {
+        char r[400];
+        g_wait_appoint[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            snack("A moderator now: they see what people send, and add it or not");
+            if (g_screen == SC_MODS) draw_mods();
         }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
@@ -1004,8 +1058,26 @@ static void on_command(void)
         if (g_screen == SC_LIST) draw_list();
         return;
     }
+    if (g_screen == SC_MODS) {
+        if (b_eq(cmd, "m_add")) {
+            say("{\"type\":\"ui.prompt\",\"id\":\"m_who\",\"title\":\"Add a moderator\","
+                "\"body\":\"They see what people send to this collection, and add it or refuse it. "
+                "Their callsign; they must have said something this device heard.\","
+                "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Add\"}");
+            return;
+        }
+        if (b_eq(cmd, "m_remove")) {
+            char who[40];
+            if (m_get(g_msg, "m_list_id", who, sizeof who) && who[0]) {
+                act("dismiss", "who", who);
+                snack("No longer a moderator");
+                draw_mods();
+            }
+            return;
+        }
+    }
     if (b_eq(cmd, "nav_back")) {
-        if (g_screen == SC_FILE || g_screen == SC_SEARCH) { reopen_coll(); return; }
+        if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS) { reopen_coll(); return; }
         if (g_screen == SC_COLL && g_found) { g_found = 0; browse(); return; }
         if (g_screen == SC_COLL && g_prefix[0]) {
             unsigned n = b_len(g_prefix);
@@ -1120,6 +1192,13 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
+        if (b_eq(cmd, "c_mods")) {
+            g_screen = SC_MODS;
+            open_screen("Moderators", g_name[0] ? g_name : "Moderators");
+            nav(g_name[0] ? g_name : "Moderators");
+            draw_mods();
+            return;
+        }
         if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "file", "Choose the file to send"); return; }
         if (b_eq(cmd, "s_accept") || b_eq(cmd, "s_refuse")) {
             char id[40];
