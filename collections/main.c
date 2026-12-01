@@ -615,6 +615,16 @@ static void browse(void)
 static void draw_items(void);
 static void coll_info(void);
 
+/* The collection's name, or who holds it while its name is not known. */
+static const char *coll_title_top(void)
+{
+    static char t[120];
+    if (g_name[0]) return g_name;
+    b_cpy(t, "A collection from ", sizeof t);
+    b_cat(t, g_holder[0] ? g_holder : "here", sizeof t);
+    return t;
+}
+
 static const char *coll_title(void)
 {
     static char t[200];
@@ -712,6 +722,16 @@ static void on_prompt(void)
 {
     char id[16], name[96];
     if (!m_get(g_msg, "prompt_id", id, sizeof id)) return;
+    if (b_eq(id, "c_forget")) {
+        char v[8] = "";
+        m_get(g_msg, "prompt_value", v, sizeof v);
+        act("forget", 0, 0);
+        say("{\"type\":\"ui.screen.close\"}");
+        g_screen = SC_LIST;
+        load_list();
+        draw_list();
+        return;
+    }
     if (b_eq(id, "m_who")) {
         char who[40];
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
@@ -1130,6 +1150,9 @@ static void on_command(void)
     if (b_eq(cmd, "follow_open")) {
         g_screen = SC_FOLLOW;
         open_screen("Follow", "Follow a collection");
+        field_str("fo_id", "");
+        field_str("fo_holder", "");
+        field_str("fo_mode", "notify");
         return;
     }
     if (b_eq(cmd, "fo_go")) {
@@ -1195,7 +1218,7 @@ static void on_command(void)
         if (b_eq(cmd, "c_about")) {
             coll_info();
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"", sizeof g_io);
-            b_jesc(g_io, g_name[0] ? g_name : "This collection", sizeof g_io);
+            b_jesc(g_io, coll_title_top(), sizeof g_io);
             b_cat(g_io, "\",\"body\":\"", sizeof g_io);
             b_jesc(g_io, g_about_txt, sizeof g_io);
             b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
@@ -1260,7 +1283,7 @@ static void on_command(void)
             b_cat(t, " at ", sizeof t);
             b_cat(t, who, sizeof t);
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Share ", sizeof g_io);
-            b_jesc(g_io, g_name[0] ? g_name : "this collection", sizeof g_io);
+            b_jesc(g_io, coll_title_top(), sizeof g_io);
             b_cat(g_io, "\",\"body\":\"Whoever gets this line follows it with Follow a collection.\\n\\n", sizeof g_io);
             b_jesc(g_io, t, sizeof g_io);
             b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
@@ -1269,10 +1292,21 @@ static void on_command(void)
             say(g_io);
             return;
         }
-        if (b_eq(cmd, "c_unfollow") || b_eq(cmd, "c_forget")) {
+        if (b_eq(cmd, "c_forget")) {
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_forget\",\"title\":\"Remove ", sizeof g_io);
+            b_jesc(g_io, coll_title_top(), sizeof g_io);
+            b_cat(g_io, "?\",\"body\":\"It leaves this list and is no longer served from here, so people "
+                        "following it stop getting news. Its file stays on this device.\","
+                        "\"confirm\":\"Remove\"}", sizeof g_io);
+            say(g_io);
+            return;
+        }
+        if (b_eq(cmd, "c_unfollow")) {
             act(b_eq(cmd, "c_forget") ? "forget" : "unfollow", 0, 0);
             say("{\"type\":\"ui.screen.close\"}");
             g_screen = SC_LIST;
+            load_list();
+            draw_list();
             return;
         }
         if (b_eq(cmd, "f_open")) { open_now(g_fpath, g_fref); return; }
