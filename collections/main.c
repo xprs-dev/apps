@@ -202,6 +202,8 @@ enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND };
 static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
+/* The name of the collection asked for and not made yet (its row shows). */
+static char g_making[96];
 static char g_wait_accept[16], g_wait_appoint[16];
 static int g_moderating;          /* this profile moderates the open collection */
 static int g_asked;               /* its X6 asked this profile to moderate it */
@@ -369,19 +371,42 @@ static const char *row_at(unsigned i)
 
 /* ── Collections ──────────────────────────────────────────────────────── */
 /* The work on a collection row [p] (making it, adding to it): its
- * subtitle into [sub], its progress as "0.35" into [bar]; 0 when none. */
+ * subtitle into [sub], its progress as "0.35" into [bar] ("-1" while how
+ * much there is is not known yet: a moving bar); 0 when none. */
 static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
 {
     /* Within this row only: the rows after it in the list have jobs too. */
     const char *j = wapp_ai__get(p, j_end(p), "job");
     if (!j || *j != '{') return 0;
-    char state[16] = "", kind[12] = "", done[16] = "", files[16] = "", pct[8] = "0";
+    char state[16] = "", phase[16] = "", kind[12] = "", done[16] = "", files[16] = "", pct[8] = "0",
+         bytes[24] = "";
     o_get(j, "state", state, sizeof state);
+    if (b_eq(state, "queued")) {
+        b_cpy(sub, "Waits for the collection before it", sn);
+        b_cpy(bar, "0", bn);
+        return 1;
+    }
     if (!b_eq(state, "running")) return 0;
+    o_get(j, "phase", phase, sizeof phase);
     o_get(j, "kind", kind, sizeof kind);
     o_get(j, "done", done, sizeof done);
     o_get(j, "files", files, sizeof files);
     o_get(j, "percent", pct, sizeof pct);
+    if (b_eq(phase, "looking") || !phase[0]) {
+        /* How much there is is not known yet: what was found so far. */
+        o_get(j, "bytes", bytes, sizeof bytes);
+        unsigned long long b = 0;
+        for (const char *q = bytes; *q >= '0' && *q <= '9'; q++) b = b * 10 + (unsigned)(*q - '0');
+        b_cpy(sub, "Looking at the folder  \u00b7  ", sn);
+        b_cat(sub, files[0] ? files : "0", sn);
+        b_cat(sub, " files", sn);
+        if (b) {
+            b_cat(sub, ", ", sn);
+            b_size(sub, b, sn);
+        }
+        b_cpy(bar, "-1", bn);
+        return 1;
+    }
     /* Short enough for a phone in portrait: the percentage must show. */
     b_cpy(sub, pct, sn);
     b_cat(sub, "%  \u00b7  ", sn);
@@ -411,6 +436,16 @@ static void draw_list(void)
     for (int r = 0; r < 3; r++) {
         int any = 0;
         unsigned i = 0;
+        if (r == 0 && g_wait_create[0]) {
+            /* Asked to make one, not made yet: on the list at once, so
+             * nobody thinks nothing happened. */
+            b_cat(g_io, "{\"title\":\"Made here\",\"items\":[{\"icon\":\"folder\",\"tint\":\"blue\","
+                        "\"id\":\"making\",\"title\":\"", sizeof g_io);
+            b_jesc(g_io, g_making, sizeof g_io);
+            b_cat(g_io, "\",\"subtitle\":\"Getting ready\",\"progress\":-1}", sizeof g_io);
+            sec++;
+            any = 1;
+        }
         for (const char *p = a_first(g_list); p; p = a_next(p), i++) {
             char role[12], name[96], id[80], holder[16], v[12], files[12], news[12];
             o_get(p, "role", role, sizeof role);
@@ -664,7 +699,11 @@ static void browse(void)
 {
     g_found = 0;
     g_res[0] = 0;
-    draw_items();
+    /* Until the folder is answered it is opening, not empty: "Nothing here
+     * yet" for the seconds a big catalog takes read as a lost collection. */
+    say("{\"type\":\"ui.people.set\",\"field\":\"c_items\",\"sections\":[{\"items\":["
+        "{\"icon\":\"folder_open\",\"tint\":\"amber\",\"id\":\"opening\","
+        "\"title\":\"Opening\",\"progress\":-1}]}]}");
     ask(g_wait_browse, "browse", "id", g_id, "prefix", g_prefix, 0, 0);
 }
 
@@ -825,7 +864,9 @@ static void on_prompt(void)
     }
     if (!g_dir[0]) return;
     ask(g_wait_create, "create", "name", name, "folder", g_dir, 0, 0);
+    b_cpy(g_making, name, sizeof g_making);
     snack("Making it: each file is read once and stays where it is. The list shows how far it got.");
+    if (g_screen == SC_LIST) draw_list();
 }
 
 static void draw_mods(void)
@@ -1040,14 +1081,18 @@ static void on_ready(const char *tag)
             (void)card;
             snack("Made. Its files are being listed: the list shows how far it got.");
             load_list();
-            if (g_screen == SC_LIST) draw_list();
         }
+        if (g_screen == SC_LIST) draw_list();
     } else if (g_wait_add[0] && b_eq(tag, g_wait_add)) {
         char r[200];
         g_wait_add[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("Added as a new version");
-            if (g_screen == SC_COLL) browse();
+            char q[8] = "";
+            o_get(r, "queued", q, sizeof q);
+            snack(b_eq(q, "true") ? "Waits for the collection before it: the list shows when it starts"
+                                  : "Adding: its files are listed as they are read");
+            load_list();
+            if (g_screen == SC_COLL) draw_items();
         }
     } else if (g_wait_accept[0] && b_eq(tag, g_wait_accept)) {
         char r[600], at[512];
