@@ -1670,6 +1670,13 @@ int32_t hal_bot_say(const char *wire, uint32_t wire_len);
  *       (asked: not accepted yet, 10.3.1)
  * appoint {req,id,who} (answered {"ok":true} or {"error"}), dismiss {id,who},
  * answer {id,yes} (accept or decline being asked to moderate),
+ * cancel {id} (stops making or adding to it: what is listed stays). A row of
+ * a collection being worked on carries "job": {kind (create|add), state,
+ * files, done, bytes, bytesDone, percent, current}; its progress comes on
+ * core.collections as {"progress":X6,...the same}, twice a second at most.
+ * create and add list the files by reference: nothing is copied, and they
+ * answer as soon as the collection is made ({"id","path","files"}).
+ *
  * submit {id,ref,size,name,at,note} (a file:token this device holds, sent
  * to the X6), refuse {id,sub} (hide:message signed as the X6),
  * unfollow / ask / clear {id,prefix}, mode {id,prefix,mode}, forget {id}.

@@ -368,6 +368,36 @@ static const char *row_at(unsigned i)
 }
 
 /* ── Collections ──────────────────────────────────────────────────────── */
+/* The work on a collection row [p] (making it, adding to it): its
+ * subtitle into [sub], its progress as "0.35" into [bar]; 0 when none. */
+static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
+{
+    /* Within this row only: the rows after it in the list have jobs too. */
+    const char *j = wapp_ai__get(p, j_end(p), "job");
+    if (!j || *j != '{') return 0;
+    char state[16] = "", kind[12] = "", done[16] = "", files[16] = "", pct[8] = "0";
+    o_get(j, "state", state, sizeof state);
+    if (!b_eq(state, "running")) return 0;
+    o_get(j, "kind", kind, sizeof kind);
+    o_get(j, "done", done, sizeof done);
+    o_get(j, "files", files, sizeof files);
+    o_get(j, "percent", pct, sizeof pct);
+    b_cpy(sub, b_eq(kind, "create") ? "Making it: " : "Adding: ", sn);
+    b_cat(sub, done, sn);
+    b_cat(sub, " of ", sn);
+    b_cat(sub, files, sn);
+    b_cat(sub, " files read  \u00b7  ", sn);
+    b_cat(sub, pct, sn);
+    b_cat(sub, "%", sn);
+    unsigned v = b_atoi(pct);
+    b_cpy(bar, v >= 100 ? "1" : "0.", bn);
+    if (v < 100) {
+        if (v < 10) b_cat(bar, "0", bn);
+        b_num(bar, v, bn);
+    }
+    return 1;
+}
+
 static void draw_list(void)
 {
     if (!hal_ui_attached()) return;
@@ -409,7 +439,14 @@ static void draw_list(void)
             else if (holder[0]) { b_cat(g_io, "A collection from ", sizeof g_io); b_jesc(g_io, holder, sizeof g_io); }
             else b_cat(g_io, "A collection being made", sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-            if (b_atoi(files)) {
+            char jsub[120], jbar[8];
+            int working = job_of(p, jsub, sizeof jsub, jbar, sizeof jbar);
+            if (working) {
+                b_jesc(g_io, jsub, sizeof g_io);
+                b_cat(g_io, "\",\"progress\":", sizeof g_io);
+                b_cat(g_io, jbar, sizeof g_io);
+                b_cat(g_io, ",\"buttons\":[{\"icon\":\"close\",\"action\":\"j_cancel\",\"tip\":\"Stop\"}],\"detail\":\"", sizeof g_io);
+            } else if (b_atoi(files)) {
                 b_cat(g_io, files, sizeof g_io);
                 b_cat(g_io, b_eq(files, "1") ? " file" : " files", sizeof g_io);
             }
@@ -491,7 +528,26 @@ static void draw_items(void)
         int n = hal_collections(req, b_len(req), g_subs, sizeof g_subs - 1);
         g_subs[n > 0 ? n : 0] = 0;
     }
+    {
+        const char *me = 0;
+        for (const char *q = a_first(g_list); q; q = a_next(q)) {
+            char qid[80];
+            o_get(q, "id", qid, sizeof qid);
+            if (b_eq(qid, g_id)) { me = q; break; }
+        }
+        char jsub[120], jbar[8];
+        if (me && !g_prefix[0] && !g_found && job_of(me, jsub, sizeof jsub, jbar, sizeof jbar)) {
+            b_cat(g_io, "{\"title\":\"Working on it\",\"items\":[{\"icon\":\"hourglass_empty\",\"tint\":\"teal\",\"id\":\"job\","
+                        "\"title\":\"The files stay where they are\",\"subtitle\":\"", sizeof g_io);
+            b_jesc(g_io, jsub, sizeof g_io);
+            b_cat(g_io, "\",\"progress\":", sizeof g_io);
+            b_cat(g_io, jbar, sizeof g_io);
+            b_cat(g_io, ",\"buttons\":[{\"icon\":\"close\",\"action\":\"c_cancel\",\"tip\":\"Stop\"}]}]}", sizeof g_io);
+            sec++;
+        }
+    }
     if (g_asked && !g_prefix[0] && !g_found) {
+        if (sec) b_cat(g_io, ",", sizeof g_io);
         b_cat(g_io, "{\"title\":\"Asked of you\",\"items\":[{\"icon\":\"groups\",\"tint\":\"teal\",\"id\":\"ask\","
                     "\"title\":\"Moderate this collection\",\"subtitle\":\"See what people send to it, and add it or refuse it\","
                     "\"buttons\":[{\"icon\":\"check\",\"action\":\"o_yes\",\"tip\":\"Accept\"},"
@@ -713,7 +769,7 @@ static void on_picked(void)
         unsigned n = b_len(at);
         if (n && at[n - 1] == '/') at[n - 1] = 0;
         ask(g_wait_add, "add", "id", g_id, "from", path, "at", at);
-        snack("Adding: only what is new is stored");
+        snack("Adding: the files stay where they are. The collection shows how far it got.");
     }
 }
 
@@ -769,7 +825,7 @@ static void on_prompt(void)
     }
     if (!g_dir[0]) return;
     ask(g_wait_create, "create", "name", name, "folder", g_dir, 0, 0);
-    snack("Making it: every file is read once and stored once");
+    snack("Making it: each file is read once and stays where it is. The list shows how far it got.");
 }
 
 static void draw_mods(void)
@@ -981,8 +1037,8 @@ static void on_ready(const char *tag)
         if (take(tag, r, sizeof r) && !failed(r)) {
             char card[8] = "";
             o_get(r, "card", card, sizeof card);
-            snack(b_eq(card, "true") ? "Made, and kept on the memory card its files are on. It is served from here."
-                                     : "Made. It is served from here.");
+            (void)card;
+            snack("Made. Its files are being listed: the list shows how far it got.");
             load_list();
             if (g_screen == SC_LIST) draw_list();
         }
@@ -1031,8 +1087,20 @@ static void drain_events(void)
             media_moved();
         } else if (b_starts(g_topic, "core.collections")) {
             char tag[16];
+            char pid[80], state[16] = "";
             if (o_get(g_ev, "ready", tag, sizeof tag)) {
                 on_ready(tag);
+            } else if (o_get(g_ev, "progress", pid, sizeof pid)) {
+                o_get(g_ev, "state", state, sizeof state);
+                load_list();
+                if (g_screen == SC_LIST) draw_list();
+                else if (g_screen == SC_COLL && b_eq(pid, g_id)) {
+                    coll_info();
+                    if (!b_eq(state, "running") && !g_wait_browse[0]) browse();
+                    else draw_items();
+                }
+                if (b_eq(state, "done")) snack("Done: every file is listed, and stays where it is");
+                else if (b_eq(state, "failed")) snack("It stopped: try adding the folder again");
             } else {
                 load_list();
                 if (g_screen == SC_LIST) draw_list();
@@ -1141,6 +1209,18 @@ static void on_command(void)
         draw_list();
         return;
     }
+    if (b_eq(cmd, "j_cancel")) {
+        char i[12], cid[80];
+        if (!m_get(g_msg, "colls_id", i, sizeof i)) return;
+        const char *p = row_at(b_atoi(i));
+        if (!p || !o_get(p, "id", cid, sizeof cid)) return;
+        b_cpy(g_io, "{\"op\":\"cancel\",\"id\":\"", sizeof g_io);
+        b_jesc(g_io, cid, sizeof g_io);
+        b_cat(g_io, "\"}", sizeof g_io);
+        hal_collections(g_io, b_len(g_io), 0, 0);
+        snack("Stopping: what is listed stays listed");
+        return;
+    }
     if (b_eq(cmd, "colls_tap")) {
         char id[12];
         if (m_get(g_msg, "colls_id", id, sizeof id)) open_coll(b_atoi(id));
@@ -1235,6 +1315,11 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
+        if (b_eq(cmd, "c_cancel")) {
+            act("cancel", 0, 0);
+            snack("Stopping: what is listed stays listed");
+            return;
+        }
         if (b_eq(cmd, "o_yes") || b_eq(cmd, "o_no")) {
             int yes = b_eq(cmd, "o_yes");
             act("answer", "yes", yes ? "true" : "false");
