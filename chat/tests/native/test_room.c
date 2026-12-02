@@ -3006,6 +3006,73 @@ TEST(words_that_look_like_a_marker_stay_as_typed) {
 }
 
 /* Every other kind of conversation, sent and received. */
+
+/* A long message (6.6), as the archive answers it: the rejoined record (519
+ * bytes, longer than one packet) and its parts. Taken from the live archive
+ * on 2026-12-01, where the Global chat showed it twice: once whole, once cut
+ * at "The raspber" -- 399 bytes into the record. */
+#define LONG_TEXT "The global chat here is a collection of messages on multiple servers (archivers) so messages don't get deleted unless flagged messages for spam/abuse.\xe2\x80\xa8\xe2\x80\xa8On smaller devices like the esp32 without memory card it can store about 4000 messages on the weakest model.\xe2\x80\xa8\xe2\x80\xa8The raspberry pi at X3PTZM is archiving half million misc messages (e.g. observations, pings) and used abou 50MB so storage isn't an issue."
+static void long_history(const char *from, const char *id, int own) {
+  static char h[8000];
+  snprintf(h, sizeof h,
+    "[{\"ts\":1796155883,\"bearer\":\"lan\",\"from\":\"%s\",\"to\":\"\",\"type\":\"message\",\"id\":\"%s\",\"own\":%s,\"sig\":\"verified\","
+    "\"wire\":\"t:message f:%s ts:2026-12-01_20:11:23 r:4fb3d2 sig:c2crR9M-x7A2Q2oNokT640nnluhiOAeBhyadj1y1cdZMSrsD40mabcdefghij m:" LONG_TEXT "\"},"
+    "{\"ts\":1796155883,\"bearer\":\"lan\",\"from\":\"%s\",\"to\":\"\",\"type\":\"message\",\"id\":\"cf4538\",\"own\":%s,\"sig\":\"unverified\","
+    "\"wire\":\"t:message f:%s ts:2026-12-01_20:11:23 r:4fb3d2 n:3/4 m:weakest model.\\u2028\\u2028The raspberry pi at X3PTZM\"},"
+    "{\"ts\":1796155883,\"bearer\":\"lan\",\"from\":\"%s\",\"to\":\"\",\"type\":\"message\",\"id\":\"e9e780\",\"own\":%s,\"sig\":\"unverified\","
+    "\"wire\":\"t:message f:%s ts:2026-12-01_20:11:23 r:4fb3d2 n:1/4 m:The global chat here is a collection\"}]",
+    from, id, own ? "true" : "false", from, from, own ? "true" : "false", from, from, own ? "true" : "false", from);
+  mock_set_history(h);
+}
+/* Bubbles the host would draw with [needle]: it keys them on "mid", so the
+ * same message sent again (the backfill, then opening the room) is one. */
+static int bubbles_with(const char *needle) {
+  static char seen[16][8]; int n = 0;
+  for (int i = 0; i < cap_n(); i++) {
+    const char *m = cap_nth(i);
+    if (!strstr(m, "ui.convo.msg") || !strstr(m, needle)) continue;
+    const char *k = strstr(m, "\"mid\":\""); char mid[8] = "";
+    if (k) { k += 7; int j = 0; while (k[j] && k[j] != '"' && j < 7) { mid[j] = k[j]; j++; } mid[j] = 0; }
+    int dup = 0;
+    for (int j = 0; j < n; j++) if (!strcmp(seen[j], mid)) dup = 1;
+    if (!dup && n < 16) { strcpy(seen[n], mid); n++; }
+  }
+  return n;
+}
+
+TEST(a_long_message_from_the_archive_shows_once_and_whole) {
+  fresh();
+  long_history("X1PEER", "e46175", 0);
+  module_destroy(); cap_clear();
+  module_init(); module_handle_event();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  CHECK(bubbles_with("The global chat here") == 1);   /* not a part as well */
+  CHECK(bubbles_with("storage isn't an issue.") == 1); /* not cut at 399 bytes */
+  mock_set_history("[]");
+}
+
+TEST(my_long_message_read_back_from_the_archive_stays_one_bubble) {
+  fresh();
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#GLOBAL\",\"rooms_input\":\"" LONG_TEXT "\"}");
+  module_handle_event();
+  const char *m = cap_find("ui.convo.msg");
+  CHECK(m != 0);
+  char mid[8] = "";
+  { const char *k = m ? strstr(m, "\"mid\":\"") : 0; if (k) { k += 7; int i = 0; while (k[i] && k[i] != '"' && i < 7) { mid[i] = k[i]; i++; } mid[i] = 0; } }
+  CHECK(mid[0]);
+  /* A restart: the room is drawn from its own store, then the archive's copy
+   * of the same message (same section 5 id, filed as ours) is read back. */
+  long_history("X1SELF", mid, 1);
+  module_destroy(); cap_clear();
+  module_init(); module_handle_event();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  CHECK(bubbles_with("The global chat here") == 1);
+  CHECK(bubbles_with("storage isn't an issue.") == 1);
+  mock_set_history("[]");
+}
+
 TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
   fresh();
   /* Closed group. */
@@ -3049,6 +3116,8 @@ int main(void) {
   run_a_one_to_one_reopened_shows_the_same_words();
   run_words_that_look_like_a_marker_stay_as_typed();
   run_a_reply_in_every_kind_of_room_shows_only_the_words();
+  run_a_long_message_from_the_archive_shows_once_and_whole();
+  run_my_long_message_read_back_from_the_archive_stays_one_bubble();
   run_a_group_admin_is_offered_a_new_folder_from_the_group_itself();
   run_public_groups_are_ranked_three_ways_and_a_row_opens_the_group();
   run_the_global_room_is_quiet_until_a_person_asks();

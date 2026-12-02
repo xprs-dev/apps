@@ -14,7 +14,6 @@
 static int scoped_room(const char *id) {
   return s_eq(id, LOCAL) || s_eq(id, REGIONAL) || s_eq(id, GLOBAL);
 }
-#define BODY_MAX 900
 #define TAIL 50
 #define ROOM_H_MAX 8
 /* Most late arrivals a room keeps a mark for, and most rows a jump to one
@@ -521,9 +520,9 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
    * in the words is shown as the reply it was (room_admit keeps new ones out). */
   char t[8]; fmt_time_at(t, ts);
   char dstr[12]; fmt_date_at(dstr, ts);
-  /* 1400: a 900-byte body doubles under escaping in the worst case, and the
-   * old 640 silently truncated the JSON, which the host then refused. */
-  static char m[1400];
+  /* A body doubles under escaping in the worst case, and the old 640
+   * silently truncated the JSON, which the host then refused. */
+  static char m[MSG_JSON_MAX];
   s_cpy(m, "{\"type\":\"ui.convo.msg\",\"id\":\"", sizeof(m));
   jesc(m, sizeof(m), id);
   s_cat(m, "\",\"dir\":\"", sizeof(m)); s_cat(m, dir, sizeof(m));
@@ -581,7 +580,7 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
  * open -- the reader always taps, only the passphrase persists. */
 void room_reveal(const char *mid, const char *text) {
   if (!mid || !mid[0] || !g_open[0]) return;
-  static char m[1400];
+  static char m[MSG_JSON_MAX];
   s_cpy(m, "{\"type\":\"ui.convo.reveal\",\"id\":\"", sizeof(m));
   jesc(m, sizeof(m), g_open);
   s_cat(m, "\",\"mid\":\"", sizeof(m)); jesc(m, sizeof(m), mid);
@@ -1395,7 +1394,7 @@ static void emit_tail(const char *id, int h) {
   if (n == -2) { log1("[chat] open: the newest twelve messages do not fit the reply buffer"); return; }
   if (n <= 0) return;
   const char *cur = g_q;
-  static char row[1400];
+  static char row[ROW_MAX];
   while (next_object(&cur, row, sizeof(row))) emit_stored(id, h, row);
   /* Hearts on those bubbles. */
   pj_t p; pj_init(&p); pj_int(&p, limit);
@@ -1571,7 +1570,7 @@ void room_around(const char *id, const char *mid) {
     if (n == -2) { if (page <= 3) break; page /= 2; continue; }
     if (n <= 0) break;
     first = 0;
-    const char *cur = g_q; static char r[1400];
+    const char *cur = g_q; static char r[ROW_MAX];
     int got = 0;
     while (next_object(&cur, r, sizeof(r))) {
       emit_stored(id, h, r);
@@ -1832,7 +1831,7 @@ void status_publish(void) {
       "ts=(SELECT max(ts) FROM statuses WHERE call=s.call) "
       "ORDER BY mine DESC, seen ASC, ts DESC LIMIT 30", pj_done(&p), g_q, sizeof(g_q));
   if (n > 0) {
-    const char *cur = g_q; char row[1400]; int first = 1;
+    const char *cur = g_q; static char row[ROW_MAX]; int first = 1;
     while (next_object(&cur, row, sizeof(row))) {
       char id[24], call[16], body[BODY_MAX + 1];
       jstr(row, "id", id, sizeof(id));

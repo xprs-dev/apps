@@ -60,7 +60,7 @@
 /* ── state ──────────────────────────────────────────────────────────── */
 static char g_call[16] = "N0CALL";   /* replaced at init by hal_identity() */
 static int  g_chan_local = 1;        /* Settings: the Local room switch (KV "chan") */
-static char g_redact_text[900];      /* marked ((..)) text awaiting a compose passphrase (9.2.1) */
+static char g_redact_text[BODY_MAX + 1];      /* marked ((..)) text awaiting a compose passphrase (9.2.1) */
 static const char *s_find(const char *hay, const char *needle);
 static uint64_t g_xroom_fill_at;     /* epoch of the last archive refill */
 
@@ -657,19 +657,26 @@ static int xroom_backfill(void) {
 }
 
 static int xroom_backfill_one(const char *room, const char *scope, int *read) {
-  char q[160] = "{\"limit\":60,\"types\":[\"message\"],\"to\":[\"\"],\"scope\":\"";
-  s_cat(q, scope, sizeof(q)); s_cat(q, "\"", sizeof(q));
-  uint64_t since = room_max_ts(room);
-  if (since > 300) {
-    char st[24]; xprs_stamp(st, sizeof(st), since - 300);
-    s_cat(q, ",\"since\":\"", sizeof(q)); s_cat(q, st, sizeof(q)); s_cat(q, "\"", sizeof(q));
+  /* Sixty rows, fewer when long messages make the answer too big for the
+   * buffer: halving until it fits, rather than skipping the room. */
+  int32_t n = -1;
+  for (unsigned limit = 60; limit >= 4 && n < 0; limit /= 2) {
+    char q[200] = "{\"limit\":";
+    char lb[8]; u_itoa(limit, lb); s_cat(q, lb, sizeof(q));
+    s_cat(q, ",\"types\":[\"message\"],\"to\":[\"\"],\"scope\":\"", sizeof(q));
+    s_cat(q, scope, sizeof(q)); s_cat(q, "\"", sizeof(q));
+    uint64_t since = room_max_ts(room);
+    if (since > 300) {
+      char st[24]; xprs_stamp(st, sizeof(st), since - 300);
+      s_cat(q, ",\"since\":\"", sizeof(q)); s_cat(q, st, sizeof(q)); s_cat(q, "\"", sizeof(q));
+    }
+    s_cat(q, "}", sizeof(q));
+    n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
   }
-  s_cat(q, "}", sizeof(q));
-  int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
   if (n < 0) {
     char lg[112] = "[chat] backfill: reply needs ";
     char nb[16]; u_itoa((unsigned)(-n), nb);
-    s_cat(lg, nb, sizeof(lg)); s_cat(lg, " bytes, buffer is 32767 -- skipped", sizeof(lg));
+    s_cat(lg, nb, sizeof(lg)); s_cat(lg, " bytes even for four rows -- skipped", sizeof(lg));
     log1(lg);
     return 0;
   }
@@ -684,16 +691,16 @@ static int xroom_backfill_one(const char *room, const char *scope, int *read) {
       while (*cur && *cur != '{') cur++;
       if (!*cur) break;
       at[rows++] = cur;
-      char skip[1400]; const char *c2 = cur;
+      static char skip[ROW_MAX]; const char *c2 = cur;
       if (!next_object(&c2, skip, sizeof(skip))) break;
       cur = c2;
     } }
   int kept = 0;
   for (int k = rows - 1; k >= 0; k--) {
-    static char slice[1400];
+    static char slice[ROW_MAX];
     const char *c2 = at[k];
     if (!next_object(&c2, slice, sizeof(slice))) continue;
-    char wire[400] = "", from[24] = "", id[24] = "", bearer[12] = "", sig[16] = "";
+    static char wire[WIRE_MAX]; wire[0] = 0; char from[24] = "", id[24] = "", bearer[12] = "", sig[16] = "";
     jstr(slice, "wire", wire, sizeof(wire));
     jstr(slice, "from", from, sizeof(from));
     jstr(slice, "id", id, sizeof(id));
@@ -717,7 +724,7 @@ static int xroom_backfill_one(const char *room, const char *scope, int *read) {
     const char *xroom = xroom_of(scope);
     if (!xroom) continue;
     int mine = jbool_def(slice, "own", 0) || is_self_call(from);
-    char body[400];
+    static char body[BODY_MAX + 1];
     if (!wire_body(wire, body, sizeof(body))) continue;
     char parent[8] = ""; wire_key(wire, "r", parent, sizeof(parent));
     /* 9.2.1: an `xr:` field means part of this is behind a passphrase. The live
@@ -799,7 +806,7 @@ static unsigned room_want(const char *room) {
 static int32_t say(const char *room, const char *text, const char *r,
                    const char *react, const char *edit, const char *withdraw,
                    const char *pass, unsigned want, char id[8]) {
-  static char j[2400];
+  static char j[MSG_JSON_MAX];   /* the longest message, escaped */
   s_cpy(j, "{", sizeof(j));
   room_where(room, j, sizeof(j));
   j_str(j, sizeof(j), "text", text);
@@ -941,7 +948,7 @@ static void send_room_plain(const char *room) {
   const char *cur = rows; static char obj[1900];
   int sent = 0;
   while (next_object(&cur, obj, sizeof(obj))) {
-    char mid[24] = ""; static char body[900];
+    char mid[24] = ""; static char body[BODY_MAX + 1];
     jstr(obj, "mid", mid, sizeof(mid)); jstr(obj, "body", body, sizeof(body));
     sent += send_held_plain(room, mid, body);
   }
@@ -957,7 +964,7 @@ static int my_role_in(const char *gid) {
 }
 
 static void edit_message(const char *id, const char *orig, const char *text_in) {
-  static char text[900];
+  static char text[BODY_MAX + 1];
   s_cpy(text, text_in, sizeof(text));
   if (!id[0] || !orig[0] || !text[0] || !room_renderable(id)) return;
   char author[24] = "";
@@ -1162,14 +1169,14 @@ static void on_core_packet(const char *topic, const char *row) {
       if (s_eq(rm, "message")) {
         if (rr[0]) room_version_add(room2, rr, id, VER_WITHDRAW, from, ts2, "", 0, "", "", 0);
       } else {
-        static char em[900]; em[0] = 0;
+        static char em[BODY_MAX + 1]; em[0] = 0;
         if (!jfield(row, "m", em, sizeof(em)) || !em[0]) return;
         room_version_add(room2, ed, id, VER_EDIT, from, ts2, em, 0, "", "", 0);
       }
       return;
     }
   }
-  char m[900] = "";
+  static char m[BODY_MAX + 1]; m[0] = 0;
   char fref[80] = "";
   jfield(row, "file", fref, sizeof(fref));
   /* A picture sent without a caption is a message. It has no `m:` at all
@@ -1212,7 +1219,7 @@ static void on_core_event(const char *topic, const char *row) {
     return;
   }
 
-  static char content[900];
+  static char content[BODY_MAX + 1];
   char from[24] = "", title[40] = "", id[24] = "", call[24] = "", sigv[12] = "";
   char bearer[12] = "";
   jstr(row, "from", from, sizeof(from));
@@ -1273,7 +1280,7 @@ static void on_core_event(const char *topic, const char *row) {
   /* 7.4: what it answers, from `r:`, which a sealed message carries in its
    * envelope as a plain one does. */
   char parent[8] = ""; jstr(row, "r", parent, sizeof(parent));
-  static char body[900];
+  static char body[BODY_MAX + 1];
   s_cpy(body, content, sizeof(body));
   body_add_file(body, sizeof(body), fref);
   /* 7.8.1: a correction of something the sender said, not a message. The core
@@ -1304,7 +1311,7 @@ static void on_xr_unlock(const char *row) {
   jstr(row, "id", id, sizeof(id));
   if (!id[0]) return;
   if (jbool(row, "ok")) {
-    static char text[900];
+    static char text[BODY_MAX + 1];
     jstr(row, "text", text, sizeof(text));
     room_reveal(id, text);
     return;
@@ -1328,7 +1335,7 @@ static void on_xr_unlock(const char *row) {
  * is now remembered). */
 static void on_xr_redacted(const char *row) {
   char convo[48] = "", id[24] = "";
-  static char m[900];
+  static char m[BODY_MAX + 1];
   jstr(row, "convo", convo, sizeof(convo));
   jstr(row, "id", id, sizeof(id));
   jstr(row, "m", m, sizeof(m));
@@ -1368,7 +1375,7 @@ static void on_xr_redacted(const char *row) {
  * the Status wapp's; this is the glance. A multi-part status (6.6) is the
  * Status wapp's to assemble, so a part is skipped here. */
 static void on_status_packet(const char *row) {
-  char from[24] = "", id[24] = "", m[900] = "", t[24] = "", n[8] = "";
+  char from[24] = "", id[24] = "", m[BODY_MAX + 1] = "", t[24] = "", n[8] = "";
   jstr(row, "from", from, sizeof(from));
   jstr(row, "id", id, sizeof(id));
   if (!from[0] || !id[0] || jbool(row, "sealed")) return;
@@ -1391,7 +1398,7 @@ static void status_backfill(void) {
   if (n <= 0 || n >= (int)sizeof(g_hist)) return;
   g_hist[n] = 0;
   const char *cur = g_hist;
-  static char slice[1400];
+  static char slice[ROW_MAX];
   while (next_object(&cur, slice, sizeof(slice))) {
     char type[16] = "", wire[1100] = "", from[24] = "", id[24] = "", tmp[8];
     jstr(slice, "type", type, sizeof(type));
@@ -1402,7 +1409,7 @@ static void status_backfill(void) {
     if (!wire[0] || !from[0] || !id[0]) continue;
     if (wire_key(wire, "n", tmp, sizeof(tmp))) continue;   /* a part (6.6) */
     if (wire_key(wire, "x", tmp, sizeof(tmp))) continue;   /* sealed (9.2) */
-    char body[900];
+    static char body[BODY_MAX + 1];
     if (!wire_body(wire, body, sizeof(body))) continue;
     int mine = jbool_def(slice, "own", 0) || is_self_call(from);
     status_admit(id, mine ? g_call : from, (uint64_t)jint(slice, "ts"), body, mine);
@@ -2588,12 +2595,12 @@ static void info_publish(const char *room, const char *mid) {
   int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
   if (n > 0 && n < (int)sizeof(g_hist)) {
     g_hist[n] = 0;
-    const char *cur = g_hist; static char pk[3000];
+    const char *cur = g_hist; static char pk[ROW_MAX];
     if (next_object(&cur, pk, sizeof(pk))) {
       s_cat(out, ",\"packet\":", sizeof(out)); s_cat(out, pk, sizeof(out));
       /* The header alone: everything before " m:", so words in the message
        * can never read as a field. */
-      static char wire[1200], head[1200];
+      static char wire[WIRE_MAX], head[WIRE_MAX];
       jstr(pk, "wire", wire, sizeof(wire));
       s_cpy(head, wire, sizeof(head));
       for (unsigned i = 0; head[i]; i++)
@@ -2661,7 +2668,7 @@ void module_tick(void) {}
 int32_t module_tick_interval_ms(void) { return 0; }
 
 void module_handle_event(void) {
-  static char buf[4096];
+  static char buf[8192];   /* a command carrying the longest message, escaped */
   if (g_catchup_pending) catchup_once();
   /* What the core routed to us, first: a host command is not a precondition
    * for a packet. */
@@ -2688,7 +2695,7 @@ void module_handle_event(void) {
   }
 
   if (s_eq(cmd, "rooms_send") || s_eq(cmd, "conversations_send")) {
-    char id[48] = "", parent[8] = ""; static char text[900];
+    char id[48] = "", parent[8] = ""; static char text[BODY_MAX + 1];
     cmd_field(buf, "convo", id, sizeof(id));
     cmd_field(buf, "input", text, sizeof(text));
     cmd_field(buf, "parent", parent, sizeof(parent));
@@ -2703,7 +2710,7 @@ void module_handle_event(void) {
     like_message(id, mid, s_eq(on, "0") || s_eq(on, "false"));
   }
   else if (s_eq(cmd, "rooms_edit")) {
-    char id[48] = "", mid[24] = ""; static char text[900];
+    char id[48] = "", mid[24] = ""; static char text[BODY_MAX + 1];
     cmd_field(buf, "convo", id, sizeof(id));
     cmd_field(buf, "mid", mid, sizeof(mid));
     cmd_field(buf, "input", text, sizeof(text));
@@ -2737,7 +2744,7 @@ void module_handle_event(void) {
       int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
       if (n > 0 && n < (int)sizeof(g_hist)) {
         g_hist[n] = 0;
-        const char *cur = g_hist; static char pk[3000]; static char wire[1200];
+        const char *cur = g_hist; static char pk[ROW_MAX]; static char wire[WIRE_MAX];
         wire[0] = 0;
         if (next_object(&cur, pk, sizeof(pk))) jstr(pk, "wire", wire, sizeof(wire));
         if (wire[0] && hal_xprs_send(wire, s_len(wire)) == 0) sent = 1;
@@ -2754,7 +2761,7 @@ void module_handle_event(void) {
     if (id[0] && mid[0]) {
       static char ib[12000];
       if (room_info(id, mid, ib, sizeof(ib))) {
-        static char body[900]; char st[16] = "";
+        static char body[BODY_MAX + 1]; char st[16] = "";
         jstr(ib, "status", st, sizeof(st));
         jstr(ib, "body", body, sizeof(body));
         if (s_eq(st, "key") && send_held_plain(id, mid, body))
@@ -2801,7 +2808,7 @@ void module_handle_event(void) {
   }
   /* The status box at the head of the list: post one's own, or open one. */
   else if (s_eq(cmd, "rooms_status_post")) {
-    static char text[900];
+    static char text[BODY_MAX + 1];
     cmd_field(buf, "status_input", text, sizeof(text));
     if (text[0]) {
       char mid[24] = "";

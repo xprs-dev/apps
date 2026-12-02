@@ -17,6 +17,17 @@
 #ifndef CHAT_ROOM_H
 #define CHAT_ROOM_H
 
+/* How big one message can be, everywhere in this wapp. A message is at most
+ * nine parts of one packet each (XPRS.md 6.6), so its words run to about
+ * 1,600 bytes, and the archive hands a long one over as ONE rejoined record
+ * that long. Every buffer that holds words, a wire or a row is sized from
+ * these: a 400-byte wire cut a 519-byte message at "The raspber" and drew it
+ * as a second bubble (2026-12-01). tests/native: a_long_message_*. */
+#define BODY_MAX 2000                          /* the words */
+#define WIRE_MAX (BODY_MAX + 400)              /* the words and the fields */
+#define ROW_MAX (2 * WIRE_MAX + 800)           /* an archive or db row, escaped */
+#define MSG_JSON_MAX (2 * BODY_MAX + 1000)     /* a bubble to the host, escaped */
+
 typedef struct {
   const char *room;     /* conversation id */
   const char *title;    /* used only when the room does not exist yet */
