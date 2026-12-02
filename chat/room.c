@@ -108,6 +108,63 @@ static int room_file(const char *id, char *out, unsigned cap) {
 }
 
 /* ── handles ──────────────────────────────────────────────────────── */
+static int hexc(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }
+
+/* Ids stored with a tail of stale bytes. The host wrote one's own id back
+ * without a NUL (fixed in the engine, writeWappId), so "e46175" was stored as
+ * "e46175essage" and the archive's copy of the same message, "e46175", was
+ * drawn beside it (2026-12-02). Once per room: such a row takes back its six
+ * characters, or, when the clean row is there already, gives it its words if
+ * they are the longer and is dropped. */
+static void heal_ids(int h) {
+  if (db_int(h, "SELECT 1 AS n FROM meta WHERE k='ids_v1' LIMIT 1", 0, 0) == 1) return;
+  int n = db_query(h, "SELECT mid,body FROM messages WHERE mid GLOB '???????*'", 0, g_q, sizeof(g_q));
+  if (n > 0) {
+    static char bad[16][48];
+    static char words[16][BODY_MAX + 1];
+    static char row[ROW_MAX];
+    int k = 0;
+    const char *cur = g_q;
+    while (k < 16 && next_object(&cur, row, sizeof(row))) {
+      char mid[48];
+      jstr(row, "mid", mid, sizeof(mid));
+      int ok = s_len(mid) > 6, tail = 0;
+      for (int i = 0; ok && i < 6; i++) ok = hexc(mid[i]);
+      for (int i = 6; ok && mid[i]; i++) if (!hexc(mid[i])) tail = 1;
+      if (!ok || !tail) continue;
+      s_cpy(bad[k], mid, sizeof(bad[k]));
+      jstr(row, "body", words[k], sizeof(words[k]));
+      k++;
+    }
+    for (int i = 0; i < k; i++) {
+      char real[8];
+      s_cpy(real, bad[i], 7);
+      pj_t q; pj_init(&q); pj_str(&q, real);
+      if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&q), 0) == 1) {
+        static char was[BODY_MAX + 1];
+        was[0] = 0;
+        pj_t r; pj_init(&r); pj_str(&r, real);
+        if (db_query(h, "SELECT body FROM messages WHERE mid=? LIMIT 1", pj_done(&r), g_q, sizeof(g_q)) > 0) {
+          const char *c = g_q;
+          if (next_object(&c, row, sizeof(row))) jstr(row, "body", was, sizeof(was));
+        }
+        if (s_len(words[i]) > s_len(was)) {
+          pj_t u; pj_init(&u); pj_str(&u, words[i]); pj_str(&u, real);
+          db_exec(h, "UPDATE messages SET body=? WHERE mid=?", pj_done(&u));
+        }
+        pj_t d; pj_init(&d); pj_str(&d, bad[i]);
+        db_exec(h, "DELETE FROM messages WHERE mid=?", pj_done(&d));
+      } else {
+        pj_t u; pj_init(&u); pj_str(&u, real); pj_str(&u, bad[i]);
+        db_exec(h, "UPDATE messages SET mid=? WHERE mid=?", pj_done(&u));
+      }
+      pj_t rr; pj_init(&rr); pj_str(&rr, real); pj_str(&rr, bad[i]);
+      db_exec(h, "UPDATE reactions SET mid=? WHERE mid=?", pj_done(&rr));
+    }
+  }
+  db_exec(h, "INSERT OR REPLACE INTO meta(k,v) VALUES('ids_v1','1')", 0);
+}
+
 static int room_handle(const char *id) {
   int free_i = -1, lru = 0;
   for (int i = 0; i < ROOM_H_MAX; i++) {
@@ -120,6 +177,7 @@ static int room_handle(const char *id) {
   int h = db_open(file);
   if (h < 0) return -1;
   db_init_room(h);
+  heal_ids(h);
   int slot = free_i >= 0 ? free_i : lru;
   if (free_i < 0) db_close(g_rh[slot].h);
   s_cpy(g_rh[slot].id, id, sizeof(g_rh[slot].id));

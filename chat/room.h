@@ -34,7 +34,7 @@ typedef struct {
   const char *mid;      /* the message's id -- REQUIRED, it is the dedup */
   const char *dir;      /* "in" | "out" */
   const char *sender;   /* callsign; "" for a system note */
-  const char *body;     /* <= 900 bytes */
+  const char *body;     /* <= BODY_MAX bytes */
   const char *parent;   /* id this replies to, or "" */
   const char *via;      /* bearer as the host spells it, or "" */
   const char *auth;     /* "verified" or "" */

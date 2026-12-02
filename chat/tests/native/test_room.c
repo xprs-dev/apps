@@ -3094,6 +3094,29 @@ TEST(a_long_message_stored_cut_short_is_completed) {
   mock_set_history("[]");
 }
 
+/* The room as the phone that sent the long post kept it: its own bubble
+ * under "e46175essage" (the id came back without a NUL) and the archive's
+ * copy, cut, under "e46175". The repair leaves one bubble, whole, under the
+ * real id. */
+TEST(an_id_stored_with_stale_bytes_is_repaired) {
+  fresh();
+  room_msg_t own = { "#GLOBAL", 0, "e46175essage", "out", "X1SELF", LONG_TEXT, "4fb3d2", "", "verified", "", "", 1796155883ULL, 0, 0, 0, 0, 0 };
+  room_admit(&own);
+  room_msg_t cut = { "#GLOBAL", 0, "e46175", "out", "X1SELF",
+    "The global chat here is a collection of messages on multiple servers (archivers) so messages don't get deleted unless flagged messages for spam/abuse.",
+    "4fb3d2", "LAN", "verified", "", "", 1796155883ULL, 0, 0, 0, 1, 0 };
+  room_admit(&cut);
+  module_destroy();
+  { int h = db_open("rooms/_hGLOBAL.zx"); db_exec(h, "DELETE FROM meta WHERE k='ids_v1'", 0); db_close(h); }
+  cap_clear();
+  module_init(); module_handle_event();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  CHECK(bubbles_with("The global chat here") == 1);
+  CHECK(bubbles_with("storage isn't an issue.") == 1);
+  CHECK(!cap_contains("e46175essage"));
+}
+
 TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
   fresh();
   /* Closed group. */
@@ -3140,6 +3163,7 @@ int main(void) {
   run_a_long_message_from_the_archive_shows_once_and_whole();
   run_my_long_message_read_back_from_the_archive_stays_one_bubble();
   run_a_long_message_stored_cut_short_is_completed();
+  run_an_id_stored_with_stale_bytes_is_repaired();
   run_a_group_admin_is_offered_a_new_folder_from_the_group_itself();
   run_public_groups_are_ranked_three_ways_and_a_row_opens_the_group();
   run_the_global_room_is_quiet_until_a_person_asks();

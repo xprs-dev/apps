@@ -1940,7 +1940,10 @@ int32_t hal_xprs_unlock(const char *id, uint32_t id_len,
  * Returns 1 sealed, 2 plain, 3 plain to another
  * network, 4 held for the recipient's key, -1 no key, -2 not a member of
  * that closed group, -3 can never be sealed, 0 malformed. On success the
- * section 5 identifier is written to [id_out] (pass at least 7 bytes).
+ * section 5 identifier is written to [id_out] as a C string, NUL included
+ * (pass at least 7 bytes; [id_cap] counts the NUL). The return value is a
+ * code, not a length: before the host wrote the NUL, "e46175" ran into the
+ * buffer's old bytes and was stored as "e46175essage" (2026-12-02).
  *
  * Never write "+<id> " or "+like:" into the words: a reply is "r" and a like
  * is "react". Words carrying them are drawn as words by every other reader. */

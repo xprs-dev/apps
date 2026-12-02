@@ -817,8 +817,12 @@ static int32_t say(const char *room, const char *text, const char *r,
   if (pass) { s_cat(j, ",\"hide\":true", sizeof(j)); j_str(j, sizeof(j), "pass", pass); }
   char nb[8]; u_itoa(want, nb);
   s_cat(j, ",\"want\":", sizeof(j)); s_cat(j, nb, sizeof(j)); s_cat(j, "}", sizeof(j));
-  id[0] = 0;
-  return hal_xprs_post(j, s_len(j), id, 8);
+  /* The whole buffer, not only id[0]: the id comes back as a C string, and a
+   * host that wrote it without a NUL left "e46175essage" (2026-12-02). */
+  for (int i = 0; i < 8; i++) id[i] = 0;
+  int32_t rc = hal_xprs_post(j, s_len(j), id, 8);
+  id[7] = 0;
+  return rc;
 }
 
 /* What the core's answer means to the person, for every room alike. 1 when
