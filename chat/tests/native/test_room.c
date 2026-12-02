@@ -3073,6 +3073,27 @@ TEST(my_long_message_read_back_from_the_archive_stays_one_bubble) {
   mock_set_history("[]");
 }
 
+/* A phone that stored the long message cut at 399 bytes (before 0.10.35)
+ * completes it when the whole one is read again, under the same id. */
+TEST(a_long_message_stored_cut_short_is_completed) {
+  fresh();
+  /* What an older build stored: the archive's record cut at 399 bytes. */
+  mock_set_history("[{\"ts\":1796155883,\"bearer\":\"lan\",\"from\":\"X1PEER\",\"to\":\"\",\"type\":\"message\",\"id\":\"e46175\",\"own\":false,\"sig\":\"verified\","
+    "\"wire\":\"t:message f:X1PEER ts:2026-12-01_20:11:23 r:4fb3d2 m:The global chat here is a collection of messages on multiple servers (archivers) so messages don't get deleted unless flagged messages for spam/abuse.\"}]");
+  module_destroy(); cap_clear();
+  module_init(); module_handle_event();
+  /* Then the whole record, same id, on a later start. */
+  long_history("X1PEER", "e46175", 0);
+  module_destroy(); cap_clear();
+  module_init();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  module_handle_event();
+  CHECK(bubbles_with("The global chat here") == 1);
+  CHECK(bubbles_with("storage isn't an issue.") == 1);
+  mock_set_history("[]");
+}
+
 TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
   fresh();
   /* Closed group. */
@@ -3118,6 +3139,7 @@ int main(void) {
   run_a_reply_in_every_kind_of_room_shows_only_the_words();
   run_a_long_message_from_the_archive_shows_once_and_whole();
   run_my_long_message_read_back_from_the_archive_stays_one_bubble();
+  run_a_long_message_stored_cut_short_is_completed();
   run_a_group_admin_is_offered_a_new_folder_from_the_group_itself();
   run_public_groups_are_ranked_three_ways_and_a_row_opens_the_group();
   run_the_global_room_is_quiet_until_a_person_asks();

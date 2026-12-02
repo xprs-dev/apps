@@ -995,6 +995,23 @@ int room_admit(const room_msg_t *m0) {
          * the page engine is the one that knows it is being read on screen. */
         room_flush_reads(h);
       }
+      /* The same message stored cut short: before every buffer was sized for
+       * the longest message, a long one read from the archive was stored at
+       * 399 bytes. A copy whose words are longer and begin with the stored
+       * ones completes the row, and the bubble is drawn again whole. */
+      { static char was[BODY_MAX + 1]; was[0] = 0;
+        pj_t q; pj_init(&q); pj_str(&q, m->mid);
+        int got = db_query(h, "SELECT body FROM messages WHERE mid=? LIMIT 1", pj_done(&q), g_q, sizeof(g_q));
+        if (got > 0) { const char *c = g_q; static char row[ROW_MAX];
+          if (next_object(&c, row, sizeof(row))) jstr(row, "body", was, sizeof(was)); }
+        unsigned wl = s_len(was), nl = s_len(m->body);
+        unsigned same = 0; while (same < wl && m->body[same] == was[same]) same++;
+        if (wl && nl > wl && same == wl) {
+          pj_t u; pj_init(&u); pj_str(&u, m->body); pj_str(&u, m->mid);
+          db_exec(h, "UPDATE messages SET body=? WHERE mid=?", pj_done(&u));
+          room_view_t v;
+          if (room_resolve(h, m->room, m->mid, &v, 0, 0, 0) >= 0) emit_view(m->room, m->mid, &v);
+        } }
       return 0;
     } }
 
