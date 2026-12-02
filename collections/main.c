@@ -182,7 +182,7 @@ static const char *o_arr(const char *obj, const char *key)
 }
 
 /* ── State ────────────────────────────────────────────────────────────── */
-static char g_io[16384];         /* outgoing messages */
+static char g_io[65536];         /* outgoing messages (a folder of 200 rows is ~20 KB) */
 static char g_msg[16384];        /* one message from the page */
 static char g_ev[1024];          /* one event's data */
 static char g_topic[48];
@@ -627,6 +627,9 @@ static void draw_items(void)
         b_cat(g_io, "{\"title\":\"Folders\",\"items\":[", sizeof g_io);
         int first = 1;
         for (const char *p = a_first(folders); p; p = a_next(p)) {
+            /* Never cut a message short: the host drops one that does not
+             * parse, and the folder stays on "Opening". */
+            if (b_len(g_io) > sizeof g_io - 2048) break;
             char name[200], n[12];
             o_get(p, "name", name, sizeof name);
             o_get(p, "files", n, sizeof n);
@@ -702,7 +705,7 @@ static void browse(void)
     /* Until the folder is answered it is opening, not empty: "Nothing here
      * yet" for the seconds a big catalog takes read as a lost collection. */
     say("{\"type\":\"ui.people.set\",\"field\":\"c_items\",\"sections\":[{\"items\":["
-        "{\"icon\":\"folder_open\",\"tint\":\"amber\",\"id\":\"opening\","
+        "{\"icon\":\"hourglass_empty\",\"tint\":\"amber\",\"id\":\"opening\","
         "\"title\":\"Opening\",\"progress\":-1}]}]}");
     ask(g_wait_browse, "browse", "id", g_id, "prefix", g_prefix, 0, 0);
 }
