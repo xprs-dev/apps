@@ -15,6 +15,15 @@ const char *g_mock_call = "X1ME77";
 const char *g_mock_npub = "npub1me77qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jqpz";
 const char *g_mock_device = "";
 const char *g_mock_owned = "";
+const char *g_mock_position = "";   /* what hal_xprs_position answers; "" = shares none */
+int32_t hal_xprs_position(char *b, uint32_t cap)
+{
+    uint32_t n = strlen(g_mock_position);
+    if (!n) return 0;
+    if (n > cap) return -(int32_t)n;
+    memcpy(b, g_mock_position, n);
+    return (int32_t)n;
+}
 int32_t hal_xprs_owned(char *b, uint32_t cap) { uint32_t n = strlen(g_mock_owned); if (n > cap) return -2; memcpy(b, g_mock_owned, n); return (int32_t)n; }
 uint32_t hal_identity_device(char *b, uint32_t cap) { uint32_t n = strlen(g_mock_device); if (n > cap) n = cap; memcpy(b, g_mock_device, n); return n; }
 uint32_t hal_identity(char *b, uint32_t cap) { uint32_t n = strlen(g_mock_call); if (n > cap) n = cap; memcpy(b, g_mock_call, n); return n; }

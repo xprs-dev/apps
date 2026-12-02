@@ -1292,6 +1292,109 @@ static void test_administrators_are_set_by_an_owner(void)
 }
 
 extern const char *g_mock_owned;
+
+extern const char *g_mock_position;
+static void test_a_board_is_administered_from_its_page(void)
+{
+    /* A board its owner holds: the place it announces comes from this phone,
+     * never finer than this phone shares nor than the owner chose. */
+    g_mock_owned = "[\"X3BRD1\"]";
+    g_station_json[0] = 0;
+    command("{\"command\":\"ready\",\"fields\":{}}");
+    module_handle_event();
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3BRD1\"}}");
+    st_t *s = &g_st[g_sel];
+    CHECK(strcmp(s->call, "X3BRD1") == 0 && s->mine, "on the board's page, ours");
+    command("{\"command\":\"open_position\",\"fields\":{}}");
+    CHECK(cap_count("\"name\":\"Position\"") >= 1, "the Position screen opens");
+    int asked = 0;
+    for (int q = 0; q < g_aired_n; q++)
+        if (strstr(g_aired[q], "d:X3BRD1") && strstr(g_aired[q], " q:policy")) asked = 1;
+    CHECK(asked, "it asks where it says it is");
+    deliver("xprs.observation", row_to("observation", "X3BRD1", "verified", 1,
+            "t:observation f:X3BRD1 d:X1ME77 s:policy owner:X1ME77 use:all first:none serve:archive alerts:owner pos:- ts:2026-12-02_10:00:00 sig:KKKK"));
+    CHECK(strcmp(s->pol_pos, "-") == 0, "it announces none: %s", s->pol_pos);
+    g_mock_position = "";
+    char was[260];
+    snprintf(was, sizeof was, "%s", last_aired());
+    command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"10000\"}}");
+    CHECK(strcmp(was, last_aired()) == 0, "a phone that shares no position sends nothing");
+    g_mock_position = "{\"pos\":\"49.72,8.61\",\"acc\":1000}";
+    s->pend_id[0] = 0;
+    command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"10000\"}}");
+    CHECK(strstr(last_aired(), " cmd:set pos:49.72,8.61 acc:10000m"), "the phone's point at the range chosen: %s", last_aired());
+    char id[7];
+    last_id(id);
+    result("X3BRD1", id, "code:200 owner:X1ME77 use:all first:none serve:archive alerts:owner pos:49.7\xE2\x96\x88,8.6\xE2\x96\x88 acc:10000m");
+    CHECK(strncmp(s->pol_pos, "49.7", 4) == 0 && strcmp(s->pol_acc, "10000m") == 0, "what it now says: %s %s", s->pol_pos, s->pol_acc);
+    g_mock_position = "{\"pos\":\"49,8\",\"acc\":100000}";
+    s->pend_id[0] = 0;
+    command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"100\"}}");
+    CHECK(strstr(last_aired(), " cmd:set pos:49,8 acc:100000m"), "never finer than this phone shares: %s", last_aired());
+    s->pend_id[0] = 0;
+    command("{\"command\":\"pos_off\",\"fields\":{}}");
+    CHECK(strstr(last_aired(), " cmd:set pos:-"), "and it can stop: %s", last_aired());
+    g_mock_position = "";
+
+    /* Radios: its usage profile, and the one we talk over is cut only on
+     * purpose. */
+    s->pend_id[0] = 0;
+    g_api_id[0] = 0;
+    command("{\"command\":\"open_radios\",\"fields\":{}}");
+    CHECK(cap_count("\"name\":\"Radios\"") >= 1, "the Radios screen opens");
+    CHECK(strstr(last_aired(), " cmd:zbearers") && !strstr(last_aired(), "zd:"), "it asks which are on: %s", last_aired());
+    last_id(id);
+    result("X3BRD1", id, "code:200 zd:ble=on,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up");
+    CHECK(strstr(g_zbear, "lora=meshtastic") != NULL, "kept: %s", g_zbear);
+    CHECK(cap_count("XPRS + Meshtastic") >= 1, "and shown in words");
+    g_api_id[0] = 0;
+    g_api_next[0] = 0;
+    command("{\"command\":\"rad_apply\",\"fields\":{\"rad_ble\":\"off\",\"rad_espnow\":\"same\",\"rad_wifi\":\"same\",\"rad_ap\":\"same\"}}");
+    CHECK(strstr(last_aired(), " cmd:zbearers zd:ble=off") && !strstr(last_aired(), "force"), "one switch: %s", last_aired());
+    last_id(id);
+    result("X3BRD1", id, "code:409 m:that is the bearer this ask came on: force=1");
+    CHECK(g_rad_409, "refused: it is the way we reach it");
+    CHECK(cap_count("Turn it off anyway?") >= 1, "and the page says so");
+    command("{\"command\":\"rad_force\",\"fields\":{}}");
+    CHECK(strstr(last_aired(), " cmd:zbearers zd:ble=off,force=1"), "confirmed, it goes: %s", last_aired());
+    last_id(id);
+    result("X3BRD1", id, "code:200 zd:ble=off/restart,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up");
+    CHECK(!g_rad_409 && cap_count("off from its next start") >= 1, "and Bluetooth goes at its next start");
+
+    /* Power: what keeps it going, in 13.0.4's words. */
+    s->pend_id[0] = 0;
+    command("{\"command\":\"open_power\",\"fields\":{}}");
+    CHECK(cap_count("\"name\":\"Power\"") >= 1, "the Power screen opens");
+    command("{\"command\":\"pw_apply\",\"fields\":{\"pw_source\":\"solar\",\"pw_backup\":\"battery\",\"pw_uplink\":\"same\",\"pw_plan\":\"same\"}}");
+    CHECK(strstr(last_aired(), " cmd:set source:solar backup:battery") && !strstr(last_aired(), "uplink:"),
+          "only what changed: %s", last_aired());
+
+    /* Who may send through it, on the Administrators screen. */
+    s->pend_id[0] = 0;
+    dv_cpy(s->pol_owner, "X1ME77", sizeof s->pol_owner);
+    dv_cpy(s->pol_use, "all", sizeof s->pol_use);
+    command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1ME77\",\"backups\":\"same\",\"use\":\"owners\",\"alerts\":\"same\"}}");
+    CHECK(strstr(last_aired(), " cmd:set use:owners"), "who may use it: %s", last_aired());
+
+    /* Heard only through another station: its stats ask says why the answer
+     * may not come, rather than "Asking..." for five minutes. */
+    snprintf(g_station_json, sizeof g_station_json,
+             "{\"call\":\"X3BRD1\",\"bearers\":[\"lan\"],\"hops\":1,\"via\":\"X3SQS6\"}");
+    s->pend_id[0] = 0;
+    cap_clear();
+    command("{\"command\":\"stats\",\"fields\":{}}");
+    CHECK(strstr(last_aired(), "cmd:zdiag"), "the stats ask goes: %s", last_aired());
+    CHECK(cap_count("heard here only through X3SQS6") >= 1, "and the page says it is relayed");
+    snprintf(g_station_json, sizeof g_station_json,
+             "{\"call\":\"X3BRD1\",\"bearers\":[\"lan\",\"rns\"],\"hops\":1,\"via\":\"X3SQS6\"}");
+    s->pend_id[0] = 0;
+    cap_clear();
+    command("{\"command\":\"stats\",\"fields\":{}}");
+    CHECK(cap_count("heard here only through") == 0, "not when Reticulum reaches it too");
+    g_station_json[0] = 0;
+    g_mock_owned = "[]";
+}
+
 static void test_a_station_owned_elsewhere_is_listed_unheard(void)
 {
     /* The phone at home named us an administrator, and its signed word
@@ -1640,6 +1743,7 @@ int main(void)
     test_administrators_are_set_by_an_owner();
     test_a_station_owned_elsewhere_is_listed_unheard();
     test_the_owners_api();
+    test_a_board_is_administered_from_its_page();
     printf("stations: %d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

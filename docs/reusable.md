@@ -231,3 +231,8 @@
   `input.value` written in.
 - **An info dialog**: `ui.prompt` with `cancel:"Close"` and no `confirm`, so
   it has one button.
+- **Devices: `policy_from(s, wire)`** reads the policy keys (owner, use,
+  first, serve, room, pos/acc) from an `s:policy` observation or a `cmd:set`
+  result alike; **`only_relayed(s, via)`** says when a station is heard only
+  through another one (commands to it are refused when relayed, 11.4), so a
+  page explains a missing answer instead of waiting five minutes.

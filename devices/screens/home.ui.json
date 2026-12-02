@@ -58,42 +58,6 @@
     "confirm-text": "It downloads the newest XPRS, checks its signature, restarts into it and says how it went. If the new one does not come up, it goes back to the old one by itself."
    },
    {
-    "$": "field",
-    "name": "st_station",
-    "$type": "stats"
-   },
-   {
-    "$": "field",
-    "name": "st_diag",
-    "$type": "stats"
-   },
-   {
-    "$": "action",
-    "name": "crash",
-    "label": "Crash report",
-    "icon": "bug_report"
-   },
-   {
-    "$": "field",
-    "name": "reaches",
-    "$type": "people",
-    "empty": "It has not said which stations it hears.",
-    "inline": true
-   },
-   {
-    "$": "field",
-    "name": "st_place",
-    "$type": "place",
-    "zoom": 13
-   },
-   {
-    "$": "field",
-    "name": "st_policy",
-    "$type": "details",
-    "empty": "",
-    "layout": "rows"
-   },
-   {
     "$": "action",
     "name": "room_stop",
     "label": "Stop taking new people",
@@ -138,6 +102,63 @@
     "name": "open_admins",
     "label": "Administrators",
     "icon": "people"
+   },
+   {
+    "$": "action",
+    "name": "open_position",
+    "label": "Position",
+    "icon": "place",
+    "tip": "Where it says it is, from this phone, and how precisely."
+   },
+   {
+    "$": "action",
+    "name": "open_radios",
+    "label": "Radios",
+    "icon": "cell_tower",
+    "tip": "Which of its radios and networks it keeps on."
+   },
+   {
+    "$": "action",
+    "name": "open_power",
+    "label": "Power",
+    "icon": "bolt",
+    "tip": "What keeps it going and how it reaches the internet, as it announces it."
+   },
+   {
+    "$": "field",
+    "name": "st_station",
+    "$type": "stats"
+   },
+   {
+    "$": "field",
+    "name": "st_diag",
+    "$type": "stats"
+   },
+   {
+    "$": "action",
+    "name": "crash",
+    "label": "Crash report",
+    "icon": "bug_report"
+   },
+   {
+    "$": "field",
+    "name": "reaches",
+    "$type": "people",
+    "empty": "It has not said which stations it hears.",
+    "inline": true
+   },
+   {
+    "$": "field",
+    "name": "st_place",
+    "$type": "place",
+    "zoom": 13
+   },
+   {
+    "$": "field",
+    "name": "st_policy",
+    "$type": "details",
+    "empty": "",
+    "layout": "rows"
    },
    {
     "$": "field",
@@ -1369,6 +1390,64 @@
     ]
    },
    {
+    "$": "field",
+    "name": "use",
+    "$type": "enum",
+    "label": "Who may send through it",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "all",
+      "label": "Anybody"
+     },
+     {
+      "$": "option",
+      "name": "listed",
+      "label": "Its administrators and people they listed"
+     },
+     {
+      "$": "option",
+      "name": "owners",
+      "label": "Only its administrators"
+     },
+     {
+      "$": "option",
+      "name": "none",
+      "label": "Nobody (it only listens)"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "alerts",
+    "$type": "enum",
+    "label": "Standing alerts for newcomers",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "owner",
+      "label": "Only its administrators'"
+     },
+     {
+      "$": "option",
+      "name": "open",
+      "label": "Anybody's"
+     }
+    ]
+   },
+   {
     "$": "action",
     "name": "admins_apply",
     "label": "Save",
@@ -1380,6 +1459,399 @@
     "name": "admins_now",
     "$type": "details",
     "empty": ""
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Position",
+  "icon": "place",
+  "hidden": true,
+  "tip": "The station keeps the point and announces only the square of the size chosen here, like a phone does.",
+  "children": [
+   {
+    "$": "field",
+    "name": "pos_now",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "pos_range",
+    "$type": "enum",
+    "label": "How precisely it says where it is",
+    "default": "10000",
+    "children": [
+     {
+      "$": "option",
+      "name": "100000",
+      "label": "about 100 km (region)"
+     },
+     {
+      "$": "option",
+      "name": "10000",
+      "label": "about 10 km (town)"
+     },
+     {
+      "$": "option",
+      "name": "1000",
+      "label": "about 1 km (district)"
+     },
+     {
+      "$": "option",
+      "name": "100",
+      "label": "about 100 m (street)"
+     },
+     {
+      "$": "option",
+      "name": "10",
+      "label": "about 10 m (exact)"
+     }
+    ]
+   },
+   {
+    "$": "action",
+    "name": "pos_from_phone",
+    "label": "Use this phone's position",
+    "style": "primary",
+    "icon": "place"
+   },
+   {
+    "$": "action",
+    "name": "pos_off",
+    "label": "Stop announcing a position",
+    "icon": "block",
+    "confirm": true,
+    "confirm-label": "Stop announcing its position?",
+    "confirm-text": "It keeps the point but no longer says where it is. Maps and distances lose it."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Radios",
+  "icon": "cell_tower",
+  "hidden": true,
+  "tip": "Which radios and networks it keeps on: its usage profile. LoRa's mode is under Settings.",
+  "children": [
+   {
+    "$": "field",
+    "name": "rad_now",
+    "$type": "details",
+    "empty": "",
+    "layout": "rows"
+   },
+   {
+    "$": "field",
+    "name": "rad_ble",
+    "$type": "enum",
+    "label": "Bluetooth (from its next start)",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "on",
+      "label": "On"
+     },
+     {
+      "$": "option",
+      "name": "off",
+      "label": "Off"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "rad_espnow",
+    "$type": "enum",
+    "label": "ESP-NOW",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "on",
+      "label": "On"
+     },
+     {
+      "$": "option",
+      "name": "off",
+      "label": "Off"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "rad_wifi",
+    "$type": "enum",
+    "label": "WiFi (its LAN and internet)",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "on",
+      "label": "On"
+     },
+     {
+      "$": "option",
+      "name": "off",
+      "label": "Off"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "rad_ap",
+    "$type": "enum",
+    "label": "Its own hotspot",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "on",
+      "label": "On"
+     },
+     {
+      "$": "option",
+      "name": "off",
+      "label": "Off"
+     }
+    ]
+   },
+   {
+    "$": "action",
+    "name": "rad_apply",
+    "label": "Save",
+    "style": "primary",
+    "icon": "save"
+   },
+   {
+    "$": "action",
+    "name": "rad_force",
+    "label": "Turn it off anyway",
+    "icon": "block",
+    "style": "danger",
+    "confirm": true,
+    "confirm-label": "Cut the way you reach it?",
+    "confirm-text": "This is the radio this phone is talking to it over. Once it is off you reach the station only over another of its radios, or by walking up to it."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Power",
+  "icon": "bolt",
+  "hidden": true,
+  "tip": "What keeps it going and how it reaches the internet (XPRS 13.0.4), announced with its position and read by people choosing an archiver that will still be up after a storm.",
+  "children": [
+   {
+    "$": "field",
+    "name": "pw_now",
+    "$type": "details",
+    "empty": "",
+    "layout": "rows"
+   },
+   {
+    "$": "field",
+    "name": "pw_source",
+    "$type": "enum",
+    "label": "Where its energy comes from",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "grid",
+      "label": "The grid"
+     },
+     {
+      "$": "option",
+      "name": "battery",
+      "label": "A battery, charged elsewhere"
+     },
+     {
+      "$": "option",
+      "name": "solar",
+      "label": "Solar panels"
+     },
+     {
+      "$": "option",
+      "name": "wind",
+      "label": "Wind"
+     },
+     {
+      "$": "option",
+      "name": "hydro",
+      "label": "Water"
+     },
+     {
+      "$": "option",
+      "name": "generator",
+      "label": "A generator"
+     },
+     {
+      "$": "option",
+      "name": "mixed",
+      "label": "Several"
+     },
+     {
+      "$": "option",
+      "name": "other",
+      "label": "Something else"
+     },
+     {
+      "$": "option",
+      "name": "-",
+      "label": "Not stated"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "pw_backup",
+    "$type": "enum",
+    "label": "What keeps it running when that stops",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "battery",
+      "label": "Its own battery"
+     },
+     {
+      "$": "option",
+      "name": "ups",
+      "label": "A UPS it is plugged into"
+     },
+     {
+      "$": "option",
+      "name": "generator",
+      "label": "A generator"
+     },
+     {
+      "$": "option",
+      "name": "none",
+      "label": "Nothing"
+     },
+     {
+      "$": "option",
+      "name": "-",
+      "label": "Not stated"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "pw_uplink",
+    "$type": "enum",
+    "label": "How it reaches the internet",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "lan",
+      "label": "A wired line"
+     },
+     {
+      "$": "option",
+      "name": "wifi",
+      "label": "WiFi"
+     },
+     {
+      "$": "option",
+      "name": "cellular",
+      "label": "Mobile data"
+     },
+     {
+      "$": "option",
+      "name": "satellite",
+      "label": "Satellite"
+     },
+     {
+      "$": "option",
+      "name": "other",
+      "label": "Something else"
+     },
+     {
+      "$": "option",
+      "name": "none",
+      "label": "No internet: radio only"
+     },
+     {
+      "$": "option",
+      "name": "-",
+      "label": "Not stated"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "pw_plan",
+    "$type": "enum",
+    "label": "Whether that link is capped",
+    "default": "same",
+    "children": [
+     {
+      "$": "option",
+      "name": "same",
+      "label": "Leave as it is"
+     },
+     {
+      "$": "option",
+      "name": "unlimited",
+      "label": "No cap"
+     },
+     {
+      "$": "option",
+      "name": "limited",
+      "label": "Capped or paid per byte"
+     },
+     {
+      "$": "option",
+      "name": "-",
+      "label": "Not stated"
+     }
+    ]
+   },
+   {
+    "$": "action",
+    "name": "pw_apply",
+    "label": "Save",
+    "style": "primary",
+    "icon": "save"
    }
   ]
  }
