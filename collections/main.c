@@ -382,13 +382,13 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
     o_get(j, "done", done, sizeof done);
     o_get(j, "files", files, sizeof files);
     o_get(j, "percent", pct, sizeof pct);
-    b_cpy(sub, b_eq(kind, "create") ? "Making it: " : "Adding: ", sn);
+    /* Short enough for a phone in portrait: the percentage must show. */
+    b_cpy(sub, pct, sn);
+    b_cat(sub, "%  \u00b7  ", sn);
     b_cat(sub, done, sn);
     b_cat(sub, " of ", sn);
     b_cat(sub, files, sn);
-    b_cat(sub, " files read  \u00b7  ", sn);
-    b_cat(sub, pct, sn);
-    b_cat(sub, "%", sn);
+    b_cat(sub, b_eq(kind, "create") ? " files read" : " added", sn);
     unsigned v = b_atoi(pct);
     b_cpy(bar, v >= 100 ? "1" : "0.", bn);
     if (v < 100) {
