@@ -236,3 +236,14 @@
   result alike; **`only_relayed(s, via)`** says when a station is heard only
   through another one (commands to it are refused when relayed, 11.4), so a
   page explains a missing answer instead of waiting five minutes.
+
+## Firmware roads in a wapp (apps/devices, Devices 1.5.0)
+
+`hal_fwup_start` / `hal_fwup_cancel` / `hal_fwup_state` and the `core.fwup`
+event: a wapp names the station, the board and the road ("ble" from this
+phone, or "carrier" with one of the owner's LoRa stations), and draws the
+state the core reports (`send{...}` or `carry{...}`: pieces, airtime spent
+and allowed this hour, expected end). Devices' `fw_carriers` (the owner's
+boards with a LoRa radio, not the target), `fw_draw` and `on_fwup` are the
+pattern; the board a station does not announce is kept per station in kv
+`fwb.<call>`.

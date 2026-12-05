@@ -1821,6 +1821,40 @@ int32_t hal_flash_cancel(void);
 __attribute__((import_module("hal"), import_name("flash_state")))
 int32_t hal_flash_state(char *out, uint32_t out_cap);
 
+/* ── Firmware over the air (permission device.flash) ───────────────────
+ * firmware/docs/update-carriers.md. A station's owner updates it from this
+ * phone over Bluetooth (via "ble": the phone dials the station, signs the
+ * cmd:update and sends the image), or through one of the owner's stations
+ * that carries it (via "carrier": over XPRS LoRa for a station on a tower;
+ * the carrier fetches the image from the publisher's folder). The image,
+ * the signatures and the transfer are the core's. Fire-and-forget verbs;
+ * `core.fwup` {topic,rev} when anything moved; read hal_fwup_state. */
+
+/* Start, JSON:
+ *   {"target":"X3S7S8","board":"sensecap-p1-pro","ver":"" (newest),
+ *    "channel":"stable"|"beta","via":"ble"|"carrier","carrier":"X3SEP2",
+ *    "bearer":"lora"|"ble","lease":true (target knows cmd:zchan),
+ *    "resume":true (ask what is missing, send only that)}
+ * 1 started, 0 busy or not JSON. */
+__attribute__((import_module("hal"), import_name("fwup_start")))
+int32_t hal_fwup_start(const char *json, uint32_t json_len);
+
+/* Stop: the phone stops sending, or the carrier is asked to stop. */
+__attribute__((import_module("hal"), import_name("fwup_cancel")))
+int32_t hal_fwup_cancel(void);
+
+/* Everything, flat:
+ *   {"phase","busy","via","target","message","error","fetchDone","fetchTotal",
+ *    "send":{phase (opening|blob|text|query|installing|done|failed|cancelled),
+ *            target,board,version,size,sha,done,total,missing,code,message,
+ *            resuming},
+ *    "carry":{phase (asking|working|delivered|done|failed|cancelled),
+ *             carrier,target,version,bearer,done,total,missing,air,budget,
+ *             end ("hh:mm"),code,message}}
+ * Returns the bytes written, or the negated size needed. */
+__attribute__((import_module("hal"), import_name("fwup_state")))
+int32_t hal_fwup_state(char *out, uint32_t out_cap);
+
 /* Recent XPRS packets, oldest first. INCLUDES packets addressed to other
  * stations, which is most of what a mesh carries:
  *   [{ts,bearer,rssi,from,to,type,id,mine,wire}]

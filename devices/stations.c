@@ -857,11 +857,15 @@ static void push_hub(void)
     fw_of(s, have, w, sizeof w);
     /* Not a second Claim while the first is out: it only queued another. */
     flag_hidden("claim", !(s->unowned && !s->mine) || (s->pend_id[0] && !s->pend_final && dv_eq(s->pend_what, "claim")));
-    flag_hidden("update", !(s->mine && behind(w)) || soft);
+    /* A board that has not said what it runs (an nRF52 station on a pole
+     * says little) is offered the roads too: the page shows what applies. */
+    flag_hidden("update", !(s->mine && (behind(w) || !w[0])) || soft);
     if (s->mine && behind(w)) {
         char l[40] = "Update to ";
         dv_cat(l, g_latest, sizeof l);
         field_set("update__label", l);
+    } else if (s->mine && !w[0]) {
+        field_set("update__label", "Update firmware");
     }
     /* Taking new people is an archiver's switch (13.0.2): shown when it is
      * one, and the button names the change it makes. */
@@ -2923,6 +2927,173 @@ static const fboard_t *board_of(const char *id)
     return 0;
 }
 
+/* ── Firmware over the air: the roads to a station ─────────────────────
+ * firmware/docs/update-carriers.md. A station behind on firmware is
+ * updated by one of three roads, and this page offers those that apply:
+ * it fetches the image itself (an ESP32 with a network: cmd:update ver:);
+ * this phone sends it over Bluetooth (a station in reach); one of the
+ * owner's stations carries it over XPRS LoRa (a station on a tower). The
+ * bytes, signatures and transfer are the core's (hal_fwup_*); this half
+ * chooses, asks and draws what `core.fwup` says. Stations do not announce
+ * their board, so the owner names it once and it is kept per station. */
+static char g_fwup[3072];          /* the last hal_fwup_state answer */
+static int  g_sub_fwup;
+static char g_fw_for[12];          /* the station the transfer is for */
+
+static void fw_board_key(const st_t *s, char *k, unsigned cap)
+{
+    dv_cpy(k, "fwb.", cap);
+    dv_cat(k, s->call, cap);
+}
+
+/* The owner's own stations that could carry it: theirs, a board, a LoRa
+ * radio, not the station itself. */
+static void fw_carriers(const st_t *s, char *list, unsigned cap, char *first, unsigned fcap)
+{
+    list[0] = 0;
+    first[0] = 0;
+    for (int i = 0; i < g_nst; i++) {
+        const st_t *c = &g_st[i];
+        if (!c->mine || c->soft || !c->lora[0] || dv_eq(c->call, s->call)) continue;
+        if (!first[0]) dv_cpy(first, c->call, fcap);
+        if (list[0]) dv_cat(list, ", ", cap);
+        dv_cat(list, c->call, cap);
+    }
+}
+
+static void fw_draw(const st_t *s)
+{
+    char fw[24], b[24] = "", list[120], first[12], v[200];
+    fw_of(s, host_facts(s), fw, sizeof fw);
+    fields("fw_board", b, sizeof b);
+    const fboard_t *fb = b[0] ? board_of(b) : 0;
+    det_begin("fw_now");
+    det_row("Runs", fw[0] ? fw : "not said yet");
+    if (fb && fb->version[0]) det_row("Newest published", fb->version);
+    else if (g_latest[0]) det_row("Newest published", g_latest);
+    fw_carriers(s, list, sizeof list, first, sizeof first);
+    det_row("Your stations with LoRa", list[0] ? list : "none heard here");
+    if (g_fwup[0] && dv_eq(g_fw_for, s->call)) {
+        char phase[16] = "", msg[200] = "", sub[1024] = "";
+        dv_json(g_fwup, "message", msg, sizeof msg);
+        if (dv_json_obj(g_fwup, "carry", sub, sizeof sub) <= 0 &&
+            dv_json_obj(g_fwup, "send", sub, sizeof sub) <= 0) sub[0] = 0;
+        if (sub[0]) {
+            dv_json(sub, "phase", phase, sizeof phase);
+            dv_json(sub, "message", msg, sizeof msg);
+        } else {
+            dv_json(g_fwup, "phase", phase, sizeof phase);
+        }
+        if (msg[0]) det_row("Now", msg);
+        char d[12] = "", t[12] = "", miss[12] = "", air[12] = "", bud[12] = "", end[12] = "";
+        if (sub[0]) {
+            dv_json(sub, "done", d, sizeof d);
+            dv_json(sub, "total", t, sizeof t);
+            dv_json(sub, "missing", miss, sizeof miss);
+            dv_json(sub, "air", air, sizeof air);
+            dv_json(sub, "budget", bud, sizeof bud);
+            dv_json(sub, "end", end, sizeof end);
+        }
+        if (t[0] && !dv_eq(t, "0")) {
+            dv_cpy(v, d, sizeof v); dv_cat(v, " of ", sizeof v); dv_cat(v, t, sizeof v);
+            dv_cat(v, " pieces", sizeof v);
+            if (miss[0] && !dv_eq(miss, "0")) { dv_cat(v, ", ", sizeof v); dv_cat(v, miss, sizeof v); dv_cat(v, " to send again", sizeof v); }
+            det_row("Progress", v);
+        }
+        if (bud[0] && !dv_eq(bud, "0")) {
+            dv_cpy(v, air, sizeof v); dv_cat(v, " s of the ", sizeof v); dv_cat(v, bud, sizeof v);
+            dv_cat(v, " s it may spend this hour", sizeof v);
+            det_row("Airtime", v);
+        }
+        if (end[0]) det_row("Expected end", end);
+        int running = !(dv_eq(phase, "done") || dv_eq(phase, "failed") || dv_eq(phase, "cancelled") || !phase[0]);
+        flag_hidden("fw_stop", !running);
+        flag_hidden("fw_resume", running || !(dv_eq(phase, "failed") || dv_eq(phase, "cancelled")));
+    } else {
+        flag_hidden("fw_stop", 1);
+        flag_hidden("fw_resume", 1);
+    }
+    det_end();
+    flag_hidden("fw_carry", !first[0]);
+}
+
+static void on_fwup(void)
+{
+    int32_t n = hal_fwup_state(g_fwup, sizeof g_fwup - 1);
+    g_fwup[n > 0 ? n : 0] = 0;
+    char target[12] = "", msg[200] = "", sub[1024] = "", phase[16] = "";
+    dv_json(g_fwup, "target", target, sizeof target);
+    if (!target[0]) return;
+    dv_cpy(g_fw_for, target, sizeof g_fw_for);
+    int i = find(target);
+    if (i < 0) return;
+    st_t *s = &g_st[i];
+    if (dv_json_obj(g_fwup, "carry", sub, sizeof sub) <= 0 &&
+        dv_json_obj(g_fwup, "send", sub, sizeof sub) <= 0) sub[0] = 0;
+    dv_json(sub[0] ? sub : g_fwup, "message", msg, sizeof msg);
+    dv_json(sub[0] ? sub : g_fwup, "phase", phase, sizeof phase);
+    if (msg[0]) set_now(s, msg);
+    if (dv_eq(phase, "done") || dv_eq(phase, "failed")) log_line(s->call, msg);
+    if (g_sel == i && dv_eq(g_screen, "Firmware")) fw_draw(s);
+}
+
+/* Ask the core for a transfer: [via] "ble" or "carrier". */
+static void fw_start(st_t *s, const char *via, int resume)
+{
+    char b[24] = "", ch[12] = "", carrier[16] = "", lease[8] = "", k[24];
+    fields("fw_board", b, sizeof b);
+    fields("fw_channel", ch, sizeof ch);
+    fields("fw_carrier", carrier, sizeof carrier);
+    fields("fw_lease", lease, sizeof lease);
+    if (!s->mine) { log_line(s->call, "Only its owner can update it"); return; }
+    if (!b[0]) { log_line(s->call, "Which board is it? Choose it above first."); return; }
+    fw_board_key(s, k, sizeof k);
+    kv_put(k, b);
+    char list[120], first[12];
+    fw_carriers(s, list, sizeof list, first, sizeof first);
+    if (dv_eq(via, "carrier") && !carrier[0]) dv_cpy(carrier, first, sizeof carrier);
+    if (dv_eq(via, "carrier") && !carrier[0]) {
+        log_line(s->call, "None of your stations with LoRa is heard here to carry it.");
+        return;
+    }
+    char j[400] = "{\"target\":\"";
+    dv_cat(j, s->call, sizeof j);
+    dv_cat(j, "\",\"board\":\"", sizeof j);
+    dv_cat(j, b, sizeof j);
+    dv_cat(j, "\",\"channel\":\"", sizeof j);
+    dv_cat(j, ch[0] ? ch : "stable", sizeof j);
+    dv_cat(j, "\",\"via\":\"", sizeof j);
+    dv_cat(j, via, sizeof j);
+    dv_cat(j, "\",\"carrier\":\"", sizeof j);
+    for (unsigned x = 0; carrier[x]; x++)
+        if (carrier[x] >= 'a' && carrier[x] <= 'z') carrier[x] = (char)(carrier[x] - 32);
+    dv_cat(j, carrier, sizeof j);
+    dv_cat(j, "\",\"bearer\":\"lora\",\"lease\":", sizeof j);
+    dv_cat(j, dv_eq(lease, "true") ? "true" : "false", sizeof j);
+    dv_cat(j, ",\"resume\":", sizeof j);
+    dv_cat(j, resume ? "true" : "false", sizeof j);
+    dv_cat(j, "}", sizeof j);
+    sub(&g_sub_fwup, 1, "core.fwup");
+    dv_cpy(g_fw_for, s->call, sizeof g_fw_for);
+    if (hal_fwup_start(j, dv_len(j)) != 1) {
+        on_fwup();
+        log_line(s->call, "An update is already running: stop it first.");
+        return;
+    }
+    char line[160];
+    if (dv_eq(via, "carrier")) {
+        dv_cpy(line, "Asking ", sizeof line);
+        dv_cat(line, carrier, sizeof line);
+        dv_cat(line, " to bring it the new firmware over LoRa...", sizeof line);
+    } else {
+        dv_cpy(line, "Sending it the new firmware from this phone over Bluetooth...", sizeof line);
+    }
+    set_now(s, line);
+    log_line(s->call, line);
+    fw_draw(s);
+}
+
+
 /* done/total as "0.41" for a tile's progress. */
 static void frac_words(char *out, unsigned cap)
 {
@@ -3809,6 +3980,7 @@ void st_event(void)
     else if (dv_eq(g_topic, "xprs.identity"))     { if (g_sub_ids) on_identity(g_ev); }
     else if (dv_eq(g_topic, "xprs.observation"))  { if (g_sub_obs) on_observation(g_ev); }
     else if (dv_eq(g_topic, "core.flash"))        on_flash();
+    else if (dv_eq(g_topic, "core.fwup"))         { if (g_sub_fwup) on_fwup(); }
 }
 
 /* ── What the person does ─────────────────────────────────────────────── */
@@ -4217,6 +4389,31 @@ void st_command(void)
         return;
     }
 
+    if (dv_eq(cmd, "update")) {
+        if (!s->mine) { log_line(s->call, "Only its owner can update it"); return; }
+        char k[24], b[24] = "", list[120], first[12], cur[16] = "";
+        fw_board_key(s, k, sizeof k);
+        int32_t n = hal_kv_get(k, dv_len(k), b, sizeof b - 1);
+        b[n > 0 ? n : 0] = 0;
+        field_set("fw_board", b);
+        fields("fw_carrier", cur, sizeof cur);
+        fw_carriers(s, list, sizeof list, first, sizeof first);
+        if (!cur[0] && first[0]) field_set("fw_carrier", first);
+        fw_draw(s);
+        screen_open("Firmware", s->nick[0] ? s->nick : s->call);
+        return;
+    }
+    if (dv_eq(cmd, "fw_ble"))    { fw_start(s, "ble", 0); return; }
+    if (dv_eq(cmd, "fw_carry"))  { fw_start(s, "carrier", 0); return; }
+    if (dv_eq(cmd, "fw_resume")) {
+        char via[12] = "";
+        dv_json(g_fwup, "via", via, sizeof via);
+        fw_start(s, dv_eq(via, "carrier") ? "carrier" : "ble", 1);
+        return;
+    }
+    if (dv_eq(cmd, "fw_stop"))   { hal_fwup_cancel(); set_now(s, "Stopping..."); return; }
+    if (dv_eq(cmd, "fw_board"))  { fw_draw(s); return; }
+
     /* One command at a time. Once the station has taken one (a 202) it is
      * working on its own, and a new one may go. */
     if (s->pend_id[0] && !s->pend_final) {
@@ -4234,7 +4431,7 @@ void st_command(void)
     }
     if (dv_eq(cmd, "claim")) {
         do_claim(s);
-    } else if (dv_eq(cmd, "update")) {
+    } else if (dv_eq(cmd, "fw_self")) {
         /* 11.8: install the newest published version. The station checks
          * the image's signature itself; a 202 now, a 200 or a 500 after it
          * restarted. */

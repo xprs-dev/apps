@@ -190,6 +190,25 @@ uint64_t hal_time_epoch(void) { return g_epoch; }
 void hal_log(int32_t l, const char *m, uint32_t n) { (void)l; (void)m; (void)n; }
 int32_t hal_ui_attached(void) { return 1; }
 
+/* ── firmware over the air ────────────────────────────────────────────── */
+char g_fwup_json[2048];          /* what hal_fwup_state answers */
+char g_fwup_start[512];          /* the last start request */
+int  g_fwup_rc = 1, g_fwup_starts, g_fwup_cancels;
+int32_t hal_fwup_start(const char *j, uint32_t n)
+{
+    g_fwup_starts++;
+    snprintf(g_fwup_start, sizeof g_fwup_start, "%.*s", (int)n, j);
+    return g_fwup_rc;
+}
+int32_t hal_fwup_cancel(void) { g_fwup_cancels++; return 1; }
+int32_t hal_fwup_state(char *out, uint32_t cap)
+{
+    uint32_t n = strlen(g_fwup_json);
+    if (n > cap) return -(int32_t)n;
+    memcpy(out, g_fwup_json, n);
+    return (int32_t)n;
+}
+
 /* ── flashing over USB ────────────────────────────────────────────────── */
 char g_flash_json[12288];        /* what hal_flash_state answers */
 char g_flash_calls[16][160];    /* every verb, in order */

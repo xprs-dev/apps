@@ -53,9 +53,7 @@
     "label": "Update firmware",
     "style": "primary",
     "icon": "system_update",
-    "confirm": true,
-    "confirm-label": "Update its firmware?",
-    "confirm-text": "It downloads the newest XPRS, checks its signature, restarts into it and says how it went. If the new one does not come up, it goes back to the old one by itself."
+    "tip": "The roads to new firmware that reach it: by itself, from this phone, or through one of your stations over LoRa."
    },
    {
     "$": "action",
@@ -1524,6 +1522,158 @@
     "confirm": true,
     "confirm-label": "Stop announcing its position?",
     "confirm-text": "It keeps the point but no longer says where it is. Maps and distances lose it."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Firmware",
+  "icon": "system_update",
+  "hidden": true,
+  "tip": "The station checks the publisher's signature itself, restarts into the new firmware and goes back to the old one by itself if the new one does not come up.",
+  "children": [
+   {
+    "$": "field",
+    "name": "fw_now",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "fw_board",
+    "$type": "enum",
+    "label": "Which board it is",
+    "default": "",
+    "children": [
+     {
+      "$": "option",
+      "name": "",
+      "label": "Choose..."
+     },
+     {
+      "$": "option",
+      "name": "sensecap-p1-pro",
+      "label": "SenseCAP Solar Node P1-Pro"
+     },
+     {
+      "$": "option",
+      "name": "sensecap-t1000e",
+      "label": "SenseCAP Card Tracker T1000-E"
+     },
+     {
+      "$": "option",
+      "name": "tdeck",
+      "label": "LilyGO T-Deck"
+     },
+     {
+      "$": "option",
+      "name": "heltec-v3",
+      "label": "Heltec WiFi LoRa 32 V3"
+     },
+     {
+      "$": "option",
+      "name": "tdongle-s3",
+      "label": "LilyGO T-Dongle-S3"
+     },
+     {
+      "$": "option",
+      "name": "esp32c3-mini",
+      "label": "ESP32-C3 Mini"
+     },
+     {
+      "$": "option",
+      "name": "m5stack-core",
+      "label": "M5Stack Core"
+     },
+     {
+      "$": "option",
+      "name": "epaper-1in54",
+      "label": "E-paper 1.54"
+     },
+     {
+      "$": "option",
+      "name": "generic",
+      "label": "Generic ESP32"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "fw_channel",
+    "$type": "enum",
+    "label": "Which firmware",
+    "default": "stable",
+    "children": [
+     {
+      "$": "option",
+      "name": "stable",
+      "label": "Stable"
+     },
+     {
+      "$": "option",
+      "name": "beta",
+      "label": "Beta (newest)"
+     }
+    ]
+   },
+   {
+    "$": "action",
+    "name": "fw_self",
+    "label": "It fetches it itself",
+    "icon": "cloud_download",
+    "tip": "An ESP32 station with WiFi or Reticulum downloads it on its own.",
+    "confirm": true,
+    "confirm-label": "Let it update itself?",
+    "confirm-text": "It downloads the newest XPRS, checks its signature, restarts into it and says how it went. If the new one does not come up, it goes back to the old one by itself."
+   },
+   {
+    "$": "action",
+    "name": "fw_ble",
+    "label": "From this phone (Bluetooth)",
+    "style": "primary",
+    "icon": "bluetooth",
+    "tip": "For a station in Bluetooth reach: this phone sends it the image. Stay near it until it says it is installing."
+   },
+   {
+    "$": "field",
+    "name": "fw_carrier",
+    "$type": "string",
+    "label": "Through which of your stations (LoRa)",
+    "default": ""
+   },
+   {
+    "$": "field",
+    "name": "fw_lease",
+    "$type": "bool",
+    "label": "It already runs firmware that moves to the XPRS LoRa channel for updates",
+    "default": false
+   },
+   {
+    "$": "action",
+    "name": "fw_carry",
+    "label": "Through that station (XPRS LoRa)",
+    "icon": "cell_tower",
+    "tip": "For a station out of Bluetooth reach, on a tower: one of your stations sends it over XPRS LoRa within its share of the airtime. It can take a while.",
+    "confirm": true,
+    "confirm-label": "Send it over LoRa?",
+    "confirm-text": "Your station fetches the signed firmware and sends it piece by piece, never more than half of its airtime in an hour. You can leave; the page shows the progress when it reports."
+   },
+   {
+    "$": "action",
+    "name": "fw_resume",
+    "label": "Go on where it stopped",
+    "icon": "play_arrow",
+    "hidden": true
+   },
+   {
+    "$": "action",
+    "name": "fw_stop",
+    "label": "Stop",
+    "icon": "stop",
+    "hidden": true,
+    "confirm": true,
+    "confirm-label": "Stop the update?",
+    "confirm-text": "What arrived stays with the station for a while: going on later sends only what is missing."
    }
   ]
  },

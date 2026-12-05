@@ -1090,7 +1090,10 @@ static void test_station_facts_and_update_over_the_air(void)
     CHECK(cap_last("\"field\":\"update__hidden\",\"value\":false") &&
           cap_last("\"field\":\"update__label\",\"value\":\"Update to 0.4.0\""), "Update to 0.4.0 offered");
 
+    cap_clear();
     command("{\"command\":\"update\",\"fields\":{}}");
+    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Firmware\""), "Update opens the roads to new firmware");
+    command("{\"command\":\"fw_self\",\"fields\":{}}");
     CHECK(strstr(last_aired(), " d:X3UPDT") && strstr(last_aired(), " cmd:update ver:0.4.0"), "11.8, pinned to the newest: %s", last_aired());
     char id[7];
     last_id(id);
@@ -1699,6 +1702,109 @@ static void test_the_owners_api(void)
     g_mock_owned = "";
 }
 
+extern char g_fwup_json[2048], g_fwup_start[512];
+extern int g_fwup_rc, g_fwup_starts, g_fwup_cancels;
+extern char g_subs[16][40];
+extern int g_subn;
+
+/* The roads to new firmware (update-carriers.md): from this phone over
+ * Bluetooth, or through one of the owner's LoRa stations; the board is
+ * named once and kept; progress comes back on core.fwup. */
+static void test_firmware_roads(void)
+{
+    int was = g_prefetch;
+    g_prefetch = 0;
+    /* A LoRa station of ours that can carry it. */
+    snprintf(g_station_json, sizeof g_station_json,
+             "{\"call\":\"X3CARY\",\"kind\":\"station\",\"bearer\":\"lan\",\"bearers\":[\"lan\"],\"agoMs\":1000,"
+             "\"fw\":\"0.7.0\",\"lora\":\"meshtastic\","
+             "\"npub\":\"npub1caryqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
+    claim_over_cable("X3CARY", 31);
+    int ci = find("X3CARY");
+    CHECK(ci >= 0, "the carrier is listed");
+    if (ci >= 0) dv_cpy(g_st[ci].lora, "meshtastic", sizeof g_st[ci].lora);
+    /* The station on the pole: ours, says nothing of its firmware. */
+    snprintf(g_station_json, sizeof g_station_json,
+             "{\"call\":\"X3POLE\",\"kind\":\"station\",\"bearer\":\"lan\",\"bearers\":[\"lan\"],\"agoMs\":3000,"
+             "\"npub\":\"npub1poleqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
+    claim_over_cable("X3POLE", 32);
+    /* Not installed from here and silent on its version: what a P1-Pro on a
+     * pole looks like. */
+    int pi = find("X3POLE");
+    if (pi >= 0) g_st[pi].fw[0] = 0;
+    kv_put("fl.X3POLE", "");
+    cap_clear();
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
+    CHECK(cap_last("\"field\":\"update__hidden\",\"value\":false"),
+          "a station of ours that has not said what it runs is offered the roads");
+    cap_clear();
+    command("{\"command\":\"update\",\"fields\":{}}");
+    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Firmware\""), "the Firmware page opens");
+    CHECK(cap_last("\"field\":\"fw_carrier\",\"value\":\"X3CARY\""), "our LoRa station is proposed as the carrier");
+    const char *now = cap_last("\"field\":\"fw_now\"");
+    CHECK(now && strstr(now, "X3CARY"), "the stations with LoRa are named: %s", now ? now : "");
+
+    /* No board named: asked for, nothing started. */
+    int starts = g_fwup_starts;
+    command("{\"command\":\"fw_ble\",\"fields\":{\"fw_board\":\"\"}}");
+    CHECK(g_fwup_starts == starts, "no transfer without the board");
+    CHECK(cap_count("Which board is it?") >= 1, "and it says why");
+
+    /* Over LoRa through X3CARY. */
+    command("{\"command\":\"fw_carry\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_channel\":\"beta\",\"fw_carrier\":\"x3cary\",\"fw_lease\":false}}");
+    CHECK(g_fwup_starts == starts + 1, "the core is asked");
+    CHECK(strstr(g_fwup_start, "\"target\":\"X3POLE\"") && strstr(g_fwup_start, "\"via\":\"carrier\"") &&
+          strstr(g_fwup_start, "\"carrier\":\"X3CARY\"") && strstr(g_fwup_start, "\"board\":\"sensecap-p1-pro\"") &&
+          strstr(g_fwup_start, "\"channel\":\"beta\"") && strstr(g_fwup_start, "\"bearer\":\"lora\""),
+          "with the road spelled out: %s", g_fwup_start);
+    int heard = 0;
+    for (int k = 0; k < g_subn; k++) if (strstr(g_subs[k], "core.fwup")) heard = 1;
+    CHECK(heard, "and core.fwup listened to");
+
+    /* The carrier reports. */
+    snprintf(g_fwup_json, sizeof g_fwup_json,
+             "{\"phase\":\"working\",\"busy\":true,\"via\":\"carrier\",\"target\":\"X3POLE\",\"message\":\"\","
+             "\"carry\":{\"phase\":\"working\",\"carrier\":\"X3CARY\",\"target\":\"X3POLE\",\"done\":120,\"total\":640,"
+             "\"missing\":3,\"air\":41,\"budget\":180,\"end\":\"21:40\",\"code\":206,"
+             "\"message\":\"X3CARY: 120/640 blocks, missing 3\"}}");
+    cap_clear();
+    deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":1}");
+    now = cap_last("\"field\":\"fw_now\"");
+    CHECK(now && strstr(now, "120 of 640 pieces") && strstr(now, "41 s of the 180 s") && strstr(now, "21:40"),
+          "progress, airtime and the expected end: %s", now ? now : "");
+    CHECK(cap_last("\"field\":\"fw_stop__hidden\",\"value\":false"), "Stop is offered while it runs");
+
+    /* Stop. */
+    command("{\"command\":\"fw_stop\",\"fields\":{}}");
+    CHECK(g_fwup_cancels >= 1, "Stop reaches the core");
+
+    /* It failed; Go on resumes the same road. */
+    snprintf(g_fwup_json, sizeof g_fwup_json,
+             "{\"phase\":\"failed\",\"busy\":false,\"via\":\"carrier\",\"target\":\"X3POLE\",\"message\":\"\","
+             "\"carry\":{\"phase\":\"failed\",\"code\":504,\"message\":\"X3POLE stopped answering after 300/640\"}}");
+    cap_clear();
+    deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":2}");
+    CHECK(cap_last("\"field\":\"fw_resume__hidden\",\"value\":false"), "Go on is offered after a failure");
+    CHECK(cap_count("stopped answering after 300/640") >= 1, "the failure is said");
+    command("{\"command\":\"fw_resume\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_carrier\":\"X3CARY\"}}");
+    CHECK(strstr(g_fwup_start, "\"resume\":true") && strstr(g_fwup_start, "\"via\":\"carrier\""),
+          "resume on the same road: %s", g_fwup_start);
+
+    /* From this phone; the board is remembered. */
+    cap_clear();
+    command("{\"command\":\"update\",\"fields\":{}}");
+    CHECK(cap_last("\"field\":\"fw_board\",\"value\":\"sensecap-p1-pro\""), "the board named before is kept");
+    command("{\"command\":\"fw_ble\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\"}}");
+    CHECK(strstr(g_fwup_start, "\"via\":\"ble\"") && strstr(g_fwup_start, "\"resume\":false"), "Bluetooth: %s", g_fwup_start);
+
+    g_fwup_json[0] = 0;
+    command("{\"command\":\"forget\",\"fields\":{}}");
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3CARY\"}}");
+    command("{\"command\":\"forget\",\"fields\":{}}");
+    g_station_json[0] = 0;
+    g_prefetch = was;
+}
+
 int main(void)
 {
     module_init();
@@ -1732,6 +1838,7 @@ int main(void)
     test_flash_refusals();
     test_versions_are_ordered();
     test_station_facts_and_update_over_the_air();
+    test_firmware_roads();
     test_a_chosen_callsign_follows_the_flash();
     test_erase_never_carries_over();
     test_a_board_known_from_before_is_ready_at_once();
