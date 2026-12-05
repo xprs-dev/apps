@@ -481,6 +481,7 @@
   {"file":"mesh/mesh-1.1.3.wapp","id":"tools.xprs.mesh","version":"1.1.3","size":15399,"title":"Mesh","description":"Visualize and manage the mesh: XPRS stations on the air, and the Reticulum gateways that carry them."},
   {"file":"mesh/mesh-1.1.4.wapp","id":"tools.xprs.mesh","version":"1.1.4","size":15533,"title":"Mesh","description":"Visualize and manage the mesh: XPRS stations on the air, and the Reticulum gateways that carry them."},
   {"file":"mesh/mesh-1.10.0.wapp","id":"tools.xprs.mesh","version":"1.10.0","size":69999,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
+  {"file":"mesh/mesh-1.10.1.wapp","id":"tools.xprs.mesh","version":"1.10.1","size":69374,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.2.0.wapp","id":"tools.xprs.mesh","version":"1.2.0","size":16609,"title":"Mesh","description":"Visualize and manage the mesh: XPRS stations on the air, and the Reticulum gateways that carry them."},
   {"file":"mesh/mesh-1.2.1.wapp","id":"tools.xprs.mesh","version":"1.2.1","size":16557,"title":"Mesh","description":"See the mesh around you and manage the hubs you connect to."},
   {"file":"mesh/mesh-1.2.2.wapp","id":"tools.xprs.mesh","version":"1.2.2","size":18139,"title":"Mesh","description":"See the mesh around you and manage the hubs you connect to."},

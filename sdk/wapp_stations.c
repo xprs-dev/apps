@@ -335,7 +335,7 @@ void wst_init(int32_t db, const wst_opts_t *o)
 {
     g_db = db;
     if (o) g_o = *o;
-    if (!g_o.color) g_o.color = "#90A4AE";
+    if (!g_o.color) g_o.color = "#ffa86a";   /* the portal's accent */
     /* Check-in 0.6 made this table with its first six columns; what the
      * list and the filters need came after, added once to a store that has
      * the old shape (rows written before an ADD COLUMN read as empty). */

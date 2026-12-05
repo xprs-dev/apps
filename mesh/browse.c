@@ -852,7 +852,7 @@ void browse_init(void)
     o.recent_s = 86400ULL;
     o.list_recent = 1;
     o.forget_s = 183ULL * 86400ULL;
-    o.color = "#43A047";
+    o.color = "#ffa86a";              /* the portal's accent: places as on the web map */
     o.actions = 1;                       /* Visit, Message, Keep my messages here */
     o.done = walked;
     wst_init(db, &o);
