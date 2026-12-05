@@ -3055,6 +3055,8 @@ static void fw_draw(const st_t *s)
     }
     det_end();
     flag_hidden("fw_carry", !first[0]);
+    /* An nRF52 station has no network to fetch an image with. */
+    flag_hidden("fw_self", st_nrf(s));
 }
 
 static void on_fwup(void)

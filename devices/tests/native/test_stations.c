@@ -1872,6 +1872,7 @@ static void test_firmware_roads(void)
         cap_clear();
         command("{\"command\":\"update\",\"fields\":{}}");
         CHECK(cap_last("\"field\":\"fw_board\",\"value\":\"sensecap-p1-pro\""), "the board it said is chosen");
+        CHECK(cap_last("\"field\":\"fw_self__hidden\",\"value\":true"), "no 'It fetches it itself' for an nRF52 station");
 
         /* Heard only as another station's relayed copy: the row names that
          * station, not the bearer the copy came in on. */
