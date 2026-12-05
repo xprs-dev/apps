@@ -3034,7 +3034,7 @@ static void on_fwup(void)
     dv_json(sub[0] ? sub : g_fwup, "phase", phase, sizeof phase);
     if (msg[0]) set_now(s, msg);
     if (dv_eq(phase, "done") || dv_eq(phase, "failed")) log_line(s->call, msg);
-    if (g_sel == i && dv_eq(g_screen, "Firmware")) fw_draw(s);
+    if (g_sel == i && dv_eq(g_screen, "Update")) fw_draw(s);
 }
 
 /* Ask the core for a transfer: [via] "ble" or "carrier". */
@@ -4077,7 +4077,8 @@ void st_command(void)
         dv_cpy(was, g_screen, sizeof was);
         g_screen[0] = 0;
         if ((dv_eq(was, "WiFi") || dv_eq(was, "Settings") || dv_eq(was, "Callsign") ||
-             dv_eq(was, "Administrators") || dv_eq(was, "Detail") || dv_eq(was, "History")) && g_sel >= 0 && g_sel < g_nst) {
+             dv_eq(was, "Administrators") || dv_eq(was, "Detail") || dv_eq(was, "History") ||
+             dv_eq(was, "Update")) && g_sel >= 0 && g_sel < g_nst) {
             push_hub();
             screen_open("Station", g_st[g_sel].nick[0] ? g_st[g_sel].nick : g_st[g_sel].call);
         } else if (dv_eq(was, "Firmware") && g_dev[0]) {
@@ -4417,7 +4418,7 @@ void st_command(void)
         fw_carriers(s, list, sizeof list, first, sizeof first);
         if (!cur[0] && first[0]) field_set("fw_carrier", first);
         fw_draw(s);
-        screen_open("Firmware", s->nick[0] ? s->nick : s->call);
+        screen_open("Update", s->nick[0] ? s->nick : s->call);
         return;
     }
     if (dv_eq(cmd, "fw_ble"))    { fw_start(s, "ble", 0); return; }

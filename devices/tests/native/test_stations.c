@@ -1092,7 +1092,7 @@ static void test_station_facts_and_update_over_the_air(void)
 
     cap_clear();
     command("{\"command\":\"update\",\"fields\":{}}");
-    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Firmware\""), "Update opens the roads to new firmware");
+    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Update\""), "Update opens the roads to new firmware");
     command("{\"command\":\"fw_self\",\"fields\":{}}");
     CHECK(strstr(last_aired(), " d:X3UPDT") && strstr(last_aired(), " cmd:update ver:0.4.0"), "11.8, pinned to the newest: %s", last_aired());
     char id[7];
@@ -1795,7 +1795,7 @@ static void test_firmware_roads(void)
           "a station of ours that has not said what it runs is offered the roads");
     cap_clear();
     command("{\"command\":\"update\",\"fields\":{}}");
-    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Firmware\""), "the Firmware page opens");
+    CHECK(cap_last("\"ui.screen.open\",\"name\":\"Update\""), "the Update page opens");
     CHECK(cap_last("\"field\":\"fw_carrier\",\"value\":\"X3CARY\""), "our LoRa station is proposed as the carrier");
     const char *now = cap_last("\"field\":\"fw_now\"");
     CHECK(now && strstr(now, "X3CARY"), "the stations with LoRa are named: %s", now ? now : "");

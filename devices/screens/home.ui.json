@@ -1527,7 +1527,7 @@
  },
  {
   "$": "screen",
-  "name": "Firmware",
+  "name": "Update",
   "icon": "system_update",
   "hidden": true,
   "tip": "The station checks the publisher's signature itself, restarts into the new firmware and goes back to the old one by itself if the new one does not come up.",

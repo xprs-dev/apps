@@ -66,6 +66,11 @@ build_wapp() {
     version=$(json_field "$dir/manifest.json" version)
     [ -z "$version" ] && version="0.0.0"
 
+    if [ -d "$dir/screens" ] && command -v python3 >/dev/null &&
+        ! python3 "$WAPPS_DIR/sdk/check_screens.py" "$dir"; then
+        echo "[$name] FAILED: two screens share a name"
+        return 1
+    fi
     echo "[$name] compiling..."
     if ! make -C "$dir" --no-print-directory 2>&1; then
         echo "[$name] FAILED to compile"
