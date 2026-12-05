@@ -247,3 +247,10 @@ and allowed this hour, expected end). Devices' `fw_carriers` (the owner's
 boards with a LoRa radio, not the target), `fw_draw` and `on_fwup` are the
 pattern; the board a station does not announce is kept per station in kv
 `fwb.<call>`.
+
+## Wapp packaging checks (sdk/check_screens.py)
+
+- **`sdk/check_screens.py <wapp dir>`** — fails when a wapp's
+  `screens/*.json` give two screens one name (`ui.screen.open` finds the
+  first, so the other can never be opened). build-archive.sh runs it before
+  compiling; put further static checks of a wapp's files beside it.
