@@ -1581,6 +1581,22 @@ static void test_an_nrf52_station_on_the_cable(void)
     CHECK(!det || !strstr(det, "Hotspot"), "no WiFi or hotspot rows: %s", det ? det : "");
     CHECK(cap_last("\"field\":\"flash_reinstall__label\",\"value\":\"Go back to XPRS 0.6.0\""),
           "an older offer says it goes back");
+
+    /* Another board's image fetched in the background is not this page's news. */
+    char *ph = strstr(st, "\"phase\":\"idle\",\"busy\":false,\"message\":\"\"");
+    char st2[4096];
+    snprintf(st2, sizeof st2, "{\"phase\":\"fetching\",\"busy\":true,\"message\":\"Downloading WiFi LoRa 32 (V3) 0.7.1...\"%s",
+             ph + strlen("{\"phase\":\"idle\",\"busy\":false,\"message\":\"\""));
+    char st3[4096];
+    char *bd = strstr(st2, ",\"board\":\"\"");
+    CHECK(bd != 0, "the state names its board");
+    if (bd) { *bd = 0; snprintf(st3, sizeof st3, "%s,\"board\":\"heltec-v3\"%s", st2, bd + strlen(",\"board\":\"\"")); }
+    flash_state(bd ? st3 : st2);
+    cap_clear();
+    flash_event();
+    now = cap_last("\"field\":\"dev_now\"");
+    CHECK(now && !strstr(now, "WiFi LoRa") && strstr(now, "X3S7S8"), "another board's download is not shown here: %s", now ? now : "");
+    CHECK(cap_last("\"field\":\"flash_cancel__hidden\",\"value\":true"), "and its Stop is not offered here");
     command("{\"command\":\"forget\",\"fields\":{}}");
     g_prefetch = was;
 }

@@ -3424,6 +3424,10 @@ static void push_device(void)
     int fetching = mine && phase_is("fetching");
     int writing = mine && (phase_is("writing") || phase_is("verifying"));
     int setting = phase_is("configuring") || phase_is("claiming");
+    /* The app keeps every published image at hand and fetches them in the
+     * background: that download is another board's, not this page's news. */
+    const char *this_id = b ? b->id : g_fs.suggested;
+    int elsewhere = g_fs.busy && phase_is("fetching") && g_fs.board[0] && !dv_eq(g_fs.board, this_id);
     int station = known_station();
     int xprs = have && runs_xprs();
     /* A finished download is what gets flashed, whatever version the
@@ -3438,7 +3442,7 @@ static void push_device(void)
     }
 
     char now[240] = "";
-    if (g_fs.busy) dv_cpy(now, g_fs.message, sizeof now);
+    if (g_fs.busy && !elsewhere) dv_cpy(now, g_fs.message, sizeof now);
     else if (g_fs.error[0]) dv_cpy(now, g_fs.error, sizeof now);
     else if (phase_is("done") && g_fs.message[0]) dv_cpy(now, g_fs.message, sizeof now);
     else if (!d) dv_cpy(now, "Unplugged. Plug it back in to go on.", sizeof now);
@@ -3595,7 +3599,7 @@ static void push_device(void)
     flag_hidden("fl_claim", !idle || !d || !xprs || !g_fs.st_answered || g_fs.st_mine || nrf);
     flag_hidden("fl_setup", !have || !g_fs.chip[0] || setting || (!xprs && !flashable) || nrf);
     flag_hidden("wipe", nrf);
-    flag_hidden("flash_cancel", !g_fs.busy);
+    flag_hidden("flash_cancel", !g_fs.busy || elsewhere);
     flag_hidden("flash_choose", g_fs.busy);
     flag_hidden("flash_identify", g_fs.busy || !d);
     flag_hidden("fl_advanced", !g_adv);
