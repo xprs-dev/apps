@@ -511,9 +511,14 @@ void wst_named(const char *call_, const char *nick, unsigned long long ts)
 }
 
 /* ── the walk of the archive ──────────────────────────────────────────── */
-/* Newest first, a few pages per step, down to a floor: a whole walk every
- * few hours (one an archiver replayed late may be older than the newest
- * held), else from an hour before the newest held. */
+/* Newest first, a few pages per step, down to a floor. A walk catches up
+ * from an hour before the newest held; that is what "Updated" (pl_at)
+ * stamps. Every few hours a deep walk follows it down to the oldest kept
+ * (one an archiver replayed late may be older than the newest held). The
+ * deep walk saves where it is after every page (pl_deep) and goes on from
+ * there: closing the wapp, or a catch-up due in between, only pauses it,
+ * so a long archive is read once over as many visits as it takes instead
+ * of from the top on every open. The first walk of all is a deep one. */
 #define W_PAGE       100
 #define W_STEP_PAGES 2
 #define W_EVERY_S    120ULL
@@ -522,7 +527,7 @@ void wst_named(const char *call_, const char *nick, unsigned long long ts)
 
 static char g_page[65536];
 static struct {
-    int on, full, changed, limit;
+    int on, deep, first, changed, limit;
     unsigned long long until, floor;
 } g_w;
 
@@ -535,27 +540,53 @@ void wst_begin(int now_)
     unsigned long long n = now_s(), at = kv_u("pl_at"), cur = kv_u("pl_cur");
     if (!now_ && at && n < at + W_EVERY_S) return;
     g_w.on = 1;
-    g_w.until = 0;
     g_top = cur;
     g_w.changed = 0;
     g_w.limit = W_PAGE;
-    g_w.full = !cur || n >= kv_u("pl_full") + W_FULL_S;
-    g_w.floor = g_w.full || cur < W_MARGIN_S ? 0 : cur - W_MARGIN_S;
+    g_w.first = !cur;
+    g_w.deep = g_w.first;
+    /* The first walk goes on from where it stopped, as a deep one does. */
+    g_w.until = g_w.first ? kv_u("pl_deep") : 0;
+    g_w.floor = g_w.first || cur < W_MARGIN_S ? 0 : cur - W_MARGIN_S;
     if (g_w.floor < forget_floor()) g_w.floor = forget_floor();
+}
+
+/* A deep walk due: one paused, or none for a few hours. */
+static int deep_due(void)
+{
+    return kv_u("pl_deep") || now_s() >= kv_u("pl_full") + W_FULL_S;
+}
+
+/* After a catch-up: the deep walk, from where it stopped (0: the newest). */
+static void deep_begin(void)
+{
+    g_w.on = 1;
+    g_w.deep = 1;
+    g_w.first = 0;
+    g_w.changed = 0;
+    g_w.limit = W_PAGE;
+    g_w.until = kv_u("pl_deep");
+    g_w.floor = forget_floor();
 }
 
 static void walk_done(void)
 {
+    int deep = g_w.deep, first = g_w.first;
     g_w.on = 0;
+    g_w.deep = g_w.first = 0;
     unsigned long long n = now_s();
     kv_put_u("pl_cur", g_top);
-    if (g_w.full) kv_put_u("pl_full", n);
-    kv_put_u("pl_at", n);
+    if (deep) {
+        kv_put_u("pl_full", n);
+        kv_put_u("pl_deep", 0);
+    }
+    if (!deep || first) kv_put_u("pl_at", n);
     if (forget_floor()) {
         p_begin(); p_int(forget_floor()); p_end();
         exec_("DELETE FROM places WHERE last < ?", 1);
     }
     if (g_o.done) g_o.done(g_w.changed);
+    if (!deep && deep_due()) deep_begin();
 }
 
 void wst_step(void)
@@ -598,6 +629,16 @@ void wst_step(void)
         /* The next page ends where this one did; a second full of one
          * second's rows steps past it rather than reading it again. */
         g_w.until = oldest == g_w.until ? oldest - 1 : oldest;
+        if (g_w.deep) {
+            kv_put_u("pl_deep", g_w.until);
+            /* A catch-up due: pause here (pl_deep), catch up, then go on. */
+            if (!g_w.first && now_s() >= kv_u("pl_at") + W_EVERY_S) {
+                g_w.on = g_w.deep = 0;
+                if (g_o.done && g_w.changed) g_o.done(1);
+                wst_begin(1);
+                return;
+            }
+        }
     }
 }
 
@@ -606,7 +647,8 @@ void wst_step(void)
 static char g_draw[196608];
 
 static void marker(const char *id, const char *pos, const char *label, const char *detail,
-                   const char *actions, const char *kind, const char *tags, int filled)
+                   const char *actions, const char *kind, const char *tags, int filled,
+                   unsigned long long heard)
 {
     char lat[24], lon[24], m[1400];
     unsigned i = 0, k = 0;
@@ -630,6 +672,9 @@ static void marker(const char *id, const char *pos, const char *label, const cha
     if (kind && kind[0]) { al_cat(m, ",\"kind\":\"", sizeof m); al_cat(m, kind, sizeof m); al_cat(m, "\"", sizeof m); }
     if (tags && tags[0]) { al_cat(m, ",\"tags\":", sizeof m); al_cat(m, tags, sizeof m); }
     if (filled) al_cat(m, ",\"filled\":true", sizeof m);
+    /* When it was last heard: the popup says how long ago, and the map
+     * breathes a ring out of one heard in the last minutes. */
+    if (heard) { al_cat(m, ",\"heard\":", sizeof m); al_cat_u(m, heard, sizeof m); }
     /* A station's popup is about the station, not a coordinate to copy. */
     if (g_o.actions) al_cat(m, ",\"coords\":false", sizeof m);
     if (actions && actions[0]) { al_cat(m, ",\"actions\":", sizeof m); al_cat(m, actions, sizeof m); }
@@ -693,7 +738,6 @@ void wst_draw_f(const wst_filter_t *f)
     al_cat(sql, " AND pos != '' AND last >= ? ORDER BY last DESC LIMIT 1500", sizeof sql);
     if (query_(sql, 1, g_draw, sizeof g_draw) <= 0) return;
     const char *p = rows_of(g_draw);
-    unsigned long long now = now_s();
     while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
         char call[16] = "", nick[48] = "", pos[40] = "", key[80] = "", serve[96] = "", tags[160] = "";
         al_json(g_obj, "call", call, sizeof call);
@@ -707,7 +751,7 @@ void wst_draw_f(const wst_filter_t *f)
         const char *kind = kind_of(call, serve);
         /* The popup: its name; what it serves and runs on as tags; how
          * near the point is and how fresh. */
-        char id[24] = "pl:", detail[400] = "", a[24], sq[24], acts[300] = "", tj[300] = "";
+        char id[24] = "pl:", detail[400] = "", sq[24], acts[300] = "", tj[300] = "";
         al_cat(id, call, sizeof id);
         if (nick[0]) al_cpy(detail, nick, sizeof detail);
         int mine = al_eq(kind, "archive") && wst_is_mine(call);
@@ -734,13 +778,11 @@ void wst_draw_f(const wst_filter_t *f)
             al_cat(tj, "]", sizeof tj);
             if (al_len(tj) == 2) tj[0] = 0;
         }
-        if (detail[0]) al_cat(detail, "\n", sizeof detail);
-        al_cat(detail, "Heard ", sizeof detail);
-        wst_ago(a, sizeof a, seen, now);
-        al_cat(detail, a, sizeof detail);
+        /* How long ago it was heard is the popup's own line ("heard"). */
         if (half) {
+            if (detail[0]) al_cat(detail, "\n", sizeof detail);
             wst_dist_text(half * 2, sq, sizeof sq);
-            al_cat(detail, " \xC2\xB7 within ", sizeof detail);
+            al_cat(detail, "Within ", sizeof detail);
             al_cat(detail, sq, sizeof detail);
         }
         /* What it offers: Visit (its page, as its visitor: rooms, groups,
@@ -754,7 +796,7 @@ void wst_draw_f(const wst_filter_t *f)
                 al_cat(acts, ",{\"id\":\"keep\",\"label\":\"Keep my messages here\"}", sizeof acts);
             al_cat(acts, "]", sizeof acts);
         }
-        marker(id, pos, call, detail, acts, kind, tj, mine);
+        marker(id, pos, call, detail, acts, kind, tj, mine, seen);
         if (g_o.placed) g_o.placed(pos);
     }
 }

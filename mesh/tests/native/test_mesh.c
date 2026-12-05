@@ -374,11 +374,12 @@ int main(void) {
         check(cap_contains("\"id\":\"pl:X3ARCH\"") && cap_contains("\"lat\":38.7200,\"lon\":-9.1400") &&
               cap_contains("{\"id\":\"message\",\"label\":\"Message\"}") && !cap_contains("\"label\":\"Open\""),
               "a station at its point, offering Visit and Message (it published a key), never Open");
+        check(cap_contains("\"heard\":"), "a marker says when it was heard, for the map's live ring and popup");
         check(cap_contains("{\"id\":\"keep\",\"label\":\"Keep my messages here\"}") &&
               cap_contains("\"tags\":[\"Archiver\",\"Relay\",\"Solar\"]") && cap_contains("\"coords\":false"),
               "an archiver offers to keep this phone's messages; its tags are chips in the popup");
         check(cap_contains("\"id\":\"pl:X3SQR1\"") && cap_contains("\"id\":\"pl:X3SQR2\"") &&
-              cap_contains("\"lat\":38.5000,\"lon\":-9.5000") && cap_contains("within 111 km") &&
+              cap_contains("\"lat\":38.5000,\"lon\":-9.5000") && cap_contains("Within 111 km") &&
               !cap_contains("sq:"),
               "two in one square: a marker each at its middle, for the map to fan out");
         check(!cap_contains("\"id\":\"pl:X1OLDY\"") && !cap_contains("\"title\":\"X1OLDY\"") &&
@@ -512,6 +513,69 @@ int main(void) {
         inbox_set("{\"command\":\"st_msg\",\"fields\":{\"stations_id\":\"X1KEYD\"}}");
         module_handle_event();
         check(cap_contains("\"type\":\"mesh.message\",\"callsign\":\"X1KEYD\""), "a row's Message button too");
+    }
+
+    /* ── A deep walk is paused, not restarted ──
+     * Every few hours the copy is read down to the oldest kept. A phone's
+     * archive can take longer than Mesh stays open, and a deep walk that
+     * started from the top each time never ended ("Updated" stood still for
+     * days on a phone). It saves where it got to; a catch-up due in between
+     * pauses it, and it goes on from there. */
+    {
+        extern unsigned long long g_now, g_archive_top;
+        extern int g_archive_gen, g_history_nq;
+        extern char g_history_qs[8][400];
+        unsigned long long al_epoch(const char *ts);
+        int al_json(const char *json, const char *key, char *out, unsigned cap);
+        int wst_busy(void);
+        /* A walk the blocks above left going (their clock jumps days)
+         * ends first, on their small archive. */
+        for (int k = 0; k < 40 && wst_busy(); k++) module_tick();
+        g_now += 7 * 3600;                         /* a deep walk is due */
+        g_archive_top = g_now - 60;
+        g_archive_gen = 3000;                      /* 30 pages, one a minute */
+        /* Per page read in a tick: 1 catch-up, 2 deep from the top, 3 deep
+         * going on (with its "until"). */
+        int kinds[64], nk;
+        unsigned long long untils[64];
+        #define TICK() do { \
+            g_history_nq = 0; module_tick(); nk = 0; \
+            for (int i = 0; i < g_history_nq; i++) { \
+                char v[32]; \
+                int deep = !al_json(g_history_qs[i], "since", v, sizeof v) || al_epoch(v) + 2 * 86400ULL < g_now; \
+                untils[nk] = al_json(g_history_qs[i], "until", v, sizeof v) ? al_epoch(v) : 0; \
+                kinds[nk] = !deep ? 1 : untils[nk] ? 3 : 2; nk++; \
+            } } while (0)
+        int t, tops = 0, deep_pages = 0, caught = 0, resumed = 0;
+        unsigned long long last = 0, again = 0;
+        /* The catch-up first, then a few pages of the deep walk. */
+        for (t = 0; t < 40 && deep_pages < 6; t++) {
+            TICK();
+            for (int i = 0; i < nk; i++) {
+                if (kinds[i] == 2) tops++;
+                if (kinds[i] >= 2) { deep_pages++; last = untils[i]; }
+            }
+        }
+        check(deep_pages >= 6 && tops == 1, "after the catch-up, the deep walk reads down from the top");
+        /* Two minutes on: a catch-up is due. The deep walk pauses for it. */
+        g_now += 300;
+        for (t = 0; t < 40 && !resumed; t++) {
+            TICK();
+            for (int i = 0; i < nk && !resumed; i++) {
+                if (kinds[i] == 1) caught = 1;
+                else if (caught) { resumed = kinds[i]; again = untils[i]; }
+            }
+        }
+        check(caught, "a catch-up due pauses the deep walk");
+        check(resumed == 3 && again && last && again <= last,
+              "then the deep walk goes on from where it stopped, not from the top");
+        for (t = 0; t < 80 && wst_busy(); t++) {
+            TICK();
+            for (int i = 0; i < nk; i++) if (kinds[i] == 2) tops++;
+        }
+        check(!wst_busy() && tops == 1, "and ends, having started from the top once");
+        g_archive_gen = 0;
+        #undef TICK
     }
 
     printf(g_fail ? "\nRESULT: FAIL\n" : "\nRESULT: PASS\n");

@@ -253,9 +253,53 @@ int32_t hal_xprs_follow_kind(const char *k, uint32_t kl, int32_t on) {
  * short page). */
 char g_archive[16384] = "[]";
 int g_history_reads;
+/* A long archive instead (g_archive_gen rows, one a minute down from
+ * g_archive_top, people with no position), paged as the host pages it:
+ * newest first, "limit" rows, none older than "since" or newer than
+ * "until" (both inclusive). The last query is kept in g_history_q. */
+int g_archive_gen;
+unsigned long long g_archive_top;
+char g_history_q[400];
+/* Every query since the test last set g_history_nq to 0. */
+char g_history_qs[8][400];
+int g_history_nq;
+unsigned long long al_epoch(const char *ts);
+int al_json(const char *json, const char *key, char *out, unsigned cap);
+static int32_t gen_page(const char *q, char *out, uint32_t cap) {
+    char v[32];
+    unsigned long long since = 0, until = 0;
+    int limit = 100;
+    if (al_json(q, "limit", v, sizeof v)) limit = atoi(v);
+    if (al_json(q, "since", v, sizeof v)) since = al_epoch(v);
+    if (al_json(q, "until", v, sizeof v)) until = al_epoch(v);
+    uint32_t n = 0;
+    int rows = 0;
+    out[n++] = '[';
+    for (int i = 0; i < g_archive_gen && rows < limit; i++) {
+        unsigned long long t = g_archive_top - (unsigned long long)i * 60ULL;
+        if (until && t > until) continue;
+        if (since && t < since) break;
+        char st[24], row[200];
+        void al_stamp(char *o, unsigned c, unsigned long long e);
+        al_stamp(st, sizeof st, t);
+        int k = snprintf(row, sizeof row,
+                         "%s{\"id\":\"g%d\",\"type\":\"identity\",\"sig\":\"verified\","
+                         "\"wire\":\"t:identity f:X1G%04d ts:%s sig:x\"}",
+                         rows ? "," : "", i, i % 10000, st);
+        if (n + (uint32_t)k + 2 > cap) return -(int32_t)(n + (uint32_t)k + 2);
+        memcpy(out + n, row, (size_t)k);
+        n += (uint32_t)k;
+        rows++;
+    }
+    out[n++] = ']';
+    return (int32_t)n;
+}
 int32_t hal_xprs_history(const char *q, uint32_t ql, char *out, uint32_t cap) {
-    (void)q; (void)ql;
     g_history_reads++;
+    uint32_t m = ql < sizeof g_history_q - 1 ? ql : sizeof g_history_q - 1;
+    memcpy(g_history_q, q, m); g_history_q[m] = 0;
+    if (g_history_nq < 8) memcpy(g_history_qs[g_history_nq++], g_history_q, m + 1);
+    if (g_archive_gen) return gen_page(g_history_q, out, cap);
     uint32_t n = (uint32_t)strlen(g_archive);
     if (n > cap) return -(int32_t)n;
     memcpy(out, g_archive, n);
