@@ -296,10 +296,10 @@ says nothing about itself), `busy`, `unsupported`.
 
 The host's chat box asks for it itself (`FunctionalityBroker.ask`,
 `lib/wapp/link_cards.dart`) and sends an ordinary message: the words with
-the link, the title and summary on a line after them, and the picture's
-small preview as the message's one attachment (XPRS.md 7.7.7). The page is
-read by `sdk/wapp_page_meta.h`; any wapp that needs a page's title includes
-the same header.
+the link, then a blank line, then the title and summary, and the picture's
+small preview as the message's one attachment (XPRS.md 7.7.7). The card is
+made by the core (`hal_link_card`, `xprs_link_cards_io.dart`), the same
+maker a station uses for the web chat page (`GET /api/linkcard`).
 
 ---
 

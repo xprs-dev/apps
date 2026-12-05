@@ -632,6 +632,16 @@ int32_t hal_http_request2(int32_t method,
                           const char *body, uint32_t body_len,
                           int32_t timeout_ms);
 
+/* A link card for [url] (the page's title, summary, site and small picture),
+ * made by the core: the one maker the server edition also answers the web
+ * chat page with (xprs_link_cards_io.dart). Returns an id; the answer arrives
+ * as {"type":"link.card.done","id":N,"result":{...}}, the result being the
+ * `link.card` answer: {"ok":true,"url","title","summary","site","file"?} or
+ * {"ok":false,"error":"refused: ..."}. Only public http(s) addresses are
+ * fetched, at most 1 MB each for the page and its picture. */
+__attribute__((import_module("hal"), import_name("link_card")))
+int32_t hal_link_card(const char *url, uint32_t url_len);
+
 /* Poll request status. Returns: 0=pending, 1=complete, -1=error */
 __attribute__((import_module("hal"), import_name("http_poll")))
 int32_t hal_http_poll(int32_t request_id);

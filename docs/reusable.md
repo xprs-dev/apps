@@ -4,11 +4,11 @@
   a small JSON reader (`j_get`, `j_str`, `j_num`) and `http_take` for a
   finished `hal_http_request2`. All `static inline`. Lifted out of the AI
   add-on; include it instead of writing another JSON walker.
-- **`sdk/wapp_page_meta.h`**: what a web page says about itself (title,
-  summary, site, picture; Open Graph, Twitter, JSON-LD, `<title>`), plus
-  `url_is_public_http`, `url_resolve`, `url_host` and `pm_image_ext` (a
-  picture's type by its first bytes). Pure, tested on
-  `linkcard/tests/fixtures`.
+- **`hal_link_card(url)`**: a link card (title, summary, site, small
+  picture) made by the core (`xprs_link_cards_io.dart`, the one maker the
+  server edition answers the web chat page with); the answer arrives as
+  `link.card.done`. The C page reader it replaced is gone: a wapp that needs
+  a page's title asks this, or the `link.card` functionality.
 - **Filling a page when it opens (Chat, Status)**: the host runs
   `module_init`, draws the first frame, then sends the page ONE event
   (`wapp_page.dart`). Never wait for a `ready` command: nothing sends it. In

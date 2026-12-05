@@ -6,7 +6,7 @@
  * contacting the site: a preview fetched by each reader tells the site who
  * every reader is and where they are. So the card is made ONCE, by the
  * sender, and travels inside the message as the sender's own words plus an
- * ordinary picture (XPRS.md 7.7.7). This add-on makes it.
+ * ordinary picture (XPRS.md 7.7.7). This add-on provides it.
  *
  * It provides the functionality `link.card` (wapp-interfaces.md 5):
  *
@@ -20,17 +20,15 @@
  *           "nothing: ..."      the page says nothing about itself
  *           "busy: ..."         too many cards being made at once
  *
- * How:
- *   1. The page, at most its first 1 MB: the host stops reading there
- *      (Range, wapp_engine.dart _rangeCap), and the head is at the start.
- *   2. Its head read by sdk/wapp_page_meta.h.
- *   3. Its picture, at most 1 MB, handed to the media archive with
- *      hal_media_put_bytes. The archive makes the small preview that
- *      travels (MediaPreviews, performance.md 8.14): no image code here.
+ * The card itself is made by the core (hal_link_card: xprs_link_cards_io.dart
+ * fetches the page and its picture, reads the head, keeps the small preview),
+ * the one maker the server edition also answers the web chat page with. This
+ * add-on is the switch and the answer: it holds no fetching or reading code
+ * of its own any more.
  *
- * No clock: every step is woken by {"type":"http.done","id":N}
- * (performance.md 8.4). The broker opens this add-on headless for a
- * request and closes it after, so nothing runs while nobody shares a link.
+ * No clock: an answer arrives as {"type":"link.card.done","id":N,"result":{}}
+ * (performance.md 8.4). The broker opens this add-on headless for a request
+ * and closes it after, so nothing runs while nobody shares a link.
  *
  * On screen (System folder): one switch, Link cards on or off.
  */
@@ -41,30 +39,12 @@
 
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_json.h"
-#include "../sdk/wapp_page_meta.h"
 
-#define PAGE_MAX (1024 * 1024) /* YouTube names its title ~850 kB in */
-#define IMAGE_MAX (1024 * 1024)
-#define SLOTS 4
-
-/* Generic on purpose: the request should say no more about the sender than
- * any browser does. */
-static const char *const HDR_PAGE =
-    "User-Agent: Mozilla/5.0 (compatible; link preview)\n"
-    "Accept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.5\n"
-    "Range: bytes=0-1048575";
-static const char *const HDR_IMAGE =
-    "User-Agent: Mozilla/5.0 (compatible; link preview)\n"
-    "Accept: image/jpeg,image/png,image/webp,image/gif;q=0.9\n"
-    "Range: bytes=0-1048575";
+#define SLOTS 8
 
 typedef struct {
-    int used;
-    int stage;   /* 1 = reading the page, 2 = reading its picture */
-    int32_t req; /* the HTTP request in flight */
+    int32_t id;  /* hal_link_card's, 0 when the slot is free */
     sb_t req_id; /* the broker's */
-    sb_t url;
-    page_meta_t meta;
 } slot_t;
 
 static slot_t g_slots[SLOTS];
@@ -89,143 +69,83 @@ static void show_switch(void) {
 
 /* ── Answers ─────────────────────────────────────────────────────────── */
 
-static void slot_free(slot_t *s) {
-    if (s->req >= 0) hal_http_free(s->req);
-    sb_free(&s->req_id);
-    sb_free(&s->url);
-    page_meta_free(&s->meta);
-    memset(s, 0, sizeof(*s));
-    s->req = -1;
-}
-
-static void answer_error(const char *req_id, size_t n, const char *why) {
+static void answer_error(const char *req_id, size_t n, const char *why, size_t wn) {
     sb_t b = {0};
     sb_puts(&b, "{\"type\":\"widget.response\",\"req_id\":");
     sb_json(&b, req_id, n);
     sb_puts(&b, ",\"error\":");
-    sb_jsonz(&b, why);
+    sb_json(&b, why, wn);
     sb_putc(&b, '}');
     hal_msg_send(sb_str(&b), (uint32_t)b.n);
     sb_free(&b);
 }
 
-static void fail(slot_t *s, const char *why) {
-    answer_error(sb_str(&s->req_id), s->req_id.n, why);
-    slot_free(s);
-}
-
-static void answer(slot_t *s, const char *token, size_t tn) {
+/* The card the core made, handed on as the functionality's result. */
+static void answer(const char *req_id, size_t rn, const char *res, const char *e) {
+    static const char *const keys[] = {"url", "title", "summary", "site", "file"};
     sb_t b = {0};
     sb_puts(&b, "{\"type\":\"widget.response\",\"req_id\":");
-    sb_json(&b, sb_str(&s->req_id), s->req_id.n);
-    sb_puts(&b, ",\"result\":{\"url\":");
-    sb_json(&b, sb_str(&s->url), s->url.n);
-    sb_puts(&b, ",\"title\":");
-    sb_json(&b, sb_str(&s->meta.title), s->meta.title.n);
-    sb_puts(&b, ",\"summary\":");
-    sb_json(&b, sb_str(&s->meta.summary), s->meta.summary.n);
-    sb_puts(&b, ",\"site\":");
-    sb_json(&b, sb_str(&s->meta.site), s->meta.site.n);
-    if (token && tn) {
-        sb_puts(&b, ",\"file\":");
-        sb_json(&b, token, tn);
+    sb_json(&b, req_id, rn);
+    sb_puts(&b, ",\"result\":{");
+    int first = 1;
+    for (int i = 0; i < 5; i++) {
+        sb_t v = {0};
+        if (j_str(j_get(res, e, keys[i]), e, &v) && (v.n || i < 4)) {
+            if (!first) sb_putc(&b, ',');
+            first = 0;
+            sb_jsonz(&b, keys[i]);
+            sb_putc(&b, ':');
+            sb_json(&b, sb_str(&v), v.n);
+        }
+        sb_free(&v);
     }
     sb_puts(&b, "}}");
     hal_msg_send(sb_str(&b), (uint32_t)b.n);
     sb_free(&b);
-    slot_free(s);
-}
-
-/* ── The steps ───────────────────────────────────────────────────────── */
-
-static int32_t get(const char *url, size_t n, const char *headers) {
-    return hal_http_request2(0, url, (uint32_t)n, headers,
-                             (uint32_t)strlen(headers), 0, 0, 10000);
 }
 
 static void start(const char *req_id, size_t rn, const char *url, size_t un) {
     if (!cards_on()) {
-        answer_error(req_id, rn, "off: link cards are switched off");
+        const char *why = "off: link cards are switched off";
+        answer_error(req_id, rn, why, strlen(why));
         return;
     }
     slot_t *s = 0;
     for (int i = 0; i < SLOTS; i++)
-        if (!g_slots[i].used) { s = &g_slots[i]; break; }
+        if (!g_slots[i].id) { s = &g_slots[i]; break; }
     if (!s) {
-        answer_error(req_id, rn, "busy: too many cards being made");
+        const char *why = "busy: too many cards being made";
+        answer_error(req_id, rn, why, strlen(why));
         return;
     }
-    memset(s, 0, sizeof(*s));
-    s->req = -1;
-    sb_putn(&s->url, url, un);
-    if (!un || un > 2000 || !url_is_public_http(sb_str(&s->url))) {
-        sb_free(&s->url);
-        answer_error(req_id, rn, "refused: not a public http(s) address");
-        return;
-    }
-    s->used = 1;
+    s->id = hal_link_card(url, (uint32_t)un);
     sb_putn(&s->req_id, req_id, rn);
-    s->stage = 1;
-    s->req = get(sb_str(&s->url), s->url.n, HDR_PAGE);
-    if (s->req < 0) fail(s, "unreachable: the request did not start");
 }
 
-static void page_done(slot_t *s, sb_t *body, int status) {
-    if (status < 200 || status > 299) {
-        fail(s, "unreachable: the page did not answer");
-        return;
-    }
-    if (!page_meta_read(sb_str(body), body->n, sb_str(&s->url), &s->meta)) {
-        fail(s, "nothing: the page says nothing about itself");
-        return;
-    }
-    if (!s->meta.image.n) {
-        answer(s, 0, 0);
-        return;
-    }
-    s->stage = 2;
-    s->req = get(sb_str(&s->meta.image), s->meta.image.n, HDR_IMAGE);
-    if (s->req < 0) answer(s, 0, 0); /* the words still make a card */
-}
-
-static void image_done(slot_t *s, sb_t *body, int status) {
-    char token[160];
-    uint32_t tn = 0;
-    const char *ext =
-        pm_image_ext((const unsigned char *)sb_str(body), body->n);
-    /* A body as long as the cap was cut there: a broken picture, so none. */
-    if (status >= 200 && status <= 299 && ext && body->n < IMAGE_MAX) {
-        tn = hal_media_put_bytes(sb_str(body), (uint32_t)body->n, ext,
-                                 (uint32_t)strlen(ext), token,
-                                 sizeof(token) - 1);
-        if (tn >= sizeof(token)) tn = 0;
-    }
-    answer(s, token, tn);
-}
-
-static void http_done(int32_t id) {
+static void done(int32_t id, const char *res, const char *e) {
     for (int i = 0; i < SLOTS; i++) {
         slot_t *s = &g_slots[i];
-        if (!s->used || s->req != id) continue;
-        sb_t body = {0};
-        int status = 0;
-        int32_t st = http_take(id, &body, &status);
-        if (st == 0) { sb_free(&body); return; } /* not finished after all */
-        s->req = -1;
-        if (st < 0) status = 0;
-        if (s->stage == 1) page_done(s, &body, status);
-        else image_done(s, &body, status);
-        sb_free(&body);
+        if (!s->id || s->id != id) continue;
+        const char *ok = res ? j_get(res, e, "ok") : 0;
+        if (ok) ok = j_ws(ok, e);
+        if (ok && ok < e && *ok == 't') {
+            answer(sb_str(&s->req_id), s->req_id.n, res, e);
+        } else {
+            sb_t why = {0};
+            if (!res || !j_str(j_get(res, e, "error"), e, &why) || !why.n)
+                sb_puts(&why, "unreachable: no card");
+            answer_error(sb_str(&s->req_id), s->req_id.n, sb_str(&why), why.n);
+            sb_free(&why);
+        }
+        sb_free(&s->req_id);
+        s->id = 0;
         return;
     }
 }
 
 /* ── Module ──────────────────────────────────────────────────────────── */
 
-void module_init(void) {
-    for (int i = 0; i < SLOTS; i++) g_slots[i].req = -1;
-    show_switch();
-}
+void module_init(void) { show_switch(); }
 
 void module_tick(void) {}
 int32_t module_tick_interval_ms(void) { return 0; }
@@ -245,8 +165,8 @@ void module_handle_event(void) {
         buf[n] = 0;
         const char *e = buf + n;
         const char *type = j_get(buf, e, "type");
-        if (is(type, e, "http.done")) {
-            http_done((int32_t)j_num(j_get(buf, e, "id"), e));
+        if (is(type, e, "link.card.done")) {
+            done((int32_t)j_num(j_get(buf, e, "id"), e), j_get(buf, e, "result"), e);
             continue;
         }
         if (is(type, e, "widget.request")) {
@@ -254,10 +174,12 @@ void module_handle_event(void) {
             j_str(j_get(buf, e, "req_id"), e, &rid);
             const char *args = j_get(buf, e, "args");
             if (args) j_str(j_get(args, e, "url"), e, &url);
-            if (!is(j_get(buf, e, "widget"), e, "link.card"))
-                answer_error(sb_str(&rid), rid.n, "unsupported: not link.card");
-            else
+            if (!is(j_get(buf, e, "widget"), e, "link.card")) {
+                const char *why = "unsupported: not link.card";
+                answer_error(sb_str(&rid), rid.n, why, strlen(why));
+            } else {
                 start(sb_str(&rid), rid.n, sb_str(&url), url.n);
+            }
             sb_free(&rid);
             sb_free(&url);
             continue;
@@ -277,6 +199,5 @@ void module_handle_event(void) {
 }
 
 void module_destroy(void) {
-    for (int i = 0; i < SLOTS; i++)
-        if (g_slots[i].used) slot_free(&g_slots[i]);
+    for (int i = 0; i < SLOTS; i++) sb_free(&g_slots[i].req_id);
 }
