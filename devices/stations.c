@@ -3454,7 +3454,10 @@ static void push_device(void)
         else { dv_cat(now, " belongs to ", sizeof now); dv_cat(now, g_fs.st_owner[0] ? g_fs.st_owner : "somebody else", sizeof now); }
         if (old && ready) { dv_cat(now, ". XPRS ", sizeof now); dv_cat(now, b->local, sizeof now); dv_cat(now, " is out; it runs ", sizeof now); dv_cat(now, g_fs.runs_version, sizeof now); }
         else { dv_cat(now, " and runs XPRS ", sizeof now); dv_cat(now, g_fs.runs_version, sizeof now); }
-        dv_cat(now, g_fs.st_mine ? ". Change its settings below, or manage it." : ". Make it yours to manage it.", sizeof now);
+        if (dv_eq(g_fs.chip, "nrf52"))   /* settings and claim go over the air */
+            dv_cat(now, g_fs.st_mine ? ". Manage it to change its settings." : ".", sizeof now);
+        else
+            dv_cat(now, g_fs.st_mine ? ". Change its settings below, or manage it." : ". Make it yours to manage it.", sizeof now);
     }
     else if (!g_board[0] && !g_fs.chip[0])
         dv_cpy(now, "Could not tell what board this is. Open Advanced options and choose it by its picture.", sizeof now);
@@ -3540,9 +3543,12 @@ static void push_device(void)
         dv_cat(v, ready ? ", downloaded" : fetching ? ", downloading" : "", sizeof v);
         det_row(xprs && !old ? "Newest" : "Installs", v);
     }
-    if (have && g_fs.chip[0] && (g_wipe || !xprs || old))
+    /* An nRF52 board (P1-Pro, T1000-E): no WiFi, and its install keeps its
+     * files whatever is asked (the bootloader's DFU writes the app only). */
+    int nrf = dv_eq(g_fs.chip, "nrf52");
+    if (have && g_fs.chip[0] && !nrf && (g_wipe || !xprs || old))
         det_row("Settings", g_wipe ? "erased on the next install: key, owner and WiFi" : "kept when it is installed");
-    if (station) {
+    if (station && !nrf) {
         char w[64];
         if (!g_fs.st_wifi) dv_cpy(w, "off", sizeof w);
         else if (g_fs.st_ssid[0]) dv_cpy(w, g_fs.st_ssid, sizeof w);
@@ -3572,16 +3578,23 @@ static void push_device(void)
     flag_hidden("flash_reinstall", !idle || !flashable || front);
     if (ready) {
         char l[48];
-        dv_cpy(l, !xprs ? "Install XPRS " : old ? "Update to " : "Reinstall XPRS ", sizeof l);
+        /* A board running something newer than what is offered (a beta,
+         * on a phone that follows stable) is told it goes back. */
+        int newer = xprs && !old && g_fs.runs_version[0] && dv_ver_cmp(g_fs.runs_version, b->local) > 0;
+        dv_cpy(l, !xprs ? "Install XPRS " : old ? "Update to " : newer ? "Go back to XPRS " : "Reinstall XPRS ", sizeof l);
         dv_cat(l, b->local, sizeof l);
         field_set(front ? "flash_write__label" : "flash_reinstall__label", l);
     }
     /* Settings go over the cable now only to a board that runs XPRS; on a
      * new one they go with the install. */
-    flag_hidden("fl_save", !idle || !d || !xprs);
+    /* Its settings and its claim go over the air on an nRF52 board: its
+     * console saves one setting at a time and restarts after each, which
+     * this page's console writes are not made for. */
+    flag_hidden("fl_save", !idle || !d || !xprs || nrf);
     flag_hidden("fl_manage", !idle || !station || !g_fs.st_mine);
-    flag_hidden("fl_claim", !idle || !d || !xprs || !g_fs.st_answered || g_fs.st_mine);
-    flag_hidden("fl_setup", !have || !g_fs.chip[0] || setting || (!xprs && !flashable));
+    flag_hidden("fl_claim", !idle || !d || !xprs || !g_fs.st_answered || g_fs.st_mine || nrf);
+    flag_hidden("fl_setup", !have || !g_fs.chip[0] || setting || (!xprs && !flashable) || nrf);
+    flag_hidden("wipe", nrf);
     flag_hidden("flash_cancel", !g_fs.busy);
     flag_hidden("flash_choose", g_fs.busy);
     flag_hidden("flash_identify", g_fs.busy || !d);

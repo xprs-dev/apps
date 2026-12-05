@@ -1545,6 +1545,46 @@ static void test_a_station_on_the_cable_is_managed_there(void)
     g_prefetch = was;
 }
 
+/* An nRF52 station on the cable (the P1-Pro): no WiFi, and its settings
+ * and claim go over the air, so the page offers neither; an offer older
+ * than what it runs says it goes back. */
+static void test_an_nrf52_station_on_the_cable(void)
+{
+    int was = g_prefetch;
+    g_prefetch = 0;
+    char st[4096];
+    snprintf(st, sizeof st, "{\"phase\":\"idle\",\"busy\":false,\"message\":\"\",\"error\":\"\",\"supported\":true,"
+             "\"devices\":[{\"id\":\"/dev/ttyACM1\",\"port\":\"/dev/ttyACM1\",\"product\":\"XIAO nRF52840\","
+             "\"vid\":10374,\"pid\":32836,\"permitted\":true,\"nativeUsb\":true}],"
+             "\"boards\":[{\"id\":\"sensecap-p1-pro\",\"name\":\"SenseCAP Solar Node P1-Pro\",\"family\":\"nrf52\",\"flashMb\":1,"
+             "\"port\":\"nrf52-dfu\",\"version\":\"0.6.0\",\"flashable\":true,\"local\":\"0.6.0\",\"localBytes\":280483,"
+             "\"photo\":\"https://x/p1.jpg\"}],"
+             "\"device\":{\"id\":\"/dev/ttyACM1\",\"chip\":\"nrf52\",\"chipLabel\":\"nrf52\",\"flashBytes\":0,"
+             "\"runs\":\"xprs\",\"runsVersion\":\"0.7.1\",\"suggested\":\"sensecap-p1-pro\",\"likely\":\"sensecap-p1-pro\","
+             "\"station\":{\"station\":\"X3S7S8\",\"ownerCall\":\"\",\"name\":\"\",\"ssid\":\"\",\"wifi\":true,"
+             "\"zone\":\"auto\",\"hotspot\":true,\"answered\":true,\"mine\":false,\"owned\":true}},"
+             "\"board\":\"\",\"part\":\"\",\"partIndex\":0,\"partCount\":0,\"done\":0,\"total\":0}");
+    flash_state(st);
+    g_dev[0] = 0;
+    g_board[0] = 0;
+    g_filled[0] = 0;
+    cap_clear();
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"/dev/ttyACM1\"}}");
+    flash_event();
+    const char *now = cap_last("\"field\":\"dev_now\"");
+    CHECK(now && strstr(now, "X3S7S8 belongs to somebody else and runs XPRS 0.7.1.") && !strstr(now, "Make it yours"),
+          "whose it is, and no claim over the cable: %s", now ? now : "");
+    CHECK(cap_last("\"field\":\"fl_claim__hidden\",\"value\":true"), "no Make it yours on the cable");
+    CHECK(cap_last("\"field\":\"fl_setup__hidden\",\"value\":true"), "no Set it up: no WiFi, settings over the air");
+    CHECK(cap_last("\"field\":\"wipe__hidden\",\"value\":true"), "no Erase: its install keeps its files");
+    const char *det = cap_last("\"field\":\"fl_info\"");
+    CHECK(!det || !strstr(det, "Hotspot"), "no WiFi or hotspot rows: %s", det ? det : "");
+    CHECK(cap_last("\"field\":\"flash_reinstall__label\",\"value\":\"Go back to XPRS 0.6.0\""),
+          "an older offer says it goes back");
+    command("{\"command\":\"forget\",\"fields\":{}}");
+    g_prefetch = was;
+}
+
 /* Every section folds, and the choice is kept. */
 static void test_sections_fold(void)
 {
@@ -1843,6 +1883,7 @@ int main(void)
     test_erase_never_carries_over();
     test_a_board_known_from_before_is_ready_at_once();
     test_a_station_on_the_cable_is_managed_there();
+    test_an_nrf52_station_on_the_cable();
     test_sections_fold();
     test_new_boards_are_identified_once();
     test_published_firmwares_are_kept_here();

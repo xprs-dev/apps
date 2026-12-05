@@ -577,7 +577,7 @@
       "icon": "download",
       "confirm": true,
       "confirm-label": "Reinstall XPRS on this board?",
-      "confirm-text": "The same version is written again and checked. Keep the cable in until it says done."
+      "confirm-text": "XPRS is written again and checked. It keeps its callsign, key and owner unless Erase its settings is on. Keep the cable in until it says done."
      },
      {
       "$": "action",
