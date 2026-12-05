@@ -901,13 +901,14 @@ happens while nobody is looking. A headless engine has no page and ignores it.
 
 ### 14.0.1 `$type="map"`
 
-One map per wapp. Attributes on the group: `tile-url` (`{z}/{x}/{y}`
-template), `tile-style` (`mono`: black and white; `mono-dark`: the same
-inverted; `dark`: an OpenStreetMap-style tile repainted in the Protomaps "dark"
-palette, near-black land and blue-grey water; absent: as served), `radius` / `chat` / `search` (the coverage
+One map per wapp. Attributes on the group: `radius` / `chat` / `search` (the coverage
 circle, the geo-chat and the address search; each on unless false), `default-lat`, `default-lon`, `default-zoom`,
-`min-zoom`, `max-zoom`, `label-url`, `label-max-zoom`. Tiles are kept on disk
-as they are seen, so an area once viewed works off-grid.
+`min-zoom`, `max-zoom`. A wapp names no tile source: every map is the hosted
+world map (a `.pmtiles` an archiver shares, found over Reticulum by the
+device's own station, as the web chat page's map), drawn in the web map's
+black. Tiles are kept on disk as they are seen, so an area once viewed works
+off-grid; with no map in reach and none kept, the stations show on a dark
+ground.
 
 Wapp to host:
 
@@ -920,7 +921,7 @@ Wapp to host:
 | `{"type":"ui.map.locate","lat","lon","zoom"?,"id"?}` | show one place: the map's tab, centred, zoomed in (`zoom` when the wapp knows how big the place is); folds a drawer; with a marker's `id`, opens its popup (fanned out first when it shares its point: the portal's mapFocus) |
 | `{"type":"ui.map.filter","items":[{"id","label","count"?,"on"}]}` | a segmented filter over the map (the portal's All / Archivers / People / Other); a tap sends `{"command":"map_filter","id"}` and the wapp redraws the markers and sends the items again |
 | `{"type":"ui.drawer","state":"peek\|half\|full"}` | move the drawer of a map screen whose map group says `"drawer": true` (a `$type:"graph"` group on the same screen is the same data drawn as a network: a floating button over the + and − switches the view behind the one drawer): its `$type:"people"` field, with the screen's search box and `$type:"chips"` fields, in a drawer over the map (a side panel on a wide screen) |
-| `{"type":"ui.map.prefetch","bbox"?:[s,w,n,e],"minZoom","maxZoom","max"?}` | save an area's tiles for off-grid use; without `bbox`, the area on screen. At most 1500 tiles, two at a time, one save at a time: a tile server is shared and OpenStreetMap's refuses bulk downloads, so save what a person asked for, not the world |
+| `{"type":"ui.map.prefetch","bbox"?:[s,w,n,e],"minZoom","maxZoom","max"?}` | draw and keep an area's tiles for off-grid use; without `bbox`, the area on screen. At most 1500 tiles, one save at a time: each is read from an archiver over Reticulum, so save what a person asked for, not the world |
 
 Host to wapp: `{"type":"setViewport","lat","lon","zoom"}` after every pan,
 `{"command":"marker_tap","id"}` when a pin is tapped,
@@ -936,8 +937,8 @@ check-in, an event, a station's pin) as a still map a few tiles wide, centred
 on it with a pin and its label; a tap opens the place on the full map, where
 it pans and zooms. Value (`ui.field.set`): `{"lat","lon","label"?,"zoom"?}`
 or `"lat,lon"`; an empty value, or one that names no place, draws nothing.
-Attributes: `zoom` (15), `height` (180), `tile-url`, `tile-style` (as on a
-map group). Unlike `$type:"map"` it needs no map screen, and a wapp may have
+Attributes: `zoom` (15), `height` (180); the tiles are the hosted map's, as
+on a map group. Unlike `$type:"map"` it needs no map screen, and a wapp may have
 as many as it likes. Check-in's Entry and About screens use it.
 
 ### 14.0.3 A group without its card: `"style": "plain"`
