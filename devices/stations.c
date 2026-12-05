@@ -104,7 +104,10 @@ typedef struct {
     int  ask_pol;                 /* a q:policy is out: observations wanted */
     int  probe;                   /* heard, not yet known to be ours: asked */
     char now[240];                /* the one line the Station screen shows */
+    char board[24];               /* zb: in its zdiag answer, "sensecap-p1-pro" */
 } st_t;
+static int st_nrf(const st_t *s);
+static int only_relayed(st_t *s, char *out, unsigned cap);
 
 static st_t g_st[ST_MAX];
 static int  g_nst;
@@ -796,6 +799,10 @@ static void push_hub(void)
     char v[96], w[64], serve[48];
     int self = is_this_device(s);
     int soft = self || s->soft;
+    /* An nRF52 station takes its owner's update and diagnostics asks and
+     * nothing else: no WiFi, no settings, no key or owners over the air
+     * (those are set with the cable). */
+    int nrf = !soft && st_nrf(s);
 
     if (!s->now[0])
         dv_cpy(s->now, self ? "This device. You administer it."
@@ -873,15 +880,15 @@ static void push_hub(void)
     flag_hidden("room_take", !s->mine || !arch || !closed);
     flag_hidden("open_checkin", !s->mine);
     /* A phone or a computer: its WiFi, name and key are set on it. */
-    flag_hidden("open_wifi", !s->mine || soft);
-    flag_hidden("open_name", !s->mine || soft);
-    flag_hidden("open_admins", !s->mine);
-    flag_hidden("open_identity", !s->mine || soft);
+    flag_hidden("open_wifi", !s->mine || soft || nrf);
+    flag_hidden("open_name", !s->mine || soft || nrf);
+    flag_hidden("open_admins", !s->mine || nrf);
+    flag_hidden("open_identity", !s->mine || soft || nrf);
     /* A board's place, radios and power are set from here; a phone's or a
      * computer's are its own Settings. */
-    flag_hidden("open_position", !s->mine || soft);
-    flag_hidden("open_radios", !s->mine || soft || !api_can("cmd", "zbearers"));
-    flag_hidden("open_power", !s->mine || soft);
+    flag_hidden("open_position", !s->mine || soft || nrf);
+    flag_hidden("open_radios", !s->mine || soft || nrf || !api_can("cmd", "zbearers"));
+    flag_hidden("open_power", !s->mine || soft || nrf);
     flag_hidden("crash", !s->mine || !s->crash[0]);
     flag_hidden("forget", self);
     /* A tile opened over this page follows the same answers. */
@@ -979,6 +986,14 @@ const char *st_sections(int part)
                 signal_parts(s, have, r, sizeof r, &rssi);
                 bearer_of(s, have, bb, sizeof bb);
                 dv_cpy(r, bearer_name(bb), sizeof r);
+                /* A copy another station passed on says how that one
+                 * reached us, not this one: name the station instead. */
+                char via[16];
+                if (have && agoms <= 600000ULL && only_relayed(s, via, sizeof via)) {
+                    dv_cpy(r, "through ", sizeof r);
+                    dv_cat(r, via, sizeof r);
+                    rssi = 0;
+                }
                 if (!r[0] || !have) dv_cpy(r, "not heard lately", sizeof r);
                 else if (agoms > 600000ULL) { dv_cpy(r, "heard ", sizeof r); ago_words(agoms, r + 6, sizeof r - 6); }
                 else if (rssi) { dv_cat(r, " -", sizeof r); dv_cat_u(r, (unsigned)(rssi < 0 ? -rssi : rssi), sizeof r); }
@@ -995,6 +1010,10 @@ const char *st_sections(int part)
             if (v[0]) { dv_cat(sub, " · reaches ", sizeof sub); dv_cat(sub, v, sizeof sub); }
             if (pass == 0) dv_cat(sub, " · tap to claim it", sizeof sub);
             bearer_of(s, have, b, sizeof b);
+            {
+                char via[16];
+                if (have && only_relayed(s, via, sizeof via)) dv_cpy(b, "relay", sizeof b);
+            }
             fw_of(s, have, fw, sizeof fw);
             char tags[160] = "", serve[48];
             serve_of(s, have, serve, sizeof serve);
@@ -2258,6 +2277,7 @@ static void take_state(st_t *s, const char *wire)
     if (dv_field(wire, "lora", v, sizeof v)) dv_cpy(s->lora, v, sizeof s->lora);
     if (dv_field(wire, "freq", v, sizeof v)) dv_cpy(s->freq, v, sizeof s->freq);
     if (dv_field(wire, "fw", v, sizeof v)) dv_cpy(s->fw, v, sizeof s->fw);
+    if (dv_field(wire, "zb", v, sizeof v)) dv_cpy(s->board, v, sizeof s->board);
     if (dv_field(wire, "uptime", v, sizeof v)) dv_cpy(s->uptime, v, sizeof s->uptime);
     if (dv_field(wire, "peers", v, sizeof v)) dv_cpy(s->peers, v, sizeof s->peers);
     /* What a station holds, in the words of 13.0 and 15.5. A phone or a
@@ -2925,6 +2945,26 @@ static const fboard_t *board_of(const char *id)
 {
     for (int i = 0; i < g_fs.nbrd; i++) if (dv_eq(g_fs.brd[i].id, id)) return &g_fs.brd[i];
     return 0;
+}
+
+static void fw_board_key(const st_t *s, char *k, unsigned cap);
+/* Which board a station is: what it said (zb:), else what its owner chose
+ * on the Update page. "" when neither. */
+static void st_board(const st_t *s, char *out, unsigned cap)
+{
+    if (s->board[0]) { dv_cpy(out, s->board, cap); return; }
+    char k[24];
+    fw_board_key(s, k, sizeof k);
+    int32_t n = hal_kv_get(k, dv_len(k), out, cap - 1);
+    out[n > 0 ? n : 0] = 0;
+}
+
+static int st_nrf(const st_t *s)
+{
+    char b[24];
+    st_board(s, b, sizeof b);
+    const fboard_t *fb = b[0] ? board_of(b) : 0;
+    return fb && dv_eq(fb->family, "nrf52");
 }
 
 /* ── Firmware over the air: the roads to a station ─────────────────────
@@ -4409,10 +4449,8 @@ void st_command(void)
 
     if (dv_eq(cmd, "update")) {
         if (!s->mine) { log_line(s->call, "Only its owner can update it"); return; }
-        char k[24], b[24] = "", list[120], first[12], cur[16] = "";
-        fw_board_key(s, k, sizeof k);
-        int32_t n = hal_kv_get(k, dv_len(k), b, sizeof b - 1);
-        b[n > 0 ? n : 0] = 0;
+        char b[24] = "", list[120], first[12], cur[16] = "";
+        st_board(s, b, sizeof b);
         field_set("fw_board", b);
         fields("fw_carrier", cur, sizeof cur);
         fw_carriers(s, list, sizeof list, first, sizeof first);

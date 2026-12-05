@@ -1853,6 +1853,41 @@ static void test_firmware_roads(void)
     command("{\"command\":\"fw_ble\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\"}}");
     CHECK(strstr(g_fwup_start, "\"via\":\"ble\"") && strstr(g_fwup_start, "\"resume\":false"), "Bluetooth: %s", g_fwup_start);
 
+    /* It says which board it is (zb: in its zdiag answer): the Update page
+     * names the board without asking, and the page offers only what an
+     * nRF52 station takes. */
+    int pi2 = find("X3POLE");
+    CHECK(pi2 >= 0, "the pole station is still listed");
+    if (pi2 >= 0) {
+        kv_put("fwb.X3POLE", "");
+        take_state(&g_st[pi2], "t:result f:X3POLE d:X1ME r:abc123 code:200 fw:0.3.0 uptime:5s zb:sensecap-p1-pro boots:2");
+        CHECK(dv_eq(g_st[pi2].board, "sensecap-p1-pro"), "zb: is kept as its board");
+        cap_clear();
+        command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
+        CHECK(cap_last("\"field\":\"open_wifi__hidden\",\"value\":true"), "no WiFi on an nRF52 station");
+        CHECK(cap_last("\"field\":\"open_name__hidden\",\"value\":true"), "no Settings");
+        CHECK(cap_last("\"field\":\"open_identity__hidden\",\"value\":true"), "no Callsign");
+        CHECK(cap_last("\"field\":\"open_admins__hidden\",\"value\":true"), "no Administrators");
+        CHECK(cap_last("\"field\":\"update__hidden\",\"value\":false"), "Update is still offered");
+        cap_clear();
+        command("{\"command\":\"update\",\"fields\":{}}");
+        CHECK(cap_last("\"field\":\"fw_board\",\"value\":\"sensecap-p1-pro\""), "the board it said is chosen");
+
+        /* Heard only as another station's relayed copy: the row names that
+         * station, not the bearer the copy came in on. */
+        snprintf(g_station_json, sizeof g_station_json,
+                 "{\"call\":\"X3POLE\",\"kind\":\"station\",\"bearer\":\"lan\",\"bearers\":[\"lan\"],\"agoMs\":3000,"
+                 "\"hops\":1,\"via\":\"X3PTZM\","
+                 "\"npub\":\"npub1poleqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
+        cap_clear();
+        command("{\"command\":\"back\",\"fields\":{}}");
+        command("{\"command\":\"back\",\"fields\":{}}");
+        command("{\"command\":\"ready\",\"fields\":{}}");
+        module_handle_event();
+        const char *l = cap_last("ui.people.set");
+        CHECK(l && strstr(l, "through X3PTZM") && !strstr(l, "WiFi network"), "a relayed station reads 'through X3PTZM': %s", l ? l : "");
+    }
+
     g_fwup_json[0] = 0;
     command("{\"command\":\"forget\",\"fields\":{}}");
     command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3CARY\"}}");
