@@ -420,6 +420,23 @@ int main(void) {
         module_handle_event();
         check(cap_contains("\"title\":\"8 stations in the last 24 h \\u00b7 2 online now\""), "All: every station heard of today");
         check(cap_contains("\"title\":\"CT1LIC\""), "a licensed station the core counts is listed too");
+        {
+            /* Somebody online a minute ago with nothing in the archive goes
+             * quiet: the core's day stops naming them, and so does the list
+             * (a row kept their minute for a day, and Mesh counted more
+             * than the launcher). */
+            extern int g_active_quiet;
+            int wst_active_sync(void);
+            g_active_quiet = 1;
+            wst_active_sync();
+            cap_clear();
+            inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"\"}}");
+            module_handle_event();
+            check(cap_contains("\"title\":\"7 stations in the last 24 h \\u00b7 1 online now\""),
+                  "who the core stops naming stops counting here too");
+            g_active_quiet = 0;
+            wst_active_sync();
+        }
 
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"sqr\"}}");

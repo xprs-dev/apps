@@ -842,10 +842,85 @@ static int g_online_now = -1, g_active_day = -1;
 int wst_online_now(void) { return g_online_now; }
 int wst_active_day(void) { return g_active_day; }
 
+/* The callsigns of the last whole answer, sorted, to let go of the rows it
+ * no longer names (a row is the core's word only while the core says it). */
+#define WST_ANS_MAX 5000
+static char g_ans[WST_ANS_MAX][16];
+static int g_ansn;
+
+static int ans_cmp(const char *a, const char *b)
+{
+    const unsigned char *x = (const unsigned char *)a, *y = (const unsigned char *)b;
+    while (*x && *x == *y) { x++; y++; }
+    return (int)*x - (int)*y;
+}
+
+/* Shell sort of g_ans (no libc here): a few thousand callsigns a minute. */
+static void ans_sort(void)
+{
+    static char t[16];
+    for (int gap = g_ansn / 2; gap > 0; gap /= 2)
+        for (int i = gap; i < g_ansn; i++) {
+            al_cpy(t, g_ans[i], sizeof t);
+            int j = i;
+            for (; j >= gap && ans_cmp(g_ans[j - gap], t) > 0; j -= gap)
+                al_cpy(g_ans[j], g_ans[j - gap], sizeof g_ans[0]);
+            al_cpy(g_ans[j], t, sizeof g_ans[0]);
+        }
+}
+
+static int ans_has(const char *call)
+{
+    int lo = 0, hi = g_ansn - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2, c = ans_cmp(g_ans[mid], call);
+        if (!c) return 1;
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return 0;
+}
+
+/* Rows marked active that the core's answer no longer names: no longer
+ * active here either. Somebody heard online a minute ago with nothing in the
+ * archive drops out of the core's day when they go quiet; a row kept their
+ * minute for a day, and Mesh counted more than the launcher. */
+static int let_go_of_the_rest(void)
+{
+    static char rows[8192];
+    static char stale[64][16];
+    int ns = 0, changed = 0;
+    ans_sort();
+    for (unsigned long long off = 0; ns < 64; off += 50) {
+        p_begin(); p_int(off); p_end();
+        if (query_("SELECT call FROM places WHERE act > 0 ORDER BY call LIMIT 50 OFFSET ?",
+                   1, rows, sizeof rows) <= 0) break;
+        const char *p = rows_of(rows);
+        int got = 0;
+        while (p && (p = al_json_next(p, g_obj, sizeof g_obj)) != 0 && ns < 64) {
+            char call[16];
+            got++;
+            if (!al_json(g_obj, "call", call, sizeof call)) continue;
+            if (!ans_has(call))
+                al_cpy(stale[ns++], call, sizeof stale[0]);
+        }
+        if (got < 50) break;
+    }
+    for (int i = 0; i < ns; i++) {
+        st_row_t r;
+        row_read(stale[i], &r);
+        if (!r.had || !r.act) continue;
+        r.act = 0;
+        row_write(stale[i], &r);
+        changed = 1;
+    }
+    return changed;
+}
+
 int wst_active_sync(void)
 {
     static char req[96], in[24576];
-    int changed = 0;
+    int changed = 0, whole = 0;
+    g_ansn = 0;
     for (int off = 0; off < 5000; off += 200) {
         al_cpy(req, "{\"get\":\"active\",\"offset\":", sizeof req);
         al_cat_u(req, (unsigned long long)off, sizeof req);
@@ -865,6 +940,7 @@ int wst_active_sync(void)
             char call[16];
             rows++;
             if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
+            if (g_ansn < WST_ANS_MAX) al_cpy(g_ans[g_ansn++], call, sizeof g_ans[0]);
             /* The core decided who counts (any callsign, licensed ones
              * too, never a group or another network's node): taken as
              * said, so the list and its counts are its numbers exactly. */
@@ -877,15 +953,17 @@ int wst_active_sync(void)
             if (!o.had && !g_o.keep_unplaced) continue;
             r = o;
             /* To the minute, like the heard time: a row is not rewritten
-             * for every few seconds. */
+             * for every few seconds. The core's time as it says it, also
+             * when it went back (online a minute ago, its last packet now). */
             ts = ts / 60 * 60;
-            if (ts > r.act) r.act = ts;
+            r.act = ts;
             if (o.had && same(&o, &r)) continue;
             row_write(call, &r);
             changed = 1;
         }
-        if (rows < 200) break;
+        if (rows < 200) { whole = 1; break; }
     }
+    if (whole && let_go_of_the_rest()) changed = 1;
     return changed;
 }
 

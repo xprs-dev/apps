@@ -333,6 +333,9 @@ int32_t hal_xprs_position(char *out, uint32_t cap) {
  * the last 24 h, plus who the heard list has online now (X3PTZM and X1NEAR,
  * heard 12 s and 200 s ago), newest first is not needed by the wapp. */
 int g_active_off = 0;   /* tests can switch the core's answer off */
+/* X1NEAR went quiet: no longer online, and with no packet in the archive
+ * the core's day no longer names it. */
+int g_active_quiet = 0;
 static int32_t active_answer(const char *req, char *out, uint32_t cap) {
     const char *o = strstr(req, "\"offset\":");
     int from = o ? atoi(o + 9) : 0;
@@ -390,7 +393,7 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
      * callsign): the wapp takes the core's word, whatever the shape. */
     if (nc < 400) { strcpy(calls[nc], "CT1LIC"); tss[nc++] = g_now - 600; }
     const char *on[2] = {"X3PTZM", "X1NEAR"};
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 - g_active_quiet; i++) {
         int j = 0;
         for (; j < nc; j++) if (!strcmp(calls[j], on[i])) break;
         if (j == nc) {
@@ -399,7 +402,7 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
         }
         tss[j] = g_now;
     }
-    uint32_t n = (uint32_t)snprintf(out, cap, "{\"online\":2,\"day\":%d,\"offset\":%d,\"rows\":[", nc, from);
+    uint32_t n = (uint32_t)snprintf(out, cap, "{\"online\":%d,\"day\":%d,\"offset\":%d,\"rows\":[", 2 - g_active_quiet, nc, from);
     for (int i = from; i < nc && i < from + 200 && n + 80 < cap; i++)
         n += (uint32_t)snprintf(out + n, cap - n, "%s{\"call\":\"%s\",\"ts\":%llu%s}", i > from ? "," : "",
                                 calls[i], tss[i],
