@@ -754,6 +754,12 @@ int main(void) {
     check(post_calls() == 1 && strstr(last_post(), "\"react\":\"repost\"") &&
               strstr(last_post(), "\"r\":\"abc123\"") && send_calls() == 0,
           "a repost is asked of the core's one door");
+    reset();
+    inbox_set("{\"command\":\"activity_repost\",\"activity_mid\":\"abc123\",\"activity_set\":\"0\"}");
+    module_handle_event();
+    check(post_calls() == 1 && strstr(last_post(), "\"react\":\"unrepost\"") &&
+              strstr(last_post(), "\"r\":\"abc123\""),
+          "taking a repost back is unrepost through the same door");
 
     /* ── somebody reposting a post of ours tells us ── */
     reset();

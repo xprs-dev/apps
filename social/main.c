@@ -1639,11 +1639,15 @@ int32_t module_handle_event(void) {
 
     } else if (str_eq(cmd, "activity_repost")) {
         /* XPRS.md 7.5.1: passing a post on is `add:repost`, a reaction;
-         * the core also re-airs the original, signature untouched. */
-        char mid[20] = "";
+         * the core also re-airs the original, signature untouched. Taking
+         * it back (`activity_set` "0") is `remove:repost`, like an unlike. */
+        char mid[20] = "", set[4] = "1";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
+        json_raw(buf, "activity_set", set, sizeof(set));
         if (mid[0] && my_call()[0]) {
-            char j[120] = "{\"scope\":\"global\",\"react\":\"repost\",\"r\":\"";
+            char j[120] = "{\"scope\":\"global\",\"react\":\"";
+            str_cat(j, str_eq(set, "0") ? "unrepost" : "repost", sizeof(j));
+            str_cat(j, "\",\"r\":\"", sizeof(j));
             str_cat(j, mid, sizeof(j));
             str_cat(j, "\"}", sizeof(j));
             char rid[8];
