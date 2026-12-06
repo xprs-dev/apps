@@ -4,6 +4,13 @@
   a small JSON reader (`j_get`, `j_str`, `j_num`) and `http_take` for a
   finished `hal_http_request2`. All `static inline`. Lifted out of the AI
   add-on; include it instead of writing another JSON walker.
+- **`sdk/wapp_xprs.h`**: `wire_key` (a field of an XPRS wire), `wire_body`
+  (everything after `m:`) and `jesc` (append JSON-escaped). No libc, so a
+  `-nostartfiles` wapp includes it as it is. Chat and Status share it
+  (2026-12-06); a wapp reading wires uses it instead of its own copy.
+- **Saying a status: `hal_xprs_post` with `"kind":"status"`** (`text`, `r`,
+  `edit`, `withdraw`), and a repost as `"react":"repost"`. Status's
+  `status_say` is the shape; there is no other status verb.
 - **`hal_link_card(url)`**: a link card (title, summary, site, small
   picture) made by the core (`xprs_link_cards_io.dart`, the one maker the
   server edition answers the web chat page with); the answer arrives as

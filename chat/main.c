@@ -604,33 +604,6 @@ static void join_request_note(const char *gid, const char *from, const char *tex
  * key and costs one indexed lookup. */
 static char g_hist[32768];
 
-/* The value of `key:` in an XPRS wire, up to the next space (section 4). */
-static int wire_key(const char *wire, const char *key, char *out, unsigned cap) {
-  out[0] = 0;
-  unsigned kl = s_len(key);
-  for (const char *p = wire; *p; p++) {
-    if (p != wire && p[-1] != ' ') continue;
-    unsigned i = 0;
-    while (i < kl && p[i] == key[i]) i++;
-    if (i != kl || p[kl] != ':') continue;
-    p += kl + 1;
-    unsigned o = 0;
-    while (*p && *p != ' ' && o < cap - 1) out[o++] = *p++;
-    out[o] = 0;
-    return 1;
-  }
-  return 0;
-}
-/* Everything after " m:" -- greedy, because m: is last. */
-static int wire_body(const char *wire, char *out, unsigned cap) {
-  out[0] = 0;
-  for (const char *p = wire; *p; p++) {
-    if (p != wire && p[-1] != ' ') continue;
-    if (p[0] == 'm' && p[1] == ':') { s_cpy(out, p + 2, cap); return out[0] != 0; }
-  }
-  return 0;
-}
-
 static int xroom_backfill_one(const char *room, const char *scope, int *read);
 static int xroom_backfill(void) {
   /* One ask PER ROOM, each from that room's own newest message. One ask for

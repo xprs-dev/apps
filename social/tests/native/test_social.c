@@ -43,6 +43,7 @@ const char *last_edit_text(void);
 const char *last_edit_orig(void);
 const char *last_edit_reply(void);
 int  edit_calls(void);
+const char *last_withdrawn(void);
 
 /* main.c */
 int32_t module_init(void);
@@ -618,9 +619,8 @@ int main(void) {
              "{\"command\":\"activity_unsend\",\"activity_mid\":\"%s\"}", orig);
     inbox_set(cmdbuf);
     module_handle_event();
-    check(strstr(last_wire(), " remove:status") && strstr(last_wire(), orig) &&
-              strncmp(last_wire(), "t:status f:X1SELF ", 18) == 0,
-          "a withdrawal names the original with remove:status");
+    check(strcmp(last_withdrawn(), orig) == 0 && send_calls() == 0,
+          "a withdrawal of the original is asked of the core's one door");
     check(cap_contains("\"deleted\":true"), "and the row says deleted at once");
 
     /* history: the original, then each edit, oldest first */
@@ -742,14 +742,73 @@ int main(void) {
                  "{\"command\":\"activity_unsend\",\"activity_mid\":\"%s\"}", mid);
         inbox_set(cmd);
         module_handle_event();
-        check(send_calls() >= 1 && strstr(last_wire(), "remove:status") != NULL,
-              "deleting it sends a withdrawal");
-        char want[40];
-        snprintf(want, sizeof(want), "r:%s", mid);
-        check(strstr(last_wire(), want) != NULL,
-              "naming the copy that was shown (the core takes the whole set)");
+        check(strcmp(last_withdrawn(), mid) == 0,
+              "deleting it withdraws the copy that was shown (the core takes the whole set)");
         check(cap_contains("\"deleted\":true"), "and it shows as deleted at once");
     }
+
+    /* ── a repost is a reaction through the one door (7.5.1) ── */
+    reset();
+    inbox_set("{\"command\":\"activity_repost\",\"activity_mid\":\"abc123\"}");
+    module_handle_event();
+    check(post_calls() == 1 && strstr(last_post(), "\"react\":\"repost\"") &&
+              strstr(last_post(), "\"r\":\"abc123\"") && send_calls() == 0,
+          "a repost is asked of the core's one door");
+
+    /* ── somebody reposting a post of ours tells us ── */
+    reset();
+    inbox_set("{\"command\":\"activity_send\",\"activity_input\":\"pass it on\"}");
+    module_handle_event();
+    {
+        char w[200];
+        snprintf(w, sizeof(w), "t:reaction f:X1FRND ts:2026-09-10_09:05:00 add:repost r:%s",
+                 last_status_id());
+        cap_clear();
+        deliver("xprs.reaction", "rp0001", "X1FRND", w);
+        module_handle_event();
+        check(cap_contains("reposted your post"), "a repost of ours raises a notification");
+        check(!cap_contains("ui.activity.react"), "and is not counted as a like");
+    }
+
+    /* ── being named raises a notification (7.5.2) ── */
+    reset();
+    deliver("xprs.status", "mn0001", "X1FRND",
+            "t:status f:X1FRND ts:2026-09-10_09:06:00 m:thanks @X1SELF for the relay");
+    module_handle_event();
+    check(cap_contains("mentioned you") && cap_contains("\"view\":\"post:mn0001\""),
+          "a mention notifies, opening the post that named us");
+    reset();
+    deliver("xprs.status", "mn0002", "X1FRND",
+            "t:status f:X1FRND ts:2026-09-10_09:07:00 m:ask @X1SELFIE about it");
+    module_handle_event();
+    check(!cap_contains("mentioned you"), "a longer callsign is not us");
+
+    /* ── search: when asks the core for a window, find picks posts or people ── */
+    reset();
+    set_now(1788000000);
+    inbox_set("{\"command\":\"search_go\",\"search_input\":\"mesh\",\"search_kind\":\"all\","
+              "\"search_when\":\"week\"}");
+    module_handle_event();
+    check(strstr(last_query(), "\"since\":\"") != NULL, "a week back is a since: window");
+    history_set("[{\"id\":\"sr0001\",\"type\":\"status\",\"from\":\"X1MESH\","
+                "\"ts\":\"2026-09-10_08:00:00\",\"sig\":\"verified\",\"bearer\":\"lan\",\"own\":false,"
+                "\"wire\":\"t:status f:X1MESH ts:2026-09-10_08:00:00 m:hello there\"},"
+                "{\"id\":\"sr0002\",\"type\":\"status\",\"from\":\"X1FRND\","
+                "\"ts\":\"2026-09-10_08:01:00\",\"sig\":\"verified\",\"bearer\":\"lan\",\"own\":false,"
+                "\"wire\":\"t:status f:X1FRND ts:2026-09-10_08:01:00 m:the mesh is up\"}]");
+    cap_clear();
+    inbox_set("{\"command\":\"search_go\",\"search_input\":\"mesh\",\"search_kind\":\"people\","
+              "\"search_when\":\"any\"}");
+    module_handle_event();
+    check(cap_contains("hello there") && !cap_contains("the mesh is up"),
+          "people: the author matches, not the words");
+    check(strstr(last_query(), "since") == NULL, "any time asks for no window");
+    cap_clear();
+    inbox_set("{\"command\":\"search_go\",\"search_input\":\"mesh\",\"search_kind\":\"posts\","
+              "\"search_when\":\"any\"}");
+    module_handle_event();
+    check(!cap_contains("hello there") && cap_contains("the mesh is up"),
+          "posts: the words match, not the author");
 
     printf("\n%d checks, %d failed\n", g_pass + g_fail, g_fail);
     return g_fail ? 1 : 0;

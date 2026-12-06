@@ -26,6 +26,7 @@
  */
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
+#include "../sdk/wapp_xprs.h"
 
 /* ── String helpers ──────────────────────────────────────────────────── */
 static unsigned str_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -124,40 +125,7 @@ static int next_obj(const char *s, unsigned *pos, char *out, unsigned cap) {
 
 /* ── Reading an XPRS wire ────────────────────────────────────────────── */
 
-/* Value of `key:` in a wire, up to the next space. `m:` is greedy to the end
- * of the packet (section 2), which is what makes a status body able to hold
- * spaces at all — so it is handled separately by wire_body(). */
-static int wire_key(const char *wire, const char *key, char *out, unsigned cap) {
-    unsigned kl = str_len(key);
-    for (const char *p = wire; *p; p++) {
-        if (p != wire && p[-1] != ' ') continue;
-        unsigned i = 0;
-        while (i < kl && p[i] == key[i]) i++;
-        if (i != kl || p[kl] != ':') continue;
-        p += kl + 1;
-        unsigned o = 0;
-        while (*p && *p != ' ' && o < cap - 1) out[o++] = *p++;
-        out[o] = '\0';
-        return 1;
-    }
-    out[0] = '\0';
-    return 0;
-}
-
-/* Everything after " m:" — the status text. Stays JSON-escaped, exactly as the
- * archive handed it over, because it is written straight back into a JSON
- * string. Returns 0 when the packet carries no body. */
-static int wire_body(const char *wire, char *out, unsigned cap) {
-    for (const char *p = wire; *p; p++) {
-        if (!(p == wire || p[-1] == ' ')) continue;
-        if (p[0] == 'm' && p[1] == ':') {
-            str_copy(out, p + 2, cap);
-            return out[0] ? 1 : 0;
-        }
-    }
-    out[0] = '\0';
-    return 0;
-}
+/* wire_key and wire_body are the SDK's (sdk/wapp_xprs.h). */
 
 /* What a status says, for the feed: its words, and the picture it carries.
  *
@@ -200,6 +168,8 @@ static int  g_fill_pending = 0;        /* fill the page on the first event  */
 static char g_follow[FOLLOW_MAX][CALL_MAX];
 static int  g_nfollow = 0;
 static char g_query[128] = "";          /* Search box                        */
+static char g_kind[16] = "all";         /* Search: posts, people or all      */
+static char g_when[16] = "any";         /* Search: day, week, month or any   */
 
 /* The conversations we are part of: every status of OURS, by id, and the
  * parent it answered. A reply naming one of these is somebody talking to us,
@@ -494,10 +464,6 @@ static void epoch_from_ts(const char *ts, char *out, unsigned cap) {
     out[o] = '\0';
 }
 
-static void stamp_of(unsigned long long e, char *out, unsigned cap);
-static void stamp_now(char *out, unsigned cap) {
-    stamp_of(hal_time_epoch(), out, cap);
-}
 static void stamp_of(unsigned long long e, char *out, unsigned cap) {
     if (cap < 20) { out[0] = '\0'; return; }
     long z = (long)(e / 86400ULL);
@@ -524,22 +490,6 @@ static void stamp_of(unsigned long long e, char *out, unsigned cap) {
     out[19] = '\0';
 }
 
-/* A JSON string value out of json_raw still carries its escapes; a wire is
- * one plain line, so undo them (and flatten whatever control characters an
- * input box smuggled in into spaces). */
-static void unescape(char *s) {
-    unsigned o = 0;
-    for (unsigned i = 0; s[i]; i++) {
-        char c = s[i];
-        if (c == '\\' && s[i + 1]) {
-            char n = s[++i];
-            c = n == 'n' || n == 't' || n == 'r' ? ' ' : n;
-        }
-        if ((unsigned char)c < 32) c = ' ';
-        s[o++] = c;
-    }
-    s[o] = '\0';
-}
 
 /* Tell the host one like vote landed on one post: it tallies per liker in
  * the core activity archive (idempotent), so replays cost nothing. */
@@ -681,6 +631,27 @@ static void notify_about(const char *tag, const char *who, const char *what,
     }
     str_cat(g_msg, "\"}", sizeof(g_msg));
     send_msg(g_msg);
+}
+
+/* Say a status through the one door (hal_xprs_post, kind "status"): a post,
+ * a reply ([r]), a correction ([edit]) or a withdrawal ([withdraw]). [esc] is
+ * the words as the host sent them, already JSON-escaped. The core composes,
+ * signs and airs it and writes its section 5 id into [id]. 1 said, 0 refused. */
+static char g_say[13000];
+static int status_say(const char *esc, const char *r, const char *edit,
+                      const char *withdraw, char *id, unsigned cap) {
+    str_copy(g_say, "{\"kind\":\"status\"", sizeof(g_say));
+    const char *k[4] = {"text", "r", "edit", "withdraw"};
+    const char *v[4] = {esc, r, edit, withdraw};
+    for (int i = 0; i < 4; i++) {
+        if (!v[i] || !v[i][0]) continue;
+        str_cat(g_say, ",\"", sizeof(g_say)); str_cat(g_say, k[i], sizeof(g_say));
+        str_cat(g_say, "\":\"", sizeof(g_say)); str_cat(g_say, v[i], sizeof(g_say));
+        str_cat(g_say, "\"", sizeof(g_say));
+    }
+    str_cat(g_say, "}", sizeof(g_say));
+    id[0] = '\0';
+    return hal_xprs_post(g_say, str_len(g_say), id, cap - 1) > 0 && id[0];
 }
 
 /* ── The feed ────────────────────────────────────────────────────────── */
@@ -944,7 +915,13 @@ static void feed_from_spool(const char *field, const char *query,
         int edited = 0, deleted = 0;
         ed_apply(id, person, ts, body, sizeof(body), &edited, &deleted);
         if (deleted && !str_eq(field, "activity")) continue;
-        if (match[0] && !contains_ci(body, match) && !contains_ci(person, match)) continue;
+        if (match[0]) {
+            /* Find: posts (the words), people (who wrote), or either. */
+            int people = str_eq(g_kind, "people"), posts = str_eq(g_kind, "posts");
+            int hit = (!people && contains_ci(body, match)) ||
+                      (!posts && contains_ci(person, match));
+            if (!hit) continue;
+        }
 
         /* r: names the status this one replies to (section 27). */
         char parent[12] = "";
@@ -1019,6 +996,25 @@ static void feed_from_spool(const char *field, const char *query,
  * skipped. The seen ring is still marked, which costs nothing: opening the
  * page sends `ready`, which clears the ring and refills from the spool.
  */
+/* Does [text] name this station, `@` + our callsign (XPRS.md 7.5.2)? The
+ * callsign ends at the first character that is not one; `-` or `/` and an
+ * SSID after it are still us. */
+static int is_call_char(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+static int mentions_me(const char *text) {
+    const char *me = my_call();
+    unsigned ml = str_len(me);
+    if (!ml) return 0;
+    for (const char *p = text; *p; p++) {
+        if (*p != '@' || (p != text && is_call_char(p[-1]))) continue;
+        unsigned i = 0;
+        while (i < ml && p[1 + i] == me[i]) i++;
+        if (i == ml && !is_call_char(p[1 + ml])) return 1;
+    }
+    return 0;
+}
+
 static void row_from_event(const char *row, int live, int draw) {
     char type[24] = "";
     json_raw(row, "type", type, sizeof(type));
@@ -1039,6 +1035,15 @@ static void row_from_event(const char *row, int live, int draw) {
     if (str_eq(type, "reaction")) {
         char tgt[20] = "", act[12] = "";
         wire_key(wire, "r", tgt, sizeof(tgt));
+        if (wire_key(wire, "add", act, sizeof(act)) && str_eq(act, "repost")) {
+            /* Somebody passed a post of ours on (7.5.1). */
+            if (tgt[0] && !seen(id)) {
+                mark_seen(id);
+                if (live && !ours && my_thread(tgt))
+                    notify_about(id, person, wtr("msg.reposted_your_post", " reposted your post"), "app", tgt);
+            }
+            return;
+        }
         int add = wire_key(wire, "add", act, sizeof(act)) && str_eq(act, "like");
         int rem = !add && wire_key(wire, "remove", act, sizeof(act)) && str_eq(act, "like");
         if (!tgt[0] || (!add && !rem) || seen(id)) return;
@@ -1110,6 +1115,10 @@ static void row_from_event(const char *row, int live, int draw) {
      * answer under it, which is the exchange the person was told about. */
     if (live && !ours && my_thread(parent))
         notify_about(id, person, wtr("msg.replied_to_you", " replied to you"), "both", parent);
+    /* Named in it (7.5.2): `@` and our callsign. The thread to open is
+     * this post's own. */
+    else if (live && !ours && mentions_me(body))
+        notify_about(id, person, wtr("msg.mentioned_you", " mentioned you"), "both", id);
 }
 
 /* Which conversations are ours, learned from the spool at startup.
@@ -1438,7 +1447,7 @@ int32_t module_handle_event(void) {
         /* The post, twice over: on the screen now, on the air in the core's
          * own time.
          *
-         * hal_xprs_status composes and signs before it returns and hands back
+         * hal_xprs_post composes and signs before it returns and hands back
          * the section 5 identifier, so the row can be drawn immediately and
          * keyed on the name the packet already has. The copy that comes back
          * -- off the air, or out of the spool at the next flush -- carries the
@@ -1451,13 +1460,9 @@ int32_t module_handle_event(void) {
          * publish and says so on screen. */
         char text[6000] = "";
         if (json_raw(buf, "activity_input", text, sizeof(text)) && text[0]) {
-            char body[6000];
-            str_copy(body, text, sizeof(body));
-            unescape(body);
             char mid[24] = "";
             unsigned long long t0 = (unsigned long long)hal_time_epoch();
-            if (hal_xprs_status(body, str_len(body), 0, 0, 0, 0,
-                                mid, sizeof(mid) - 1) == 0 && mid[0]) {
+            if (status_say(text, 0, 0, 0, mid, sizeof(mid))) {
                 char ts[24]; epoch_now(ts, sizeof(ts));
                 mark_seen(mid);
                 mark_mine(mid);
@@ -1493,10 +1498,23 @@ int32_t module_handle_event(void) {
                str_eq(cmd, "search_kind_changed") ||
                str_eq(cmd, "search_when_changed")) {
         json_raw(buf, "search_input", g_query, sizeof(g_query));
+        json_raw(buf, "search_kind", g_kind, sizeof(g_kind));
+        json_raw(buf, "search_when", g_when, sizeof(g_when));
         clear_field("search_results");
         int keep = g_nseen; g_nseen = 0;   /* search has its own field */
-        feed_from_spool("search_results",
-            "{\"limit\":200,\"types\":[\"status\"]}", g_query);
+        /* When: a window on the packet's own ts:, asked of the core. */
+        char q[120] = "{\"limit\":200,\"types\":[\"status\"]";
+        unsigned long long back = str_eq(g_when, "day") ? 86400ULL
+                                : str_eq(g_when, "week") ? 7 * 86400ULL
+                                : str_eq(g_when, "month") ? 30 * 86400ULL : 0;
+        unsigned long long now = (unsigned long long)hal_time_epoch();
+        if (back && now > back) {
+            char since[24]; stamp_of(now - back, since, sizeof(since));
+            str_cat(q, ",\"since\":\"", sizeof(q)); str_cat(q, since, sizeof(q));
+            str_cat(q, "\"", sizeof(q));
+        }
+        str_cat(q, "}", sizeof(q));
+        feed_from_spool("search_results", q, g_query);
         g_nseen = keep;
 
     } else if (str_eq(cmd, "follow_add")) {
@@ -1550,18 +1568,15 @@ int32_t module_handle_event(void) {
         /* A reply is itself a status carrying r: (section 27). */
         /* A reply is one packet like a post; its words arrive JSON-escaped,
          * so the buffers hold the escaped form of a whole packet. */
-        char mid[24] = "", text[1200] = "", esc[1200] = "";
+        char mid[24] = "", esc[1200] = "";
         json_raw(buf, "activity_target_mid", mid, sizeof(mid));
         json_raw(buf, "activity_input", esc, sizeof(esc));
-        str_copy(text, esc, sizeof(text));
-        unescape(text);
-        if (mid[0] && text[0]) {
+        if (mid[0] && esc[0]) {
             /* The same verb as a post, with the parent named: the core builds
              * `t:status ... r:<parent>`, signs it and splits it if it has to,
              * which is one less place composing a wire by hand. */
             char rid[24] = "";
-            if (hal_xprs_status(text, str_len(text), 0, 0, mid, str_len(mid),
-                                rid, sizeof(rid) - 1) == 0 && rid[0]) {
+            if (status_say(esc, mid, 0, 0, rid, sizeof(rid))) {
                 char ts[24]; epoch_now(ts, sizeof(ts));
                 mark_seen(rid);
                 mark_mine(rid);
@@ -1577,17 +1592,14 @@ int32_t module_handle_event(void) {
         /* XPRS.md 7.8.1: correct one of OUR posts. The core builds
          * `edit:<id>` (and splits and signs it); the new words show at once,
          * keyed on the original. The original stays in the archive. */
-        char mid[24] = "", esc[1100] = "", text[1100] = "";
+        char mid[24] = "", esc[1200] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
         json_raw(buf, "activity_input", esc, sizeof(esc));
-        str_copy(text, esc, sizeof(text));
-        unescape(text);
         drawn_t *d = drawn_find(mid);
-        if (mid[0] && text[0] && d && str_eq(d->person, my_call())) {
+        if (mid[0] && esc[0] && d && str_eq(d->person, my_call())) {
             char vid[24] = "";
-            if (hal_xprs_status_edit(text, str_len(text), mid, str_len(mid),
-                                     d->parent, str_len(d->parent),
-                                     vid, sizeof(vid) - 1) == 0 && vid[0]) {
+            /* An edit repeats the whole packet (7.8.1): a reply stays one. */
+            if (status_say(esc, d->parent, mid, 0, vid, sizeof(vid))) {
                 char ets[24]; epoch_now(ets, sizeof(ets));
                 if (num(ets) <= num(d->ts)) {          /* the same second */
                     unsigned long long t = num(d->ts) + 1;
@@ -1604,21 +1616,15 @@ int32_t module_handle_event(void) {
         }
 
     } else if (str_eq(cmd, "activity_unsend")) {
-        /* XPRS.md 7.8.2: `r:<id> remove:status`. A withdrawal asks every
+        /* XPRS.md 7.8.2: `r:<id> remove:status`, composed by the core. A withdrawal asks every
          * holder to destroy the words of every version, and cannot itself be
          * withdrawn. */
         char mid[24] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
         drawn_t *d = drawn_find(mid);
         if (mid[0] && d && str_eq(d->person, my_call())) {
-            char ts[24]; stamp_now(ts, sizeof(ts));
-            char wire[160];
-            str_copy(wire, "t:status f:", sizeof(wire));
-            str_cat(wire, my_call(), sizeof(wire));
-            str_cat(wire, " ts:", sizeof(wire)); str_cat(wire, ts, sizeof(wire));
-            str_cat(wire, " r:", sizeof(wire)); str_cat(wire, mid, sizeof(wire));
-            str_cat(wire, " remove:status", sizeof(wire));
-            if (hal_xprs_send(wire, str_len(wire)) == 0) {
+            char wid[24] = "";
+            if (status_say(0, 0, 0, mid, wid, sizeof(wid))) {
                 ed_note(mid, my_call(), "1", "", "", 1);
                 revise(mid);
             } else {
@@ -1632,8 +1638,18 @@ int32_t module_handle_event(void) {
         push_history(mid);
 
     } else if (str_eq(cmd, "activity_repost")) {
-        /* Still honest: section 27 has no repost packet. */
-        hal_log(4, "[social] no XPRS packet for repost", 34);
+        /* XPRS.md 7.5.1: passing a post on is `add:repost`, a reaction;
+         * the core also re-airs the original, signature untouched. */
+        char mid[20] = "";
+        json_raw(buf, "activity_mid", mid, sizeof(mid));
+        if (mid[0] && my_call()[0]) {
+            char j[120] = "{\"scope\":\"global\",\"react\":\"repost\",\"r\":\"";
+            str_cat(j, mid, sizeof(j));
+            str_cat(j, "\"}", sizeof(j));
+            char rid[8];
+            if (hal_xprs_post(j, str_len(j), rid, sizeof(rid)) <= 0)
+                hal_log(4, "[social] repost refused by the core", 35);
+        }
     }
     /* Once per pass, and only when something changed. */
     mine_save();

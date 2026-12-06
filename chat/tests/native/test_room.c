@@ -32,7 +32,7 @@ const char* mock_removed(void); const char* mock_left(void); const char* mock_fo
 const char* mock_accepted(void); void mock_set_accept_rc(int32_t);
 void mock_set_send_rc(int32_t);
 void mock_clear_wire(void);
-void mock_ui_attached(int); const char* mock_last_status(void);
+void mock_ui_attached(int);
 const char* room_open_id(void);
 /* main.c */
 void module_init(void); void module_handle_event(void); void module_destroy(void);
@@ -1635,7 +1635,7 @@ TEST(statuses_are_the_status_wapps_alone) {
   CHECK(!cap_contains("on the hill"));
   inbox_set("{\"command\":\"rooms_status_post\",\"rooms_status_input\":\"out walking\"}");
   module_handle_event();
-  CHECK(strcmp(mock_last_status(), "out walking") != 0);
+  CHECK(!strstr(mock_last_wire(), "out walking"));
 }
 
 TEST(a_message_says_which_day_it_belongs_to) {

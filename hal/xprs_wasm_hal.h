@@ -1895,40 +1895,6 @@ int32_t hal_mesh_held(char *out, uint32_t out_cap);
 __attribute__((import_module("hal"), import_name("mesh_set_pref")))
 int32_t hal_mesh_set_pref(const char *kv, uint32_t kv_len);
 
-/* Publish a short status (XPRS section 27) on every bearer this device has
- * active — BLE5 now, a Reticulum broadcast, LoRa the day a radio exists. The
- * wapp supplies the WORDS ONLY: the core builds the packet, splits long text
- * into section 6.6 parts, signs with the profile key, and chooses transports
- * (scope rules applied core-side). [mood] is an optional section 27.1 word and
- * [reply_to] the parent's identifier for a reply (section 27's `r:`); pass
- * NULL/0 for either.
- *
- * The section 5 identifier is written to [id_out] before anything is aired,
- * like hal_xprs_post. Show your own row keyed on it AT ONCE: airing is
- * the core's business and takes as long as it takes, and the copy that comes
- * back — off the air, or out of the spool at the next flush — carries the
- * same identifier and collapses onto the row you already drew.
- *
- * Returns 0 composed (and airing), -1 nothing to publish. */
-__attribute__((import_module("hal"), import_name("xprs_status")))
-int32_t hal_xprs_status(const char *text, uint32_t text_len,
-                        const char *mood, uint32_t mood_len,
-                        const char *reply_to, uint32_t reply_to_len,
-                        char *id_out, uint32_t id_cap);
-
-/* Correct a status this station posted (XPRS.md 7.8.1). Exactly
- * hal_xprs_status, plus `orig`, the section 5 identifier of the ORIGINAL it
- * corrects (never an earlier edit), and `reply_to`, the parent when the status
- * was a reply (an edit repeats the whole packet, so a reply stays one; NULL/0
- * otherwise): the core builds `edit:<orig>`, splits long text, signs and airs
- * it as a packet of its own. The id written to `id_out` is the EDIT's. 0 composed, -1 nothing to publish. A status is withdrawn by a
- * wire through hal_xprs_send (`r:<orig> remove:status`, section 7.8.2). */
-__attribute__((import_module("hal"), import_name("xprs_status_edit")))
-int32_t hal_xprs_status_edit(const char *text, uint32_t text_len,
-                             const char *orig, uint32_t orig_len,
-                             const char *reply_to, uint32_t reply_to_len,
-                             char *id_out, uint32_t id_cap);
-
 /* Air one caller-composed XPRS wire. The host validates section 4 syntax,
  * signs it when it speaks as this station and carries no sig:, applies the
  * scope rules (13.11) and spools its own copy. A wire whose m: makes it too
@@ -1973,7 +1939,10 @@ int32_t hal_xprs_unlock(const char *id, uint32_t id_len,
  *   "scope"     "local" | "regional" | "global" | ISO 3166-1 codes (9.11)
  *   "text"      the words; a file token in them travels as `file:` (7.7)
  *   "r"         the section 5 identifier they answer (7.4)
- *   "react"     "like" | "unlike": a reaction (7.5) on "r" instead of words
+ *   "kind"      "status": a status (section 16) to everybody in range
+ *               instead of a message; "r", "edit" and "withdraw" as below
+ *   "react"     "like" | "unlike" | "repost" | "unrepost": a reaction (7.5,
+ *               7.5.1) on "r" instead of words; a repost re-airs the original
  *   "edit"      correct one's own message with that identifier (7.8.1)
  *   "withdraw"  take one's own message with that identifier back (7.8.2)
  *   "want"      1 seal, 2 hold for the recipient's key rather than refuse,

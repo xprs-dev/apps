@@ -12,6 +12,7 @@
 #define CHAT_DB_H
 
 #include <stdint.h>
+#include "../sdk/wapp_xprs.h"
 
 /* ── strings (no libc in wasm32-wasi -nostartfiles) ─────────────────── */
 unsigned s_len(const char *s);
@@ -38,8 +39,7 @@ int  jfield(const char *row, const char *key, char *out, unsigned m);
 int  next_object(const char **cur, char *out, unsigned cap);
 
 /* ── JSON, write ──────────────────────────────────────────────────── */
-/* Append src to dst, JSON-escaped. */
-void jesc(char *dst, unsigned m, const char *src);
+/* jesc (append, JSON-escaped), wire_key and wire_body: sdk/wapp_xprs.h. */
 
 /* A bind-parameter array for hal_db: ["a",1,"b"]. */
 typedef struct { char b[2400]; int first; } pj_t;

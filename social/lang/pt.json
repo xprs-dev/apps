@@ -32,5 +32,7 @@
   "row.heard_over_the_air": "ouvido pelo ar",
   "msg.liked_your_post": " gostou da sua publicação",
   "msg.replied_to_you": " respondeu-lhe",
-  "msg.could_not_post": "Não foi possível publicar"
+  "msg.could_not_post": "Não foi possível publicar",
+  "msg.reposted_your_post": " partilhou a tua publicação",
+  "msg.mentioned_you": " mencionou-te"
 }

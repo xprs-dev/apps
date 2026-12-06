@@ -2,11 +2,11 @@
  * Native mock HAL for the Social wapp tests.
  *
  * The interesting surface is small: what the wapp asks the core to publish
- * (hal_xprs_status / hal_xprs_send), what it draws (hal_msg_send), what the
+ * (hal_xprs_post), what it draws (hal_msg_send), what the
  * core tells it (the event queue), and what the spool answers
  * (hal_xprs_history). Everything else is canned.
  *
- * hal_xprs_status hands back a section 5 identifier the way the real core
+ * hal_xprs_post hands back a section 5 identifier the way the real core
  * does, because the whole point of the feature under test is that the wapp
  * can draw its own post before anything has been aired.
  */
@@ -137,51 +137,66 @@ const char *last_wire(void) { return g_last_wire; }
 int  status_calls(void) { return g_status_calls; }
 int  send_calls(void) { return g_send_calls; }
 
-int32_t hal_xprs_status(const char *text, uint32_t tlen,
-                        const char *mood, uint32_t mlen,
-                        const char *reply_to, uint32_t rlen,
-                        char *id_out, uint32_t id_cap) {
-    (void)mood; (void)mlen;
-    g_status_calls++;
-    int n = (int)tlen < (int)sizeof(g_last_text) - 1 ? (int)tlen : (int)sizeof(g_last_text) - 1;
-    memcpy(g_last_text, text, n); g_last_text[n] = '\0';
-    n = (int)rlen < 31 ? (int)rlen : 31;
-    memcpy(g_last_reply, reply_to ? reply_to : "", n); g_last_reply[n] = '\0';
-    if (g_status_fail || tlen == 0) return -1;
-    /* The core composes and signs before it returns, so an identifier exists
-     * here too. Distinct per call, like the real ones. */
-    snprintf(g_last_id, sizeof(g_last_id), "mine%03d", ++g_id_seq);
-    if (id_cap > 0) snprintf(id_out, id_cap, "%s", g_last_id);
-    return 0;
-}
 /* A correction (XPRS.md 7.8.1): what the core was asked to compose. */
-static char g_edit_text[1200], g_edit_orig[32], g_edit_reply[32];
+static char g_edit_text[6000], g_edit_orig[32], g_edit_reply[32];
 static int  g_edit_calls = 0;
 const char *last_edit_text(void) { return g_edit_text; }
 const char *last_edit_orig(void) { return g_edit_orig; }
 const char *last_edit_reply(void) { return g_edit_reply; }
 int edit_calls(void) { return g_edit_calls; }
-int32_t hal_xprs_status_edit(const char *text, uint32_t tlen,
-                             const char *orig, uint32_t olen,
-                             const char *reply_to, uint32_t rlen,
-                             char *id_out, uint32_t id_cap) {
-    g_edit_calls++;
-    snprintf(g_edit_text, sizeof(g_edit_text), "%.*s", (int)tlen, text);
-    snprintf(g_edit_orig, sizeof(g_edit_orig), "%.*s", (int)olen, orig);
-    snprintf(g_edit_reply, sizeof(g_edit_reply), "%.*s", (int)rlen, reply_to ? reply_to : "");
-    if (g_status_fail || tlen == 0) return -1;
-    snprintf(g_last_id, sizeof(g_last_id), "edit%03d", ++g_id_seq);
-    if (id_cap > 0) snprintf(id_out, id_cap, "%s", g_last_id);
-    return 0;
+/* A withdrawal (7.8.2): the identifier the core was asked to take back. */
+static char g_withdrawn[32];
+const char *last_withdrawn(void) { return g_withdrawn; }
+
+/* "key":"value" out of the JSON the wapp handed the door, escapes kept. */
+static void jv(const char *json, const char *key, char *out, unsigned cap) {
+    char pat[32]; snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    out[0] = '\0';
+    const char *p = strstr(json, pat);
+    if (!p) return;
+    p += strlen(pat);
+    unsigned o = 0;
+    while (*p && *p != '"' && o < cap - 1) {
+        if (*p == '\\' && p[1]) { out[o++] = p[1]; p += 2; continue; }
+        out[o++] = *p++;
+    }
+    out[o] = '\0';
 }
-/* The one door (hal_xprs_post): what the wapp asked to be said, verbatim. */
-static int g_post_calls; static char g_last_post[512];
-static void mock_post_reset(void) { g_post_calls = 0; g_last_post[0] = 0; }
+
+/* The one door (hal_xprs_post): what the wapp asked to be said, verbatim. A
+ * status ("kind":"status") is a post, a reply, an edit or a withdrawal, and
+ * comes back with an identifier the way the real core does, because the
+ * wapp draws its own post before anything has been aired. */
+static int g_post_calls; static char g_last_post[13000];
+static void mock_post_reset(void) { g_post_calls = 0; g_last_post[0] = 0; g_withdrawn[0] = 0; }
 int post_calls(void) { return g_post_calls; }
 const char *last_post(void) { return g_last_post; }
 int32_t hal_xprs_post(const char *json, uint32_t len, char *id_out, uint32_t id_cap) {
     g_post_calls++;
     snprintf(g_last_post, sizeof(g_last_post), "%.*s", (int)len, json);
+    if (strstr(g_last_post, "\"kind\":\"status\"")) {
+        char text[6000], r[32], edit[32], gone[32];
+        jv(g_last_post, "text", text, sizeof(text));
+        jv(g_last_post, "r", r, sizeof(r));
+        jv(g_last_post, "edit", edit, sizeof(edit));
+        jv(g_last_post, "withdraw", gone, sizeof(gone));
+        if (gone[0]) {
+            snprintf(g_withdrawn, sizeof(g_withdrawn), "%s", gone);
+        } else if (edit[0]) {
+            g_edit_calls++;
+            snprintf(g_edit_text, sizeof(g_edit_text), "%s", text);
+            snprintf(g_edit_orig, sizeof(g_edit_orig), "%s", edit);
+            snprintf(g_edit_reply, sizeof(g_edit_reply), "%s", r);
+        } else {
+            g_status_calls++;
+            snprintf(g_last_text, sizeof(g_last_text), "%s", text);
+            snprintf(g_last_reply, sizeof(g_last_reply), "%s", r);
+        }
+        if (g_status_fail || (!text[0] && !gone[0])) return 0;
+        snprintf(g_last_id, sizeof(g_last_id), "%s%03d", edit[0] ? "edit" : "mine", ++g_id_seq);
+        if (id_cap > 0) snprintf(id_out, id_cap, "%s", g_last_id);
+        return 2;
+    }
     if (id_cap > 0) snprintf(id_out, id_cap, "p%05d", ++g_id_seq);
     return 2;
 }

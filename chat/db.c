@@ -160,26 +160,7 @@ int next_object(const char **cur, char *out, unsigned cap) {
   out[i] = 0; *cur = p; return 1;
 }
 
-/* ── JSON, write ──────────────────────────────────────────────────── */
-void jesc(char *dst, unsigned m, const char *src) {
-  unsigned l = s_len(dst);
-  for (const char *p = src; *p && l + 6 < m; p++) {
-    unsigned char c = (unsigned char)*p;
-    if (c == '"' || c == '\\') { dst[l++] = '\\'; dst[l++] = (char)c; }
-    else if (c == '\n') { dst[l++] = '\\'; dst[l++] = 'n'; }
-    else if (c == '\t') { dst[l++] = '\\'; dst[l++] = 't'; }
-    else if (c < 0x20) {
-      /* Any other control byte as \u00XX: the host's decoder refuses a raw
-       * one, and a refused message is a bubble that never appears. */
-      static const char *H = "0123456789abcdef";
-      dst[l++] = '\\'; dst[l++] = 'u'; dst[l++] = '0'; dst[l++] = '0';
-      dst[l++] = H[c >> 4]; dst[l++] = H[c & 15];
-    }
-    else dst[l++] = (char)c;
-  }
-  dst[l] = 0;
-}
-
+/* ── JSON, write: jesc is the SDK's (sdk/wapp_xprs.h) ─────────────── */
 void pj_init(pj_t *p) { p->b[0] = '['; p->b[1] = 0; p->first = 1; }
 static void pj_sep(pj_t *p) {
   if (!p->first) s_cat(p->b, ",", sizeof(p->b));

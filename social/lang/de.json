@@ -32,5 +32,7 @@
   "row.heard_over_the_air": "über Funk gehört",
   "msg.liked_your_post": " gefällt dein Beitrag",
   "msg.replied_to_you": " hat dir geantwortet",
-  "msg.could_not_post": "Konnte nicht veröffentlichen"
+  "msg.could_not_post": "Konnte nicht veröffentlichen",
+  "msg.reposted_your_post": " hat deinen Beitrag geteilt",
+  "msg.mentioned_you": " hat dich erwähnt"
 }
