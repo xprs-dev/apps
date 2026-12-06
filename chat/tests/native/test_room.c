@@ -1623,62 +1623,19 @@ static void status_packet(const char *from, const char *id, const char *ts, cons
   module_handle_event();
 }
 
-/* The head of the conversation list: the newest status of each person this
- * station talks with, a box to post one's own, and nothing from strangers. */
-TEST(statuses_of_people_we_talk_with_head_the_list) {
+/* Statuses are the Status wapp's alone (2026-12-06): Chat draws no strip of
+ * them and posts none, even for somebody it talks with. */
+TEST(statuses_are_the_status_wapps_alone) {
   fresh();
-  mock_set_time(1788520000);   /* 2026-09-04 11:06, the day these were said */
-  local_packet("X1PEER", "pp0001", "hi there", "local");   /* now somebody we talk with */
+  mock_set_time(1788520000);   /* 2026-09-04 11:06 */
+  local_packet("X1PEER", "pp0001", "hi there", "local");
   cap_clear();
-  status_packet("X1PEER", "s00001", "2026-09-04_10:30:00", "on the hill");
-  { const char *st = cap_find("ui.rooms.status");
-    CHECK(st && strstr(st, "\"call\":\"X1PEER\""));
-    CHECK(st && strstr(st, "\"text\":\"on the hill\""));
-    CHECK(st && strstr(st, "\"seen\":false")); }
-  cap_clear();
-  status_packet("X1STRANGER", "s00002", "2026-09-04_10:31:00", "who am I");
-  CHECK(!cap_contains("ui.rooms.status"));               /* not somebody we talk with */
-  cap_clear();
-  /* The same packet again, off another bearer: nothing to redraw. */
   status_packet("X1PEER", "s00001", "2026-09-04_10:30:00", "on the hill");
   CHECK(!cap_contains("ui.rooms.status"));
-  /* Opened: seen. */
-  inbox_set("{\"command\":\"rooms_status_seen\",\"rooms_status_id\":\"s00001\"}");
-  module_handle_event();
-  { const char *st = cap_find("ui.rooms.status");
-    CHECK(st && strstr(st, "\"seen\":true")); }
-  cap_clear();
-  /* Posting one's own: the core composes it, and it is drawn at once. */
+  CHECK(!cap_contains("on the hill"));
   inbox_set("{\"command\":\"rooms_status_post\",\"rooms_status_input\":\"out walking\"}");
   module_handle_event();
-  CHECK(strcmp(mock_last_status(), "out walking") == 0);
-  { const char *st = cap_find("ui.rooms.status");
-    CHECK(st && strstr(st, "\"text\":\"out walking\""));
-    CHECK(st && strstr(st, "\"mine\":true")); }
-  cap_clear();
-  /* Headless: stored, but no strip is built for nobody to read. */
-  mock_ui_attached(0);
-  status_packet("X1PEER", "s00003", "2026-09-04_11:00:00", "later");
-  CHECK(!cap_contains("ui.rooms.status"));
-  mock_ui_attached(1);
-  module_destroy(); cap_clear();
-  module_init(); module_handle_event();
-  CHECK(cap_contains("\"text\":\"later\""));
-}
-
-/* An install that already had conversations knows who it talks with on the
- * first start, so the strip is not empty until somebody writes again. */
-TEST(people_are_learned_once_from_the_rooms_already_held) {
-  fresh();
-  local_packet("X1OLD", "po0001", "from before", "local");
-  module_destroy();
-  { int h = db_open("index.zx");
-    db_exec(h, "DELETE FROM people", 0);
-    db_exec(h, "DELETE FROM meta WHERE k='people_v1'", 0);
-    db_close(h); }
-  module_init(); module_handle_event();
-  CHECK(status_person("X1OLD"));
-  CHECK(!status_person("X1NEVER"));
+  CHECK(strcmp(mock_last_status(), "out walking") != 0);
 }
 
 TEST(a_message_says_which_day_it_belongs_to) {
@@ -3239,8 +3196,7 @@ int main(void) {
   run_search_finds_by_name_what_this_device_never_heard();
   run_archive_takes_a_room_off_the_list_and_keeps_it_quiet();
   run_delete_empties_a_room_and_a_refill_does_not_bring_it_back();
-  run_statuses_of_people_we_talk_with_head_the_list();
-  run_people_are_learned_once_from_the_rooms_already_held();
+  run_statuses_are_the_status_wapps_alone();
   run_a_message_says_which_day_it_belongs_to();
   run_the_calendar_date_is_exact_at_every_awkward_boundary();
   run_a_message_without_a_key_waits_in_the_outbox_and_moves_when_it_goes();

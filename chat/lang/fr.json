@@ -118,7 +118,6 @@
   "msg.admin_invite": "Seuls l'administrateur ou un modérateur du groupe peuvent inviter",
   "msg.blocked_now": "Bloqué - vous ne verrez plus ses messages",
   "msg.unblocked": "Débloqué",
-  "msg.status_failed": "Impossible de publier le statut",
   "msg.archived": "Discussion archivée",
   "msg.unarchived": "Discussion désarchivée",
   "msg.deleted": "Discussion supprimée",

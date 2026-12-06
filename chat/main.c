@@ -1371,55 +1371,6 @@ static void on_xr_redacted(const char *row) {
         sealed ? id : "", sealed ? "sent" : "", 0, 1, "");
 }
 
-/* ── Statuses at the head of the list (XPRS.md 27) ────────────────────
- *
- * The newest status of each person this station talks with, from the last
- * day, and a box to post one's own. Told by `xprs.status` as packets arrive,
- * filled once from the spool at start. The full feed, follows and search are
- * the Status wapp's; this is the glance. A multi-part status (6.6) is the
- * Status wapp's to assemble, so a part is skipped here. */
-static void on_status_packet(const char *row) {
-  char from[24] = "", id[24] = "", m[BODY_MAX + 1] = "", t[24] = "", n[8] = "";
-  jstr(row, "from", from, sizeof(from));
-  jstr(row, "id", id, sizeof(id));
-  if (!from[0] || !id[0] || jbool(row, "sealed")) return;
-  if (jfield(row, "n", n, sizeof(n))) return;
-  if (!jfield(row, "m", m, sizeof(m)) || !m[0]) return;
-  uint64_t ts = jfield(row, "ts", t, sizeof(t)) ? xprs_parse_stamp(t) : 0;
-  if (!ts) ts = hal_time_epoch();
-  if (status_admit(id, from, ts, m, is_self_call(from))) status_publish();
-}
-
-static void status_backfill(void) {
-  char q[160] = "{\"limit\":40,\"types\":[\"status\"]";
-  uint64_t now = hal_time_epoch();
-  if (now > 86400) {
-    char st[24]; xprs_stamp(st, sizeof(st), now - 86400);
-    s_cat(q, ",\"since\":\"", sizeof(q)); s_cat(q, st, sizeof(q)); s_cat(q, "\"", sizeof(q));
-  }
-  s_cat(q, "}", sizeof(q));
-  int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
-  if (n <= 0 || n >= (int)sizeof(g_hist)) return;
-  g_hist[n] = 0;
-  const char *cur = g_hist;
-  static char slice[ROW_MAX];
-  while (next_object(&cur, slice, sizeof(slice))) {
-    char type[16] = "", wire[1100] = "", from[24] = "", id[24] = "", tmp[8];
-    jstr(slice, "type", type, sizeof(type));
-    if (!s_eq(type, "status")) continue;
-    jstr(slice, "wire", wire, sizeof(wire));
-    jstr(slice, "from", from, sizeof(from));
-    jstr(slice, "id", id, sizeof(id));
-    if (!wire[0] || !from[0] || !id[0]) continue;
-    if (wire_key(wire, "n", tmp, sizeof(tmp))) continue;   /* a part (6.6) */
-    if (wire_key(wire, "x", tmp, sizeof(tmp))) continue;   /* sealed (9.2) */
-    static char body[BODY_MAX + 1];
-    if (!wire_body(wire, body, sizeof(body))) continue;
-    int mine = jbool_def(slice, "own", 0) || is_self_call(from);
-    status_admit(id, mine ? g_call : from, (uint64_t)jint(slice, "ts"), body, mine);
-  }
-}
-
 /* Search, below: redrawn when names arrive while it is the screen in use. */
 static int g_search_live;
 static void search_render(void);
@@ -1462,7 +1413,6 @@ static void drain_core_events(void) {
     }
     if (s_eq(topic, "core.names")) { if (g_search_live) search_render(); continue; }
     if (s_eq(topic, "xprs.unlock")) { on_xr_unlock(row); continue; }
-    if (s_eq(topic, "xprs.status")) { on_status_packet(row); continue; }
     if (s_eq(topic, "xprs.redacted")) { on_xr_redacted(row); continue; }
     on_core_event(topic, row);
   }
@@ -2635,7 +2585,7 @@ static int g_catchup_pending;
 void module_init(void) {
   static const char *topics[] = { "xprs.message", "xprs.reaction", "xprs.status.tx",
                                   "core.groups", "xprs.unlock", "xprs.redacted",
-                                  "xprs.status", "core.names", "core.moderation" };
+                                  "core.names", "core.moderation" };
   for (unsigned i = 0; i < sizeof(topics) / sizeof(topics[0]); i++)
     hal_event_subscribe(topics[i], s_len(topics[i]));
   char id[16];
@@ -2652,7 +2602,6 @@ void module_init(void) {
    * (performance.md 8.4: a wapp's cost is what it does per event). */
   g_xroom_fill_at = hal_time_epoch();
   room_hydrate();
-  status_publish();
   g_catchup_pending = 1;
 }
 
@@ -2662,9 +2611,7 @@ static void catchup_once(void) {
   g_catchup_pending = 0;
   g_xroom_fill_at = hal_time_epoch();
   int kept = xroom_backfill();
-  status_backfill();
   if (kept > 0) room_hydrate();
-  status_publish();
 }
 
 /* NO CLOCK. Everything is a call: the core delivering, or a person typing. */
@@ -2809,26 +2756,6 @@ void module_handle_event(void) {
   else if (s_eq(cmd, "rooms_close") || s_eq(cmd, "conversations_close")) {
     char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
     if (id[0]) room_close(id);
-  }
-  /* The status box at the head of the list: post one's own, or open one. */
-  else if (s_eq(cmd, "rooms_status_post")) {
-    static char text[BODY_MAX + 1];
-    cmd_field(buf, "status_input", text, sizeof(text));
-    if (text[0]) {
-      char mid[24] = "";
-      if (hal_xprs_status(text, s_len(text), 0, 0, 0, 0, mid, sizeof(mid) - 1) == 0 && mid[0]) {
-        /* Drawn at once, keyed on the id the core named it with; the copy that
-         * comes back collapses onto it (architecture.md 4). */
-        status_admit(mid, g_call, hal_time_epoch(), text, 1);
-        status_publish();
-      } else {
-        notify("warning", wtr("msg.status_failed", "Could not post the status"));
-      }
-    }
-  }
-  else if (s_eq(cmd, "rooms_status_seen")) {
-    char id[24] = ""; cmd_field(buf, "status_id", id, sizeof(id));
-    if (id[0]) { status_seen(id); status_publish(); }
   }
   /* The three-dots menu on a row of the list. */
   else if (s_eq(cmd, "rooms_archive")) {

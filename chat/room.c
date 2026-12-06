@@ -186,19 +186,6 @@ static int room_handle(const char *id) {
   return h;
 }
 
-/* Remember [call] as somebody this station talks with. A short ring of the
- * last few spares the database a write per message in a busy room. */
-static char g_pring[16][16];
-static int  g_pring_at;
-static void people_note(const char *call) {
-  char (*ring)[16] = g_pring;
-  if (!call[0] || s_eq(call, g_self) || g_idx < 0) return;
-  for (int i = 0; i < 16; i++) if (s_eq(ring[i], call)) return;
-  s_cpy(ring[g_pring_at], call, sizeof(ring[0])); g_pring_at = (g_pring_at + 1) % 16;
-  pj_t p; pj_init(&p); pj_str(&p, call);
-  db_exec(g_idx, "INSERT OR IGNORE INTO people(call) VALUES(?)", pj_done(&p));
-}
-
 /* When the person last deleted this conversation (epoch seconds), else 0.
  * Nothing stamped at or before it is admitted again from a replay. */
 static unsigned long long room_cleared(int h) {
@@ -1127,11 +1114,6 @@ int room_admit(const room_msg_t *m0) {
       }
     } }
   int created = room_ensure(m->room, m->title);
-  /* Who this station talks with, for the statuses at the head of the list. */
-  if (!m->sys) {
-    if (in && sender[0]) people_note(sender);
-    if (xprs_is_station(m->room)) people_note(m->room);
-  }
   if (late) {
     pj_t p; pj_init(&p); pj_str(&p, m->mid); pj_int(&p, (long long)ts);
     db_exec(h, "INSERT OR IGNORE INTO marks(mid,kind,ts) VALUES(?,'late',?)", pj_done(&p));
@@ -1860,76 +1842,6 @@ void room_delete(const char *id) {
   room_archived_publish();
 }
 
-/* ── statuses ─────────────────────────────────────────────────────── */
-#define STATUS_DAY 86400ULL
-
-int status_person(const char *call) {
-  if (!call || !call[0] || g_idx < 0) return 0;
-  pj_t p; pj_init(&p); pj_str(&p, call);
-  return db_int(g_idx, "SELECT 1 AS n FROM people WHERE call=? LIMIT 1", pj_done(&p), 0) == 1;
-}
-
-int status_admit(const char *id, const char *call, unsigned long long ts,
-                 const char *body, int mine) {
-  if (g_idx < 0 || !id[0] || !call[0] || !body[0]) return 0;
-  if (!mine && (is_blocked(call) || !status_person(call))) return 0;
-  /* A day old is no longer news; the Status wapp keeps the rest. */
-  if (ts + STATUS_DAY < hal_time_epoch()) return 0;
-  char b[BODY_MAX + 1]; s_cpy(b, body, sizeof(b));
-  pj_t p; pj_init(&p);
-  pj_str(&p, id); pj_str(&p, call); pj_int(&p, (long long)ts); pj_str(&p, b);
-  pj_int(&p, mine ? 1 : 0); pj_int(&p, mine ? 1 : 0);
-  if (db_exec(g_idx, "INSERT OR IGNORE INTO statuses(id,call,ts,body,mine,seen) "
-                     "VALUES(?,?,?,?,?,?)", pj_done(&p)) != 0) return 0;
-  return db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0;
-}
-
-void status_seen(const char *id) {
-  if (g_idx < 0 || !id[0]) return;
-  pj_t p; pj_init(&p); pj_str(&p, id);
-  db_exec(g_idx, "UPDATE statuses SET seen=1 WHERE id=?", pj_done(&p));
-}
-
-void status_publish(void) {
-  /* Read by nobody when no page is attached, and built on the UI isolate. */
-  if (g_idx < 0 || !hal_ui_attached()) return;
-  static char o[16384];
-  s_cpy(o, "{\"type\":\"ui.rooms.status\",\"field\":\"rooms\",\"me\":\"", sizeof(o));
-  jesc(o, sizeof(o), g_self);
-  s_cat(o, "\",\"items\":[", sizeof(o));
-  unsigned long long now = hal_time_epoch();
-  pj_t p; pj_init(&p);
-  pj_int(&p, (long long)(now > STATUS_DAY ? now - STATUS_DAY : 0));
-  /* The newest status of each person, unseen first, then the newest. */
-  int n = db_query(g_idx,
-      "SELECT id,call,ts,body,mine,seen FROM statuses s WHERE ts>? AND "
-      "ts=(SELECT max(ts) FROM statuses WHERE call=s.call) "
-      "ORDER BY mine DESC, seen ASC, ts DESC LIMIT 30", pj_done(&p), g_q, sizeof(g_q));
-  if (n > 0) {
-    const char *cur = g_q; static char row[ROW_MAX]; int first = 1;
-    while (next_object(&cur, row, sizeof(row))) {
-      char id[24], call[16], body[BODY_MAX + 1];
-      jstr(row, "id", id, sizeof(id));
-      jstr(row, "call", call, sizeof(call));
-      jstr(row, "body", body, sizeof(body));
-      if (is_blocked(call)) continue;
-      if (s_len(o) + s_len(body) * 2 + 160 >= sizeof(o)) break;
-      if (!first) s_cat(o, ",", sizeof(o));
-      first = 0;
-      s_cat(o, "{\"id\":\"", sizeof(o)); jesc(o, sizeof(o), id);
-      s_cat(o, "\",\"call\":\"", sizeof(o)); jesc(o, sizeof(o), call);
-      s_cat(o, "\",\"text\":\"", sizeof(o)); jesc(o, sizeof(o), body);
-      s_cat(o, "\",\"ts\":", sizeof(o));
-      { char nb[24]; u_lltoa((unsigned long long)jint(row, "ts"), nb); s_cat(o, nb, sizeof(o)); }
-      s_cat(o, ",\"mine\":", sizeof(o)); s_cat(o, jint(row, "mine") ? "true" : "false", sizeof(o));
-      s_cat(o, ",\"seen\":", sizeof(o)); s_cat(o, jint(row, "seen") ? "true" : "false", sizeof(o));
-      s_cat(o, "}", sizeof(o));
-    }
-  }
-  s_cat(o, "]}", sizeof(o));
-  hal_msg_send(o, s_len(o));
-}
-
 void room_archived_publish(void) {
   static char o[8192];
   s_cpy(o, "{\"type\":\"ui.people.set\",\"field\":\"archived\",\"sections\":[", sizeof(o));
@@ -1990,7 +1902,6 @@ int block_remove(const char *call) {
 /* ── lifecycle ────────────────────────────────────────────────────── */
 void room_init(const char *self) {
   s_cpy(g_self, self ? self : "", sizeof(g_self));
-  for (int i = 0; i < 16; i++) g_pring[i][0] = 0;
   /* A fresh module has no conversation on screen. Reset it explicitly: g_open
    * is a static that outlives a module_destroy/init, and a stale value makes an
    * arriving message look "read on screen" when nothing is open. */
@@ -2012,34 +1923,6 @@ void room_init(const char *self) {
   /* The global room was taken out once (meta global_gone) and is back: a
    * station that ran that removal still has the room's file, and the room
    * reopens on it. */
-  /* Once: learn who this station talks with from the rooms it already has,
-   * so the statuses at the head of the list are not empty until somebody
-   * writes again. Up to 200 senders per room, 64 rooms. */
-  if (db_int(g_idx, "SELECT 1 AS n FROM meta WHERE k='people_v1' LIMIT 1", 0, 0) != 1) {
-    static char ids[64][48]; int k = 0;
-    if (db_query(g_idx, "SELECT id FROM rooms LIMIT 64", 0, g_q, sizeof(g_q)) > 0) {
-      const char *cur = g_q; char row[120];
-      while (k < 64 && next_object(&cur, row, sizeof(row))) jstr(row, "id", ids[k++], 48);
-    }
-    for (int i = 0; i < k; i++) {
-      if (xprs_is_station(ids[i])) people_note(ids[i]);
-      int h = room_handle(ids[i]);
-      if (h < 0) continue;
-      if (db_query(h, "SELECT DISTINCT sender AS s FROM messages WHERE dir='in' AND sys=0 "
-                      "AND sender<>'' LIMIT 200", 0, g_q, sizeof(g_q)) <= 0) continue;
-      const char *cur = g_q; char row[64];
-      while (next_object(&cur, row, sizeof(row))) {
-        char c[16]; jstr(row, "s", c, sizeof(c));
-        people_note(c);
-      }
-    }
-    db_exec(g_idx, "INSERT OR REPLACE INTO meta(k,v) VALUES('people_v1','1')", 0);
-  }
-  /* A status older than a week is the Status wapp's alone. */
-  { pj_t p; pj_init(&p);
-    unsigned long long now = hal_time_epoch();
-    pj_int(&p, (long long)(now > 7 * STATUS_DAY ? now - 7 * STATUS_DAY : 0));
-    db_exec(g_idx, "DELETE FROM statuses WHERE ts<?", pj_done(&p)); }
   room_ensure(LOCAL, "Local chat");
   room_ensure(REGIONAL, "Regional chat");
   room_ensure(GLOBAL, "Global chat");

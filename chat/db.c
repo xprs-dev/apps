@@ -264,15 +264,10 @@ void db_init_index(int h) {
    * room is too busy to interrupt anybody, every other room does. 0 or 1 is
    * what a person chose, and a later change of default leaves it alone. */
   db_exec(h, "ALTER TABLE rooms ADD COLUMN notify INTEGER", 0);
-  /* The people this station talks with: whoever wrote in one of its rooms,
-   * and every 1:1. Their statuses (XPRS.md 27) head the conversation list. */
-  db_exec(h, "CREATE TABLE IF NOT EXISTS people(call TEXT PRIMARY KEY)", 0);
-  /* Those statuses: one row per packet, keyed on its section 5 id. */
-  db_exec(h, "CREATE TABLE IF NOT EXISTS statuses("
-             "id TEXT PRIMARY KEY, call TEXT NOT NULL, ts INTEGER NOT NULL,"
-             "body TEXT NOT NULL, mine INTEGER NOT NULL DEFAULT 0,"
-             "seen INTEGER NOT NULL DEFAULT 0)", 0);
-  db_exec(h, "CREATE INDEX IF NOT EXISTS statuses_ts ON statuses(ts DESC)", 0);
+  /* Statuses are the Status wapp's alone (2026-12-06): the strip that
+   * headed the list, and the people it was kept for, are gone. */
+  db_exec(h, "DROP TABLE IF EXISTS statuses", 0);
+  db_exec(h, "DROP TABLE IF EXISTS people", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS blocked(call TEXT PRIMARY KEY)", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS hidden(mid TEXT PRIMARY KEY)", 0);
   /* People asking to join a closed group this station moderates (10.3):

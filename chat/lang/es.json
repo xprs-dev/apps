@@ -118,7 +118,6 @@
   "msg.admin_invite": "Solo el administrador o un moderador del grupo puede invitar",
   "msg.blocked_now": "Bloqueado - no verás sus mensajes",
   "msg.unblocked": "Desbloqueado",
-  "msg.status_failed": "No se pudo publicar el estado",
   "msg.archived": "Chat archivado",
   "msg.unarchived": "Chat desarchivado",
   "msg.deleted": "Chat eliminado",

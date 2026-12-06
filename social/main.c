@@ -1548,7 +1548,9 @@ int32_t module_handle_event(void) {
 
     } else if (str_eq(cmd, "activity_reply")) {
         /* A reply is itself a status carrying r: (section 27). */
-        char mid[24] = "", text[400] = "", esc[400] = "";
+        /* A reply is one packet like a post; its words arrive JSON-escaped,
+         * so the buffers hold the escaped form of a whole packet. */
+        char mid[24] = "", text[1200] = "", esc[1200] = "";
         json_raw(buf, "activity_target_mid", mid, sizeof(mid));
         json_raw(buf, "activity_input", esc, sizeof(esc));
         str_copy(text, esc, sizeof(text));

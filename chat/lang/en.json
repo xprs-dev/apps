@@ -118,7 +118,6 @@
   "msg.admin_invite": "Only the group's admin or a moderator can invite",
   "msg.blocked_now": "Blocked - you won't see their messages",
   "msg.unblocked": "Unblocked",
-  "msg.status_failed": "Could not post the status",
   "msg.archived": "Chat archived",
   "msg.unarchived": "Chat unarchived",
   "msg.deleted": "Chat deleted",

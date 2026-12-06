@@ -149,17 +149,6 @@ void room_archived_publish(void);
 void room_search_section(const char *q, char *out, unsigned cap);
 void room_search_messages(const char *q, char *out, unsigned cap);
 
-/* ── Statuses (XPRS.md 27) at the head of the list ──────────────────
- * Chat shows the newest status of each person it talks with, and lets the
- * person post their own; the full feed is the Status wapp's. */
-/* Is [call] somebody this station talks with? */
-int  status_person(const char *call);
-/* Store one status. 1 stored now, 0 already held or not shown here. */
-int  status_admit(const char *id, const char *call, unsigned long long ts,
-                  const char *body, int mine);
-void status_seen(const char *id);
-/* Paint the strip: ui.rooms.status, the last day, newest per person. */
-void status_publish(void);
 int  room_set_private(const char *id, int on);
 int  room_is_private(const char *id);
 void room_hide(const char *id, const char *mid);

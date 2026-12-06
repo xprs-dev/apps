@@ -118,7 +118,6 @@
   "msg.admin_invite": "Nur die Verwaltung oder die Moderation der Gruppe kann einladen",
   "msg.blocked_now": "Blockiert - du siehst die Nachrichten dieser Person nicht mehr",
   "msg.unblocked": "Freigegeben",
-  "msg.status_failed": "Der Status konnte nicht veröffentlicht werden",
   "msg.archived": "Chat archiviert",
   "msg.unarchived": "Chat aus dem Archiv geholt",
   "msg.deleted": "Chat gelöscht",
