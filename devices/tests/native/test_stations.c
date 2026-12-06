@@ -1764,20 +1764,21 @@ extern char g_subs[16][40];
 extern int g_subn;
 
 /* The roads to new firmware (update-carriers.md): from this phone over
- * Bluetooth, or through one of the owner's LoRa stations; the board is
- * named once and kept; progress comes back on core.fwup. */
+ * Bluetooth, or from this phone through one of the owner's LoRa stations,
+ * which only relays (section 4); the board is named once and kept;
+ * progress comes back on core.fwup. */
 static void test_firmware_roads(void)
 {
     int was = g_prefetch;
     g_prefetch = 0;
-    /* A LoRa station of ours that can carry it. */
+    /* A LoRa station of ours that can relay it. */
     snprintf(g_station_json, sizeof g_station_json,
              "{\"call\":\"X3CARY\",\"kind\":\"station\",\"bearer\":\"lan\",\"bearers\":[\"lan\"],\"agoMs\":1000,"
              "\"fw\":\"0.7.0\",\"lora\":\"meshtastic\","
              "\"npub\":\"npub1caryqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
     claim_over_cable("X3CARY", 31);
     int ci = find("X3CARY");
-    CHECK(ci >= 0, "the carrier is listed");
+    CHECK(ci >= 0, "the relay is listed");
     if (ci >= 0) dv_cpy(g_st[ci].lora, "meshtastic", sizeof g_st[ci].lora);
     /* The station on the pole: ours, says nothing of its firmware. */
     snprintf(g_station_json, sizeof g_station_json,
@@ -1796,7 +1797,7 @@ static void test_firmware_roads(void)
     cap_clear();
     command("{\"command\":\"update\",\"fields\":{}}");
     CHECK(cap_last("\"ui.screen.open\",\"name\":\"Update\""), "the Update page opens");
-    CHECK(cap_last("\"field\":\"fw_carrier\",\"value\":\"X3CARY\""), "our LoRa station is proposed as the carrier");
+    CHECK(cap_last("\"field\":\"fw_relay\",\"value\":\"X3CARY\""), "our LoRa station is proposed as the relay");
     const char *now = cap_last("\"field\":\"fw_now\"");
     CHECK(now && strstr(now, "X3CARY"), "the stations with LoRa are named: %s", now ? now : "");
 
@@ -1806,28 +1807,30 @@ static void test_firmware_roads(void)
     CHECK(g_fwup_starts == starts, "no transfer without the board");
     CHECK(cap_count("Which board is it?") >= 1, "and it says why");
 
-    /* Over LoRa through X3CARY. */
-    command("{\"command\":\"fw_carry\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_channel\":\"beta\",\"fw_carrier\":\"x3cary\",\"fw_lease\":false}}");
+    /* From this phone through X3CARY, which relays it over LoRa. */
+    command("{\"command\":\"fw_route\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_channel\":\"beta\",\"fw_relay\":\"x3cary\",\"fw_lease\":true}}");
     CHECK(g_fwup_starts == starts + 1, "the core is asked");
-    CHECK(strstr(g_fwup_start, "\"target\":\"X3POLE\"") && strstr(g_fwup_start, "\"via\":\"carrier\"") &&
-          strstr(g_fwup_start, "\"carrier\":\"X3CARY\"") && strstr(g_fwup_start, "\"board\":\"sensecap-p1-pro\"") &&
-          strstr(g_fwup_start, "\"channel\":\"beta\"") && strstr(g_fwup_start, "\"bearer\":\"lora\""),
+    CHECK(strstr(g_fwup_start, "\"target\":\"X3POLE\"") && strstr(g_fwup_start, "\"via\":\"route\"") &&
+          strstr(g_fwup_start, "\"relay\":\"X3CARY\"") && strstr(g_fwup_start, "\"leaseVia\":\"X3CARY\"") &&
+          strstr(g_fwup_start, "\"lease\":true") && strstr(g_fwup_start, "\"board\":\"sensecap-p1-pro\"") &&
+          strstr(g_fwup_start, "\"channel\":\"beta\""),
           "with the road spelled out: %s", g_fwup_start);
+    CHECK(!strstr(g_fwup_start, "\"carrier\""), "and no carrier: the relay only forwards");
     int heard = 0;
     for (int k = 0; k < g_subn; k++) if (strstr(g_subs[k], "core.fwup")) heard = 1;
     CHECK(heard, "and core.fwup listened to");
 
-    /* The carrier reports. */
+    /* The sender reports. */
     snprintf(g_fwup_json, sizeof g_fwup_json,
-             "{\"phase\":\"working\",\"busy\":true,\"via\":\"carrier\",\"target\":\"X3POLE\",\"message\":\"\","
-             "\"carry\":{\"phase\":\"working\",\"carrier\":\"X3CARY\",\"target\":\"X3POLE\",\"done\":120,\"total\":640,"
-             "\"missing\":3,\"air\":41,\"budget\":180,\"end\":\"21:40\",\"code\":206,"
-             "\"message\":\"X3CARY: 120/640 blocks, missing 3\"}}");
+             "{\"phase\":\"send\",\"busy\":true,\"via\":\"route\",\"target\":\"X3POLE\",\"message\":\"\","
+             "\"send\":{\"phase\":\"text\",\"target\":\"X3POLE\",\"done\":120,\"total\":640,"
+             "\"missing\":3,\"code\":206,\"relay\":\"X3CARY\","
+             "\"message\":\"Sending 3 pieces again...\"}}");
     cap_clear();
     deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":1}");
     now = cap_last("\"field\":\"fw_now\"");
-    CHECK(now && strstr(now, "120 of 640 pieces") && strstr(now, "41 s of the 180 s") && strstr(now, "21:40"),
-          "progress, airtime and the expected end: %s", now ? now : "");
+    CHECK(now && strstr(now, "120 of 640 pieces") && strstr(now, "3 to send again"),
+          "progress: %s", now ? now : "");
     CHECK(cap_last("\"field\":\"fw_stop__hidden\",\"value\":false"), "Stop is offered while it runs");
 
     /* Stop. */
@@ -1836,14 +1839,14 @@ static void test_firmware_roads(void)
 
     /* It failed; Go on resumes the same road. */
     snprintf(g_fwup_json, sizeof g_fwup_json,
-             "{\"phase\":\"failed\",\"busy\":false,\"via\":\"carrier\",\"target\":\"X3POLE\",\"message\":\"\","
-             "\"carry\":{\"phase\":\"failed\",\"code\":504,\"message\":\"X3POLE stopped answering after 300/640\"}}");
+             "{\"phase\":\"failed\",\"busy\":false,\"via\":\"route\",\"target\":\"X3POLE\",\"message\":\"\","
+             "\"send\":{\"phase\":\"failed\",\"code\":504,\"message\":\"X3POLE stopped answering after 300/640\"}}");
     cap_clear();
     deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":2}");
     CHECK(cap_last("\"field\":\"fw_resume__hidden\",\"value\":false"), "Go on is offered after a failure");
     CHECK(cap_count("stopped answering after 300/640") >= 1, "the failure is said");
-    command("{\"command\":\"fw_resume\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_carrier\":\"X3CARY\"}}");
-    CHECK(strstr(g_fwup_start, "\"resume\":true") && strstr(g_fwup_start, "\"via\":\"carrier\""),
+    command("{\"command\":\"fw_resume\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_relay\":\"X3CARY\",\"fw_lease\":true}}");
+    CHECK(strstr(g_fwup_start, "\"resume\":true") && strstr(g_fwup_start, "\"via\":\"route\""),
           "resume on the same road: %s", g_fwup_start);
 
     /* From this phone; the board is remembered. */

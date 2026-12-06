@@ -1636,9 +1636,9 @@
    },
    {
     "$": "field",
-    "name": "fw_carrier",
+    "name": "fw_relay",
     "$type": "string",
-    "label": "Through which of your stations (LoRa)",
+    "label": "Through which of your stations (it relays over LoRa)",
     "default": ""
    },
    {
@@ -1650,13 +1650,13 @@
    },
    {
     "$": "action",
-    "name": "fw_carry",
-    "label": "Through that station (XPRS LoRa)",
+    "name": "fw_route",
+    "label": "From this phone, through that station",
     "icon": "cell_tower",
-    "tip": "For a station out of Bluetooth reach, on a tower: one of your stations sends it over XPRS LoRa within its share of the airtime. It can take a while.",
+    "tip": "For a station out of Bluetooth reach: this phone sends the image over Bluetooth to one of your stations, which relays it over XPRS LoRa. Your station stores nothing and needs no internet.",
     "confirm": true,
-    "confirm-label": "Send it over LoRa?",
-    "confirm-text": "Your station fetches the signed firmware and sends it piece by piece, never more than half of its airtime in an hour. You can leave; the page shows the progress when it reports."
+    "confirm-label": "Send it through your station?",
+    "confirm-text": "This phone sends the signed firmware piece by piece; your station passes each piece on over LoRa within its share of the airtime. About two hours for a P1: keep this phone near your station until it says it is installing."
    },
    {
     "$": "action",

@@ -2971,8 +2971,9 @@ static int st_nrf(const st_t *s)
  * firmware/docs/update-carriers.md. A station behind on firmware is
  * updated by one of three roads, and this page offers those that apply:
  * it fetches the image itself (an ESP32 with a network: cmd:update ver:);
- * this phone sends it over Bluetooth (a station in reach); one of the
- * owner's stations carries it over XPRS LoRa (a station on a tower). The
+ * this phone sends it over Bluetooth (a station in reach); this phone
+ * sends it through one of the owner's stations, which relays it over XPRS
+ * LoRa (a station on a tower; the relay stores nothing). The
  * bytes, signatures and transfer are the core's (hal_fwup_*); this half
  * chooses, asks and draws what `core.fwup` says. Stations do not announce
  * their board, so the owner names it once and it is kept per station. */
@@ -2988,7 +2989,7 @@ static void fw_board_key(const st_t *s, char *k, unsigned cap)
 
 /* The owner's own stations that could carry it: theirs, a board, a LoRa
  * radio, not the station itself. */
-static void fw_carriers(const st_t *s, char *list, unsigned cap, char *first, unsigned fcap)
+static void fw_relays(const st_t *s, char *list, unsigned cap, char *first, unsigned fcap)
 {
     list[0] = 0;
     first[0] = 0;
@@ -3011,7 +3012,7 @@ static void fw_draw(const st_t *s)
     det_row("Runs", fw[0] ? fw : "not said yet");
     if (fb && fb->version[0]) det_row("Newest published", fb->version);
     else if (g_latest[0]) det_row("Newest published", g_latest);
-    fw_carriers(s, list, sizeof list, first, sizeof first);
+    fw_relays(s, list, sizeof list, first, sizeof first);
     det_row("Your stations with LoRa", list[0] ? list : "none heard here");
     if (g_fwup[0] && dv_eq(g_fw_for, s->call)) {
         char phase[16] = "", msg[200] = "", sub[1024] = "";
@@ -3054,7 +3055,7 @@ static void fw_draw(const st_t *s)
         flag_hidden("fw_resume", 1);
     }
     det_end();
-    flag_hidden("fw_carry", !first[0]);
+    flag_hidden("fw_route", !first[0]);
     /* An nRF52 station has no network to fetch an image with. */
     flag_hidden("fw_self", st_nrf(s));
 }
@@ -3079,23 +3080,25 @@ static void on_fwup(void)
     if (g_sel == i && dv_eq(g_screen, "Update")) fw_draw(s);
 }
 
-/* Ask the core for a transfer: [via] "ble" or "carrier". */
+/* Ask the core for a transfer: [via] "ble", or "route" -- this phone sends
+ * the image, and the station picked in fw_relay relays it over LoRa
+ * (update-carriers.md 4: the relays only forward). */
 static void fw_start(st_t *s, const char *via, int resume)
 {
-    char b[24] = "", ch[12] = "", carrier[16] = "", lease[8] = "", k[24];
+    char b[24] = "", ch[12] = "", relay[16] = "", lease[8] = "", k[24];
     fields("fw_board", b, sizeof b);
     fields("fw_channel", ch, sizeof ch);
-    fields("fw_carrier", carrier, sizeof carrier);
+    fields("fw_relay", relay, sizeof relay);
     fields("fw_lease", lease, sizeof lease);
     if (!s->mine) { log_line(s->call, "Only its owner can update it"); return; }
     if (!b[0]) { log_line(s->call, "Which board is it? Choose it above first."); return; }
     fw_board_key(s, k, sizeof k);
     kv_put(k, b);
     char list[120], first[12];
-    fw_carriers(s, list, sizeof list, first, sizeof first);
-    if (dv_eq(via, "carrier") && !carrier[0]) dv_cpy(carrier, first, sizeof carrier);
-    if (dv_eq(via, "carrier") && !carrier[0]) {
-        log_line(s->call, "None of your stations with LoRa is heard here to carry it.");
+    fw_relays(s, list, sizeof list, first, sizeof first);
+    if (dv_eq(via, "route") && !relay[0]) dv_cpy(relay, first, sizeof relay);
+    if (dv_eq(via, "route") && !relay[0]) {
+        log_line(s->call, "None of your stations with LoRa is heard here to relay it.");
         return;
     }
     char j[400] = "{\"target\":\"";
@@ -3106,11 +3109,15 @@ static void fw_start(st_t *s, const char *via, int resume)
     dv_cat(j, ch[0] ? ch : "stable", sizeof j);
     dv_cat(j, "\",\"via\":\"", sizeof j);
     dv_cat(j, via, sizeof j);
-    dv_cat(j, "\",\"carrier\":\"", sizeof j);
-    for (unsigned x = 0; carrier[x]; x++)
-        if (carrier[x] >= 'a' && carrier[x] <= 'z') carrier[x] = (char)(carrier[x] - 32);
-    dv_cat(j, carrier, sizeof j);
-    dv_cat(j, "\",\"bearer\":\"lora\",\"lease\":", sizeof j);
+    for (unsigned x = 0; relay[x]; x++)
+        if (relay[x] >= 'a' && relay[x] <= 'z') relay[x] = (char)(relay[x] - 32);
+    /* The route is the one relay; it is a LoRa station, so it moves to the
+     * transfer channel with the target when the target does. */
+    dv_cat(j, "\",\"relay\":\"", sizeof j);
+    dv_cat(j, relay, sizeof j);
+    dv_cat(j, "\",\"leaseVia\":\"", sizeof j);
+    dv_cat(j, relay, sizeof j);
+    dv_cat(j, "\",\"lease\":", sizeof j);
     dv_cat(j, dv_eq(lease, "true") ? "true" : "false", sizeof j);
     dv_cat(j, ",\"resume\":", sizeof j);
     dv_cat(j, resume ? "true" : "false", sizeof j);
@@ -3123,10 +3130,10 @@ static void fw_start(st_t *s, const char *via, int resume)
         return;
     }
     char line[160];
-    if (dv_eq(via, "carrier")) {
-        dv_cpy(line, "Asking ", sizeof line);
-        dv_cat(line, carrier, sizeof line);
-        dv_cat(line, " to bring it the new firmware over LoRa...", sizeof line);
+    if (dv_eq(via, "route")) {
+        dv_cpy(line, "Sending it the new firmware through ", sizeof line);
+        dv_cat(line, relay, sizeof line);
+        dv_cat(line, " (Bluetooth, then LoRa)...", sizeof line);
     } else {
         dv_cpy(line, "Sending it the new firmware from this phone over Bluetooth...", sizeof line);
     }
@@ -4454,19 +4461,19 @@ void st_command(void)
         char b[24] = "", list[120], first[12], cur[16] = "";
         st_board(s, b, sizeof b);
         field_set("fw_board", b);
-        fields("fw_carrier", cur, sizeof cur);
-        fw_carriers(s, list, sizeof list, first, sizeof first);
-        if (!cur[0] && first[0]) field_set("fw_carrier", first);
+        fields("fw_relay", cur, sizeof cur);
+        fw_relays(s, list, sizeof list, first, sizeof first);
+        if (!cur[0] && first[0]) field_set("fw_relay", first);
         fw_draw(s);
         screen_open("Update", s->nick[0] ? s->nick : s->call);
         return;
     }
     if (dv_eq(cmd, "fw_ble"))    { fw_start(s, "ble", 0); return; }
-    if (dv_eq(cmd, "fw_carry"))  { fw_start(s, "carrier", 0); return; }
+    if (dv_eq(cmd, "fw_route"))  { fw_start(s, "route", 0); return; }
     if (dv_eq(cmd, "fw_resume")) {
         char via[12] = "";
         dv_json(g_fwup, "via", via, sizeof via);
-        fw_start(s, dv_eq(via, "carrier") ? "carrier" : "ble", 1);
+        fw_start(s, dv_eq(via, "route") ? "route" : "ble", 1);
         return;
     }
     if (dv_eq(cmd, "fw_stop"))   { hal_fwup_cancel(); set_now(s, "Stopping..."); return; }
