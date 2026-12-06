@@ -14,7 +14,7 @@
         "reactions": "wapp",
         "edit": true,
         "votes": false,
-        "repost": false
+        "repost": true
       },
       {
         "$": "action",
