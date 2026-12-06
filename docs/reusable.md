@@ -96,7 +96,11 @@
   service announcements from anyone), `wst_begin`/`wst_step` (the archive
   walked a few pages a tick, newest first, `since:` an hour before the newest
   held, a whole walk every six hours), `wst_heard` (what this device hears
-  now), `wst_named` (what `hal_xprs_names` found). The map: `wst_draw` /
+  now), `wst_named` (what `hal_xprs_names` found), `wst_active_sync`
+  (with `active_from_core`: the core's "online now" and "last 24 h" answer,
+  `hal_station_read {"get":"active"}`, as the ONLY thing that makes a row
+  recent, so the list, the chips and the pills count what the launcher card
+  counts; `wst_online_now`/`wst_active_day` give its two numbers). The map: `wst_draw` /
   `wst_draw_f(filter)` (one marker per station, the freshest 1500, with
   `kind` archive/person/station, `tags`, and the actions Visit (every
   station), Message (a key) and Keep my messages here (an archiver not yet

@@ -186,12 +186,17 @@ int32_t hal_xprs_archivers(char *out, uint32_t cap) {
 const char *g_own_offers =
   "{\"state\":\"ready\",\"busy\":false,\"call\":\"X1MINE\",\"known\":true,"
   "\"rooms\":[{\"call\":\"X5OWNR\",\"name\":\"Photos\",\"about\":\"\",\"kind\":\"gallery\",\"private\":true,\"role\":\"admin\",\"can_post\":true,\"members\":1,\"people\":[{\"call\":\"X1PAL\"}]}]}";
+static int32_t active_answer(const char *req, char *out, uint32_t cap);
 int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap) {
     char r[256];
     uint32_t n = len < sizeof r - 1 ? len : sizeof r - 1;
     memcpy(r, req, n); r[n] = 0;
     if (g_station_reqn < 8) strcpy(g_station_req[g_station_reqn++], r);
     const char *a = "{\"state\":\"loading\",\"busy\":true}";
+    if (strstr(r, "\"get\":\"active\"")) {
+        g_station_reqn--;                 /* read with the heard list: not counted */
+        return active_answer(r, out, cap);
+    }
     if (strstr(r, "\"get\":\"host\"")) {
         g_station_reqn--;                 /* asked on every draw: not a request the checks count */
         a = g_host_serving ? "{\"call\":\"X1MINE\",\"serving\":true,\"share\":{\"busy\":false,\"done\":0,\"total\":0,\"failed\":0}}"
@@ -320,5 +325,82 @@ int32_t hal_xprs_position(char *out, uint32_t cap) {
     uint32_t n = (uint32_t)strlen(a);
     if (n > cap) return -(int32_t)n;
     memcpy(out, a, n);
+    return (int32_t)n;
+}
+
+/* hal_station_read {"get":"active"} as the core answers it
+ * (xprs_activity.dart): the newest time per author in the archive, those of
+ * the last 24 h, plus who the heard list has online now (X3PTZM and X1NEAR,
+ * heard 12 s and 200 s ago), newest first is not needed by the wapp. */
+int g_active_off = 0;   /* tests can switch the core's answer off */
+static int32_t active_answer(const char *req, char *out, uint32_t cap) {
+    const char *o = strstr(req, "\"offset\":");
+    int from = o ? atoi(o + 9) : 0;
+    static char calls[400][16];
+    static unsigned long long tss[400];
+    int nc = 0;
+    if (g_active_off) {
+        const char *a = "{\"state\":\"loading\"}";
+        uint32_t n = (uint32_t)strlen(a);
+        memcpy(out, a, n);
+        return (int32_t)n;
+    }
+    unsigned long long floor = g_now > 86400ULL ? g_now - 86400ULL : 0;
+    if (g_archive_gen) {
+        for (int i = 0; i < g_archive_gen && nc < 400; i++) {
+            unsigned long long t = g_archive_top - (unsigned long long)i * 60ULL;
+            if (t < floor) break;
+            snprintf(calls[nc], sizeof calls[0], "X1G%04d", i % 10000);
+            tss[nc++] = t;
+        }
+    } else {
+        const char *p = g_archive;
+        while ((p = strstr(p, "\"wire\":\"")) != 0 && nc < 400) {
+            p += 8;
+            const char *e = strchr(p, '"');
+            if (!e) break;
+            char w[600];
+            size_t l = (size_t)(e - p) < sizeof w - 1 ? (size_t)(e - p) : sizeof w - 1;
+            memcpy(w, p, l); w[l] = 0;
+            p = e;
+            const char *f = strstr(w, " f:"), *ts = strstr(w, " ts:");
+            if (!f || !ts) continue;
+            char c[16]; int k = 0;
+            for (f += 3; *f && *f != ' ' && *f != '-' && k < 15; f++) c[k++] = *f;
+            c[k] = 0;
+            char t[24]; k = 0;
+            for (ts += 4; *ts && *ts != ' ' && k < 23; ts++) t[k++] = *ts;
+            t[k] = 0;
+            unsigned long long at = al_epoch(t);
+            if (at > g_now + 300) at = g_now + 300;
+            if (at < floor) continue;
+            int j = 0;
+            for (; j < nc; j++) if (!strcmp(calls[j], c)) break;
+            if (j == nc) { strcpy(calls[nc], c); tss[nc++] = at; }
+            else if (at > tss[j]) tss[j] = at;
+        }
+    }
+    /* Heard two hours ago (the heard list's X1FAR): it said something then. */
+    {
+        int j = 0;
+        for (; j < nc; j++) if (!strcmp(calls[j], "X1FAR")) break;
+        if (j == nc && nc < 400) { strcpy(calls[nc], "X1FAR"); tss[nc++] = g_now - 7200; }
+    }
+    const char *on[2] = {"X3PTZM", "X1NEAR"};
+    for (int i = 0; i < 2; i++) {
+        int j = 0;
+        for (; j < nc; j++) if (!strcmp(calls[j], on[i])) break;
+        if (j == nc) {
+            if (nc >= 400) continue;
+            strcpy(calls[nc++], on[i]);
+        }
+        tss[j] = g_now;
+    }
+    uint32_t n = (uint32_t)snprintf(out, cap, "{\"online\":2,\"day\":%d,\"offset\":%d,\"rows\":[", nc, from);
+    for (int i = from; i < nc && i < from + 200 && n + 80 < cap; i++)
+        n += (uint32_t)snprintf(out + n, cap - n, "%s{\"call\":\"%s\",\"ts\":%llu%s}", i > from ? "," : "",
+                                calls[i], tss[i],
+                                (!strcmp(calls[i], "X3PTZM") || !strcmp(calls[i], "X1NEAR")) ? ",\"online\":true" : "");
+    n += (uint32_t)snprintf(out + n, cap - n, "]}");
     return (int32_t)n;
 }

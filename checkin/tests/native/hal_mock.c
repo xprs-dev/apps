@@ -242,3 +242,9 @@ void mock_clear(void)
     g_fetched_n = 0;
     g_msg_n = 0;
 }
+
+/* sdk/wapp_stations.c reads the core's activity with it (Mesh only). */
+int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap) {
+    (void)req; (void)len; (void)out; (void)cap;
+    return 0;
+}

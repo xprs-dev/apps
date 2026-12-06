@@ -1548,6 +1548,10 @@ int32_t hal_xprs_stations(char *out, uint32_t out_cap);
  * cover, preview and file are media tokens ("" when none): hal_media_fetch
  * gets them from that station, hal_media_state follows it, hal_media_open
  * shows it.
+ * `{"get":"active","offset":N}` (no `call`): who is online now and who was
+ * active in the last 24 h, decided once by the core (the launcher shows the
+ * same two numbers): `{online, day, offset, rows:[{call,ts,online?}]}`, 200
+ * rows a page, newest first. Online ones are in `day` too.
  * Returns the bytes written, 0 on a bad request, or the negated size needed.  * `{"get":"host"}` (no `call`): this device as a station:
  * `{call, serving, share:{busy, done, total, failed}}`. Its own callsign is
  * browsed like any other; `hal_xprs_set_pref("hostStation=1|0")` says

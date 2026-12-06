@@ -187,7 +187,7 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
-    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"3 stations in the last 24 h\""),
+    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"3 stations in the last 24 h \\u00b7 2 online now\""),
           "the list says how many stations are known");
     check(cap_contains("\"title\":\"X3PTZM\",\"subtitle\":\"Station \xc2\xb7 LAN, Bluetooth \xc2\xb7 420 m\""),
           "a station heard here says what it is, how it is heard and how far");
@@ -345,9 +345,9 @@ int main(void) {
          * says nothing of what it serves and must not wipe serve:archive. */
         al_stamp(st2, sizeof st2, g_now - 1800);
         snprintf(w6, sizeof w6, "t:service f:X3ARCH d:X3KEEP ts:%s dial:1.2.3.4 sig:x", st2);
-        /* Heard of three days ago (a lab's test phone, say): kept for a
-         * search, not on the map or in its counts. Seven months ago:
-         * forgotten. */
+        /* Heard of three days ago (a lab's test phone, say): history, which
+         * is the archivers' to keep (a search asks them), not this copy's.
+         * Seven months ago: the same. */
         al_stamp(st3, sizeof st3, g_now - 3 * 86400);
         snprintf(w7, sizeof w7, "t:identity f:X1OLDY ts:%s nick:Oldie pos:38.7300,-9.1500 sig:x", st3);
         al_stamp(st4, sizeof st4, g_now - 210 * 86400);
@@ -409,7 +409,7 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"archive\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"1 of 7 stations in the last 24 h\"") && cap_contains("\"title\":\"X3ARCH\"") &&
+        check(cap_contains("\"title\":\"1 of 7 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"title\":\"X3ARCH\"") &&
               !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archivers\",\"count\":1,\"on\":true}"),
               "Archivers: only the archivers in the list, the filter on");
         cap_clear();
@@ -418,12 +418,12 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"7 stations in the last 24 h\""), "All: every station heard of today");
+        check(cap_contains("\"title\":\"7 stations in the last 24 h \\u00b7 2 online now\""), "All: every station heard of today");
 
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"sqr\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 8 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
+        check(cap_contains("\"title\":\"2 of 7 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
               cap_contains("\"title\":\"X3SQR2\"") && !cap_contains("\"title\":\"X3ARCH\""),
               "a search finds by part of a callsign, any case");
         cap_clear();
@@ -433,8 +433,8 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"oldie\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"1 of 8 stations\"") && cap_contains("\"title\":\"X1OLDY\""),
-              "somebody heard of days ago is still found by a search, to message");
+        check(!cap_contains("\"title\":\"X1OLDY\"") && strstr(g_names_q, "\"q\":\"oldie\""),
+              "somebody heard of days ago is not kept here: a search asks the archivers");
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"gone\"}}");
         module_handle_event();
@@ -453,13 +453,16 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"markers_here\",\"id\":\"pl:X3SQR1\",\"ids\":[\"pl:X3SQR1\",\"pl:X3SQR2\"]}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 8 stations in the last 24 h\"") && cap_contains("\"id\":\"area\"") &&
+        /* X3ZZZZ, found by name above, is a name, not somebody heard: the
+         * counts stay the core's 7. A search used to make whoever the
+         * archivers' directory named "recent", and the count only grew. */
+        check(cap_contains("\"title\":\"2 of 7 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"id\":\"area\"") &&
               cap_contains("\"type\":\"ui.drawer\",\"state\":\"half\""),
               "a crowd too big to fan out: the drawer opens on the stations at that point");
         cap_clear();
         inbox_set("{\"command\":\"st_tags_tap\",\"fields\":{\"st_tags_id\":\"area\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"8 stations in the last 24 h\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
+        check(cap_contains("\"title\":\"7 stations in the last 24 h \\u00b7 2 online now\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
 
         cap_clear();
         inbox_set("{\"command\":\"marker_action\",\"id\":\"pl:X3ARCH\",\"action\":\"message\"}");
@@ -542,7 +545,7 @@ int main(void) {
             g_history_nq = 0; module_tick(); nk = 0; \
             for (int i = 0; i < g_history_nq; i++) { \
                 char v[32]; \
-                int deep = !al_json(g_history_qs[i], "since", v, sizeof v) || al_epoch(v) + 2 * 86400ULL < g_now; \
+                int deep = !al_json(g_history_qs[i], "since", v, sizeof v) || al_epoch(v) + 86400ULL < g_now; \
                 untils[nk] = al_json(g_history_qs[i], "until", v, sizeof v) ? al_epoch(v) : 0; \
                 kinds[nk] = !deep ? 1 : untils[nk] ? 3 : 2; nk++; \
             } } while (0)

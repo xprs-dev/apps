@@ -353,6 +353,13 @@ void wst_init(int32_t db, const wst_opts_t *o)
         exec_("UPDATE places SET serve = '', src = '', sts = 0, key = '', kts = 0,"
               " reach = '', hts = 0, last = seen", 0);
     }
+    /* The core's activity time (wst_active_sync). */
+    if (query_("SELECT act FROM places LIMIT 1", 0, g_one, sizeof g_one) < 0) {
+        exec_("ALTER TABLE places ADD COLUMN act INTEGER", 0);
+        exec_("UPDATE places SET act = 0", 0);
+    }
+    /* "Last heard" by the rule in force, for rows written under another. */
+    if (g_o.active_from_core) exec_("UPDATE places SET last = act", 0);
 }
 
 void wst_me(const char *call) { wst_base_call(g_me, sizeof g_me, call ? call : ""); }
@@ -367,7 +374,7 @@ void wst_follow(void)
 typedef struct {
     char nick[48], pos[40], serve[96], src[24], key[80], reach[12];
     long half;
-    unsigned long long pts, seen, sts, kts, hts;
+    unsigned long long pts, seen, sts, kts, hts, act;
     int had;
 } st_row_t;
 
@@ -375,7 +382,7 @@ static void row_read(const char *call, st_row_t *r)
 {
     for (unsigned i = 0; i < sizeof *r; i++) ((char *)r)[i] = 0;
     p_begin(); p_str(call); p_end();
-    if (query_("SELECT nick, pos, half, pts, seen, serve, src, sts, key, kts, reach, hts"
+    if (query_("SELECT nick, pos, half, pts, seen, serve, src, sts, key, kts, reach, hts, act"
                " FROM places WHERE call = ?", 1, g_one, sizeof g_one) <= 0) return;
     if (!al_json_next(rows_of(g_one), g_obj, sizeof g_obj)) return;
     r->had = 1;
@@ -391,16 +398,22 @@ static void row_read(const char *call, st_row_t *r)
     r->sts = json_u(g_obj, "sts");
     r->kts = json_u(g_obj, "kts");
     r->hts = json_u(g_obj, "hts");
+    r->act = json_u(g_obj, "act");
 }
 
 static void row_write(const char *call, const st_row_t *r)
 {
-    unsigned long long last = r->seen > r->hts ? r->seen : r->hts;
+    /* What an announcement says of itself is not proof it was heard: with
+     * active_from_core the core's word (act) alone makes a station recent,
+     * so the list, its counts and the pills are the core's one population
+     * (the core counts whoever is online now in it too). */
+    unsigned long long last = g_o.active_from_core ? r->act
+                            : r->seen > r->hts ? r->seen : r->hts;
     p_begin(); p_str(call); p_str(r->nick); p_str(r->pos); p_int((unsigned long long)r->half);
     p_int(r->pts); p_int(r->seen); p_str(r->serve); p_str(r->src); p_int(r->sts);
-    p_str(r->key); p_int(r->kts); p_str(r->reach); p_int(r->hts); p_int(last); p_end();
+    p_str(r->key); p_int(r->kts); p_str(r->reach); p_int(r->hts); p_int(r->act); p_int(last); p_end();
     exec_("INSERT OR REPLACE INTO places (call, nick, pos, half, pts, seen, serve, src, sts,"
-          " key, kts, reach, hts, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 1);
+          " key, kts, reach, hts, act, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 1);
 }
 
 static int same(const st_row_t *a, const st_row_t *b)
@@ -408,7 +421,8 @@ static int same(const st_row_t *a, const st_row_t *b)
     return al_eq(a->nick, b->nick) && al_eq(a->pos, b->pos) && a->half == b->half &&
            a->pts == b->pts && a->seen == b->seen && al_eq(a->serve, b->serve) &&
            al_eq(a->src, b->src) && a->sts == b->sts && al_eq(a->key, b->key) &&
-           a->kts == b->kts && al_eq(a->reach, b->reach) && a->hts == b->hts;
+           a->kts == b->kts && al_eq(a->reach, b->reach) && a->hts == b->hts &&
+           a->act == b->act;
 }
 
 static unsigned long long g_top;   /* the newest row's ts seen by a walk */
@@ -582,8 +596,11 @@ static void walk_done(void)
     }
     if (!deep || first) kv_put_u("pl_at", n);
     if (forget_floor()) {
-        p_begin(); p_int(forget_floor()); p_end();
-        exec_("DELETE FROM places WHERE last < ?", 1);
+        /* Not recent, and nothing said of it inside the window either: a
+         * row just read from the archive (last 0 until the core's word,
+         * with active_from_core) is not forgotten before it is told. */
+        p_begin(); p_int(forget_floor()); p_int(forget_floor()); p_end();
+        exec_("DELETE FROM places WHERE last < ? AND seen < ?", 1);
     }
     if (g_o.done) g_o.done(g_w.changed);
     if (!deep && deep_due()) deep_begin();
@@ -820,9 +837,72 @@ static void when(char *out, unsigned cap, unsigned long long epoch)
     al_cpy(out, s, cap);
 }
 
+/* ── the core's word on who is active ─────────────────────────────────── */
+static int g_online_now = -1, g_active_day = -1;
+int wst_online_now(void) { return g_online_now; }
+int wst_active_day(void) { return g_active_day; }
+
+int wst_active_sync(void)
+{
+    static char req[96], in[24576];
+    int changed = 0;
+    for (int off = 0; off < 5000; off += 200) {
+        al_cpy(req, "{\"get\":\"active\",\"offset\":", sizeof req);
+        al_cat_u(req, (unsigned long long)off, sizeof req);
+        al_cat(req, "}", sizeof req);
+        int n = hal_station_read(req, al_len(req), in, sizeof in - 1);
+        if (n <= 0) break;
+        in[n] = 0;
+        if (!off) {
+            char d[16];
+            if (!al_json(in, "day", d, sizeof d)) break;   /* not an answer */
+            g_online_now = (int)json_u(in, "online");
+            g_active_day = (int)json_u(in, "day");
+        }
+        const char *p = al_json_arr(in, "rows");
+        int rows = 0;
+        while (p && (p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
+            char call[16];
+            rows++;
+            if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
+            if (!wst_xprs_call(call) || (g_me[0] && al_eq(call, g_me))) continue;
+            unsigned long long ts = json_u(g_obj, "ts");
+            st_row_t o, r;
+            row_read(call, &o);
+            /* Somebody the archive has no announcement of yet is listed
+             * too when the wapp lists the unplaced. */
+            if (!o.had && !g_o.keep_unplaced) continue;
+            r = o;
+            /* To the minute, like the heard time: a row is not rewritten
+             * for every few seconds. */
+            ts = ts / 60 * 60;
+            if (ts > r.act) r.act = ts;
+            if (o.had && same(&o, &r)) continue;
+            row_write(call, &r);
+            changed = 1;
+        }
+        if (rows < 200) break;
+    }
+    return changed;
+}
+
 void wst_status(void)
 {
     char n[16] = "", m[300], up[48];
+    if (g_o.active_from_core && g_online_now >= 0) {
+        char d[16] = "";
+        al_cat_u(n, (unsigned long long)g_online_now, sizeof n);
+        al_cat_u(d, (unsigned long long)g_active_day, sizeof d);
+        al_cpy(m, "{\"type\":\"ui.map.status\",\"items\":[{\"id\":\"pl_on\",\"label\":\"", sizeof m);
+        al_cat(m, n, sizeof m);
+        al_cat(m, " online now\",\"on\":", sizeof m);
+        al_cat(m, g_online_now > 0 ? "true" : "false", sizeof m);
+        al_cat(m, "},{\"id\":\"pl_day\",\"label\":\"", sizeof m);
+        al_cat(m, d, sizeof m);
+        al_cat(m, " in 24 h\",\"on\":false}]}", sizeof m);
+        say(m);
+        return;
+    }
     al_cat_u(n, (unsigned long long)wst_count_placed(), sizeof n);
     unsigned long long at = kv_u("pl_at");
     if (at) { char w[24]; al_cpy(up, "Updated ", sizeof up); when(w, sizeof w, at); al_cat(up, w, sizeof up); }

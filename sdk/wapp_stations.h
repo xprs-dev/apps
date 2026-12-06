@@ -67,6 +67,13 @@ typedef struct {
      * ones too (how alive the network is now); a search still reaches
      * every station kept. */
     int list_recent;
+    /* When set, "last heard" is the core's word alone (wst_active_sync:
+     * hal_station_read {"get":"active"}, who said anything in the last 24 h
+     * and who is online now, the numbers the launcher shows); what an
+     * announcement found in the archive says of itself fills the row's
+     * name, place and services but never counts as recent. The map's pills
+     * then say "N online now" and "M in 24 h". */
+    int active_from_core;
     /* Forget a station not heard of for this long (0 keeps them all): its
      * row is deleted after each walk, and the walk reads no further back. */
     unsigned long long forget_s;
@@ -122,7 +129,15 @@ void wst_named(const char *call, const char *nick, unsigned long long ts);
 void wst_draw(void);
 struct wst_filter;
 void wst_draw_f(const struct wst_filter *f);
-/* The pills over the map: "N stations", "Updated <when>". */
+/* With opts.active_from_core: the core's online-now and 24 h answer into
+ * the table, a page at a time; 1 when a row changed. Call it where the heard
+ * list is read (it is the same kind of word). */
+int  wst_active_sync(void);
+/* The core's numbers from the last wst_active_sync (-1 before one). */
+int  wst_online_now(void);
+int  wst_active_day(void);
+/* The pills over the map: "N stations", "Updated <when>" (with
+ * opts.active_from_core: "N online now", "M in 24 h"). */
 void wst_status(void);
 /* How many are on the map (placed and recent). */
 int  wst_count_placed(void);

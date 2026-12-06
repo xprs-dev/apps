@@ -181,6 +181,11 @@ static void heard_sync(int moved)
         }
         if (rows < 60) break;
     }
+    /* Who said anything in the last 24 h and who is online now: the core's
+     * answer, the launcher's numbers, read with the heard list. A change
+     * moves markers; the pills follow either way. */
+    if (wst_active_sync()) g_map_dirty = 1;
+    if (g_page) wst_status();
 }
 
 /* The chips over the list: how stations are heard, what they serve and run
@@ -267,7 +272,14 @@ static void push_list(void)
     }
     al_cat_u(g_out, (unsigned)total, sizeof g_out);
     al_cat(g_out, total == 1 && !filtered ? " station" : " stations", sizeof g_out);
-    if (!g_f.q[0]) al_cat(g_out, " in the last 24 h", sizeof g_out);
+    if (!g_f.q[0]) {
+        al_cat(g_out, " in the last 24 h", sizeof g_out);
+        if (wst_online_now() >= 0) {
+            al_cat(g_out, " \\u00b7 ", sizeof g_out);
+            al_cat_u(g_out, (unsigned)wst_online_now(), sizeof g_out);
+            al_cat(g_out, " online now", sizeof g_out);
+        }
+    }
     al_cat(g_out, "\",\"items\":[", sizeof g_out);
     int shown = 0;
     /* The phone in the hand comes first: it is a station too. */
@@ -392,6 +404,9 @@ static void push_map(void)
 /* A walk of the archive finished: redraw what it changed. */
 static void walked(int changed)
 {
+    /* What the walk added is recent only by the core's word: read it now,
+     * not at the next heard-list read (the core answers from its cache). */
+    if (wst_active_sync()) changed = 1;
     if (!g_page) return;             /* drawn from the table when it opens */
     if (!changed) { wst_status(); return; }
     g_map_dirty = 1;
@@ -846,12 +861,15 @@ void browse_init(void)
     int32_t db = hal_db_open(path, sizeof path - 1);
     wst_opts_t o = {0};
     o.keep_unplaced = 1;                 /* the list wants every station */
-    /* On the map, its counts and the list: heard of in the last day, how
-     * alive the network is now. A search reaches everybody heard of in
-     * the last six months (somebody to message); older ones are forgotten. */
+    /* On the map, its counts and the list: who said anything in the last
+     * day and who is online now, as the core counts them (the launcher's
+     * numbers too). History is the archivers': a search asks them by name
+     * (hal_xprs_names), so this copy forgets a station after two days
+     * instead of holding everybody ever heard of. */
     o.recent_s = 86400ULL;
     o.list_recent = 1;
-    o.forget_s = 183ULL * 86400ULL;
+    o.active_from_core = 1;
+    o.forget_s = 2ULL * 86400ULL;
     o.color = "#ffa86a";              /* the portal's accent: places as on the web map */
     o.actions = 1;                       /* Visit, Message, Keep my messages here */
     o.done = walked;
