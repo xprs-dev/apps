@@ -386,6 +386,9 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
         for (; j < nc; j++) if (!strcmp(calls[j], "X1FAR")) break;
         if (j == nc && nc < 400) { strcpy(calls[nc], "X1FAR"); tss[nc++] = g_now - 7200; }
     }
+    /* A licensed station the core counts (XPRS.md: X3 or a licensed
+     * callsign): the wapp takes the core's word, whatever the shape. */
+    if (nc < 400) { strcpy(calls[nc], "CT1LIC"); tss[nc++] = g_now - 600; }
     const char *on[2] = {"X3PTZM", "X1NEAR"};
     for (int i = 0; i < 2; i++) {
         int j = 0;

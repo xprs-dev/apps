@@ -865,7 +865,10 @@ int wst_active_sync(void)
             char call[16];
             rows++;
             if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
-            if (!wst_xprs_call(call) || (g_me[0] && al_eq(call, g_me))) continue;
+            /* The core decided who counts (any callsign, licensed ones
+             * too, never a group or another network's node): taken as
+             * said, so the list and its counts are its numbers exactly. */
+            if (g_me[0] && al_eq(call, g_me)) continue;
             unsigned long long ts = json_u(g_obj, "ts");
             st_row_t o, r;
             row_read(call, &o);

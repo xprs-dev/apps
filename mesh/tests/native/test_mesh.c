@@ -187,7 +187,7 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
-    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"3 stations in the last 24 h \\u00b7 2 online now\""),
+    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"4 stations in the last 24 h \\u00b7 2 online now\""),
           "the list says how many stations are known");
     check(cap_contains("\"title\":\"X3PTZM\",\"subtitle\":\"Station \xc2\xb7 LAN, Bluetooth \xc2\xb7 420 m\""),
           "a station heard here says what it is, how it is heard and how far");
@@ -409,7 +409,7 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"archive\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"1 of 7 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"title\":\"X3ARCH\"") &&
+        check(cap_contains("\"title\":\"1 of 8 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"title\":\"X3ARCH\"") &&
               !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archivers\",\"count\":1,\"on\":true}"),
               "Archivers: only the archivers in the list, the filter on");
         cap_clear();
@@ -418,12 +418,13 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"7 stations in the last 24 h \\u00b7 2 online now\""), "All: every station heard of today");
+        check(cap_contains("\"title\":\"8 stations in the last 24 h \\u00b7 2 online now\""), "All: every station heard of today");
+        check(cap_contains("\"title\":\"CT1LIC\""), "a licensed station the core counts is listed too");
 
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"sqr\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 7 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
+        check(cap_contains("\"title\":\"2 of 8 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
               cap_contains("\"title\":\"X3SQR2\"") && !cap_contains("\"title\":\"X3ARCH\""),
               "a search finds by part of a callsign, any case");
         cap_clear();
@@ -456,13 +457,13 @@ int main(void) {
         /* X3ZZZZ, found by name above, is a name, not somebody heard: the
          * counts stay the core's 7. A search used to make whoever the
          * archivers' directory named "recent", and the count only grew. */
-        check(cap_contains("\"title\":\"2 of 7 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"id\":\"area\"") &&
+        check(cap_contains("\"title\":\"2 of 8 stations in the last 24 h \\u00b7 2 online now\"") && cap_contains("\"id\":\"area\"") &&
               cap_contains("\"type\":\"ui.drawer\",\"state\":\"half\""),
               "a crowd too big to fan out: the drawer opens on the stations at that point");
         cap_clear();
         inbox_set("{\"command\":\"st_tags_tap\",\"fields\":{\"st_tags_id\":\"area\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"7 stations in the last 24 h \\u00b7 2 online now\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
+        check(cap_contains("\"title\":\"8 stations in the last 24 h \\u00b7 2 online now\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
 
         cap_clear();
         inbox_set("{\"command\":\"marker_action\",\"id\":\"pl:X3ARCH\",\"action\":\"message\"}");
