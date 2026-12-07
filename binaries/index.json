@@ -407,6 +407,7 @@
   {"file":"devices/devices-1.1.2.wapp","id":"tools.xprs.devices","version":"1.1.2","size":239137,"title":"Devices","description":"Find, set up and look after the stations and equipment around you."},
   {"file":"devices/devices-1.5.7.wapp","id":"tools.xprs.devices","version":"1.5.7","size":267186,"title":"Devices","description":"Find, set up and look after the stations and equipment around you."},
   {"file":"devices/devices-1.5.8.wapp","id":"tools.xprs.devices","version":"1.5.8","size":268182,"title":"Devices","description":"Find, set up and look after the stations and equipment around you."},
+  {"file":"devices/devices-1.5.9.wapp","id":"tools.xprs.devices","version":"1.5.9","size":268675,"title":"Devices","description":"Find, set up and look after the stations and equipment around you."},
   {"file":"files/files-0.1.0.wapp","id":"tools.geogram.files","version":"0.1.0","size":16360,"title":"Files","description":"Decentralized file archive — share media over Blossom HTTP and BitTorrent."},
   {"file":"files/files-0.1.1.wapp","id":"tools.geogram.files","version":"0.1.1","size":16985,"title":"Files","description":"Decentralized file archive — share media over Blossom HTTP and BitTorrent."},
   {"file":"files/files-0.1.2.wapp","id":"tools.geogram.files","version":"0.1.2","size":17208,"title":"Files","description":"Decentralized file archive — share media over Blossom HTTP and BitTorrent."},

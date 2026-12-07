@@ -31,6 +31,7 @@ extern uint64_t g_ms, g_epoch;
 extern const char *g_mock_npub;
 extern char g_station_json[1024];
 extern char g_stations_json[2048];
+extern char g_fwup_json[2048], g_fwup_start[512];
 void cap_clear(void);
 int cap_count(const char *s);
 const char *cap_last(const char *s);
@@ -342,6 +343,37 @@ static void test_zdiag(void)
     CHECK(cap_count("\"field\":\"crash__hidden\",\"value\":false") >= 1, "and its button");
     const char *st = cap_last("\"field\":\"st_station\"");
     CHECK(st && strstr(st, "\"hint\":\"XPRS 0.1.0"), "15.5 cards from the answer");
+}
+
+/* After an update the station restarts and announces itself: it is asked
+ * for its stats then, and the page says the update is over once it runs
+ * the version it was sent. */
+static void test_update_over_after_restart(void)
+{
+    int i = find("X3K7W2");
+    CHECK(i >= 0, "the station that took a new key is listed");
+    if (i < 0) return;
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3K7W2\"}}");
+    command("{\"command\":\"fw_ble\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\"}}");   /* listens to core.fwup */
+    snprintf(g_fwup_json, sizeof g_fwup_json,
+             "{\"phase\":\"done\",\"busy\":false,\"via\":\"ble\",\"target\":\"X3K7W2\",\"message\":\"\","
+             "\"send\":{\"phase\":\"done\",\"target\":\"X3K7W2\",\"version\":\"0.9.9\",\"done\":9,\"total\":9,"
+             "\"missing\":0,\"code\":202,\"message\":\"It took 0.9.9 and restarted; its next announcement says what it runs.\"}}");
+    deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":9}");
+    CHECK(subscribed("xprs.identity"), "identities are heard while it restarts");
+    g_aired_n = 0;
+    char w[300];
+    snprintf(w, sizeof w, "t:identity f:X3K7W2 ts:2026-09-10_12:30:00 k:%s sig:KKKK", NEW_NPUB);
+    deliver("xprs.identity", row("identity", "X3K7W2", "verified", w));
+    CHECK(g_aired_n > 0 && strstr(last_aired(), "d:X3K7W2") && strstr(last_aired(), "cmd:zdiag"),
+          "back from its restart it is asked for its stats: %s", last_aired());
+    char id[7];
+    last_id(id);
+    cap_clear();
+    result("X3K7W2", id, "code:200 fw:0.9.9 uptime:30s");
+    command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3K7W2\"}}");
+    CHECK(cap_count("Updated: it runs 0.9.9 now.") >= 1, "and the page says the update is over");
+    CHECK(!subscribed("xprs.identity"), "identities are nobody's business again");
 }
 
 static void test_new_key(void)
@@ -1758,7 +1790,6 @@ static void test_the_owners_api(void)
     g_mock_owned = "";
 }
 
-extern char g_fwup_json[2048], g_fwup_start[512];
 extern int g_fwup_rc, g_fwup_starts, g_fwup_cancels;
 extern char g_subs[16][40];
 extern int g_subn;
@@ -1939,6 +1970,7 @@ int main(void)
     test_lora_mode();
     test_zdiag();
     test_new_key();
+    test_update_over_after_restart();
     test_new_key_202_missed();
     test_new_key_answer_brings_its_key();
     test_licensed_callsign();

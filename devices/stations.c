@@ -790,6 +790,10 @@ static void push_place(const st_t *s, int have)
 }
 
 static char g_fwup[3072];          /* the last hal_fwup_state answer */
+/* The station whose update ended, until it says it runs the new version:
+ * when it announces itself after its restart (t:identity), it is asked for
+ * its stats, so the page shows the update over without a press. */
+static char g_fw_wait[16];
 
 /* Once the station announces the version it was sent, the update is over
  * for its owner: "Now" says so instead of "its next announcement says what
@@ -808,6 +812,7 @@ static void fw_settled(st_t *s, int have)
     char line[96] = "Updated: it runs ";
     dv_cat(line, ver, sizeof line);
     dv_cat(line, " now.", sizeof line);
+    if (dv_eq(g_fw_wait, s->call)) g_fw_wait[0] = 0;
     if (dv_eq(s->now, line)) return;
     dv_cpy(s->now, line, sizeof s->now);
     log_line(s->call, line);
@@ -2020,6 +2025,7 @@ static void listen(void)
         if (g_st[i].ask_pol) asking = 1;
     }
     if (g_key_for[0]) keying = 1;        /* waiting to hear the new board */
+    if (g_fw_wait[0]) keying = 1;        /* waiting for an updated one to restart */
     if (g_api_id[0]) asked = 1;          /* the owner's API, an ask out */
     sub(&g_sub_res, asked, "xprs.result");
     sub(&g_sub_tx, asked, "xprs.status.tx");
@@ -2435,6 +2441,11 @@ static void on_identity(const char *row)
         }
     }
     if (!dv_call_matches(call, k)) return;
+    if (g_fw_wait[0] && dv_eq(call, g_fw_wait)) {
+        /* Back from the restart that installed it: what does it run now? */
+        int j = find(call);
+        if (j >= 0 && (!g_st[j].npub[0] || dv_eq(g_st[j].npub, k))) do_cmd(&g_st[j], "cmd:zdiag", "zdiag");
+    }
     if (g_key_for[0] && dv_eq(call, g_key_for)) {
         int j = find(call);
         if (j >= 0 && !g_st[j].npub[0]) dv_cpy(g_st[j].npub, k, sizeof g_st[j].npub);
@@ -3104,6 +3115,10 @@ static void on_fwup(void)
     dv_json(sub[0] ? sub : g_fwup, "phase", phase, sizeof phase);
     if (msg[0]) set_now(s, msg);
     if (dv_eq(phase, "done") || dv_eq(phase, "failed")) log_line(s->call, msg);
+    if (dv_eq(phase, "done") && !dv_eq(g_fw_wait, s->call)) {
+        dv_cpy(g_fw_wait, s->call, sizeof g_fw_wait);
+        listen();
+    }
     if (g_sel == i && dv_eq(g_screen, "Update")) fw_draw(s);
 }
 
