@@ -453,8 +453,7 @@ int ci_build_badge(char *out, unsigned cap, const char *me,
 }
 
 static const struct { unsigned days; const char *name; } k_levels[] = {
-    { 1, "Newcomer" }, { 3, "Visitor" }, { 7, "Regular" }, { 15, "Familiar face" },
-    { 30, "Local" }, { 60, "Fixture" }, { 100, "Legend" },
+    { 1, "Newcomer" }, { 3, "Visitor" }, { 7, "Regular" },
 };
 #define CI_NLEVELS (sizeof k_levels / sizeof k_levels[0])
 

@@ -1095,8 +1095,8 @@ static void test_score(void)
     const char *nn = "";
     CHECK(!strcmp(ci_level(0, &nx, &nn), "") && !strcmp(ci_level(1, &nx, &nn), "Newcomer") && nx == 3 && !strcmp(nn, "Visitor"),
           "levels: one day is a Newcomer, Visitor at 3");
-    CHECK(!strcmp(ci_level(7, &nx, &nn), "Regular") && !strcmp(ci_level(100, &nx, &nn), "Legend") && nx == 0,
-          "Regular at 7, Legend at 100 and nothing after");
+    CHECK(!strcmp(ci_level(7, &nx, &nn), "Regular") && nx == 0 && !strcmp(ci_level(400, &nx, &nn), "Regular") && nx == 0,
+          "Regular at 7, and it stays Regular: no titles past it");
     CHECK(ci_goal(0) == 3 && ci_goal(3) == 7 && ci_goal(29) == 30 && ci_goal(365) == 400, "streak goals");
     {
         unsigned long long a[] = { 10, 9, 8, 5, 4 }, b[] = { 9, 8 }, c[] = { 8, 7 }, d[] = { 10, 9, 7, 6, 5, 4 };

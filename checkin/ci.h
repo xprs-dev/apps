@@ -184,9 +184,9 @@ int ci_visit_step(unsigned long long *start, unsigned long long *last,
 void ci_span(char *out, unsigned cap, unsigned long long secs);
 
 /* A place's level by the days checked in there: 1 Newcomer, 3 Visitor,
- * 7 Regular, 15 Familiar face, 30 Local, 60 Fixture, 100 Legend. The name
- * of [days]'s level; [next] the days the next one needs and [next_name]
- * its name (0 and "" past Legend). */
+ * 7 Regular, and Regular it stays (a place is yours, not a title). The
+ * name of [days]'s level; [next] the days the next one needs and
+ * [next_name] its name (0 and "" once Regular). */
 const char *ci_level(unsigned days, unsigned *next, const char **next_name);
 
 /* The streak goal after [streak] days: 3, 7, 14, 30, 60, 100, 365, then
