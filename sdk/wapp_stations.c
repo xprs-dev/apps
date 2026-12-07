@@ -309,6 +309,10 @@ static void say(const char *m) { hal_msg_send(m, al_len(m)); }
 /* Recent enough to be on the map. */
 static unsigned long long recent_floor(void)
 {
+    /* The core's list is the day: every row it names counts, with no clock
+     * of our own on top (a row at the edge of the 24 h fell out between the
+     * core's answer and the drawing, and All was two short of the core). */
+    if (g_o.active_from_core) return 1;
     unsigned long long n = now_s(), r = g_o.recent_s ? g_o.recent_s : 7ULL * 86400ULL;
     return n > r ? n - r : 0;
 }
@@ -970,18 +974,10 @@ int wst_active_sync(void)
 void wst_status(void)
 {
     char n[16] = "", m[300], up[48];
-    if (g_o.active_from_core && g_online_now >= 0) {
-        char d[16] = "";
-        al_cat_u(n, (unsigned long long)g_online_now, sizeof n);
-        al_cat_u(d, (unsigned long long)g_active_day, sizeof d);
-        al_cpy(m, "{\"type\":\"ui.map.status\",\"items\":[{\"id\":\"pl_on\",\"label\":\"", sizeof m);
-        al_cat(m, n, sizeof m);
-        al_cat(m, " online now\",\"on\":", sizeof m);
-        al_cat(m, g_online_now > 0 ? "true" : "false", sizeof m);
-        al_cat(m, "},{\"id\":\"pl_day\",\"label\":\"", sizeof m);
-        al_cat(m, d, sizeof m);
-        al_cat(m, " in 24 h\",\"on\":false}]}", sizeof m);
-        say(m);
+    /* The core's numbers are the tabs' counts themselves: nothing more
+     * over the map or in the title bar. */
+    if (g_o.active_from_core) {
+        say("{\"type\":\"ui.map.status\",\"items\":[]}");
         return;
     }
     al_cat_u(n, (unsigned long long)wst_count_placed(), sizeof n);

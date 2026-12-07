@@ -71,8 +71,9 @@ typedef struct {
      * hal_station_read {"get":"active"}, who said anything in the last 24 h
      * and who is online now, the numbers the launcher shows); what an
      * announcement found in the archive says of itself fills the row's
-     * name, place and services but never counts as recent. The map's pills
-     * then say "N online now" and "M in 24 h". */
+     * name, place and services but never counts as recent. Every row the
+     * core names counts, with no clock of the wapp's own, and nothing is
+     * said over the map: the counts are the numbers. */
     int active_from_core;
     /* Forget a station not heard of for this long (0 keeps them all): its
      * row is deleted after each walk, and the walk reads no further back. */
@@ -136,8 +137,8 @@ int  wst_active_sync(void);
 /* The core's numbers from the last wst_active_sync (-1 before one). */
 int  wst_online_now(void);
 int  wst_active_day(void);
-/* The pills over the map: "N stations", "Updated <when>" (with
- * opts.active_from_core: "N online now", "M in 24 h"). */
+/* The pills over the map: "N stations", "Updated <when>" (none with
+ * opts.active_from_core). */
 void wst_status(void);
 /* How many are on the map (placed and recent). */
 int  wst_count_placed(void);

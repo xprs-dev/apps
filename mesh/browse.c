@@ -274,11 +274,6 @@ static void push_list(void)
     al_cat(g_out, total == 1 && !filtered ? " station" : " stations", sizeof g_out);
     if (!g_f.q[0]) {
         al_cat(g_out, " in the last 24 h", sizeof g_out);
-        if (wst_online_now() >= 0) {
-            al_cat(g_out, " \\u00b7 ", sizeof g_out);
-            al_cat_u(g_out, (unsigned)wst_online_now(), sizeof g_out);
-            al_cat(g_out, " online now", sizeof g_out);
-        }
     }
     al_cat(g_out, "\",\"items\":[", sizeof g_out);
     int shown = 0;
