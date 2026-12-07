@@ -10,5 +10,13 @@
   "stations.empty_title": "No stations heard yet",
   "stations.empty": "Stations appear here as they are heard nearby or over Reticulum.",
   "folder.more": "Show the next ones",
-  "folder.first": "Back to the first"
+  "folder.first": "Back to the first",
+  "list.group.bluetooth": "Over Bluetooth",
+  "list.group.lan": "On the local network",
+  "list.group.hubs": "Through the internet hubs",
+  "list.group.earlier": "Not heard now",
+  "ago.just_now": "just now",
+  "ago.min": "{n} min ago",
+  "ago.h": "{n} h ago",
+  "ago.d": "{n} d ago"
 }

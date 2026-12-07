@@ -29,6 +29,7 @@
  */
 
 #include "../hal/xprs_wasm_hal.h"
+#include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_ai.h"
 #include "template_c.h"
 #include "snippets.h"
@@ -272,9 +273,9 @@ static void ago(char *out, unsigned cap, unsigned t)
 {
     unsigned now = (unsigned)hal_time_epoch(), d = now > t ? now - t : 0;
     out[0] = 0;
-    if (d < 60) { b_cpy(out, "just now", cap); return; }
-    b_num(out, d < 3600 ? d / 60 : d < 86400 ? d / 3600 : d / 86400, cap);
-    b_cat(out, d < 3600 ? " min ago" : d < 86400 ? " h ago" : d < 172800 ? " day ago" : " days ago", cap);
+    if (d < 60) { wtr_ago(out, cap, WTR_AGO_NOW, 0); return; }
+    wtr_ago(out, cap, d < 3600 ? WTR_AGO_MIN : d < 86400 ? WTR_AGO_H : WTR_AGO_D,
+            d < 3600 ? d / 60 : d < 86400 ? d / 3600 : d / 86400);
 }
 
 /* The elements of the array under [key]: [p] at each '[' or '{' element or

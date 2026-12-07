@@ -279,3 +279,7 @@ int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap)
     (void)req; (void)len; (void)out; (void)cap;
     return 0;
 }
+
+/* No lang files in the native tests: every wtr() says its English. */
+uint32_t hal_i18n_get(const char *key, uint32_t key_len, char *out, uint32_t out_cap)
+{ (void)key; (void)key_len; (void)out; (void)out_cap; return 0; }

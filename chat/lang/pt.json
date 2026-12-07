@@ -40,6 +40,8 @@
   "group.channels_tip": "A sala Local é toda a gente ao alcance do rádio. Os grupos e as conversas estão sempre ligados.",
   "field.chan_local": "Conversa local (dispositivos próximos)",
   "field.chan_local_tip": "Conversa dos dispositivos à sua volta, por Bluetooth e pela rede local. Desligado = a sala sai da barra e deixa de contar como não lida.",
+  "field.pics_drawn": "Imagens desenhadas",
+  "field.pics_drawn_tip": "Uma imagem desenhada para pessoas e salas que não têm a sua. Desligado = só as imagens que as pessoas escolheram; as outras mostram o nome e o indicativo.",
   "room.local": "Conversa local",
   "room.regional": "Conversa regional",
   "room.global": "Conversa global",

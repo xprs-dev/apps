@@ -40,6 +40,8 @@
   "group.channels_tip": "Le salon Local, c'est tout le monde à portée radio. Les groupes et les conversations sont toujours actifs.",
   "field.chan_local": "Discussion locale (appareils à proximité)",
   "field.chan_local_tip": "Les échanges des appareils autour de vous, par Bluetooth et le réseau local. Désactivé = le salon quitte la barre et ne compte plus comme non lu.",
+  "field.pics_drawn": "Images dessinées",
+  "field.pics_drawn_tip": "Une image dessinée pour les personnes et les salons qui n'en ont pas. Désactivé = seulement les images choisies par chacun ; les autres affichent le nom et l'indicatif.",
   "room.local": "Discussion locale",
   "room.regional": "Discussion régionale",
   "room.global": "Discussion globale",

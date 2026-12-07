@@ -40,6 +40,8 @@
   "group.channels_tip": "The Local room is everyone within radio range. Groups and conversations are always on.",
   "field.chan_local": "Local chat (nearby devices)",
   "field.chan_local_tip": "Chatter from devices around you, over Bluetooth and the local network. Off = the room leaves the rail and stops counting as unread.",
+  "field.pics_drawn": "Drawn pictures",
+  "field.pics_drawn_tip": "A drawn picture for people and rooms that have none of their own. Off = only the pictures people set themselves; the others show their name and callsign.",
   "room.local": "Local chat",
   "room.regional": "Regional chat",
   "room.global": "Global chat",

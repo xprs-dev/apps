@@ -40,6 +40,8 @@
   "group.channels_tip": "La sala Local es todo el mundo al alcance de la radio. Los grupos y las conversaciones están siempre activos.",
   "field.chan_local": "Chat local (dispositivos cercanos)",
   "field.chan_local_tip": "Charla de los dispositivos a tu alrededor, por Bluetooth y la red local. Desactivado = la sala sale de la barra y deja de contar como no leída.",
+  "field.pics_drawn": "Imágenes dibujadas",
+  "field.pics_drawn_tip": "Una imagen dibujada para personas y salas que no tienen la suya. Apagado = solo las imágenes que cada persona eligió; las demás muestran el nombre y el indicativo.",
   "room.local": "Chat local",
   "room.regional": "Chat regional",
   "room.global": "Chat global",

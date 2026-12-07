@@ -60,6 +60,7 @@
 /* ── state ──────────────────────────────────────────────────────────── */
 static char g_call[16] = "N0CALL";   /* replaced at init by hal_identity() */
 static int  g_chan_local = 1;        /* Settings: the Local room switch (KV "chan") */
+static int  g_pics_drawn = 1;        /* Settings: the drawn pictures switch (KV "pics") */
 static char g_redact_text[BODY_MAX + 1];      /* marked ((..)) text awaiting a compose passphrase (9.2.1) */
 static const char *s_find(const char *hay, const char *needle);
 static uint64_t g_xroom_fill_at;     /* epoch of the last archive refill */
@@ -147,13 +148,23 @@ static void host_block_state(const char *call, int on) {
   hal_msg_send(m, s_len(m));
 }
 
-/* The one key left in KV: the Local room switch, which the host's settings
- * form drives through chan_apply. Everything else this wapp remembers is in
- * its databases. */
+/* The keys left in KV: the Local room switch and the drawn pictures switch,
+ * which the host's settings form drives through chan_apply and pics_apply.
+ * Everything else this wapp remembers is in its databases. */
 static void chan_save(void) { hal_kv_set("chan", 4, g_chan_local ? "1" : "0", 1); }
 static void chan_load(void) {
   char b[4];
   if (hal_kv_get("chan", 4, b, 3) >= 1) g_chan_local = b[0] == '1';
+  if (hal_kv_get("pics", 4, b, 3) >= 1) g_pics_drawn = b[0] == '1';
+}
+
+/* Whether the host draws a picture for somebody who set none (the drawn
+ * animals and room badges). Some find them childish (#GLOBAL, 2026-12-07);
+ * a picture a person set themselves is shown either way. */
+static void pics_say(void) {
+  const char *m = g_pics_drawn ? "{\"type\":\"ui.pictures\",\"drawn\":true}"
+                               : "{\"type\":\"ui.pictures\",\"drawn\":false}";
+  hal_msg_send(m, s_len(m));
 }
 
 /* ── Closed groups (26): the roster is the core's ─────────────────────
@@ -2575,6 +2586,7 @@ void module_init(void) {
    * (performance.md 8.4: a wapp's cost is what it does per event). */
   g_xroom_fill_at = hal_time_epoch();
   room_hydrate();
+  pics_say();
   g_catchup_pending = 1;
 }
 
@@ -3092,6 +3104,11 @@ void module_handle_event(void) {
     chan_save();
     room_set_local_enabled(g_chan_local);
     notify("info", g_chan_local ? wtr("msg.local_on", "Local chat is on") : wtr("msg.local_off", "Local chat is off"));
+  }
+  else if (s_eq(cmd, "pics_apply")) {
+    g_pics_drawn = jbool_def(buf, "pics_drawn", 1);
+    hal_kv_set("pics", 4, g_pics_drawn ? "1" : "0", 1);
+    pics_say();
   }
 }
 

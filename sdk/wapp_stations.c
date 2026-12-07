@@ -8,6 +8,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "util.h"
 #include "wapp_stations.h"
+#include "wapp_i18n.h"
 
 /* ── pure helpers ─────────────────────────────────────────────────────── */
 
@@ -200,9 +201,10 @@ void wst_ago(char *out, unsigned cap, unsigned long long ts, unsigned long long 
 {
     unsigned long long s = now > ts ? now - ts : 0;
     out[0] = 0;
-    if (s < 120) { al_cpy(out, "just now", cap); return; }
-    al_cat_u(out, s < 7200 ? s / 60 : s < 172800 ? s / 3600 : s / 86400, cap);
-    al_cat(out, s < 7200 ? " min ago" : s < 172800 ? " h ago" : " d ago", cap);
+    if (s < 120) { wtr_ago(out, cap, WTR_AGO_NOW, 0); return; }
+    if (s < 7200) wtr_ago(out, cap, WTR_AGO_MIN, s / 60);
+    else if (s < 172800) wtr_ago(out, cap, WTR_AGO_H, s / 3600);
+    else wtr_ago(out, cap, WTR_AGO_D, s / 86400);
 }
 
 /* The portal's MAP_TAG_NAMES, plus how a station is heard. */

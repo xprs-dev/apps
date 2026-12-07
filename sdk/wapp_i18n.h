@@ -45,4 +45,33 @@ static inline const char *wtr(const char *key, const char *en) {
   return buf;
 }
 
+/* How long ago, in the person's language: unit 0 "just now", 1 "{n} min ago",
+ * 2 "{n} h ago", 3 "{n} d ago" (keys ago.just_now, ago.min, ago.h, ago.d in
+ * the wapp's lang/ files; English when they lack them). The caller keeps its
+ * own thresholds and picks [unit] and [n]; this only says it. Added
+ * 2026-12-07: every wapp spelled "just now" in English inside translated
+ * lines. */
+enum { WTR_AGO_NOW, WTR_AGO_MIN, WTR_AGO_H, WTR_AGO_D };
+static inline void wtr_ago(char *out, unsigned cap, unsigned unit,
+                           unsigned long long n) {
+  static const char *const keys[4] = {"ago.just_now", "ago.min", "ago.h", "ago.d"};
+  static const char *const en[4] = {"just now", "{n} min ago", "{n} h ago", "{n} d ago"};
+  if (!cap) return;
+  if (unit > 3u) unit = 0;
+  const char *t = wtr(keys[unit], en[unit]);
+  char num[24];
+  unsigned k = 0;
+  do { num[k++] = (char)('0' + (int)(n % 10u)); n /= 10u; } while (n && k < sizeof num);
+  unsigned o = 0;
+  for (const char *p = t; *p && o + 1u < cap; p++) {
+    if (p[0] == '{' && p[1] == 'n' && p[2] == '}') {
+      for (unsigned i = k; i > 0 && o + 1u < cap; i--) out[o++] = num[i - 1u];
+      p += 2;
+      continue;
+    }
+    out[o++] = *p;
+  }
+  out[o] = 0;
+}
+
 #endif /* WAPP_I18N_H */

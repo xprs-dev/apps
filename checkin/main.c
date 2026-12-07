@@ -49,6 +49,7 @@
  * and never names a lane.
  */
 #include "../hal/xprs_wasm_hal.h"
+#include "../sdk/wapp_i18n.h"
 #include "util.h"
 #include "ci.h"
 
@@ -646,10 +647,11 @@ static int reach_section(int *any, int filtered)
             al_cat(sub_, signal_word(g_near[i].rssi), sizeof sub_);
         }
         al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
-        if (g_near[i].age < 60) al_cat(sub_, "just now", sizeof sub_);
-        else {
-            al_cat_u(sub_, (unsigned long long)(g_near[i].age / 60), sizeof sub_);
-            al_cat(sub_, " min ago", sizeof sub_);
+        {
+            char ag[32];
+            if (g_near[i].age < 60) wtr_ago(ag, sizeof ag, WTR_AGO_NOW, 0);
+            else wtr_ago(ag, sizeof ag, WTR_AGO_MIN, (unsigned long long)(g_near[i].age / 60));
+            al_cat(sub_, ag, sizeof sub_);
         }
         p_begin(); p_str(id); p_end();
         unsigned long long had = one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = ?", 1, "n");
@@ -2611,7 +2613,7 @@ static unsigned long long u_of(const char *s)
 static void ago(char *out, unsigned cap, unsigned long long ts)
 {
     unsigned long long now = now_s();
-    if (now > ts && now - ts >= 3600 && now - ts < 7200) { al_cpy(out, "1 h ago", cap); return; }
+    if (now > ts && now - ts >= 3600 && now - ts < 7200) { wtr_ago(out, cap, WTR_AGO_H, 1); return; }
     wst_ago(out, cap, ts, now);
 }
 

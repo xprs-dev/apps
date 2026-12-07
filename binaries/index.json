@@ -70,6 +70,7 @@
   {"file":"bluetooth/bluetooth-0.2.2.wapp","id":"tools.xprs.bluetooth","version":"0.2.2","size":8769,"title":"Bluetooth","description":"See the phones and devices in Bluetooth range."},
   {"file":"bluetooth/bluetooth-0.2.3.wapp","id":"tools.xprs.bluetooth","version":"0.2.3","size":8821,"title":"Bluetooth","description":"See the phones and devices in Bluetooth range."},
   {"file":"bots/bots-0.12.1.wapp","id":"tools.xprs.bots","version":"0.12.1","size":72422,"title":"Bots","description":"Bots: scripts with a callsign of their own that answer messages and commands."},
+  {"file":"bots/bots-0.13.1.wapp","id":"tools.xprs.bots","version":"0.13.1","size":84342,"title":"Bots","description":"Bots: scripts with a callsign of their own that answer messages and commands."},
   {"file":"bots/bots-0.2.0.wapp","id":"tools.xprs.bots","version":"0.2.0","size":30105,"title":"Bots","description":"Bots: programs with a callsign of their own that answer commands and messages."},
   {"file":"bots/bots-0.3.2.wapp","id":"tools.xprs.bots","version":"0.3.2","size":36398,"title":"Bots","description":"Bots: programs with a callsign of their own that answer commands and messages."},
   {"file":"bots/bots-0.7.0.wapp","id":"tools.xprs.bots","version":"0.7.0","size":59001,"title":"Bots","description":"Bots: programs with a callsign of their own that answer commands and messages."},
@@ -112,6 +113,7 @@
   {"file":"chat/chat-0.10.41.wapp","id":"tools.xprs.chat","version":"0.10.41","size":250478,"title":"Chat","description":"Group and private chats with the stations around you."},
   {"file":"chat/chat-0.10.42.wapp","id":"tools.xprs.chat","version":"0.10.42","size":251358,"title":"Chat","description":"Group and private chats with the stations around you."},
   {"file":"chat/chat-0.10.43.wapp","id":"tools.xprs.chat","version":"0.10.43","size":251369,"title":"Chat","description":"Group and private chats with the stations around you."},
+  {"file":"chat/chat-0.10.44.wapp","id":"tools.xprs.chat","version":"0.10.44","size":252127,"title":"Chat","description":"Group and private chats with the stations around you."},
   {"file":"chat/chat-0.10.5.wapp","id":"tools.xprs.chat","version":"0.10.5","size":214290,"title":"Chat","description":"Group and private chats with the stations around you."},
   {"file":"chat/chat-0.10.7.wapp","id":"tools.xprs.chat","version":"0.10.7","size":216920,"title":"Chat","description":"Group and private chats with the stations around you."},
   {"file":"chat/chat-0.10.8.wapp","id":"tools.xprs.chat","version":"0.10.8","size":217532,"title":"Chat","description":"Group and private chats with the stations around you."},
@@ -301,6 +303,7 @@
   {"file":"checkin/checkin-0.12.4.wapp","id":"tools.xprs.checkin","version":"0.12.4","size":177544,"title":"Check-in","description":"Visit stations, check in and collect badges."},
   {"file":"checkin/checkin-0.12.5.wapp","id":"tools.xprs.checkin","version":"0.12.5","size":175922,"title":"Check-in","description":"Visit stations, check in and collect badges."},
   {"file":"checkin/checkin-0.12.6.wapp","id":"tools.xprs.checkin","version":"0.12.6","size":188425,"title":"Check-in","description":"Visit stations, check in and collect badges."},
+  {"file":"checkin/checkin-0.12.7.wapp","id":"tools.xprs.checkin","version":"0.12.7","size":190124,"title":"Check-in","description":"Visit stations, check in and collect badges."},
   {"file":"checkin/checkin-0.2.0.wapp","id":"tools.xprs.checkin","version":"0.2.0","size":61089,"title":"Check-in","description":"Chase stations in person and collect their check-ins and badges."},
   {"file":"checkin/checkin-0.2.1.wapp","id":"tools.xprs.checkin","version":"0.2.1","size":61436,"title":"Check-in","description":"Chase stations in person and collect their check-ins and badges."},
   {"file":"checkin/checkin-0.2.2.wapp","id":"tools.xprs.checkin","version":"0.2.2","size":61621,"title":"Check-in","description":"Chase stations in person and collect their check-ins and badges."},
@@ -509,6 +512,7 @@
   {"file":"mesh/mesh-1.11.1.wapp","id":"tools.xprs.mesh","version":"1.11.1","size":73693,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.2.wapp","id":"tools.xprs.mesh","version":"1.11.2","size":74644,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.3.wapp","id":"tools.xprs.mesh","version":"1.11.3","size":74219,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
+  {"file":"mesh/mesh-1.11.4.wapp","id":"tools.xprs.mesh","version":"1.11.4","size":75827,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.2.0.wapp","id":"tools.xprs.mesh","version":"1.2.0","size":16609,"title":"Mesh","description":"Visualize and manage the mesh: XPRS stations on the air, and the Reticulum gateways that carry them."},
   {"file":"mesh/mesh-1.2.1.wapp","id":"tools.xprs.mesh","version":"1.2.1","size":16557,"title":"Mesh","description":"See the mesh around you and manage the hubs you connect to."},
   {"file":"mesh/mesh-1.2.2.wapp","id":"tools.xprs.mesh","version":"1.2.2","size":18139,"title":"Mesh","description":"See the mesh around you and manage the hubs you connect to."},
@@ -694,5 +698,6 @@
   {"file":"xprs/xprs-0.4.2.wapp","id":"tools.xprs.xprs","version":"0.4.2","size":29772,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
   {"file":"xprs/xprs-0.4.3.wapp","id":"tools.xprs.xprs","version":"0.4.3","size":29872,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
   {"file":"xprs/xprs-0.4.4.wapp","id":"tools.xprs.xprs","version":"0.4.4","size":30421,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
-  {"file":"xprs/xprs-0.4.5.wapp","id":"tools.xprs.xprs","version":"0.4.5","size":31208,"title":"XPRS","description":"The stations heard over the air and the packets they sent."}
+  {"file":"xprs/xprs-0.4.5.wapp","id":"tools.xprs.xprs","version":"0.4.5","size":31208,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
+  {"file":"xprs/xprs-0.4.7.wapp","id":"tools.xprs.xprs","version":"0.4.7","size":32588,"title":"XPRS","description":"The stations heard over the air and the packets they sent."}
 ]

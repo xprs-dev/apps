@@ -410,3 +410,7 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
     n += (uint32_t)snprintf(out + n, cap - n, "]}");
     return (int32_t)n;
 }
+
+/* No lang files in the native tests: every wtr() says its English. */
+uint32_t hal_i18n_get(const char *key, uint32_t key_len, char *out, uint32_t out_cap)
+{ (void)key; (void)key_len; (void)out; (void)out_cap; return 0; }

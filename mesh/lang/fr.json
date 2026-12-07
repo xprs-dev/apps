@@ -10,5 +10,13 @@
   "stations.empty_title": "Aucune station entendue pour l'instant",
   "stations.empty": "Les stations apparaissent ici dès qu'elles sont entendues à proximité ou par Reticulum.",
   "folder.more": "Afficher les suivantes",
-  "folder.first": "Revenir aux premières"
+  "folder.first": "Revenir aux premières",
+  "list.group.bluetooth": "Par Bluetooth",
+  "list.group.lan": "Sur le réseau local",
+  "list.group.hubs": "Par les hubs internet",
+  "list.group.earlier": "Pas entendus maintenant",
+  "ago.just_now": "à l'instant",
+  "ago.min": "il y a {n} min",
+  "ago.h": "il y a {n} h",
+  "ago.d": "il y a {n} j"
 }

@@ -28,6 +28,7 @@ static char g_msgq[8][40000];
 static int g_msg_n;
 
 int32_t hal_ui_attached(void) { return 1; }
+uint32_t hal_i18n_get(const char *k, uint32_t kl, char *v, uint32_t c) { (void)k; (void)kl; (void)v; (void)c; return 0; }
 static char g_xmsg_to[16], g_xmsg_text[256];
 static int g_subs_msg;
 /* The one door: the person and the words, read back out of the ask. */

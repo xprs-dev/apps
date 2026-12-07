@@ -30,6 +30,7 @@ void hal_log(int32_t level, const char *m, uint32_t n)
 }
 uint32_t hal_kv_get(const char *k, uint32_t kl, char *v, uint32_t c) { (void)k; (void)kl; (void)v; (void)c; return 0; }
 int32_t hal_kv_set(const char *k, uint32_t kl, const char *v, uint32_t vl) { (void)k; (void)kl; (void)v; (void)vl; return 0; }
+uint32_t hal_i18n_get(const char *k, uint32_t kl, char *v, uint32_t c) { (void)k; (void)kl; (void)v; (void)c; return 0; }
 int32_t hal_db_open(const char *p, uint32_t n) { (void)p; (void)n; return 1; }
 static const char *quoted(const char *json)
 {

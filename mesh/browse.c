@@ -18,6 +18,7 @@
 #include "util.h"
 #include "browse.h"
 #include "wapp_stations.h"
+#include "../sdk/wapp_i18n.h"
 
 static char g_out[65536];   /* one outbound message          */
 static char g_in[49152];    /* one hal_station_read answer   */
@@ -258,6 +259,37 @@ static void push_chips(void)
     say(g_out);
 }
 
+/* The list's sections: how a station is reached now (its bearers as the
+ * core lists them), and those heard of but not heard now. */
+#define GROUPS 4
+static int g_folded[GROUPS] = { 0, 0, 0, 1 };
+
+static int group_of(int h)
+{
+    if (h < 0) return 3;
+    const char *how = g_heard[h].how;
+    for (const char *q = how; *q; q++) if (al_starts(q, "Bluetooth")) return 0;
+    for (const char *q = how; *q; q++) if (al_starts(q, "LAN")) return 1;
+    return 2;
+}
+
+static const char *group_title(int grp)
+{
+    switch (grp) {
+    case 0: return wtr("list.group.bluetooth", "Over Bluetooth");
+    case 1: return wtr("list.group.lan", "On the local network");
+    case 2: return wtr("list.group.hubs", "Through the internet hubs");
+    default: return wtr("list.group.earlier", "Not heard now");
+    }
+}
+
+/* A section header tapped: the host folded it already; keep the choice. */
+static void fold_toggle(const char *title)
+{
+    for (int grp = 0; grp < GROUPS; grp++)
+        if (al_eq(title, group_title(grp))) { g_folded[grp] = !g_folded[grp]; return; }
+}
+
 static void push_list(void)
 {
     g_list_dirty = 0;
@@ -290,63 +322,81 @@ static void push_list(void)
         al_cat(g_out, g_serving ? "Sharing" : "Private", sizeof g_out);
         al_cat(g_out, "\"]}", sizeof g_out);
     }
+    /* The rest under how each is reached now, a section each that folds
+     * (the "headers" layout): over Bluetooth, on the local network, through
+     * the internet hubs, and those not heard now. Asked for in #GLOBAL
+     * (2026-12-07): a flat list did not say what hangs off the hubs. */
+    al_cat(g_out, "]}", sizeof g_out);
     wst_list(&g_f, 0, g_shown, g_rows, sizeof g_rows);
-    const char *p = g_rows;
-    while (*p && *p != '[') p++;
-    if (*p == '[') p++;
     int listed = 0;
-    while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
-        char call[16], nick[48], pos[40], key[80], serve[96] = "", sub[200] = "", tags[120], a[24];
-        if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
-        /* Room for this row and the closing of the message, or stop. */
-        if (al_len(g_out) > sizeof g_out - 900) break;
-        al_json(g_obj, "nick", nick, sizeof nick);
-        al_json(g_obj, "pos", pos, sizeof pos);
-        al_json(g_obj, "key", key, sizeof key);
-        al_json(g_obj, "serve", serve, sizeof serve);
-        int archive = 0;
-        for (const char *q = serve; *q && !archive; q++) archive = al_starts(q, ",archive,");
-        unsigned long long last = 0;
-        {
-            char v[24];
-            if (al_json(g_obj, "last", v, sizeof v)) for (const char *q = v; *q >= '0' && *q <= '9'; q++) last = last * 10 + (unsigned)(*q - '0');
+    for (int grp = 0; grp < GROUPS; grp++) {
+        al_cat(g_out, ",{\"title\":\"", sizeof g_out);
+        al_jesc(g_out, group_title(grp), sizeof g_out);
+        al_cat(g_out, g_folded[grp] ? "\",\"collapsed\":true,\"items\":["
+                                    : "\",\"collapsed\":false,\"items\":[", sizeof g_out);
+        int in_group = 0;
+        const char *p = g_rows;
+        while (*p && *p != '[') p++;
+        if (*p == '[') p++;
+        while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
+            char call[16], nick[48], pos[40], key[80], serve[96] = "", sub[200] = "", tags[120], a[24];
+            if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
+            /* Room for this row and the closing of the message, or stop. */
+            if (al_len(g_out) > sizeof g_out - 900) break;
+            al_json(g_obj, "nick", nick, sizeof nick);
+            al_json(g_obj, "pos", pos, sizeof pos);
+            al_json(g_obj, "key", key, sizeof key);
+            al_json(g_obj, "serve", serve, sizeof serve);
+            int archive = 0;
+            for (const char *q = serve; *q && !archive; q++) archive = al_starts(q, ",archive,");
+            unsigned long long last = 0;
+            {
+                char v[24];
+                if (al_json(g_obj, "last", v, sizeof v)) for (const char *q = v; *q >= '0' && *q <= '9'; q++) last = last * 10 + (unsigned)(*q - '0');
+            }
+            int h = heard_find(call);
+            if (group_of(h) != grp) continue;
+            /* Its name, then what it is and how it is reached when heard here,
+             * then what it serves and runs on. */
+            if (nick[0]) al_cpy(sub, nick, sizeof sub);
+            if (h >= 0) {
+                if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub);
+                al_cat(sub, kind_name(g_heard[h].kind), sizeof sub);
+                if (g_heard[h].how[0]) { al_cat(sub, " \xc2\xb7 ", sizeof sub); al_cat(sub, g_heard[h].how, sizeof sub); }
+                if (g_heard[h].dist) { al_cat(sub, " \xc2\xb7 ", sizeof sub); cat_dist(sub, g_heard[h].dist - 1, sizeof sub); }
+            }
+            wst_row_tags(g_obj, tags, sizeof tags);
+            if (tags[0]) { if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub); al_cat(sub, tags, sizeof sub); }
+            if (in_group++) al_cat(g_out, ",", sizeof g_out);
+            shown++;
+            al_cat(g_out, "{\"id\":\"", sizeof g_out);
+            al_cat(g_out, call, sizeof g_out);
+            al_cat(g_out, "\",\"call\":\"", sizeof g_out);
+            al_cat(g_out, call, sizeof g_out);
+            al_cat(g_out, "\",\"title\":\"", sizeof g_out);
+            al_cat(g_out, call, sizeof g_out);
+            al_cat(g_out, "\",\"subtitle\":\"", sizeof g_out);
+            al_jesc(g_out, sub, sizeof g_out);
+            al_cat(g_out, "\",\"tags\":[\"", sizeof g_out);
+            wst_ago(a, sizeof a, last, now);
+            al_cat(g_out, last ? a : "heard of", sizeof g_out);
+            al_cat(g_out, "\"", sizeof g_out);
+            if (pos[0]) al_cat(g_out, ",\"On the map\"", sizeof g_out);
+            if (h >= 0 && g_heard[h].api) al_cat(g_out, ",\"Browse\"", sizeof g_out);
+            al_cat(g_out, "]", sizeof g_out);
+            /* The row's button: a station (an X3, an archiver) is visited, a
+             * person (X1) who can be messaged is written to. */
+            (void)archive;
+            if (!al_starts(call, "X1")) al_cat(g_out, ",\"action\":\"st_visit\",\"actionLabel\":\"Visit\"", sizeof g_out);
+            else if (key[0]) al_cat(g_out, ",\"action\":\"st_msg\",\"actionLabel\":\"Message\"", sizeof g_out);
+            al_cat(g_out, "}", sizeof g_out);
+            listed++;
         }
-        int h = heard_find(call);
-        /* Its name, then what it is and how it is reached when heard here,
-         * then what it serves and runs on. */
-        if (nick[0]) al_cpy(sub, nick, sizeof sub);
-        if (h >= 0) {
-            if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub);
-            al_cat(sub, kind_name(g_heard[h].kind), sizeof sub);
-            if (g_heard[h].how[0]) { al_cat(sub, " \xc2\xb7 ", sizeof sub); al_cat(sub, g_heard[h].how, sizeof sub); }
-            if (g_heard[h].dist) { al_cat(sub, " \xc2\xb7 ", sizeof sub); cat_dist(sub, g_heard[h].dist - 1, sizeof sub); }
-        }
-        wst_row_tags(g_obj, tags, sizeof tags);
-        if (tags[0]) { if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub); al_cat(sub, tags, sizeof sub); }
-        if (shown++) al_cat(g_out, ",", sizeof g_out);
-        al_cat(g_out, "{\"id\":\"", sizeof g_out);
-        al_cat(g_out, call, sizeof g_out);
-        al_cat(g_out, "\",\"call\":\"", sizeof g_out);
-        al_cat(g_out, call, sizeof g_out);
-        al_cat(g_out, "\",\"title\":\"", sizeof g_out);
-        al_cat(g_out, call, sizeof g_out);
-        al_cat(g_out, "\",\"subtitle\":\"", sizeof g_out);
-        al_jesc(g_out, sub, sizeof g_out);
-        al_cat(g_out, "\",\"tags\":[\"", sizeof g_out);
-        wst_ago(a, sizeof a, last, now);
-        al_cat(g_out, last ? a : "heard of", sizeof g_out);
-        al_cat(g_out, "\"", sizeof g_out);
-        if (pos[0]) al_cat(g_out, ",\"On the map\"", sizeof g_out);
-        if (h >= 0 && g_heard[h].api) al_cat(g_out, ",\"Browse\"", sizeof g_out);
-        al_cat(g_out, "]", sizeof g_out);
-        /* The row's button: a station (an X3, an archiver) is visited, a
-         * person (X1) who can be messaged is written to. */
-        (void)archive;
-        if (!al_starts(call, "X1")) al_cat(g_out, ",\"action\":\"st_visit\",\"actionLabel\":\"Visit\"", sizeof g_out);
-        else if (key[0]) al_cat(g_out, ",\"action\":\"st_msg\",\"actionLabel\":\"Message\"", sizeof g_out);
-        al_cat(g_out, "}", sizeof g_out);
-        listed++;
+        al_cat(g_out, "]}", sizeof g_out);
     }
+    /* "Show more" and "No station matches" close the list, under no title. */
+    al_cat(g_out, ",{\"title\":\"\",\"items\":[", sizeof g_out);
+    shown = 0;
     if (hits > listed) {
         if (shown) al_cat(g_out, ",", sizeof g_out);
         al_cat(g_out, "{\"id\":\"more\",\"icon\":\"expand_more\",\"title\":\"Show more\",\"subtitle\":\"", sizeof g_out);
@@ -933,9 +983,17 @@ int browse_command(const char *cmd, const char *full)
         g_fitted = 0;
         heard_sync(0);
         push_list();
+        /* The list half up from the start, the map above it: folded to a
+         * search bar, nobody found the list under it (#GLOBAL, 2026-12-07). */
+        say("{\"type\":\"ui.drawer\",\"state\":\"half\"}");
         push_map();
         wst_begin(1);
         return 0;                        /* main.c draws the graph too */
+    }
+    if (al_eq(cmd, "stations_fold")) {
+        char t[64];
+        if (al_json(full, "stations_id", t, sizeof t)) fold_toggle(t);
+        return 1;
     }
     if (al_eq(cmd, "stations_tap")) {
         if (!al_json(full, "stations_id", id, sizeof id) || !id[0]) return 1;

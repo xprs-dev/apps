@@ -208,6 +208,15 @@
             "default": true,
             "apply": "chan_apply",
             "tip": "@field.chan_local_tip"
+          },
+          {
+            "$": "field",
+            "name": "pics_drawn",
+            "$type": "bool",
+            "label": "@field.pics_drawn",
+            "default": true,
+            "apply": "pics_apply",
+            "tip": "@field.pics_drawn_tip"
           }
         ]
       }

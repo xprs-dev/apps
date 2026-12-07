@@ -33,6 +33,7 @@
         "$": "field",
         "name": "stations",
         "$type": "people",
+        "layout": "headers",
         "empty_title": "@stations.empty_title",
         "empty": "@stations.empty"
       }

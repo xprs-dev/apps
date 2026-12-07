@@ -40,6 +40,8 @@
   "group.channels_tip": "Der lokale Raum ist jeder in Funkreichweite. Gruppen und Gespräche sind immer an.",
   "field.chan_local": "Lokaler Chat (Geräte in der Nähe)",
   "field.chan_local_tip": "Gespräche der Geräte um dich herum, über Bluetooth und das lokale Netz. Aus = der Raum verlässt die Leiste und zählt nicht mehr als ungelesen.",
+  "field.pics_drawn": "Gezeichnete Bilder",
+  "field.pics_drawn_tip": "Ein gezeichnetes Bild für Personen und Räume ohne eigenes Bild. Aus = nur die Bilder, die jemand selbst gewählt hat; sonst stehen Name und Rufzeichen da.",
   "room.local": "Lokaler Chat",
   "room.regional": "Regionaler Chat",
   "room.global": "Globaler Chat",

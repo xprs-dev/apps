@@ -29,6 +29,7 @@
  */
 
 #include "../hal/xprs_wasm_hal.h"
+#include "../sdk/wapp_i18n.h"
 
 /* ── String helpers (no libc under wasm32-wasi -nostartfiles) ─────────── */
 static unsigned str_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -558,11 +559,11 @@ static void pick_toggle(const char *id) {
 static void fmt_age(char *d, unsigned m, const char *secs) {
     unsigned s = 0;
     for (unsigned i = 0; secs[i] >= '0' && secs[i] <= '9'; i++) s = s * 10 + (unsigned)(secs[i] - '0');
-    char b[24];
-    if (s < 60)          { str_copy(b, "just now", sizeof(b)); }
-    else if (s < 3600)   { unsigned v = s / 60;    b[0] = 0; if (v >= 10) { b[0] = (char)('0' + v / 10); b[1] = (char)('0' + v % 10); b[2] = 0; } else { b[0] = (char)('0' + v); b[1] = 0; } str_cat(b, "m ago", sizeof(b)); }
-    else if (s < 86400)  { unsigned v = s / 3600;  b[0] = (char)('0' + v / 10); b[1] = (char)('0' + v % 10); b[2] = 0; if (b[0] == '0') { b[0] = b[1]; b[1] = 0; } str_cat(b, "h ago", sizeof(b)); }
-    else                 { unsigned v = s / 86400; b[0] = (char)('0' + v % 10); b[1] = 0; str_cat(b, "d ago", sizeof(b)); }
+    char b[32];
+    if (s < 60) wtr_ago(b, sizeof b, WTR_AGO_NOW, 0);
+    else if (s < 3600) wtr_ago(b, sizeof b, WTR_AGO_MIN, s / 60);
+    else if (s < 86400) wtr_ago(b, sizeof b, WTR_AGO_H, s / 3600);
+    else wtr_ago(b, sizeof b, WTR_AGO_D, s / 86400);
     str_copy(d, b, m);
 }
 
