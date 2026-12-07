@@ -551,9 +551,11 @@ static int direct_age(const char *item, char *link, unsigned cap)
  * stations and more, in three sections, each row with its place and tags:
  * well past 32 KB, and the host answers a buffer too small with nothing
  * (a negative size), which left In reach empty with forty stations heard.
- * [sec] gets its first section, the stations heard now. 1 when read. */
+ * g_st_items points at the rows of its first section, the stations heard
+ * now, read in place (al_json_next stops at that section's end), so no
+ * copy of a list this size is kept. 1 when read. */
 static char g_st[262144];
-static char g_st_now[131072];
+static const char *g_st_items;
 static int stations_now(void)
 {
     int32_t n = hal_xprs_stations(g_st, sizeof g_st - 1);
@@ -566,10 +568,9 @@ static int stations_now(void)
         return 0;
     }
     g_st[n] = 0;
-    const char *p = g_st;
-    while (*p && *p != '[') p++;
-    if (*p == '[') p++;
-    return al_json_next(p, g_st_now, sizeof g_st_now) != 0;
+    /* The first "items" is the first section's: sections come in order. */
+    g_st_items = al_json_arr(g_st, "items");
+    return g_st_items != 0;
 }
 
 static int gather_reach(void)
@@ -577,7 +578,7 @@ static int gather_reach(void)
     int count = 0;
     /* The first section is what is heard now; the others are older. */
     if (!stations_now()) return 0;
-    const char *it = al_json_arr(g_st_now, "items");
+    const char *it = g_st_items;
     static char item[4096];
     while (count < NEAR_MAX && it && (it = al_json_next(it, item, sizeof item)) != 0) {
         char id[16], kind[12], link[8];
@@ -2198,7 +2199,7 @@ static void visits_sample_now(void)
     int nh = 0;
     const char *p;
     if (stations_now()) {                             /* heard in the last minutes */
-        const char *it = al_json_arr(g_st_now, "items");
+        const char *it = g_st_items;
         static char item[4096];
         while (nh < NEAR_MAX && it && (it = al_json_next(it, item, sizeof item)) != 0) {
             char id[16];
@@ -4037,6 +4038,8 @@ static void on_command(void)
         return;
     }
     if (al_eq(cmd, "screen_closed")) {
+        /* Nobody is looking: stop following the station table (8.31). */
+        if (g_page_seen) { sub("core.monitor", 0); g_page_seen = 0; }
         if (g_welcome_dirty) {
             char keys[160] = "m:";
             al_cat(keys, g_greeting, sizeof keys);

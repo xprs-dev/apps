@@ -399,6 +399,10 @@ static void test_chaser(void)
     CHECK(said("\"action\":\"nearby_unfollow\",\"actionLabel\":\"Following\""), "and the row says it is followed");
     CHECK(!strcmp(g_follow_list, "[\"X3STN1\"]"), "followed in the core, by callsign");
     CHECK(mock_subscribed("core.monitor"), "a page is open: Nearby follows the air");
+    cmd("{\"command\":\"screen_closed\"}");
+    CHECK(!mock_subscribed("core.monitor"), "the page closed: the air is not followed for nobody");
+    cmd("{\"command\":\"ready\"}");
+    CHECK(mock_subscribed("core.monitor"), "and followed again when it opens");
     cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3STN1\"}");
     CHECK(g_aired_n == 1, "one ask at a time per station");
 

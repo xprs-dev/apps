@@ -286,3 +286,16 @@ pattern; the board a station does not announce is kept per station in kv
   `#` word (`ui.chat.suggest`): the room's recent writers, the person's own chats and
   groups, then `hal_xprs_names`. Another wapp with a chat view answers `<field>_suggest`
   the same way.
+
+## A list stated whole is stated only from a read that worked
+
+- **The rule** (`chat/room.c` `room_rail`, `blocked_publish`, `mutes_publish`): a
+  message the host takes as the whole list (`ui.rooms.set`, `ui.convo.blocked`,
+  `ui.chat.mutes`) is sent only when its query answered (`n >= 0`). A failed read sends
+  nothing and the screen keeps what it shows; an empty list sent from a failed read is
+  how Chat came up empty. Any wapp stating a list whole does the same.
+- **`room_reopen()`** (`chat/room.c`): a store that did not open at start is opened
+  again on the next event, and the caller redraws (`room_hydrate`). Event-driven, no
+  retry timer.
+- **`hal_db_zx_fail(on)`** (`sdk/hal_db_zx.c`): native tests make every open, exec and
+  query fail, as a locked profile or a busy store does at the host.

@@ -705,8 +705,15 @@ static void notify_msg(const char *room, const char *from, const char *body, con
 void room_rail(void) {
   static char rail[16384];
   s_cpy(rail, "{\"type\":\"ui.rooms.set\",\"field\":\"rooms\",\"rooms\":[", sizeof(rail));
+  /* The rail is stated whole and the host replaces what it shows with it, so
+   * it is stated only from a read that worked. An index that did not open, or
+   * a read that failed, sent an empty list here: Local, Regional, Global and
+   * every chat gone from the screen until the next start. What is on screen
+   * stays instead, and the next change states the rail again. */
+  if (g_idx < 0) return;
   int n = db_query(g_idx, "SELECT id,title,activity_ts FROM rooms WHERE closed=0 AND archived=0 "
                           "ORDER BY activity_ts DESC, id LIMIT 64", 0, g_q, sizeof(g_q));
+  if (n < 0) { log1("[chat] rail: the index did not answer, the rail stays as drawn"); return; }
   char lg[900] = "[chat] rail:";
   int first = 1;
   g_top[0] = 0;
@@ -887,6 +894,8 @@ void room_search_messages(const char *q, char *out, unsigned cap) {
 void blocked_publish(void) {
   char m[1200] = "{\"type\":\"ui.convo.blocked\",\"from\":[";
   int n = db_query(g_idx, "SELECT call FROM blocked LIMIT 64", 0, g_q, sizeof(g_q));
+  /* Stated whole: a read that failed states nothing. */
+  if (n < 0) return;
   int first = 1;
   if (n > 0) {
     const char *cur = g_q; char row[64];
@@ -902,6 +911,7 @@ void blocked_publish(void) {
 }
 
 void room_hydrate(void) {
+  if (g_idx < 0) return;
   room_rail();
   int n = db_query(g_idx, "SELECT id FROM rooms WHERE closed=0 AND archived=0 "
                           "ORDER BY activity_ts DESC LIMIT 64",
@@ -1527,13 +1537,16 @@ void room_open(const char *id) {
   /* Opened from outside -- a notification, the mesh graph -- before it had a
    * row: it is a conversation now, so it is on the rail. */
   if (created > 0) room_rail();
+  /* The room's own file first: a room whose history cannot be read is left
+   * as drawn, not cleared to an empty pane. */
+  int h = room_handle(id);
+  if (h < 0) { log1("[chat] open: the room's history did not open, left as drawn"); unread_publish(); return; }
   /* Clear removes the row on the host; the upsert right after brings it
    * back, and the tail fills it. Emission order is delivery order. */
   { char m[120] = "{\"type\":\"ui.convo.clear\",\"id\":\"";
     jesc(m, sizeof(m), id); s_cat(m, "\"}", sizeof(m)); hal_msg_send(m, s_len(m)); }
   emit_upsert(id, 0, 0);
-  int h = room_handle(id);
-  if (h >= 0) {
+  {
     emit_tail(id, h);
     /* Groups never earn read receipts (13.7.1); only a 1:1 flushes. */
     if (id[0] != '#') room_flush_reads(h);
@@ -1950,6 +1963,8 @@ int mention_muted(const char *call) {
 void mutes_publish(void) {
   char m[1200] = "{\"type\":\"ui.chat.mutes\",\"calls\":[";
   int n = db_query(g_idx, "SELECT call FROM mention_mutes LIMIT 64", 0, g_q, sizeof(g_q));
+  /* Stated whole: a read that failed states nothing. */
+  if (n < 0) return;
   int first = 1;
   if (n > 0) {
     const char *cur = g_q; char row[64];
@@ -2105,6 +2120,18 @@ void room_init(const char *self) {
   room_ensure(LOCAL, "Local chat");
   room_ensure(REGIONAL, "Regional chat");
   room_ensure(GLOBAL, "Global chat");
+}
+
+/* The index did not open at start (a profile not yet unlocked, a store busy
+ * or briefly unreadable): every later call tries again, so the chats come
+ * back with the next event instead of staying empty until a restart. Returns
+ * 1 when it opened just now, and the caller then draws everything. */
+int room_reopen(void) {
+  if (g_idx >= 0) return 0;
+  room_init(g_self);
+  if (g_idx < 0) return 0;
+  log1("[chat] index.zx opened on a later event");
+  return 1;
 }
 
 void room_destroy(void) {

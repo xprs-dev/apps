@@ -2593,6 +2593,8 @@ int32_t module_tick_interval_ms(void) { return 0; }
 
 void module_handle_event(void) {
   static char buf[8192];   /* a command carrying the longest message, escaped */
+  /* An index that did not open at start opens now, and the chats are drawn. */
+  if (room_reopen()) room_hydrate();
   if (g_catchup_pending) catchup_once();
   /* What the core routed to us, first: a host command is not a precondition
    * for a packet. */

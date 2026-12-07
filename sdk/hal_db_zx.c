@@ -40,6 +40,11 @@ void hal_db_zx_root(const char *root) { snprintf(g_root, sizeof g_root, "%s", ro
  * buffer at the host would. 0 turns it off. */
 void hal_db_zx_query_cap(uint32_t cap) { g_cap_limit = cap; }
 
+/* A test can make the store fail, as a locked profile or a busy file does at
+ * the host: while on, every open, exec and query answers -1. */
+static int g_fail;
+void hal_db_zx_fail(int on) { g_fail = on; }
+
 static int bridge_start(void)
 {
     if (g_to) return 0;
@@ -114,6 +119,7 @@ static int finish(void)
 
 int32_t hal_db_open(const char *path, uint32_t len)
 {
+    if (g_fail) return -1;
     if (!len || path[0] == '/' || bridge_start()) return -1;
     /* The host refuses an escape from the data directory; so does this. */
     for (uint32_t i = 0; i + 1 < len; i++)
@@ -146,6 +152,7 @@ static void head(const char *op, int32_t h, const char *sql, uint32_t sl,
 int32_t hal_db_exec(int32_t h, const char *sql, uint32_t sl,
                     const char *params, uint32_t pl)
 {
+    if (g_fail) return -1;
     if (h <= 0 || !g_to) return -1;
     head("exec", h, sql, sl, params, pl);
     return finish();
@@ -154,6 +161,7 @@ int32_t hal_db_exec(int32_t h, const char *sql, uint32_t sl,
 int32_t hal_db_query(int32_t h, const char *sql, uint32_t sl,
                      const char *params, uint32_t pl, char *out, uint32_t cap)
 {
+    if (g_fail) return -1;
     if (h <= 0 || !g_to) return -1;
     head("query", h, sql, sl, params, pl);
     if (finish()) return -1;

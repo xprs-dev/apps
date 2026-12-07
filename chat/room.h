@@ -54,6 +54,8 @@ typedef struct {
  * this station's callsign (a bubble from it renders as ours). */
 void room_init(const char *self);
 void room_destroy(void);
+/* Opens the index if it did not open at start; 1 when it opened now. */
+int room_reopen(void);
 
 /* A row for [id] in the index, created if missing. 1 created, 0 existed,
  * -1 refused (an id this wapp cannot render). No UI traffic. */

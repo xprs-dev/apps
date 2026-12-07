@@ -33,6 +33,7 @@ const char* mock_accepted(void); void mock_set_accept_rc(int32_t);
 void mock_set_send_rc(int32_t);
 void mock_clear_wire(void);
 void mock_ui_attached(int);
+void hal_db_zx_fail(int);
 const char* room_open_id(void);
 /* main.c */
 void module_init(void); void module_handle_event(void); void module_destroy(void);
@@ -2899,6 +2900,24 @@ static void dm_in(const char *from, const char *id, const char *content, int sea
   module_handle_event();
 }
 
+/* The desktop case of 2026-12-07: a private chat silenced, its peer writes
+ * once without a mention and once with one. */
+TEST(a_mention_in_a_silenced_private_chat_notifies) {
+  fresh();
+  dm_in("X1PEER", "dmm001", "hello", 1, 0, "");
+  inbox_set("{\"command\":\"rooms_notify\",\"rooms_convo\":\"X1PEER\"}");
+  module_handle_event();
+  CHECK(!room_notifies("X1PEER"));
+  cap_clear();
+  dm_in("X1PEER", "dmm002", "plain words", 1, 0, "");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  cap_clear();
+  dm_in("X1PEER", "dmm003", "ping @X1TEST", 1, 0, "");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  CHECK(cap_contains("X1PEER mentioned you"));
+  CHECK(cap_contains("\"personal\":true}"));
+}
+
 /* Words typed in [convo], answering [parent] ("" for none): two fields. */
 static void send_in(const char *convo, const char *parent, const char *input) {
   char cmd[1200];
@@ -3173,6 +3192,38 @@ TEST(a_reply_in_every_kind_of_room_shows_only_the_words) {
   }
 }
 
+
+/* The chat that came up empty. The rail is stated whole, so a read that
+ * failed must state nothing: an index that would not open at start (a profile
+ * not unlocked yet, a busy store) sent an empty rail and the chat stayed empty
+ * until the next start. Now nothing empty is stated, and the next event opens
+ * the index and draws every room. */
+TEST(a_store_that_fails_at_start_never_empties_the_chat) {
+  fresh();
+  local_packet("X1PEER", "e00001", "before", "local");
+  module_destroy(); cap_clear(); log_clear();
+  hal_db_zx_fail(1);
+  module_init();
+  CHECK(log_count("index.zx would not open") >= 1);
+  CHECK(!cap_contains("\"rooms\":[]"));
+  CHECK(cap_count("ui.rooms.set") == 0);
+  /* A read failing later leaves the rail as drawn too. */
+  room_rail();
+  CHECK(cap_count("ui.rooms.set") == 0);
+  hal_db_zx_fail(0);
+  module_handle_event();
+  CHECK(log_count("index.zx opened on a later event") == 1);
+  CHECK(cap_count("ui.rooms.set") >= 1);
+  CHECK(cap_contains("\"id\":\"#REGIONAL\""));
+  CHECK(cap_contains("\"id\":\"#GLOBAL\""));
+  /* Once open, a failing read still states nothing empty. */
+  cap_clear(); hal_db_zx_fail(1);
+  room_rail();
+  CHECK(cap_count("ui.rooms.set") == 0);
+  CHECK(log_count("the rail stays as drawn") >= 1);
+  hal_db_zx_fail(0);
+}
+
 int main(void) {
   run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
@@ -3191,6 +3242,8 @@ int main(void) {
   run_the_global_room_is_quiet_until_a_person_asks();
   run_any_room_can_be_silenced_with_the_same_switch();
   run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
+  run_a_mention_in_a_silenced_private_chat_notifies();
+  run_a_store_that_fails_at_start_never_empties_the_chat();
   run_the_composer_is_offered_people_and_groups_for_an_at_or_hash_word();
   run_a_bridged_meshtastic_message_carries_its_network_and_relay_path();
   run_the_rooms_by_range_exist_by_default_and_nothing_else();
