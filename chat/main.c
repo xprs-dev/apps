@@ -2700,6 +2700,26 @@ void module_handle_event(void) {
     if (id[0] && mid[0]) room_history(id, mid);
   }
   else if (s_eq(cmd, "rooms_open") || s_eq(cmd, "conversations_open")) { g_search_live = 0; do_open(buf); }
+  /* The composer is typing an `@` or `#` word (XPRS.md 7.5.2, 7.5.3): what
+   * it could be. An empty word clears nothing; the host stops showing. */
+  else if (s_eq(cmd, "rooms_suggest")) {
+    char id[48] = "", q[24] = "";
+    cmd_field(buf, "convo", id, sizeof(id));
+    cmd_field(buf, "q", q, sizeof(q));
+    if (q[0] == '@' || q[0] == '#') { upcase(q); room_suggest(id, q); }
+  }
+  /* "Mute mentions from X" and its undoing, from a message's menu. */
+  else if (s_eq(cmd, "rooms_mutementions")) {
+    char call[24] = "", on[4] = "";
+    cmd_field(buf, "call", call, sizeof(call));
+    cmd_field(buf, "on", on, sizeof(on));
+    if (call[0] && mention_mute_set(call, s_eq(on, "1"))) {
+      char say[96]; s_cpy(say, call, sizeof(say)); s_cat(say, ": ", sizeof(say));
+      s_cat(say, s_eq(on, "1") ? wtr("msg.mentions_muted", "mentions muted")
+                               : wtr("msg.mentions_unmuted", "mentions notify again"), sizeof(say));
+      notify("info", say);
+    }
+  }
   /* Late words (room.c): the host saw these marked bubbles, or wants the rows
    * from just above one down to the foot before it jumps there. */
   else if (s_eq(cmd, "rooms_seen")) {

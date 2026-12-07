@@ -243,5 +243,9 @@
   "rank.person": " Person",
   "label.share_link": "Link teilen",
   "prompt.share_title": "Teilen: ",
-  "prompt.done": "Fertig"
+  "prompt.done": "Fertig",
+  "notify.mentioned": "hat dich erwähnt",
+  "notify.in": "in",
+  "msg.mentions_muted": "Erwähnungen stumm",
+  "msg.mentions_unmuted": "Erwähnungen melden sich wieder"
 }

@@ -167,6 +167,15 @@ int  block_add(const char *call);      /* 1 blocked now, 0 no change */
 int  block_remove(const char *call);
 void blocked_publish(void);
 
+/* Mentions (XPRS.md 7.5.2) and group names (7.5.3): whether a message names
+ * this person, the callsigns whose mentions are muted (`ui.chat.mutes`),
+ * and the composer's completions for an `@` / `#` word (`ui.chat.suggest`). */
+int  mentions_me(const char *body);
+int  mention_muted(const char *call);
+int  mention_mute_set(const char *call, int on);   /* 1 changed, 0 not */
+void mutes_publish(void);
+void room_suggest(const char *room, const char *q);
+
 /* Where [id] hangs on the rail: a folder inside a closed group (XPRS.md
  * 10.2) writes its parent's room id into [parent] and returns how deep it
  * sits below its root; any other room returns 0 with [parent] empty.

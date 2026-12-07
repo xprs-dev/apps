@@ -250,6 +250,9 @@ void db_init_index(int h) {
   db_exec(h, "DROP TABLE IF EXISTS statuses", 0);
   db_exec(h, "DROP TABLE IF EXISTS people", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS blocked(call TEXT PRIMARY KEY)", 0);
+  /* Callsigns whose mentions of this person do not notify (XPRS.md 7.5.2:
+   * anyone may mention anyone, so whoever is named may mute a callsign). */
+  db_exec(h, "CREATE TABLE IF NOT EXISTS mention_mutes(call TEXT PRIMARY KEY)", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS hidden(mid TEXT PRIMARY KEY)", 0);
   /* People asking to join a closed group this station moderates (10.3):
    * shown to its admin and moderators until accepted or declined. */

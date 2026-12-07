@@ -267,3 +267,14 @@ pattern; the board a station does not announce is kept per station in kv
   `screens/*.json` give two screens one name (`ui.screen.open` finds the
   first, so the other can never be opened). build-archive.sh runs it before
   compiling; put further static checks of a wapp's files beside it.
+
+## Mentions and group names (chat, XPRS.md 7.5.2, 7.5.3)
+
+- **`mentions_me(body)`** / **`mention_muted(call)`** / **`mention_mute_set`** /
+  **`mutes_publish()`** (`chat/room.c`): whether words name this person as 7.5.2 reads
+  it, and the callsigns whose mentions do not notify (`ui.chat.mutes`). A mention
+  notifies in any room, a silenced one too.
+- **`room_suggest(room, q)`** (`chat/room.c`): the composer's completions for an `@` /
+  `#` word (`ui.chat.suggest`): the room's recent writers, the person's own chats and
+  groups, then `hal_xprs_names`. Another wapp with a chat view answers `<field>_suggest`
+  the same way.

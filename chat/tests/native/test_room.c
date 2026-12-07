@@ -2705,6 +2705,70 @@ TEST(the_global_room_is_quiet_until_a_person_asks) {
   CHECK(cap_contains("\"muted\":true"));
 }
 
+/* XPRS.md 7.5.2: a message naming this person notifies in any room, the
+ * silenced Global too, says who named them, and stops when the person mutes
+ * that callsign. An address, a longer callsign or lowercase is no mention. */
+TEST(a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted) {
+  fresh();
+  CHECK(mentions_me("thanks @X1TEST!") && mentions_me("@X1TEST-2 is up") &&
+        mentions_me("(@X1TEST)"));
+  CHECK(!mentions_me("mail me@X1TEST") && !mentions_me("@X1TESTER") &&
+        !mentions_me("@X1TESTs") && !mentions_me("no one"));
+  local_packet("X1PEER", "men001", "global chatter", "global");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  cap_clear();
+  local_packet("X1PEER", "men002", "ask @X1TEST about it", "global");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  CHECK(cap_contains("X1PEER mentioned you in #GLOBAL"));
+  /* Muted: still stored and shown, no longer rung. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_mutementions\",\"rooms_call\":\"x1peer-3\",\"rooms_on\":\"1\"}");
+  module_handle_event();
+  CHECK(mention_muted("X1PEER"));
+  CHECK(cap_contains("{\"type\":\"ui.chat.mutes\",\"calls\":[\"X1PEER\"]}"));
+  cap_clear();
+  local_packet("X1PEER", "men003", "@X1TEST again", "global");
+  CHECK(cap_count("ui.convo.msg") == 1);
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  /* And unmuted. */
+  inbox_set("{\"command\":\"rooms_mutementions\",\"rooms_call\":\"X1PEER\",\"rooms_on\":\"0\"}");
+  module_handle_event();
+  CHECK(!mention_muted("X1PEER"));
+  cap_clear();
+  local_packet("X1PEER", "men004", "@X1TEST once more", "global");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+}
+
+/* The composer's completions (7.5.2, 7.5.3): for `@`, who wrote in this
+ * room, then the person's own chats and groups, then names the core knows;
+ * for `#`, the person's open groups and rooms by range. Never themselves. */
+TEST(the_composer_is_offered_people_and_groups_for_an_at_or_hash_word) {
+  fresh();
+  local_packet("X1PEER", "sug001", "hello", "local");
+  local_packet("X1TEST", "sug002", "me", "local");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_suggest\",\"rooms_convo\":\"#LOCAL\",\"rooms_q\":\"@x1\"}");
+  module_handle_event();
+  const char *a = cap_find("ui.chat.suggest");
+  CHECK(a && strstr(a, "\"q\":\"@X1\""));
+  CHECK(a && strstr(a, "{\"value\":\"@X1PEER\",\"label\":\"\"}"));
+  CHECK(a && strstr(a, "{\"value\":\"@X1ANA\",\"label\":\"Ana\"}"));
+  CHECK(a && !strstr(a, "@X1TEST\""));
+  CHECK(a && !strstr(a, "@X3MAST"));
+  /* By name too: "@an" finds Ana. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_suggest\",\"rooms_convo\":\"#LOCAL\",\"rooms_q\":\"@an\"}");
+  module_handle_event();
+  a = cap_find("ui.chat.suggest");
+  CHECK(a && strstr(a, "\"value\":\"@X1ANA\""));
+  /* `#`: the rooms by range a person has. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_suggest\",\"rooms_convo\":\"#LOCAL\",\"rooms_q\":\"#g\"}");
+  module_handle_event();
+  a = cap_find("ui.chat.suggest");
+  CHECK(a && strstr(a, "\"value\":\"#GLOBAL\"") && !strstr(a, "#LOCAL\""));
+}
+
 TEST(any_room_can_be_silenced_with_the_same_switch) {
   fresh();
   local_packet("X1PEER", "ntf101", "hello", "local");
@@ -3125,6 +3189,8 @@ int main(void) {
   run_public_groups_are_ranked_three_ways_and_a_row_opens_the_group();
   run_the_global_room_is_quiet_until_a_person_asks();
   run_any_room_can_be_silenced_with_the_same_switch();
+  run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
+  run_the_composer_is_offered_people_and_groups_for_an_at_or_hash_word();
   run_a_bridged_meshtastic_message_carries_its_network_and_relay_path();
   run_the_rooms_by_range_exist_by_default_and_nothing_else();
   run_a_local_message_is_stored_and_shown_once();

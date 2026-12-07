@@ -243,5 +243,9 @@
   "rank.person": " persona",
   "label.share_link": "Compartir enlace",
   "prompt.share_title": "Compartir ",
-  "prompt.done": "Hecho"
+  "prompt.done": "Hecho",
+  "notify.mentioned": "te mencionó",
+  "notify.in": "en",
+  "msg.mentions_muted": "menciones silenciadas",
+  "msg.mentions_unmuted": "las menciones vuelven a avisar"
 }

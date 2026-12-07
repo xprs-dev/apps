@@ -679,9 +679,16 @@ static void unread_publish(void) {
  * on them rather than at the foot of the room (view.open "msg:<mid>",
  * room_jump_to). */
 static void notify_msg(const char *room, const char *from, const char *body, const char *mid,
-                       int late) {
+                       int late, int named) {
   char m[600] = "{\"type\":\"notify\",\"level\":\"info\",\"title\":\"";
-  jesc(m, sizeof(m), room[0] == '#' ? room : from);
+  if (named) {
+    /* "X1ABC mentioned you in #LISBOA": being named is why it is here. */
+    jesc(m, sizeof(m), from); s_cat(m, " ", sizeof(m));
+    jesc(m, sizeof(m), wtr("notify.mentioned", "mentioned you"));
+    if (room[0] == '#') { s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), wtr("notify.in", "in")); s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), room); }
+  } else {
+    jesc(m, sizeof(m), room[0] == '#' ? room : from);
+  }
   s_cat(m, "\",\"body\":\"", sizeof(m));
   if (room[0] == '#') { jesc(m, sizeof(m), from); s_cat(m, ": ", sizeof(m)); }
   { char short_body[160]; s_cpy(short_body, body, sizeof(short_body)); jesc(m, sizeof(m), short_body); }
@@ -905,6 +912,7 @@ void room_hydrate(void) {
     for (int i = 0; i < k; i++) emit_upsert(ids[i], 0, 0);
   }
   blocked_publish();
+  mutes_publish();
   unread_publish();
 }
 
@@ -1168,8 +1176,13 @@ int room_admit(const room_msg_t *m0) {
     if (created > 0 || !s_eq(g_top, m->room)) room_rail();
     /* Not for an archived conversation: archiving is how a person says "do
      * not bother me with this one". */
-    if (in && !m->sys && !room_is_archived(m->room) && room_notifies(m->room))
-      notify_msg(m->room, sender, body, m->mid, late);
+    /* Named in it (XPRS.md 7.5.2): told in any room, a silenced or archived
+     * one too -- a room is silenced for its traffic, and a mention is not
+     * traffic -- unless the person muted whoever named them. */
+    int named = in && !m->sys && mentions_me(body) && !mention_muted(sender);
+    if (in && !m->sys &&
+        (named || (!room_is_archived(m->room) && room_notifies(m->room))))
+      notify_msg(m->room, sender, body, m->mid, late, named);
     unread_publish();
     /* A live 1:1 we just heard owes its sender an s:read once a person opens
      * this room (XPRS.md 13.7). Recorded here, in the room's own database, so
@@ -1897,6 +1910,170 @@ int block_remove(const char *call) {
   db_exec(g_idx, "DELETE FROM blocked WHERE call=?", pj_done(&p));
   blocked_publish();
   return 1;
+}
+
+/* ── mentions and group names (XPRS.md 7.5.2, 7.5.3) ──────────────── */
+static int word_ch(char c) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+/* Does [body] name this person, `@` and their callsign (an SSID or a
+ * portable suffix still them) as 7.5.2 reads it: not inside a word (an
+ * address), not the start of a longer callsign, not followed by lowercase. */
+int mentions_me(const char *body) {
+  char me[16]; bare_up(g_self, me, sizeof(me));
+  unsigned n = s_len(me);
+  if (!n || !body) return 0;
+  for (const char *p = body; *p; p++) {
+    if (*p != '@') continue;
+    if (p > body && (word_ch(p[-1]) || p[-1] == '@')) continue;
+    unsigned i = 0;
+    while (i < n && p[1 + i] == me[i]) i++;
+    if (i < n) continue;
+    const char *a = p + 1 + n;
+    if (*a == '-' && a[1] >= '0' && a[1] <= '9') { a++; while (*a >= '0' && *a <= '9') a++; }
+    if ((*a >= 'A' && *a <= 'Z') || (*a >= 'a' && *a <= 'z') || (*a >= '0' && *a <= '9')) continue;
+    return 1;
+  }
+  return 0;
+}
+
+int mention_muted(const char *call) {
+  if (!call || !call[0] || g_idx < 0) return 0;
+  char c[16]; bare_up(call, c, sizeof(c));
+  pj_t p; pj_init(&p); pj_str(&p, c);
+  return db_int(g_idx, "SELECT 1 AS n FROM mention_mutes WHERE call=? LIMIT 1", pj_done(&p), 0) == 1;
+}
+
+void mutes_publish(void) {
+  char m[1200] = "{\"type\":\"ui.chat.mutes\",\"calls\":[";
+  int n = db_query(g_idx, "SELECT call FROM mention_mutes LIMIT 64", 0, g_q, sizeof(g_q));
+  int first = 1;
+  if (n > 0) {
+    const char *cur = g_q; char row[64];
+    while (next_object(&cur, row, sizeof(row))) {
+      char c[16]; jstr(row, "call", c, sizeof(c));
+      if (!first) s_cat(m, ",", sizeof(m));
+      first = 0;
+      s_cat(m, "\"", sizeof(m)); jesc(m, sizeof(m), c); s_cat(m, "\"", sizeof(m));
+    }
+  }
+  s_cat(m, "]}", sizeof(m));
+  hal_msg_send(m, s_len(m));
+}
+
+int mention_mute_set(const char *call, int on) {
+  char c[16]; bare_up(call, c, sizeof(c));
+  if (!c[0] || mention_muted(c) == !!on) return 0;
+  pj_t p; pj_init(&p); pj_str(&p, c);
+  db_exec(g_idx, on ? "INSERT OR IGNORE INTO mention_mutes(call) VALUES(?)"
+                    : "DELETE FROM mention_mutes WHERE call=?", pj_done(&p));
+  mutes_publish();
+  return 1;
+}
+
+/* What the composer offers for the `@` or `#` word being typed ([q],
+ * uppercase): for `@`, the people who wrote in this room lately, the
+ * person's own conversations and groups, then everybody the core knows by
+ * name (the archivers' too, hal_xprs_names); for `#`, the open groups and
+ * rooms by range the person has. A row matches when it starts with what is
+ * typed, or its name holds it. */
+#define SUG_MAX 12
+static struct { char v[24]; char l[40]; } g_sug[SUG_MAX];
+static int g_sugn;
+
+static int contains_ci(const char *hay, const char *needle) {
+  if (!needle[0]) return 1;
+  for (; *hay; hay++) {
+    unsigned i = 0;
+    while (needle[i] && hay[i] && s_up(hay[i]) == s_up(needle[i])) i++;
+    if (!needle[i]) return 1;
+  }
+  return 0;
+}
+
+static void sug_add(const char *value, const char *label, const char *q) {
+  if (g_sugn >= SUG_MAX || !value[0]) return;
+  unsigned ql = s_len(q), i = 0;
+  while (i < ql && value[i] == q[i]) i++;
+  if (i < ql && !(ql > 1 && label && contains_ci(label, q + 1))) return;
+  for (int k = 0; k < g_sugn; k++) if (s_eq(g_sug[k].v, value)) return;
+  s_cpy(g_sug[g_sugn].v, value, sizeof(g_sug[0].v));
+  s_cpy(g_sug[g_sugn].l, label ? label : "", sizeof(g_sug[0].l));
+  g_sugn++;
+}
+
+void room_suggest(const char *room, const char *q) {
+  static char rows[16384];
+  char me[16]; bare_up(g_self, me, sizeof(me));
+  g_sugn = 0;
+  if (q[0] == '@') {
+    /* Who wrote here lately, newest first. */
+    int h = room && room[0] ? room_handle(room) : -1;
+    if (h >= 0 && db_query(h, "SELECT sender FROM messages WHERE dir='in' AND sys=0 "
+                              "ORDER BY ts DESC LIMIT 80", 0, rows, sizeof(rows)) > 0) {
+      const char *cur = rows; char row[120];
+      while (g_sugn < SUG_MAX && next_object(&cur, row, sizeof(row))) {
+        char s[24], c[20], v[24] = "@";
+        jstr(row, "sender", s, sizeof(s));
+        bare_up(s, c, sizeof(c));
+        if (!c[0] || s_eq(c, me) || !xprs_is_station(c)) continue;
+        s_cat(v, c, sizeof(v));
+        sug_add(v, "", q);
+      }
+    }
+  }
+  /* The person's own conversations: a 1:1 is a callsign, a closed group its
+   * X5 callsign (both `@`), an open group or a room by range a `#` name. */
+  if (db_query(g_idx, "SELECT id,title FROM rooms WHERE closed=0 "
+                      "ORDER BY activity_ts DESC LIMIT 64", 0, rows, sizeof(rows)) > 0) {
+    const char *cur = rows; char row[200];
+    while (g_sugn < SUG_MAX && next_object(&cur, row, sizeof(row))) {
+      char id[48], title[64], v[24];
+      jstr(row, "id", id, sizeof(id));
+      jstr(row, "title", title, sizeof(title));
+      int x5 = is_xgroup(id);
+      if (q[0] == '@') {
+        if (id[0] == '#' && !x5) continue;
+        s_cpy(v, "@", sizeof(v)); s_cat(v, x5 ? id + 1 : id, sizeof(v));
+      } else {
+        if (id[0] != '#' || x5) continue;
+        s_cpy(v, id, sizeof(v));
+      }
+      sug_add(v, s_eq(title, id) || s_eq(title, id + 1) ? "" : title, q);
+    }
+  }
+  if (q[0] == '@' && g_sugn < SUG_MAX) {
+    /* Everybody known by name: people, stations and groups. */
+    char nq[96] = "{\"limit\":30,\"q\":\"";
+    jesc(nq, sizeof(nq), q + 1);
+    s_cat(nq, "\"}", sizeof(nq));
+    int n = hal_xprs_names(nq, s_len(nq), rows, sizeof(rows) - 1);
+    if (n > 0 && n < (int)sizeof(rows)) {
+      rows[n] = 0;
+      const char *cur = rows; char row[400];
+      while (g_sugn < SUG_MAX && next_object(&cur, row, sizeof(row))) {
+        char c[20], nick[40], v[24] = "@";
+        jstr(row, "call", c, sizeof(c));
+        jstr(row, "nick", nick, sizeof(nick));
+        if (!c[0] || s_eq(c, me)) continue;
+        s_cat(v, c, sizeof(v));
+        sug_add(v, nick, q);
+      }
+    }
+  }
+  static char m[2400];
+  s_cpy(m, "{\"type\":\"ui.chat.suggest\",\"q\":\"", sizeof(m));
+  jesc(m, sizeof(m), q);
+  s_cat(m, "\",\"items\":[", sizeof(m));
+  for (int k = 0; k < g_sugn; k++) {
+    if (k) s_cat(m, ",", sizeof(m));
+    s_cat(m, "{\"value\":\"", sizeof(m)); jesc(m, sizeof(m), g_sug[k].v);
+    s_cat(m, "\",\"label\":\"", sizeof(m)); jesc(m, sizeof(m), g_sug[k].l);
+    s_cat(m, "\"}", sizeof(m));
+  }
+  s_cat(m, "]}", sizeof(m));
+  hal_msg_send(m, s_len(m));
 }
 
 /* ── lifecycle ────────────────────────────────────────────────────── */
