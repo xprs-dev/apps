@@ -531,11 +531,49 @@ static void test_chaser(void)
     CHECK(said("\"id\":\"total\",\"label\":\"Check-ins\"") && said("\"tap\":true"),
           "the tiles say they can be tapped (the host takes no tap otherwise)");
     mock_clear();
-    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"st:X3STN1\"}");
-    CHECK(said("\"tags\":[\"in person\",\"X3STN1\",\"Bluetooth"), "a row says how it was heard");
-    CHECK(said("\"field\":\"detail\"") && said("\"call\":\"X3STN1\"") && said("\"in person\"") &&
-          said("\"name\":\"Score detail\",\"title\":\"X3STN1\""),
-          "a station's check-ins, each saying how (this one face to face, during an event)");
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"total\"}");
+    CHECK(said("\"field\":\"dstats\"") && said("\"tap\":true") && said("\"title\":\"Check-ins\""),
+          "a score page's cards can be tapped too");
+    mock_clear();
+    cmd("{\"command\":\"dstats_tap\",\"dstats_id\":\"n\"}");
+    CHECK(said("\"title\":\"Every check-in\"") && said("\"id\":\"st:X3STN1\"") &&
+          said("\"ui.nav\",\"back\":true"),
+          "a card opens its own list, and the arrow goes back a level");
+    mock_clear();
+    cmd("{\"command\":\"dstats_tap\",\"dstats_id\":\"p\"}");
+    CHECK(said("\"title\":\"Where you checked in\"") && said("\"st:X3STN1\"") && said("check-in"),
+          "another card on that list swaps the list");
+    mock_clear();
+    cmd("{\"command\":\"detail_tap\",\"detail_id\":\"st:X3STN1\"}");
+    CHECK(said("\"name\":\"About\"") && said("\"ui.nav\",\"back\":true"), "a station from a list opens, one level down");
+    mock_clear();
+    cmd("{\"command\":\"nav_back\"}");
+    CHECK(said("\"title\":\"Where you checked in\""), "back: the list it came from");
+    mock_clear();
+    cmd("{\"command\":\"nav_back\"}");
+    CHECK(said("\"title\":\"Check-ins\"") && !said("\"ui.nav\",\"back\":true"), "back: the page; one more closes it");
+    {
+        /* Every card of every page opens a list with something in it. */
+        static const char *pages[4] = { "total", "time", "streak", "stations" };
+        static const char *cards[4][4] = { { "n", "t", "w", "p" }, { "d", "w", "a", "l" },
+                                           { "c", "b", "g", "o" }, { "f", "h", "b", "w" } };
+        int ok = 1;
+        for (int i = 0; i < 4; i++) {
+            char c[120];
+            snprintf(c, sizeof c, "{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"%s\"}", pages[i]);
+            cmd(c);
+            for (int k = 0; k < 4; k++) {
+                mock_clear();
+                snprintf(c, sizeof c, "{\"command\":\"dstats_tap\",\"dstats_id\":\"%s\"}", cards[i][k]);
+                cmd(c);
+                if (!said("\"field\":\"detail\",\"sections\":[{") || said("\"title\":\"Check-in\"")) {
+                    printf("empty card %s.%s\n", pages[i], cards[i][k]);
+                    ok = 0;
+                }
+            }
+        }
+        CHECK(ok, "all sixteen cards open a titled list");
+    }
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
     CHECK(said("\"id\":\"st:X3STN1\"") && said("\"title\":\"Stations\"") && said("\"label\":\"Following\""),
@@ -593,7 +631,7 @@ static void test_chaser(void)
     char st[160];
     snprintf(st, sizeof st, "{\"id\":\"%s\",\"peer\":\"X3MUTE\",\"state\":\"unanswered\"}", id);
     event("xprs.status.tx", st);
-    CHECK(said("X3MUTE gives no check-in. Your visit is kept."), "silence is reported, by the core's courier; the visit stays");
+    CHECK(!said("gives no check-ins"), "followed: a station that signs nothing is no news, the day counts anyway");
     g_now += 600;
     event("xprs.message", "{\"type\":\"message\",\"call\":\"X9OTHR\",\"content\":\"hi\"}");
     CHECK(!mock_subscribed("xprs.result") && !mock_subscribed("xprs.message"), "nothing out: listening to nothing");
@@ -978,7 +1016,7 @@ static void test_contacts(void)
         snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", id);
         mock_clear();
         event("xprs.status.tx", row_);
-        CHECK(said("X3HOME gives no check-in. Your visit is kept."), "no answer: the visit is what there is");
+        CHECK(!said("gives no check-ins"), "no answer from a followed station: no news, the visit and the day are kept");
     }
     mock_clear();
     cmd("{\"command\":\"ready\"}");

@@ -18,8 +18,7 @@
         "$": "field",
         "name": "log",
         "$type": "people",
-        "empty_title": "No stations yet",
-        "empty": "Follow a station near you: each day you're near it counts as a check-in, and the time near it is counted."
+        "empty": " "
       },
       {
         "$": "action",

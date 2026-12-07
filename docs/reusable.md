@@ -311,3 +311,5 @@ pattern; the board a station does not announce is kept per station in kv
 - **`hal_db_zx_fail(on)`** (`sdk/hal_db_zx.c`): native tests make every open, exec and
   query fail, as a locked profile or a busy store does at the host.
 - **signal_word(rssi)** (checkin/main.c): a Bluetooth RSSI as "strong/good/weak signal" for people, instead of dBm. Candidate for the SDK next to wst_ago when a second wapp shows signals.
+- **nav_go / nav_show / g_nav stack** (checkin/main.c): levels inside one `ui.screen.open` panel (page → card list → station). Send `{"type":"ui.nav","back":true}` after the screen.open when deeper than one; the host then sends `nav_back` instead of closing, and the wapp pops and redraws. Reuse for any wapp whose panel drills down; collections/files do the same by hand.
+- **Blank, not wrongly empty** (checkin home.ui.json `"empty": " "`): a people field shows its empty text before the wapp's first push; leave it blank and have the wapp push its own "nothing here" row once it has read its data.
