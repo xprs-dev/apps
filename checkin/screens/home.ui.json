@@ -643,9 +643,9 @@
         "$": "field",
         "name": "a_auto",
         "$type": "bool",
-        "label": "Check in automatically",
+        "label": "Follow",
         "default": true,
-        "tip": "Once a day, when this station is in Bluetooth reach.",
+        "tip": "Check in by itself once a day and count the time here, while this station is in Bluetooth or LAN reach.",
         "apply": "set_auto"
       },
       {

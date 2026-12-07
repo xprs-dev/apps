@@ -114,14 +114,22 @@
   `$type:"chips"` value), `wst_row`, `wst_row_tags`. Any wapp that maps or
   lists stations uses it; a new kind of station is a new tag, no code.
 - **Time in a station's range, from the core** (Check-in, `ci_visit_step` /
-  `ci_span` in `checkin/ci.c`, `visits_sample` in `main.c`): sample
-  `hal_xprs_stations` on the wapp's tick, take the freshest direct bearer in
-  `heard` (`direct_age` in `main.c`, `ci_direct` in `ci.c`: Bluetooth, LAN,
+  `ci_span` in `checkin/ci.c`, `visits_sample_now` in `main.c`): sample
+  the first section of `hal_xprs_stations` (`stations_now`: big buffers, a
+  busy LAN lists 40+ rows) on the wapp's tick, take the freshest bearer in
+  the core's `direct` map (first-hand: no `via:`, fresh `ts:`; `heard` also
+  counts relayed and replayed copies) (`direct_age` in `main.c`, `ci_direct`
+  in `ci.c`: Bluetooth, LAN,
   WiFi, ESP-NOW; never LoRa or rns) as when the station was last heard in
   person, and let the pure step open, extend or close a visit
   (gap 10 min, under 2 min is passing by); `ci_span` writes "3 h 20 min",
   "2 d 4 h", "3 wk 2 d". Any wapp that measures presence (a car, a club, a
   family member) reuses both.
+- **Follow a station by callsign from a wapp** (Check-in `follow_set`,
+  `followed_load`, `is_followed` in `main.c`): `hal_xprs_follow(call,len,on)`
+  and `hal_xprs_followed` (a JSON array) are the core's list, so the wapp
+  keeps no copy of its own; reload it once per tick or page. The native mock
+  (`checkin/tests/native/hal_mock.c`) has both.
 - **Tags on records in a zx store** (Check-in `spots.tags`, `mytags`,
   `each_tag`, `ftag_toggle`): a row keeps its tags as ",a,b," so a filter is
   `tags LIKE '%,a,%'` per chosen tag; the chips are every tag with its count

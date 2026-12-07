@@ -11,6 +11,7 @@
 extern char g_mock_call[16];
 extern char g_mock_dev[16];
 extern char g_owned[200];
+extern char g_follow_list[2048];
 extern uint64_t g_now;
 extern int32_t g_lat, g_lon;
 extern char g_said[512][4096];
@@ -23,7 +24,7 @@ extern char g_fetched[16][96];
 extern int g_fetched_n;
 extern char g_put_token[96];
 extern char g_cmd[4096];
-extern char g_stations[4096];
+extern char g_stations[200000];
 extern char g_history[8192];
 extern char g_names[2048];
 extern char g_station_one[2048];
@@ -356,14 +357,14 @@ static void test_chaser(void)
              "{\"id\":\"X4LAMP\",\"title\":\"X4LAMP\",\"subtitle\":\"LAN\",\"tags\":[],\"kind\":\"device\",\"heard\":{\"ble\":3}}]},"
              "{\"title\":\"Heard this hour (1)\",\"items\":[{\"id\":\"X3FAR1\",\"title\":\"X3FAR1\",\"kind\":\"station\"}]}]");
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("\"id\":\"X3STN1\"") && said("\"action\":\"nearby_checkin\""),
-          "a station in reach, with Check in (the host sends that action as the command)");
+    CHECK(said("\"id\":\"X3STN1\"") && said("\"action\":\"nearby_follow\",\"actionLabel\":\"Follow\""),
+          "a station in reach, with Follow (the host sends that action as the command)");
     CHECK(!said("\"id\":\"X4LAMP\"") && !said("\"id\":\"X3FAR1\""), "no devices, nobody out of reach");
     CHECK(said("\"id\":\"X3BOTH\"") && !said("heard 3 min ago"),
           "heard on Bluetooth 3 minutes ago and on the LAN just now: in reach, by the freshest");
     CHECK(said("\"id\":\"X3LAN1\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\""),
           "only on the LAN: in reach too, said as LAN, no signal");
-    CHECK(said("\"actionLabel\":\"I was here\""), "a station not known to give check-ins: I was here");
+    CHECK(!said("I was here") && !said("nearby_checkin"), "one button: Follow");
     CHECK(!said("\"id\":\"X3OLD1\""), "Bluetooth more than ten minutes ago: not in reach");
     CHECK(said("Bluetooth \xc2\xb7 -61 dBm \xc2\xb7 heard just now"), "how it is heard, its signal, how fresh");
     {
@@ -378,7 +379,7 @@ static void test_chaser(void)
     CHECK(said("\"field\":\"log\",\"sections\":[{\"title\":\"In reach\""),
           "In reach is the first section of the one screen");
     {
-        char keep[4096];
+        static char keep[sizeof g_stations];
         snprintf(keep, sizeof keep, "%s", g_stations);
         snprintf(g_stations, sizeof g_stations, "[{\"title\":\"Heard over the air (0)\",\"items\":[]}]");
         mock_clear();
@@ -389,15 +390,16 @@ static void test_chaser(void)
     }
 
     mock_clear();
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3STN1\"}");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3STN1\"}");
     CHECK(g_aired_n == 1 && strstr(last_aired(), "cmd:checkin scope:local") && strstr(last_aired(), "d:X3STN1"),
           "the ask goes to the core");
     snprintf(ask, sizeof ask, "%s", last_aired());
     CHECK(mock_subscribed("xprs.result") && mock_subscribed("xprs.status.tx"), "listening while it is out");
-    CHECK(said("\"type\":\"ui.snack\"") && said("Asking X3STN1"), "the page says so at once, on the page");
-    CHECK(said("\"action\":\"nearby_asking\",\"actionLabel\":\"Asking...\""), "and the row shows the ask is out");
+    CHECK(said("\"type\":\"ui.snack\"") && said("Following X3STN1"), "the page says so at once, on the page");
+    CHECK(said("\"action\":\"nearby_unfollow\",\"actionLabel\":\"Following\""), "and the row says it is followed");
+    CHECK(!strcmp(g_follow_list, "[\"X3STN1\"]"), "followed in the core, by callsign");
     CHECK(mock_subscribed("core.monitor"), "a page is open: Nearby follows the air");
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3STN1\"}");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3STN1\"}");
     CHECK(g_aired_n == 1, "one ask at a time per station");
 
     /* The page closes before the answer: a new engine still knows the ask. */
@@ -448,8 +450,8 @@ static void test_chaser(void)
         char forged_ask[300], noplace[300], row2[4096];
         ci_build_ask(forged_ask, sizeof forged_ask, "X1CHSR", "X3NOPL", g_now, "local");
         snprintf(g_stations, sizeof g_stations,
-                 "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3NOPL\",\"title\":\"X3NOPL\",\"kind\":\"station\"}]}]");
-        cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3NOPL\"}");
+                 "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3NOPL\",\"title\":\"X3NOPL\",\"kind\":\"station\",\"heard\":{\"ble\":4}}]}]");
+        cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3NOPL\"}");
         char aid[7];
         al_id(last_aired(), al_len(last_aired()), aid);
         snprintf(noplace, sizeof noplace,
@@ -581,13 +583,13 @@ static void test_chaser(void)
     /* A station that never answers. */
     mock_clear();
     snprintf(g_stations, sizeof g_stations,
-             "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3MUTE\",\"title\":\"X3MUTE\",\"kind\":\"station\"}]}]");
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3MUTE\"}");
+             "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3MUTE\",\"title\":\"X3MUTE\",\"kind\":\"station\",\"heard\":{\"lan\":4}}]}]");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3MUTE\"}");
     al_id(last_aired(), al_len(last_aired()), id);
     char st[160];
     snprintf(st, sizeof st, "{\"id\":\"%s\",\"peer\":\"X3MUTE\",\"state\":\"unanswered\"}", id);
     event("xprs.status.tx", st);
-    CHECK(said("X3MUTE did not answer"), "silence is reported, by the core's courier");
+    CHECK(said("X3MUTE gives no check-in. Your visit is kept."), "silence is reported, by the core's courier; the visit stays");
     g_now += 600;
     event("xprs.message", "{\"type\":\"message\",\"call\":\"X9OTHR\",\"content\":\"hi\"}");
     CHECK(!mock_subscribed("xprs.result") && !mock_subscribed("xprs.message"), "nothing out: listening to nothing");
@@ -726,7 +728,7 @@ static int round_trip(const char *chaser, const char *station, int automatic)
     int before = g_aired_n;
     if (!automatic) {
         char c[120];
-        snprintf(c, sizeof c, "{\"command\":\"nearby_checkin\",\"log_id\":\"%s\"}", station);
+        snprintf(c, sizeof c, "{\"command\":\"nearby_follow\",\"log_id\":\"%s\"}", station);
         cmd(c);
     }
     if (g_aired_n == before) return 0;
@@ -916,25 +918,54 @@ static void heard_lan(const char *call, int age)
 
 /* In direct contact over the LAN: a station that gives no check-ins is a
  * place all the same, and one that does checks in over the LAN. */
+/* A busy LAN, as the desktop app heard it (2026-12-07): forty-odd people
+ * and stations, each row with its place, its kind and its tags, in three
+ * sections. Far past 32 KB: the list must still be read. */
+static void heard_crowd(const char *station)
+{
+    char *o = g_stations;
+    size_t cap = sizeof g_stations, k = 0;
+    k += snprintf(o + k, cap - k, "[{\"title\":\"Heard over the air (61)\",\"items\":[");
+    for (int i = 0; i < 90; i++)
+        k += snprintf(o + k, cap - k,
+            "{\"id\":\"X1P%03d\",\"title\":\"X1P%03d\",\"subtitle\":\"LAN - 12 packets - \\\"Someone with a long name\\\"\","
+            "\"tags\":[\"just now\",\"LAN\",\"peers 4\",\"up 3d\",\"life 2y\"],\"heard\":{\"lan\":%d,\"rns\":40},"
+            "\"lat\":38.7071,\"lon\":-9.1393,\"posTs\":1765000000,\"kind\":\"user\",\"nick\":\"Person number %d with a long nickname\","
+            "\"role\":\"person\",\"pad\":\"................................................................................................................................................................................................\"},",
+            i, i, 5 + i, i);
+    k += snprintf(o + k, cap - k,
+        "{\"id\":\"X3LORA\",\"title\":\"X3LORA\",\"kind\":\"station\",\"heard\":{\"lan\":3,\"lora\":5},\"direct\":{\"lora\":5}},"
+        "{\"id\":\"%s\",\"title\":\"%s\",\"kind\":\"station\",\"heard\":{\"lan\":9,\"rns\":2},\"direct\":{\"lan\":9},\"tags\":[\"LAN\"]}]},"
+        "{\"title\":\"Heard this hour (0)\",\"items\":[]}]", station, station);
+}
+
 static void test_contacts(void)
 {
     g_now += 3 * 86400;
     as("X1CHSR");
+    heard_crowd("X3BUSY");
+    CHECK(strlen(g_stations) > 40000, "the crowd is past 32 KB");
+    printf("crowd: %zu bytes\n", strlen(g_stations));
+    mock_clear();
+    cmd("{\"command\":\"ready\"}");
+    CHECK(said("\"id\":\"X3BUSY\""), "a busy LAN: the station heard now is in reach, after ninety rows");
+    CHECK(!said("\"id\":\"X1P0"), "people are not places: no person in reach");
+    CHECK(!said("\"id\":\"X3LORA\""), "a LoRa board a neighbour re-aired onto the LAN is not in front of us");
     heard_lan("X3HOME", 4);
     mock_clear();
     cmd("{\"command\":\"ready\"}");
     CHECK(said("\"id\":\"X3HOME\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\"") &&
-          said("\"actionLabel\":\"I was here\""),
-          "a station on the LAN, not known to give check-ins, is in reach with I was here");
+          said("\"actionLabel\":\"Follow\""),
+          "a station on the LAN, not known to give check-ins, is in reach with Follow");
 
     mock_clear();
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3HOME\"}");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3HOME\"}");
     CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), "scope:local"),
           "it is asked all the same: it may give check-ins");
     CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME' AND link = 'lan'", 0, "n") == 1,
           "the contact is kept at once, with its link");
-    CHECK(one_u("SELECT auto FROM spots WHERE call = 'X3HOME'", 0, "auto") == 0,
-          "a place, its check-ins not automatic: it may give none");
+    CHECK(one_u("SELECT auto FROM spots WHERE call = 'X3HOME'", 0, "auto") == 1 && strstr(g_follow_list, "\"X3HOME\""),
+          "followed: a place, counted by itself from now on");
     {
         char id[7], row_[200];
         al_id(last_aired(), al_len(last_aired()), id);
@@ -946,9 +977,19 @@ static void test_contacts(void)
     mock_clear();
     cmd("{\"command\":\"ready\"}");
     CHECK(said("\"id\":\"st:X3HOME\"") && said("Been here over LAN"), "the place says how you were there");
-    CHECK(said("you were here today"), "and the row in reach that you were");
+    CHECK(said("here today") && said("\"action\":\"nearby_unfollow\",\"actionLabel\":\"Following\""),
+          "and the row in reach says you were, and that you follow it");
     CHECK(said("{\"id\":\"in-person\""), "it counts as in person");
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3HOME\"}");
+    {
+        char want[120];
+        unsigned long long places = one_u("SELECT COUNT(*) AS n FROM spots", 0, "n");
+        snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Stations\",\"value\":\"%llu\"", places);
+        CHECK(places >= 1 && said(want), "Stations visited counts the places, this one too");
+    }
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
+    CHECK(said("\"field\":\"detail\"") && said("\"id\":\"st:X3HOME\""), "Stations visited lists a place you were at without a check-in");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3HOME\"}");
     CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME'", 0, "n") == 1, "one contact a day");
     memset(g_pend, 0, sizeof g_pend);
 
@@ -958,17 +999,30 @@ static void test_contacts(void)
     g_now += 900; heard_nobody(); module_tick();
     CHECK(one_u("SELECT COUNT(*) AS n FROM visits WHERE call = 'X3HOME'", 0, "n") == 1, "a visit over the LAN");
 
-    /* The next day: no automatic asks to a station that never answered. */
+    /* The next day, still followed: the day's contact and one ask, by
+     * themselves; a station that never answered is not asked again that day. */
     g_now += 86400;
     heard_lan("X3HOME", 3);
     mock_clear();
     module_tick();
-    CHECK(g_aired_n == 0, "no automatic ask where only a contact was kept");
+    CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3HOME") && !said("Asking"), "followed: asked by itself, quietly, once");
+    CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME'", 0, "n") == 2, "and the day's contact kept by itself");
+    memset(g_pend, 0, sizeof g_pend);
+    mock_clear();
+    g_now += 1900; heard_lan("X3HOME", 3); module_tick();
+    CHECK(g_aired_n == 0, "a station that never answered: once a day");
+
+    /* Unfollow: nothing is counted by itself any more. */
+    cmd("{\"command\":\"nearby_unfollow\",\"nearby_id\":\"X3HOME\"}");
+    CHECK(!strstr(g_follow_list, "X3HOME") && said("\"actionLabel\":\"Follow\""), "unfollowed in the core, and the row offers Follow again");
+    g_now += 86400; heard_lan("X3HOME", 3); mock_clear(); module_tick();
+    CHECK(g_aired_n == 0 && one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME'", 0, "n") == 2,
+          "not followed: no ask, no contact");
 
     /* A station that does give check-ins answers over the LAN: in person. */
     heard_lan("X3DESK", 2);
     mock_clear();
-    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3DESK\"}");
+    cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3DESK\"}");
     {
         char row_[4096], ask[300], cert[300];
         ci_ask_t a;

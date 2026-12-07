@@ -11,8 +11,8 @@
  *
  *   Check-in    one screen: the score as tiles (tap one for what it
  *               counts), the stations in direct contact (Bluetooth or
- *               the LAN) with Check in, then your PLACES, one row per
- *               station you checked in at or were in direct contact with,
+ *               the LAN, never through a relay) with Follow, then your
+ *               PLACES, one row per station you follow or checked in at,
  *               with the visits and the time spent in its range. Tags over
  *               the list filter it: the kind of place a station says it is
  *               (its check-in point's tag:, ~50 kinds in ci.c), automatic
@@ -27,11 +27,12 @@
  *               the station gives the check-ins itself, an ESP32 as a
  *               server or a phone, and this wapp only sets it up.
  *
- * The first check-in at a station is asked by hand; after that this wapp
- * asks once a day by itself while the station is in direct contact, until
- * the person turns that off for the place. A station that gives no
- * check-ins is still a place: asking it records the contact (when, over
- * which link), the presence the person had there, without a certificate. Time in range is the core's:
+ * A station is FOLLOWED (hal_xprs_follow, the core's follow by callsign:
+ * the person's one list, the one the Mesh wapp shows too). While a
+ * followed station is in direct contact this wapp checks in there once a
+ * day by itself, keeps the day's contact (when, over which link: the
+ * person's own record of being there, for a station that gives no
+ * check-ins) and counts the time spent together. Unfollow stops all three. Time in range is the core's:
  * every three minutes hal_xprs_stations says how long ago each station was
  * heard on each radio, and ci_visit_step turns that into visits.
  *
@@ -471,6 +472,8 @@ static void row(const char *id, const char *title, const char *sub_,
 
 static int contact_today(const char *call);
 static int contact_note(const char *station);
+static int is_followed(const char *call);
+static void followed_load(void);
 static const char *entry_value(const char *col, const char *v);
 
 static int log_count_for(const char *call)
@@ -529,7 +532,12 @@ static int direct_age(const char *item, char *link, unsigned cap)
     char heard[160];
     int best = -1;
     if (link) link[0] = 0;
-    if (!al_json_obj(item, "heard", heard, sizeof heard)) return -1;
+    /* "direct": heard from its own transmitter (no via:). "heard" counts a
+     * copy a neighbour re-aired onto the LAN too: a LoRa board two
+     * kilometres away read as "on the LAN" (desktop, 2026-12-07). "heard"
+     * only from a core that does not say "direct" yet. */
+    if (!al_json_obj(item, "direct", heard, sizeof heard) &&
+        !al_json_obj(item, "heard", heard, sizeof heard)) return -1;
     for (unsigned i = 0; i < sizeof bearers / sizeof bearers[0]; i++) {
         int age = json_int(heard, bearers[i], -1);
         if (age < 0 || !ci_direct(bearers[i]) || (best >= 0 && age >= best)) continue;
@@ -539,24 +547,47 @@ static int direct_age(const char *item, char *link, unsigned cap)
     return best;
 }
 
-static int gather_reach(void)
+/* The core's station list (hal_xprs_stations), whole. A busy LAN is forty
+ * stations and more, in three sections, each row with its place and tags:
+ * well past 32 KB, and the host answers a buffer too small with nothing
+ * (a negative size), which left In reach empty with forty stations heard.
+ * [sec] gets its first section, the stations heard now. 1 when read. */
+static char g_st[262144];
+static char g_st_now[131072];
+static int stations_now(void)
 {
-    int32_t n = hal_xprs_stations(g_big, sizeof g_big - 1);
-    int count = 0;
-    if (n <= 0) return 0;
-    g_big[n] = 0;
-    const char *p = g_big;
+    int32_t n = hal_xprs_stations(g_st, sizeof g_st - 1);
+    if (n <= 0) {
+        if (n < 0) {
+            char m[80] = "station list too big: ";
+            al_cat_u(m, (unsigned long long)(-n), sizeof m);
+            log_host(m);
+        }
+        return 0;
+    }
+    g_st[n] = 0;
+    const char *p = g_st;
     while (*p && *p != '[') p++;
     if (*p == '[') p++;
+    return al_json_next(p, g_st_now, sizeof g_st_now) != 0;
+}
+
+static int gather_reach(void)
+{
+    int count = 0;
     /* The first section is what is heard now; the others are older. */
-    if (!al_json_next(p, g_obj, sizeof g_obj)) return 0;
-    const char *it = al_json_arr(g_obj, "items");
-    static char item[1024];
+    if (!stations_now()) return 0;
+    const char *it = al_json_arr(g_st_now, "items");
+    static char item[4096];
     while (count < NEAR_MAX && it && (it = al_json_next(it, item, sizeof item)) != 0) {
         char id[16], kind[12], link[8];
         al_json(item, "id", id, sizeof id);
         al_json(item, "kind", kind, sizeof kind);
-        if (!id[0] || al_eq(kind, "device") || al_eq(id, g_me)) continue;
+        /* A place to check in is a station: not a person (user, X1),
+         * not a thing (device), not this device. A row the core has no
+         * kind for yet is a station when its callsign says so (X3). */
+        if (!id[0] || al_eq(id, g_me)) continue;
+        if (!al_eq(kind, "station") && !(!kind[0] && al_starts(id, "X3"))) continue;
         int age = direct_age(item, link, sizeof link);
         if (age < 0 || age > REACH_S) continue;
         al_cpy(g_near[count].id, id, sizeof g_near[count].id);
@@ -605,16 +636,11 @@ static void reach_section(int *any)
         if (had) {
             al_cat_u(tag2, (unsigned long long)had, sizeof tag2);
             al_cat(tag2, had == 1 ? " check-in" : " check-ins", sizeof tag2);
-        } else if (contact_today(id)) al_cpy(tag2, "you were here today", sizeof tag2);
-        int asking = 0;
-        for (int q = 0; q < PEND_MAX; q++)
-            if (g_pend[q].id[0] && al_eq(g_pend[q].station, id)) asking = 1;
-        /* Any station in direct contact is a place to be: one not known to
-         * give check-ins is asked all the same (it may), and the contact
-         * is kept either way (do_checkin). */
-        if (asking) row(id, id, sub_, tag, tag2, "", id, "nearby_asking", "Asking...");
-        else row(id, id, sub_, tag, tag2, "", id, "nearby_checkin",
-                 g_near[i].known ? "Check in" : "I was here");
+        } else if (contact_today(id)) al_cpy(tag2, "here today", sizeof tag2);
+        /* Follow: check in by itself and count the time here; Following
+         * says it does, and a tap stops it. */
+        if (is_followed(id)) row(id, id, sub_, tag, tag2, "", id, "nearby_unfollow", "Following");
+        else row(id, id, sub_, tag, tag2, "", id, "nearby_follow", "Follow");
     }
     section_end();
 }
@@ -841,9 +867,7 @@ static void on_result(const char *row_)
         db_exec("INSERT OR REPLACE INTO stations (call, last) VALUES (?, ?)", 1);
         fetch_badge(c.file);
         /* Its place: the next check-ins there are automatic (the first one
-         * was asked by hand, this one), until the person turns that off. A
-         * place made by a contact had them off: this first one turns them on. */
-        if (first_here) { p_begin(); p_str(station); p_end(); db_exec("UPDATE spots SET auto = 1 WHERE call = ?", 1); }
+         * was asked by hand, this one), until the person turns that off. */
         spot_refresh(station, "");
         spots_types();
         /* The greeting, if the owner wrote one, follows as a message. */
@@ -1027,7 +1051,9 @@ static void push_stats(void)
 {
     char total[12], stations[12], local[12], events[12], badges[12];
     count("SELECT COUNT(*) AS n FROM log", total, sizeof total);
-    count("SELECT COUNT(DISTINCT station) AS n FROM log", stations, sizeof stations);
+    /* A station visited is a place: checked in at, or been at in direct
+     * contact (a station that gives no check-ins). */
+    count("SELECT COUNT(*) AS n FROM spots", stations, sizeof stations);
     count("SELECT COUNT(*) AS n FROM log WHERE grade = 'local'", local, sizeof local);
     count("SELECT COUNT(DISTINCT title) AS n FROM log WHERE title != ''", events, sizeof events);
     count("SELECT COUNT(DISTINCT badge) AS n FROM log WHERE badge != ''", badges, sizeof badges);
@@ -1206,7 +1232,21 @@ static void push_detail(const char *what, int open)
     section_begin("", &any);
     if (al_eq(what, "total")) { al_cpy(title, "Check-ins", sizeof title); n = log_rows("", 0); }
     else if (al_eq(what, "local")) { al_cpy(title, "In person", sizeof title); n = log_rows("grade = 'local'", 0); }
-    else if (al_eq(what, "stations")) { al_cpy(title, "Stations visited", sizeof title); n = group_rows("station", "", "st:"); }
+    else if (al_eq(what, "stations")) {
+        /* The stations checked in at, with their counts; then the ones
+         * been at in direct contact without a check-in (a place each). */
+        al_cpy(title, "Stations visited", sizeof title);
+        n = group_rows("station", "", "st:");
+        if (db_query("SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts"
+                     " FROM spots WHERE checkins = 0 AND contacts > 0 ORDER BY last DESC LIMIT 200", 0)) {
+            static char rows_[24576];
+            al_cpy(rows_, g_rows, sizeof rows_);
+            const char *p = rows_;
+            while (*p && *p != '[') p++;
+            if (*p == '[') p++;
+            while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) { spot_row(); n++; }
+        }
+    }
     else if (al_eq(what, "events")) { al_cpy(title, "Events attended", sizeof title); n = group_rows("title", "title != ''", "ev:"); }
     else if (al_eq(what, "badges")) { al_cpy(title, "Badges collected", sizeof title); n = group_rows("badge", "badge != ''", "st:"); }
     else if (al_eq(what, "streak")) {
@@ -1346,6 +1386,7 @@ static int ftag_on(const char *label);
  * that tag is chosen. */
 static void push_log(void)
 {
+    followed_load();
     push_stats();
     push_chips();
     rows_begin("log");
@@ -2046,9 +2087,8 @@ static int contact_today(const char *call)
 }
 
 /* The person is in direct contact with [station] now: keep it, once a day,
- * with the link it is heard on. A place it was not yet is made, its
- * check-ins NOT automatic (it may give none: no asking it all day); the
- * first certificate there turns them on (on_result). 1 when kept. */
+ * with the link it is heard on (a followed station; a check-in asked).
+ * 1 when it is in direct contact now. */
 static int contact_note(const char *station)
 {
     int count = gather_reach(), k = 0;
@@ -2068,6 +2108,61 @@ static int contact_note(const char *station)
             " secs, vstart, vlast, vrssi, atry, tags, contacts) VALUES (?, '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ',', 0)", 1);
     spot_refresh(station, "");
     return 1;
+}
+
+/* The core's follow list (hal_xprs_followed), read once per pass:
+ * ["X3N5K5",...]. */
+static char g_followed[4096];
+static void followed_load(void)
+{
+    int32_t n = hal_xprs_followed(g_followed, sizeof g_followed - 1);
+    if (n < 0) n = 0;
+    g_followed[n] = 0;
+}
+static int is_followed(const char *call)
+{
+    char k[24] = "\"";
+    al_cat(k, call, sizeof k);
+    al_cat(k, "\"", sizeof k);
+    for (const char *q = g_followed; *q; q++) if (al_starts(q, k)) return 1;
+    return 0;
+}
+
+static int checked_in_today(const char *call);
+static void do_checkin_auto(const char *call);
+static int pend_asking(const char *call)
+{
+    for (int q = 0; q < PEND_MAX; q++) if (g_pend[q].id[0] && al_eq(g_pend[q].station, call)) return 1;
+    return 0;
+}
+
+/* Follow [call] (on) or stop (off). Following is the core's follow by
+ * callsign; the place is made (or kept, with its history) and its
+ * automatic check-ins follow the switch. In direct contact now: the day's
+ * contact is kept and the day's check-in asked at once, quietly. */
+static void follow_set(const char *call, int on)
+{
+    if (!call[0]) return;
+    hal_xprs_follow(call, al_len(call), on);
+    followed_load();
+    p_begin(); p_str(call); p_end();
+    db_exec("INSERT OR IGNORE INTO spots (call, nick, type, auto, checkins, here, first, last, visits,"
+            " secs, vstart, vlast, vrssi, atry, tags, contacts) VALUES (?, '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ',', 0)", 1);
+    p_begin(); p_int(on ? 1 : 0); p_str(call); p_end();
+    db_exec("UPDATE spots SET auto = ? WHERE call = ?", 1);
+    if (on && contact_note(call) && !checked_in_today(call) && !pend_asking(call)) {
+        /* Asked because the person tapped Follow: its answer is told
+         * (asked_automatically says no), and the tick does not ask again
+         * before AUTO_RETRY_S (a station known to give check-ins) or
+         * tomorrow (any other). */
+        unsigned long long now = now_s();
+        p_begin(); p_int(now > 121 ? now - 121 : 0); p_str(call); p_end();
+        db_exec("UPDATE spots SET atry = ? WHERE call = ?", 1);
+        g_quiet = 1;
+        do_checkin(call);
+        g_quiet = 0;
+    }
+    spot_refresh(call, "");
 }
 
 static int checked_in_today(const char *call)
@@ -2096,17 +2191,15 @@ static int asked_automatically(const char *call, unsigned long long asked_at)
 /* One look at who the core heard in direct contact (Bluetooth, the LAN): open, extend and close
  * the visits of every place, and ask for the day's check-in where it is
  * automatic. [stations] is hal_xprs_stations' answer. */
-static void visits_sample_json(const char *stations)
+static void visits_sample_now(void)
 {
+    followed_load();
     static struct { char call[16]; int age, rssi; } h[NEAR_MAX];
     int nh = 0;
-    const char *p = stations;
-    while (*p && *p != '[') p++;
-    if (*p == '[') p++;
-    static char sec[24576];
-    if (al_json_next(p, sec, sizeof sec)) {          /* heard in the last minutes */
-        const char *it = al_json_arr(sec, "items");
-        static char item[1024];
+    const char *p;
+    if (stations_now()) {                             /* heard in the last minutes */
+        const char *it = al_json_arr(g_st_now, "items");
+        static char item[4096];
         while (nh < NEAR_MAX && it && (it = al_json_next(it, item, sizeof item)) != 0) {
             char id[16];
             al_json(item, "id", id, sizeof id);
@@ -2136,7 +2229,14 @@ static void visits_sample_json(const char *stations)
         if (al_json(o, "vlast", v, sizeof v)) last = u_of(v);
         if (al_json(o, "vrssi", v, sizeof v)) rssi = -(int)u_of(v);
         if (al_json(o, "atry", v, sizeof v)) atry = u_of(v);
-        if (al_json(o, "auto", v, sizeof v)) is_auto = u_of(v) != 0;
+        /* Automatic here is following it: the core's list decides (the
+         * Mesh wapp unfollows too); the place's copy follows it. */
+        is_auto = is_followed(call);
+        if (al_json(o, "auto", v, sizeof v) && (u_of(v) != 0) != is_auto) {
+            p_begin(); p_int(is_auto ? 1 : 0); p_str(call); p_end();
+            db_exec("UPDATE spots SET auto = ? WHERE call = ?", 1);
+            spot_refresh(call, "");
+        }
         int k = 0;
         while (k < nh && !al_eq(h[k].call, call)) k++;
         unsigned long long heard_at = k < nh && (unsigned long long)h[k].age <= now ? now - (unsigned long long)h[k].age : 0;
@@ -2152,26 +2252,19 @@ static void visits_sample_json(const char *stations)
             p_begin(); p_int(start); p_int(last); p_int((unsigned long long)(rssi < 0 ? -rssi : rssi)); p_str(call); p_end();
             db_exec("UPDATE spots SET vstart = ?, vlast = ?, vrssi = ? WHERE call = ?", 1);
         }
-        /* The day's check-in, when it is automatic here and the station is
-         * in reach now. */
-        if (is_auto && k < nh && h[k].age <= AUTO_FRESH_S && now >= atry + AUTO_RETRY_S &&
-            !checked_in_today(call)) {
-            int asking = 0;
-            for (int q = 0; q < PEND_MAX; q++) if (g_pend[q].id[0] && al_eq(g_pend[q].station, call)) asking = 1;
-            if (!asking) do_checkin_auto(call);
+        /* Followed and in direct contact now: the day's contact, and the
+         * day's check-in. A station known to give check-ins is asked again
+         * each half hour until it gives today's; any other once a day (it
+         * may never answer, and an ask is air everybody shares). */
+        if (is_auto && k < nh && h[k].age <= AUTO_FRESH_S) {
+            contact_note(call);
+            int again = known_station(call) ? now >= atry + AUTO_RETRY_S : atry < today_start();
+            if (again && !checked_in_today(call) && !pend_asking(call)) do_checkin_auto(call);
         }
     }
 }
 
-static void visits_sample(void)
-{
-    int32_t n = hal_xprs_stations(g_big, sizeof g_big - 1);
-    if (n <= 0 || n >= (int32_t)sizeof g_big) return;
-    g_big[n] = 0;
-    static char copy[32768];
-    al_cpy(copy, g_big, sizeof copy);
-    visits_sample_json(copy);
-}
+static void visits_sample(void) { visits_sample_now(); }
 
 /* Seconds in range at [call] since [from] (0: ever), the open visit too. */
 static unsigned long long secs_since(const char *call, unsigned long long from)
@@ -2337,7 +2430,7 @@ static void tag_name(const char *label, char *out, unsigned cap)
     if (al_eq(label, "badge")) { al_cpy(out, "Badges", cap); return; }
     if (al_eq(label, "in-person")) { al_cpy(out, "In person", cap); return; }
     if (al_eq(label, "by-radio")) { al_cpy(out, "By radio", cap); return; }
-    if (al_eq(label, "auto")) { al_cpy(out, "Automatic", cap); return; }
+    if (al_eq(label, "auto")) { al_cpy(out, "Following", cap); return; }
     al_cpy(out, label, cap);
 }
 
@@ -2961,7 +3054,7 @@ static void push_about_station(const char *call)
         mine_section("You there");
         d_item("Events", evs);
     }
-    /* Time in its Bluetooth range, as the core heard it. */
+    /* Time in direct contact, as the core heard it. */
     unsigned long long visits = 0, vstart = 0, vlast = 0;
     int is_auto = 0;
     char tags[400] = "";
@@ -2970,7 +3063,8 @@ static void push_about_station(const char *call)
         p_begin(); p_str(call); p_end(); visits = one_u("SELECT visits FROM spots WHERE call = ?", 1, "visits");
         p_begin(); p_str(call); p_end(); vstart = one_u("SELECT vstart FROM spots WHERE call = ?", 1, "vstart");
         p_begin(); p_str(call); p_end(); vlast = one_u("SELECT vlast FROM spots WHERE call = ?", 1, "vlast");
-        p_begin(); p_str(call); p_end(); is_auto = one_u("SELECT auto FROM spots WHERE call = ?", 1, "auto") != 0;
+        followed_load();
+        is_auto = is_followed(call);
         p_begin(); p_str(call); p_end(); db_one("SELECT tags FROM spots WHERE call = ?", 1, "tags", tags, sizeof tags);
         d_section("Time here");
         unsigned long long now = now_s();
@@ -3700,19 +3794,26 @@ static void on_command(void)
         return;
     }
     if (al_eq(cmd, "nearby_refresh")) { push_events(); push_map(); return; }
-    if (al_eq(cmd, "nearby_asking")) {
-        toast("info", "Still waiting for an answer.");
-        return;
-    }
-    if (al_eq(cmd, "nearby_checkin") || al_eq(cmd, "nearby_tap")) {
-        /* The button on a row of the one list sends that row as log_id. */
+    if (al_eq(cmd, "nearby_follow") || al_eq(cmd, "nearby_unfollow")) {
+        int on = al_eq(cmd, "nearby_follow");
         if ((!al_json(g_buf, "log_id", id, sizeof id) || !id[0]) &&
             (!al_json(g_buf, "nearby_id", id, sizeof id) || !id[0])) return;
-        /* A station or event further down the list opens its sheet; a
-         * station in reach is checked in at. */
-        if (al_starts(id, "st:")) point_sheet(id + 3);
-        else if (al_starts(id, "ev:")) event_sheet(id + 3);
-        else do_checkin(id);
+        follow_set(id, on);
+        char b[160];
+        al_cpy(b, on ? "Following " : "Stopped following ", sizeof b);
+        al_cat(b, id, sizeof b);
+        al_cat(b, on ? ": check-ins and the time here are counted by themselves." : ".", sizeof b);
+        toast(on ? "success" : "info", b);
+        push_log();
+        return;
+    }
+    if (al_eq(cmd, "nearby_tap")) {
+        /* A row of the one list: a station (in reach or a place) opens its
+         * sheet, an event its own. Checking in is Follow's (follow_set). */
+        if ((!al_json(g_buf, "log_id", id, sizeof id) || !id[0]) &&
+            (!al_json(g_buf, "nearby_id", id, sizeof id) || !id[0])) return;
+        if (al_starts(id, "ev:")) event_sheet(id + 3);
+        else point_sheet(al_starts(id, "st:") ? id + 3 : id);
         return;
     }
     if (al_eq(cmd, "set_chase")) {
@@ -3764,10 +3865,9 @@ static void on_command(void)
         char v[8];
         if (!al_starts(g_about, "st:")) return;
         al_json(g_buf, "a_auto", v, sizeof v);
-        p_begin(); p_int(al_eq(v, "true") ? 1 : 0); p_str(g_about + 3); p_end();
-        db_exec("UPDATE spots SET auto = ? WHERE call = ?", 1);
-        spot_refresh(g_about + 3, "");
-        toast("info", al_eq(v, "true") ? "Checked in automatically here, once a day." : "Check in here by hand.");
+        follow_set(g_about + 3, al_eq(v, "true"));
+        toast("info", al_eq(v, "true") ? "Following: checked in by itself once a day, the time here counted."
+                                       : "Not following: nothing is counted here by itself.");
         push_log();
         return;
     }
@@ -4014,6 +4114,24 @@ static void drain_events(void)
     }
 }
 
+/* 0.11: a place's automatic check-ins became following its station (the
+ * core's list). The places that were automatic are followed, once. */
+static void follow_migrate(void)
+{
+    if (kv_bool("follow_v1", 0)) return;
+    if (db_query("SELECT call FROM spots WHERE auto = 1 LIMIT 500", 0)) {
+        static char rows_[16384];
+        al_cpy(rows_, g_rows, sizeof rows_);
+        const char *p = rows_;
+        while (*p && *p != '[') p++;
+        if (*p == '[') p++;
+        char o[120], c[16];
+        while ((p = al_json_next(p, o, sizeof o)) != 0)
+            if (al_json(o, "call", c, sizeof c) && c[0]) hal_xprs_follow(c, al_len(c), 1);
+    }
+    kv_put_bool("follow_v1", 1);
+}
+
 /* ── entry points ─────────────────────────────────────────────────────── */
 int32_t module_init(void)
 {
@@ -4028,6 +4146,7 @@ int32_t module_init(void)
     listen_update();
     migrate_point();
     spots_backfill();
+    follow_migrate();
     spots_types();
     visits_sample();
     push_all();

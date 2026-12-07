@@ -159,7 +159,7 @@ void mock_event(const char *topic, const char *json)
 }
 
 /* ── stations and the archive ── */
-char g_stations[4096] = "[{\"title\":\"Heard over the air (0)\",\"items\":[]}]";
+char g_stations[200000] = "[{\"title\":\"Heard over the air (0)\",\"items\":[]}]";
 int32_t hal_xprs_stations(char *out, uint32_t cap)
 {
     uint32_t n = strlen(g_stations);
@@ -174,6 +174,37 @@ int32_t hal_xprs_position(char *out, uint32_t cap)
     uint32_t n = strlen(g_shared);
     if (n > cap) return -(int32_t)n;
     memcpy(out, g_shared, n);
+    return (int32_t)n;
+}
+/* The stations followed by callsign, as the core lists them. */
+char g_follow_list[2048] = "[]";
+int32_t hal_xprs_follow(const char *c, uint32_t cl, int32_t on)
+{
+    char w[40], k[44], out[2048] = "[";
+    if (!cl || cl >= 24) return -1;
+    memcpy(w, c, cl); w[cl] = 0;
+    snprintf(k, sizeof k, "\"%s\"", w);
+    /* rebuild without it, then add when on */
+    const char *p = g_follow_list;
+    int first = 1;
+    while ((p = strchr(p, '"')) != 0) {
+        const char *e = strchr(p + 1, '"');
+        if (!e) break;
+        char item[44];
+        snprintf(item, sizeof item, "%.*s", (int)(e - p + 1), p);
+        if (strcmp(item, k)) { if (!first) strcat(out, ","); strcat(out, item); first = 0; }
+        p = e + 1;
+    }
+    if (on) { if (!first) strcat(out, ","); strcat(out, k); }
+    strcat(out, "]");
+    strcpy(g_follow_list, out);
+    return 0;
+}
+int32_t hal_xprs_followed(char *out, uint32_t cap)
+{
+    uint32_t n = (uint32_t)strlen(g_follow_list);
+    if (n > cap) return -(int32_t)n;
+    memcpy(out, g_follow_list, n);
     return (int32_t)n;
 }
 /* The types followed, comma-separated, in the order asked. */
