@@ -1,6 +1,7 @@
 {
   "id": "tools.xprs.devices",
-  "version": "1.5.6",
+  "version": "1.5.7",
+  "background": true,
   "kind": "app",
   "title": "Devices",
   "description": "Find, set up and look after the stations and equipment around you.",

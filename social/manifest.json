@@ -1,6 +1,7 @@
 {
   "id": "tools.xprs.social",
-  "version": "0.5.15",
+  "version": "0.5.16",
+  "background": true,
   "kind": "app",
   "title": "Status",
   "description": "Post a status and see what people around you are saying.",
