@@ -360,14 +360,19 @@ void module_handle_event(void) {
      * filter, a hub address, a settings toggle. It was 4 KB to hold a composed
      * DM body, and that composition is gone. */
     static char buf[2048];   /* a command carries every scalar field of the page */
-    if (hal_msg_available() == 0) return;
-    uint32_t n = hal_msg_recv(buf, sizeof(buf) - 1);
-    if (n == 0) return;
-    buf[n] = '\0';
+    /* Every message waiting, not one per wake: one read per call left the
+     * map's setViewport queued behind a command until some later event. */
+    while (hal_msg_available() > 0) {
+        uint32_t n = hal_msg_recv(buf, sizeof(buf) - 1);
+        if (n == 0) return;
+        buf[n] = '\0';
 
-    char cmd[64];
-    if (json_str(buf, "command", cmd, sizeof(cmd))) {
-        if (!browse_command(cmd, buf)) handle_command(cmd, buf);
+        char cmd[64];
+        if (json_str(buf, "command", cmd, sizeof(cmd))) {
+            if (!browse_command(cmd, buf)) handle_command(cmd, buf);
+        } else if (json_str(buf, "type", cmd, sizeof(cmd)) && str_eq(cmd, "setViewport")) {
+            browse_viewport(buf);
+        }
     }
 }
 

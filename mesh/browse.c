@@ -416,8 +416,44 @@ static void push_list(void)
     push_kinds();
 }
 
-/* The map: the markers anew (the SDK's), and the first time where this
- * phone says it is, else the whole world. */
+/* Where the map was left ("lat,lon,zoom"), kept across visits and restarts:
+ * it opens there again, the globe as the globe (asked 2026-12-07). The host
+ * says it after every pan or zoom (setViewport); kept only when it changed. */
+static char g_left[80];
+
+/* "lat,lon,zoom" into its three parts; 0 when it is not that. */
+static int view_parts(const char *view, char part[3][24])
+{
+    int f = 0;
+    unsigned j = 0;
+    for (const char *q = view; ; q++) {
+        if (*q == ',' || !*q) {
+            part[f][j] = 0;
+            if (++f == 3 || !*q) break;
+            j = 0;
+        } else if (j + 1 < 24) part[f][j++] = *q;
+    }
+    return f == 3;
+}
+
+void browse_viewport(const char *msg)
+{
+    if (!g_fitted) return;           /* the map's own first report, before ours */
+    char lat[24], lon[24], z[8], v[80];
+    if (!al_json(msg, "lat", lat, sizeof lat) || !al_json(msg, "lon", lon, sizeof lon) ||
+        !al_json(msg, "zoom", z, sizeof z)) return;
+    al_cpy(v, lat, sizeof v);
+    al_cat(v, ",", sizeof v);
+    al_cat(v, lon, sizeof v);
+    al_cat(v, ",", sizeof v);
+    al_cat(v, z, sizeof v);
+    if (al_eq(v, g_left)) return;
+    al_cpy(g_left, v, sizeof g_left);
+    hal_kv_set("view", 4, g_left, al_len(g_left));
+}
+
+/* The map: the markers anew (the SDK's), and the first time where it was
+ * left, else where this phone says it is, else the whole world. */
 static void push_map(void)
 {
     g_map_dirty = 0;
@@ -427,6 +463,25 @@ static void push_map(void)
     wst_status();
     if (g_fitted) return;
     g_fitted = 1;
+    if (!g_left[0]) {
+        int k = hal_kv_get("view", 4, g_left, sizeof g_left - 1);
+        g_left[k > 0 ? k : 0] = 0;
+    }
+    if (g_left[0]) {
+        /* "lat,lon,zoom" back into ui.map.viewport. */
+        char m[160] = "{\"type\":\"ui.map.viewport\",\"lat\":";
+        char part[3][24];
+        if (view_parts(g_left, part)) {
+            al_cat(m, part[0], sizeof m);
+            al_cat(m, ",\"lon\":", sizeof m);
+            al_cat(m, part[1], sizeof m);
+            al_cat(m, ",\"zoom\":", sizeof m);
+            al_cat(m, part[2], sizeof m);
+            al_cat(m, "}", sizeof m);
+            say(m);
+            return;
+        }
+    }
     char p[96], pos[48];
     int n = hal_xprs_position(p, sizeof p - 1);
     if (n > 0) {
@@ -925,8 +980,10 @@ void browse_init(void)
     heard_sync(0);
     push_list();
     /* A JSON page has no "ready" (only an HTML one sends it): the page is
-     * open when the wapp starts, so its map is drawn now. */
+     * open when the wapp starts, so its map is drawn now, and its list
+     * half up over it (on a phone; a wide screen has it beside the map). */
     g_page = 1;
+    say("{\"type\":\"ui.drawer\",\"state\":\"half\"}");
     push_map();
     wst_begin(1);
 }

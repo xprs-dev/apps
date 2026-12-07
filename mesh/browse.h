@@ -7,4 +7,6 @@ void browse_changed(const char *topic);
 void browse_tick(void);
 /* 1 when the command was this file's. */
 int browse_command(const char *cmd, const char *full);
+/* The host's setViewport: where the map was left, kept for the next visit. */
+void browse_viewport(const char *msg);
 #endif

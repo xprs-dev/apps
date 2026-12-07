@@ -10,6 +10,7 @@
         "name": "stations-map",
         "$type": "map",
         "drawer": true,
+        "drawer-state": "half",
         "default-lat": 30,
         "default-lon": 0,
         "default-zoom": 2,

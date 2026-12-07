@@ -601,6 +601,17 @@ int main(void) {
         #undef TICK
     }
 
+    /* ── the map is kept where it was left (2026-12-07) ── */
+    {
+        char v[80];
+        inbox_set("{\"type\":\"setViewport\",\"lat\":30.00000000000001,\"lon\":-94.921875,\"zoom\":2}");
+        module_handle_event();
+        uint32_t n = hal_kv_get("view", 4, v, sizeof v - 1);
+        printf("  view kept: '%.*s'\n", (int)n, v);
+        check(n > 0 && strcmp(v, "30.00000000000001,-94.921875,2") == 0,
+              "the map's view is kept when it is moved");
+    }
+
     printf(g_fail ? "\nRESULT: FAIL\n" : "\nRESULT: PASS\n");
     return g_fail;
 }

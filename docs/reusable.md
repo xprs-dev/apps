@@ -147,7 +147,8 @@
   `$type:"people"` field on the same screen, `"search": true` on the screen
   for the search box, a `$type:"chips"` field for filters): the host draws
   the portal's layout, a bottom drawer on a phone and a side panel on a wide
-  screen. Mesh's Stations tab is the example. The wapp moves it with
+  screen. Mesh's Stations tab is the example; `"drawer-state": "half"` on the
+  map group opens it half up each time. The wapp moves it with
   `ui.drawer` {state: peek|half|full}; `ui.map.locate` folds it and takes
   an optional `zoom`.
 - **Marker `actions`** (`[{"id":"open","label":"Open"}]` on a
@@ -317,7 +318,8 @@ pattern; the board a station does not announce is kept per station in kv
 - **Blank, not wrongly empty** (checkin home.ui.json `"empty": " "`): a people field shows its empty text before the wapp's first push; leave it blank and have the wapp push its own "nothing here" row once it has read its data.
 - **wtr_ago(out, cap, unit, n)** (sdk/wapp_i18n.h, 2026-12-07): "just now / N min ago / N h ago / N d ago" in the person's language from the wapp's own `lang/*.json` keys `ago.just_now`, `ago.min`, `ago.h`, `ago.d` (`{n}` is the number). Used by wst_ago, checkin, bots and xprs; use it for every age line instead of an English literal. Native test mocks need a `hal_i18n_get` stub returning 0 (English fallback).
 - **Sections that fold by how a station is reached** (mesh/browse.c `group_of`, `push_list`, 2026-12-07): a people field with `"layout":"headers"`, one section per group with `"collapsed":true|false`; the host folds it and sends `<field>_fold` with `<field>_id` = the section title, which the wapp keeps. Reuse for any grouped list (e.g. people by distance).
-- **Open the drawer half way on start**: send `{"type":"ui.drawer","state":"half"}` on `ready` when the list is the point of the screen (mesh 1.11.4).
+- **Open the drawer half way on start**: declare `"drawer-state": "half"` on the map group (mesh 1.11.12). Not `ui.drawer` on `ready`: only HTML pages send `ready`, and a wapp whose engine keeps running is not told when its page opens again.
 - **Drawn pictures off** (chat `pics_apply`, 2026-12-07): `{"type":"ui.pictures","drawn":false}` tells the host to draw no generated picture on that page (pictures people set stay). Any wapp may send it; keep the choice in KV and say it again on start.
 - **wst_who(out, cap, nick, call)** (sdk/wapp_stations.c): a station as every list shows it, "Archiver (X3PTZM)", or the callsign alone when it has no name. Use it for any station title in any wapp instead of `nick[0] ? nick : call`; Check-in's place_name and About title go through it.
 - **near_spans / secs_near** (checkin/main.c): time near any station as merged clock spans (visits closed and open), so stations heard together are not counted twice. Reuse for any "time spent" total across several sources.
+- **Open the map where it was left** (mesh/browse.c `browse_viewport`, 2026-12-07): keep the host's `setViewport` ("lat,lon,zoom") in KV only when it changed, and say it back as `ui.map.viewport` the first time the map is drawn; fall back to the phone's position, then the screen's default. Reuse for any wapp map.
