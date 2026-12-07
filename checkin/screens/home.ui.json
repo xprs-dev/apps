@@ -18,8 +18,8 @@
         "$": "field",
         "name": "log",
         "$type": "people",
-        "empty_title": "No places yet",
-        "empty": "Check in at a station to start: it becomes a place, and the time you spend there is counted."
+        "empty_title": "No stations yet",
+        "empty": "Follow a station near you: each day you're near it counts as a check-in, and the time near it is counted."
       },
       {
         "$": "action",
@@ -28,8 +28,7 @@
         "icon": "label"
       }
     ],
-    "tip": "Walk up to a station and check in. After the first time it happens by itself, and the time you spend in its Bluetooth range is counted. Tags sort your places.",
-    "search": true
+    "tip": "Follow a station near you and you're checked in automatically each day you're near it. The time near it is counted too. Tags sort your stations."
   },
   {
     "$": "screen",
@@ -650,7 +649,7 @@
         "$type": "bool",
         "label": "Follow",
         "default": true,
-        "tip": "Check in by itself once a day and count the time here, while this station is in Bluetooth or LAN reach.",
+        "tip": "You're checked in automatically each day you're near this station, over Bluetooth or the local network.",
         "apply": "set_auto"
       },
       {
@@ -690,7 +689,7 @@
     "name": "Tags",
     "icon": "label",
     "hidden": true,
-    "tip": "Every tag on your places: the kinds of place stations say they are, the automatic ones and yours.",
+    "tip": "Every tag on your stations: the kind of place each station says it is, and the ones you added.",
     "children": [
       {
         "$": "field",

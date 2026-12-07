@@ -608,51 +608,64 @@ static int gather_reach(void)
 }
 
 static int filter_passes(const char *call);
-static void reach_section(int *any)
+static void place_name(const char *call, char *out, unsigned cap);
+static unsigned long long one_u(const char *sql, int with_params, const char *col);
+static int stations_list(int *any, int filtered);
+
+/* A signal strength as a person reads it. */
+static const char *signal_word(int rssi)
+{
+    if (rssi >= -65) return "strong signal";
+    if (rssi >= -80) return "good signal";
+    return "weak signal";
+}
+
+/* The stations near now, each with Follow or Following. [filtered]: the
+ * chosen tags and the search narrow it as they do the rest of the list.
+ * g_near keeps the ones shown; how many is returned. */
+static int reach_section(int *any, int filtered)
 {
     int all = gather_reach(), count = 0;
-    /* A chip or a search narrows In reach as it does the places. */
     for (int i = 0; i < all; i++)
-        if (filter_passes(g_near[i].id)) g_near[count++] = g_near[i];
+        if (!filtered || filter_passes(g_near[i].id)) g_near[count++] = g_near[i];
     int order[NEAR_MAX];
     for (int i = 0; i < count; i++) {
         int j = i;
         while (j > 0 && near_before(i, order[j - 1])) { order[j] = order[j - 1]; j--; }
         order[j] = i;
     }
-    /* Only while a station is in reach: the list is the places otherwise. */
-    if (!count) return;
-    section_begin("In reach", any);
+    if (!count) return 0;
+    section_begin("Near you now", any);
     for (int k = 0; k < count; k++) {
         int i = order[k];
         const char *id = g_near[i].id;
-        char sub_[64], tag[32] = "", tag2[32] = "";
+        char sub_[64], tag[32] = "", name[48], rid[24] = "st:";
         al_cpy(sub_, entry_value("link", g_near[i].link), sizeof sub_);
         if (g_near[i].rssi > -200) {
             al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
-            if (g_near[i].rssi < 0) al_cat(sub_, "-", sizeof sub_);
-            al_cat_u(sub_, (unsigned long long)(g_near[i].rssi < 0 ? -g_near[i].rssi : g_near[i].rssi), sizeof sub_);
-            al_cat(sub_, " dBm", sizeof sub_);
+            al_cat(sub_, signal_word(g_near[i].rssi), sizeof sub_);
         }
         al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
-        if (g_near[i].age < 60) al_cat(sub_, "heard just now", sizeof sub_);
+        if (g_near[i].age < 60) al_cat(sub_, "just now", sizeof sub_);
         else {
-            al_cat(sub_, "heard ", sizeof sub_);
             al_cat_u(sub_, (unsigned long long)(g_near[i].age / 60), sizeof sub_);
             al_cat(sub_, " min ago", sizeof sub_);
         }
-        int had = log_count_for(id);
-        if (g_near[i].known) al_cpy(tag, "gives check-ins", sizeof tag);
+        p_begin(); p_str(id); p_end();
+        unsigned long long had = one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = ?", 1, "n");
         if (had) {
-            al_cat_u(tag2, (unsigned long long)had, sizeof tag2);
-            al_cat(tag2, had == 1 ? " check-in" : " check-ins", sizeof tag2);
-        } else if (contact_today(id)) al_cpy(tag2, "here today", sizeof tag2);
-        /* Follow: check in by itself and count the time here; Following
-         * says it does, and a tap stops it. */
-        if (is_followed(id)) row(id, id, sub_, tag, tag2, "", id, "nearby_unfollow", "Following");
-        else row(id, id, sub_, tag, tag2, "", id, "nearby_follow", "Follow");
+            al_cat_u(tag, had, sizeof tag);
+            al_cat(tag, had == 1 ? " check-in" : " check-ins", sizeof tag);
+        } else if (contact_today(id)) al_cpy(tag, "Here today", sizeof tag);
+        place_name(id, name, sizeof name);
+        al_cat(rid, id, sizeof rid);
+        /* Follow: checked in automatically each day near it; Following
+         * says it is, and a tap stops it. */
+        if (is_followed(id)) row(rid, name, sub_, tag, "", "", id, "nearby_unfollow", "Following");
+        else row(rid, name, sub_, tag, "", "", id, "nearby_follow", "Follow");
     }
     section_end();
+    return count;
 }
 
 /* The one screen is drawn whole: the tiles, who is in reach, the log, the
@@ -1121,30 +1134,39 @@ static void span_or(char *out, unsigned cap, unsigned long long secs, const char
     else ci_span(out, cap, secs);
 }
 
+/* Check-ins per day over the last [nd] days, oldest first; how many of
+ * those days had one. */
+static int checkins_by_day(unsigned long long *per, int nd)
+{
+    unsigned long long today = ci_day(now_s(), zone());
+    for (int i = 0; i < nd; i++) per[i] = 0;
+    p_begin(); p_int(today - (unsigned long long)(nd - 1)); p_end();
+    if (!db_query("SELECT day, COUNT(*) AS n FROM cdays WHERE day >= ? GROUP BY day", 1)) return 0;
+    const char *q = g_rows;
+    while (*q && *q != '[') q++;
+    if (*q == '[') q++;
+    char o[64], v[24];
+    int had = 0;
+    while ((q = al_json_next(q, o, sizeof o)) != 0) {
+        unsigned long long d = al_json(o, "day", v, sizeof v) ? u_of(v) : 0;
+        unsigned long long n = al_json(o, "n", v, sizeof v) ? u_of(v) : 0;
+        if (d > today || d + (unsigned long long)nd <= today) continue;
+        if (!per[nd - 1 - (int)(today - d)] && n) had++;
+        per[nd - 1 - (int)(today - d)] += n;
+    }
+    return had;
+}
+
+/* The score: four cards a newcomer reads at a glance. Badges and events
+ * join only once there is one. */
 static void push_stats(void)
 {
     char v[40], hint[96], extra[400];
     unsigned long long today = ci_day(now_s(), zone()), t0 = today_start();
     al_cpy(g_out, "{\"type\":\"ui.stats.set\",\"field\":\"lb_stats\",\"tiles\":[", sizeof g_out);
     int first = 1;
-    /* Time: the hero, with the last fourteen days drawn under it. */
-    {
-        unsigned long long mins[14];
-        minutes_by_day(mins, 14);
-        ci_span(v, sizeof v, secs_since(0, 0));
-        char t[40];
-        span_or(t, sizeof t, secs_since(0, t0), "nothing yet");
-        al_cpy(hint, "Today ", sizeof hint);
-        al_cat(hint, t, sizeof hint);
-        span_or(t, sizeof t, secs_since(0, t0 - 6 * 86400ULL), "nothing");
-        al_cat(hint, " \xc2\xb7 this week ", sizeof hint);
-        al_cat(hint, t, sizeof hint);
-        al_cpy(extra, ",\"wide\":true,\"spark\":[", sizeof extra);
-        for (int i = 0; i < 14; i++) { if (i) al_cat(extra, ",", sizeof extra); al_cat_u(extra, mins[i], sizeof extra); }
-        al_cat(extra, "]", sizeof extra);
-        tile(&first, "time", "Time at places", v, hint, "timer", "#1E88E5", extra);
-    }
-    /* Check-ins: a day at a place, signed or kept by following it. */
+    /* Check-ins: the hero, with the last two weeks drawn once there are a
+     * few days to draw. */
     {
         unsigned long long n = one_u("SELECT COUNT(*) AS n FROM cdays", 0, "n");
         p_begin(); p_int(today); p_end();
@@ -1152,20 +1174,27 @@ static void push_stats(void)
         v[0] = 0; al_cat_u(v, n, sizeof v);
         hint[0] = 0;
         if (nt) { al_cat_u(hint, nt, sizeof hint); al_cat(hint, " today", sizeof hint); }
-        else al_cpy(hint, n ? "none yet today" : "follow a station to start", sizeof hint);
-        tile(&first, "total", "Check-ins", v, hint, "check_circle", "#43A047", "");
+        else al_cpy(hint, n ? "None yet today" : "Follow a station to get your first", sizeof hint);
+        unsigned long long per[14];
+        al_cpy(extra, ",\"wide\":true", sizeof extra);
+        if (checkins_by_day(per, 14) >= 3) {
+            al_cat(extra, ",\"spark\":[", sizeof extra);
+            for (int i = 0; i < 14; i++) { if (i) al_cat(extra, ",", sizeof extra); al_cat_u(extra, per[i], sizeof extra); }
+            al_cat(extra, "]", sizeof extra);
+        }
+        tile(&first, "total", "Check-ins", v, hint, "check_circle", "#43A047", extra);
     }
-    /* Streak, with a bar to the next goal. */
+    /* Days in a row, with a bar to the next goal. */
     {
         int nd = days_load();
         unsigned best = 0, cur = ci_streak(g_days, nd, today, &best), goal = ci_goal(cur);
         v[0] = 0; al_cat_u(v, cur, sizeof v); al_cat(v, cur == 1 ? " day" : " days", sizeof v);
         hint[0] = 0;
-        if (!cur) al_cpy(hint, "check in today to start one", sizeof hint);
-        else if (nd && g_days[0] != today) al_cpy(hint, "check in today to keep it", sizeof hint);
+        if (!cur) al_cpy(hint, "Check in today to start", sizeof hint);
+        else if (nd && g_days[0] != today) al_cpy(hint, "Check in today to keep it going", sizeof hint);
         else {
             al_cat_u(hint, goal - cur, sizeof hint);
-            al_cat(hint, goal - cur == 1 ? " more day to " : " more days to ", sizeof hint);
+            al_cat(hint, goal - cur == 1 ? " more day to reach " : " more days to reach ", sizeof hint);
             al_cat_u(hint, goal, sizeof hint);
         }
         if (best > cur) { al_cat(hint, " \xc2\xb7 best ", sizeof hint); al_cat_u(hint, best, sizeof hint); }
@@ -1173,53 +1202,41 @@ static void push_stats(void)
         unsigned pc = goal ? cur * 100 / goal : 0;
         if (pc < 10) al_cat(extra, "0", sizeof extra);
         al_cat_u(extra, pc > 99 ? 99 : pc, sizeof extra);
-        tile(&first, "streak", "Streak", v, hint, "local_fire_department", "#F4511E", extra);
-        /* Days: how many days out at places, and this month's. */
-        unsigned month = 0;
-        for (int i = 0; i < nd; i++) if (g_days[i] + 30 > today) month++;
-        v[0] = 0; al_cat_u(v, (unsigned long long)nd, sizeof v);
-        hint[0] = 0; al_cat_u(hint, month, sizeof hint); al_cat(hint, " in the last 30", sizeof hint);
-        tile(&first, "days", "Days out", v, hint, "history", "#8E24AA", "");
+        tile(&first, "streak", "Days in a row", v, hint, "local_fire_department", "#F4511E", extra);
     }
-    /* Places been at, and the new ones this week. */
+    /* Time near stations: today, and the week under it. */
     {
-        unsigned long long n = one_u("SELECT COUNT(*) AS n FROM spots WHERE " BEEN_AT, 0, "n");
-        p_begin(); p_int(today - 6); p_end();
-        unsigned long long fresh = one_u("SELECT COUNT(DISTINCT station) AS n FROM cdays WHERE day >= ?", 1, "n");
-        v[0] = 0; al_cat_u(v, n, sizeof v);
-        hint[0] = 0; al_cat_u(hint, fresh, sizeof hint); al_cat(hint, " checked in this week", sizeof hint);
-        tile(&first, "stations", "Places", v, hint, "cell_tower", "#00897B", "");
+        char t[40];
+        span_or(v, sizeof v, secs_since(0, t0), "0 min");
+        unsigned long long wk = secs_since(0, t0 - 6 * 86400ULL);
+        al_cpy(hint, "today", sizeof hint);
+        if (wk >= 60) {
+            ci_span(t, sizeof t, wk);
+            al_cat(hint, " \xc2\xb7 ", sizeof hint);
+            al_cat(hint, t, sizeof hint);
+            al_cat(hint, " this week", sizeof hint);
+        }
+        tile(&first, "time", "Time near stations", v, hint, "timer", "#1E88E5", "");
     }
-    /* Following: what makes check-ins happen by themselves. */
+    /* Stations: the ones followed, and the ones near now that are not. */
     {
         unsigned long long n = one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n");
-        unsigned long long here = one_u("SELECT COUNT(*) AS n FROM spots WHERE vstart > 0 AND auto = 0", 0, "n");
-        v[0] = 0; al_cat_u(v, n, sizeof v);
+        /* Near you is what Near you now lists: the same reach. */
+        unsigned long long here = 0;
+        followed_load();
+        for (int i = 0, all = gather_reach(); i < all; i++) if (!is_followed(g_near[i].id)) here++;
+        v[0] = 0; al_cat_u(v, n, sizeof v); al_cat(v, " followed", sizeof v);
         hint[0] = 0;
-        if (here) { al_cat_u(hint, here, sizeof hint); al_cat(hint, " more in reach to follow", sizeof hint); }
-        else al_cpy(hint, n ? "checked in by themselves" : "follow a station in reach", sizeof hint);
-        tile(&first, "following", "Following", v, hint, "star", "#FDD835", "");
-    }
-    /* Visits: stays in range, and the longest. */
-    {
-        unsigned long long nv = one_u("SELECT COUNT(*) AS n FROM visits", 0, "n") +
-                                one_u("SELECT COUNT(*) AS n FROM spots WHERE vstart > 0", 0, "n");
-        unsigned long long lo = one_u("SELECT MAX(secs) AS n FROM visits", 0, "n"),
-                           lo2 = one_u("SELECT MAX(vlast - vstart) AS n FROM spots WHERE vstart > 0", 0, "n");
-        if (lo2 > lo) lo = lo2;
-        v[0] = 0; al_cat_u(v, nv, sizeof v);
-        char t[40];
-        span_or(t, sizeof t, lo, "none yet");
-        al_cpy(hint, "longest ", sizeof hint);
-        al_cat(hint, t, sizeof hint);
-        tile(&first, "visits", "Visits", v, hint, "schedule", "#3949AB", "");
+        if (here) { al_cat_u(hint, here, sizeof hint); al_cat(hint, " near you to follow", sizeof hint); }
+        else al_cpy(hint, n ? "Checked in automatically" : "Follow one near you", sizeof hint);
+        tile(&first, "stations", "Stations", v, hint, "cell_tower", "#00897B", "");
     }
     {
         char badges[12], events[12];
         count("SELECT COUNT(DISTINCT badge) AS n FROM log WHERE badge != ''", badges, sizeof badges);
         count("SELECT COUNT(DISTINCT title) AS n FROM log WHERE title != ''", events, sizeof events);
-        tile(&first, "badges", "Badges", badges, al_eq(badges, "0") ? "from stations that sign" : "collected", "tag", "#6D4C41", "");
-        tile(&first, "events", "Events", events, al_eq(events, "0") ? "check in at one" : "attended", "festival", "#D81B60", "");
+        if (!al_eq(badges, "0")) tile(&first, "badges", "Badges", badges, "collected", "tag", "#6D4C41", "");
+        if (!al_eq(events, "0")) tile(&first, "events", "Events", events, "attended", "festival", "#D81B60", "");
     }
     al_cat(g_out, "]}", sizeof g_out);
     say(g_out);
@@ -1344,7 +1361,7 @@ static int group_rows(const char *col, const char *where, const char *prefix)
     return n;
 }
 
-static void spot_row(void);
+static void spot_row(const char *act, const char *lbl);
 static int visit_rows(const char *call);
 static int gather_reach(void);
 
@@ -1395,7 +1412,7 @@ static void rank_tag(char *out, unsigned cap, int i)
     al_cat_u(out, (unsigned long long)i + 1, cap);
 }
 
-/* A place's level as a tag: "Regular · 4 to Local". */
+/* A place's level as a tag: "Newcomer · 2 more days to Visitor". */
 static void level_tag(char *out, unsigned cap, unsigned days)
 {
     unsigned next = 0;
@@ -1404,7 +1421,7 @@ static void level_tag(char *out, unsigned cap, unsigned days)
     if (next > days) {
         al_cat(out, " \xc2\xb7 ", cap);
         al_cat_u(out, next - days, cap);
-        al_cat(out, " to ", cap);
+        al_cat(out, next - days == 1 ? " more day to " : " more days to ", cap);
         al_cat(out, nn, cap);
     }
 }
@@ -1434,19 +1451,19 @@ static int unfollowed_rows(int *any)
     for (int i = 0; i < count; i++) {
         const char *id = g_near[i].id;
         if (is_followed(id)) continue;
-        if (!n) section_begin("In reach now, not followed", any);
+        if (!n) section_begin("Near you, not followed yet", any);
         char name[48], sub_[120] = "", t[40], rid[24] = "st:";
         place_name(id, name, sizeof name);
         p_begin(); p_str(id); p_end();
         unsigned long long vs = one_u("SELECT vstart FROM spots WHERE call = ?", 1, "vstart");
         al_cat(rid, id, sizeof rid);
-        if (vs && now_s() > vs) {
+        if (vs && now_s() > vs + 60) {
+            al_cat(sub_, "Near you for ", sizeof sub_);
             ci_span(t, sizeof t, now_s() - vs);
-            al_cat(sub_, "here ", sizeof sub_);
             al_cat(sub_, t, sizeof sub_);
             al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
         }
-        al_cat(sub_, "follow it and every day here is a check-in", sizeof sub_);
+        al_cat(sub_, "follow to check in each day", sizeof sub_);
         row(rid, name, sub_, entry_value("link", g_near[i].link), "", "", id, "nearby_follow", "Follow");
         n++;
     }
@@ -1459,15 +1476,16 @@ static int detail_checkins(int *any)
 {
     unsigned long long today = ci_day(now_s(), zone());
     unsigned long long n = one_u("SELECT COUNT(*) AS n FROM cdays", 0, "n");
-    unsigned long long sg = one_u("SELECT COUNT(*) AS n FROM cdays WHERE signed = 1", 0, "n");
     unsigned long long pl = one_u("SELECT COUNT(DISTINCT station) AS n FROM cdays", 0, "n");
     p_begin(); p_int(today); p_end();
     unsigned long long nt = one_u("SELECT COUNT(*) AS n FROM cdays WHERE day = ?", 1, "n");
+    p_begin(); p_int(today - 6); p_end();
+    unsigned long long nw = one_u("SELECT COUNT(*) AS n FROM cdays WHERE day >= ?", 1, "n");
     ds_begin();
-    ds_num("n", "Check-ins", n, "a day at a place", "check_circle", "#43A047");
-    ds_num("t", "Today", nt, nt ? "keep going" : "follow one in reach", "bolt", "#FB8C00");
-    ds_num("p", "Places", pl, "checked in at", "cell_tower", "#00897B");
-    ds_num("s", "Signed", sg, "by the station itself", "how_to_reg", "#6D4C41");
+    ds_num("n", "Check-ins", n, "one per station per day", "check_circle", "#43A047");
+    ds_num("t", "Today", nt, nt ? "keep it up" : "follow a station near you", "bolt", "#FB8C00");
+    ds_num("w", "This week", nw, "last 7 days", "schedule", "#3949AB");
+    ds_num("p", "Stations", pl, "where you checked in", "cell_tower", "#00897B");
     ds_end();
     int rows = 0;
     if (db_query("SELECT station, COUNT(*) AS n, SUM(signed) AS s, MAX(ts) AS last FROM cdays"
@@ -1483,13 +1501,11 @@ static int detail_checkins(int *any)
             char st[16], v[24], name[48], sub_[120] = "", t[40], rk[8], lv[48], rid[24] = "st:";
             al_json(o, "station", st, sizeof st);
             unsigned long long c = al_json(o, "n", v, sizeof v) ? u_of(v) : 0;
-            unsigned long long sgn = al_json(o, "s", v, sizeof v) ? u_of(v) : 0;
             unsigned long long last = al_json(o, "last", v, sizeof v) ? u_of(v) : 0;
             if (!i) section_begin("Where you check in most", any);
             place_name(st, name, sizeof name);
             al_cat_u(sub_, c, sizeof sub_);
             al_cat(sub_, c == 1 ? " check-in" : " check-ins", sizeof sub_);
-            if (sgn) { al_cat(sub_, " \xc2\xb7 ", sizeof sub_); al_cat_u(sub_, sgn, sizeof sub_); al_cat(sub_, " signed", sizeof sub_); }
             /* The day of the last one: today, yesterday, a date. */
             day_name(t, sizeof t, ci_day(last, zone()));
             if (al_eq(t, "Today")) al_cpy(t, "today", sizeof t);
@@ -1519,12 +1535,12 @@ static int detail_checkins(int *any)
             al_json(o, "link", link, sizeof link);
             unsigned long long ts = al_json(o, "ts", v, sizeof v) ? u_of(v) : 0;
             int sgn = al_json(o, "signed", v, sizeof v) && u_of(v);
-            if (!i) section_begin("Latest", any);
+            if (!i) section_begin("Recent", any);
             place_name(st, name, sizeof name);
             day_name(sub_, sizeof sub_, ci_day(ts, zone()));
             if (link[0]) { al_cat(sub_, " \xc2\xb7 ", sizeof sub_); al_cat(sub_, entry_value("link", link), sizeof sub_); }
             al_cat(rid, st, sizeof rid);
-            row(rid, name, sub_, sgn ? "signed by the station" : "by following", "", "", st, "", "");
+            row(rid, name, sub_, sgn ? "At the station" : "Automatic", "", "", st, "", "");
             i++;
         }
         if (i) section_end();
@@ -1541,14 +1557,17 @@ static int detail_time(int *any)
     unsigned out = 0;
     minutes_by_day(m30, 30);
     for (int i = 0; i < 30; i++) if (m30[i]) out++;
-    char h[48] = "";
-    ci_span(h, sizeof h, month / (out ? out : 1));
-    al_cat(h, " a day out", sizeof h);
+    char h[48] = "about ";
+    if (out) { char t[40]; ci_span(t, sizeof t, month / out); al_cat(h, t, sizeof h); al_cat(h, " a day", sizeof h); }
+    else al_cpy(h, "since you started", sizeof h);
+    unsigned long long lo = one_u("SELECT MAX(secs) AS n FROM visits", 0, "n"),
+                       lo2 = one_u("SELECT MAX(vlast - vstart) AS n FROM spots WHERE vstart > 0", 0, "n");
+    if (lo2 > lo) lo = lo2;
     ds_begin();
-    ds_time("d", "Today", secs_since(0, t0), "in range of places", "timer", "#1E88E5");
+    ds_time("d", "Today", secs_since(0, t0), "near stations", "timer", "#1E88E5");
     ds_time("w", "This week", secs_since(0, t0 - 6 * 86400ULL), "last 7 days", "schedule", "#3949AB");
-    ds_time("m", "This month", month, h, "history", "#8E24AA");
-    ds_time("a", "All time", all, "since you started", "star", "#FDD835");
+    ds_time("a", "All time", all, h, "history", "#8E24AA");
+    ds_time("l", "Longest visit", lo, "near one station", "star", "#FDD835");
     ds_end();
     int rows = 0;
     if (db_query("SELECT call, secs, visits, vstart, vlast,"
@@ -1568,11 +1587,11 @@ static int detail_time(int *any)
             unsigned long long vis = al_json(o, "visits", v, sizeof v) ? u_of(v) : 0;
             unsigned long long vs = al_json(o, "vstart", v, sizeof v) ? u_of(v) : 0;
             if (tot < 60) continue;
-            if (!i) section_begin("Where your time goes", any);
+            if (!i) section_begin("Where you spend time", any);
             place_name(st, name, sizeof name);
             ci_span(sub_, sizeof sub_, tot);
             if (vs) vis++;
-            al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
+            al_cat(sub_, " over ", sizeof sub_);
             al_cat_u(sub_, vis, sizeof sub_);
             al_cat(sub_, vis == 1 ? " visit" : " visits", sizeof sub_);
             if (vs) al_cat(sub_, " \xc2\xb7 here now", sizeof sub_);
@@ -1607,7 +1626,7 @@ static int detail_time(int *any)
     return rows;
 }
 
-/* The days out at places, newest first: how many places, which, the time.
+/* The days with a check-in, newest first: how many stations, which, the time.
  * [run_only]: only the days of the current streak. */
 static int days_rows(int *any, const char *title, int run_only)
 {
@@ -1626,18 +1645,24 @@ static int days_rows(int *any, const char *title, int run_only)
         const char *q = g_rows;
         while (*q && *q != '[') q++;
         if (*q == '[') q++;
-        char o[64], st[16];
+        char o[64], st[4][16];
         while ((q = al_json_next(q, o, sizeof o)) != 0) {
-            al_json(o, "station", st, sizeof st);
-            if (np < 4) { if (np) al_cat(sub_, ", ", sizeof sub_); al_cat(sub_, st, sizeof sub_); }
+            if (np < 4) al_json(o, "station", st[np], sizeof st[np]);
             np++;
+        }
+        /* Named after the rows are read: a name is a query of its own. */
+        for (int k = 0; k < np && k < 4; k++) {
+            char nm[48];
+            place_name(st[k], nm, sizeof nm);
+            if (k) al_cat(sub_, ", ", sizeof sub_);
+            al_cat(sub_, nm, sizeof sub_);
         }
         if (np > 4) al_cat(sub_, " \xe2\x80\xa6", sizeof sub_);
         if (!rows) section_begin(title, any);
         day_name(name, sizeof name, d);
         if (today - d < 60 && mins[59 - (int)(today - d)]) ci_span(t, sizeof t, mins[59 - (int)(today - d)] * 60);
         al_cat_u(tg, (unsigned long long)np, sizeof tg);
-        al_cat(tg, np == 1 ? " place" : " places", sizeof tg);
+        al_cat(tg, np == 1 ? " station" : " stations", sizeof tg);
         al_cat_u(id, d, sizeof id);
         g_icon = "local_fire_department";
         if (!run_only) g_icon = "history";
@@ -1657,77 +1682,30 @@ static int detail_streak(int *any)
     al_cat_u(h, goal - cur, sizeof h);
     al_cat(h, goal - cur == 1 ? " day to go" : " days to go", sizeof h);
     ds_begin();
-    ds_num("c", "Now", cur, cur && nd && g_days[0] != today ? "check in today to keep it" : "days in a row",
+    ds_num("c", "Current", cur, cur && nd && g_days[0] != today ? "check in today to keep it going" : "days in a row",
            "local_fire_department", "#F4511E");
-    ds_num("b", "Best", best, best && best == cur ? "this is your best" : "days in a row", "star", "#FDD835");
+    ds_num("b", "Best", best, best && best == cur ? "your best so far" : "days in a row", "star", "#FDD835");
     ds_num("g", "Next goal", goal, h, "bolt", "#43A047");
-    ds_num("o", "Days out", (unsigned long long)nd, "at places, all time", "history", "#8E24AA");
+    ds_num("o", "All days", (unsigned long long)nd, "with a check-in", "history", "#8E24AA");
     ds_end();
     int rows = days_rows(any, "This streak", 1);
     return rows + unfollowed_rows(any);
 }
 
-static int detail_days(int *any)
+/* Stations: how many followed, near now, been to, checked in at this
+ * week; then each station once. */
+static int detail_stations(int *any)
 {
     unsigned long long today = ci_day(now_s(), zone());
-    int nd = days_load();
-    unsigned week = 0, month = 0, best = 0, cur = ci_streak(g_days, nd, today, &best);
-    for (int i = 0; i < nd; i++) { if (g_days[i] + 7 > today) week++; if (g_days[i] + 30 > today) month++; }
+    p_begin(); p_int(today - 6); p_end();
+    unsigned long long wk = one_u("SELECT COUNT(DISTINCT station) AS n FROM cdays WHERE day >= ?", 1, "n");
     ds_begin();
-    ds_num("o", "Days out", (unsigned long long)nd, "with a check-in", "history", "#8E24AA");
-    ds_num("w", "This week", week, "of 7", "schedule", "#3949AB");
-    ds_num("m", "Last 30 days", month, "of 30", "timer", "#1E88E5");
-    ds_num("s", "Streak", cur, "days in a row", "local_fire_department", "#F4511E");
+    ds_num("f", "Following", one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n"), "checked in automatically", "star", "#FDD835");
+    ds_num("h", "Near you now", (unsigned long long)gather_reach(), "followed or not", "bolt", "#FB8C00");
+    ds_num("b", "Been to", one_u("SELECT COUNT(*) AS n FROM spots WHERE " BEEN_AT, 0, "n"), "all time", "cell_tower", "#00897B");
+    ds_num("w", "This week", wk, "checked in at", "schedule", "#3949AB");
     ds_end();
-    return days_rows(any, "Days", 0);
-}
-
-/* Following: the stations checked in at by themselves, and the ones in
- * reach that are not. */
-static int detail_following(int *any)
-{
-    unsigned long long n = one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n");
-    unsigned long long here = one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1 AND vstart > 0", 0, "n");
-    unsigned long long by = one_u("SELECT COUNT(*) AS n FROM cdays WHERE signed = 0", 0, "n");
-    ds_begin();
-    ds_num("f", "Following", n, "stations", "star", "#FDD835");
-    ds_num("h", "In reach now", here, "counting now", "cell_tower", "#00897B");
-    ds_num("c", "Check-ins", by, "by following", "check_circle", "#43A047");
-    ds_end();
-    int rows = 0;
-    if (db_query("SELECT call, vstart, last, vlast FROM spots WHERE auto = 1 ORDER BY last DESC LIMIT 100", 0)) {
-        static char rows_[8192];
-        al_cpy(rows_, g_rows, sizeof rows_);
-        const char *q = rows_;
-        while (*q && *q != '[') q++;
-        if (*q == '[') q++;
-        char o[160];
-        int i = 0;
-        while ((q = al_json_next(q, o, sizeof o)) != 0) {
-            char st[16], v[24], name[48], sub_[96] = "", t[40], lv[48], rid[24] = "st:";
-            al_json(o, "call", st, sizeof st);
-            unsigned long long vs = al_json(o, "vstart", v, sizeof v) ? u_of(v) : 0;
-            unsigned long long last = al_json(o, "last", v, sizeof v) ? u_of(v) : 0;
-            unsigned long long vl = al_json(o, "vlast", v, sizeof v) ? u_of(v) : 0;
-            if (vl > last) last = vl;
-            p_begin(); p_str(st); p_end();
-            unsigned long long c = one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = ?", 1, "n");
-            if (!i) section_begin("Following", any);
-            place_name(st, name, sizeof name);
-            if (vs) al_cpy(sub_, "in reach now", sizeof sub_);
-            else if (last) { ago(t, sizeof t, last); al_cpy(sub_, "last here ", sizeof sub_); al_cat(sub_, t, sizeof sub_); }
-            al_cat(sub_, sub_[0] ? " \xc2\xb7 " : "", sizeof sub_);
-            al_cat_u(sub_, c, sizeof sub_);
-            al_cat(sub_, c == 1 ? " check-in" : " check-ins", sizeof sub_);
-            level_tag(lv, sizeof lv, (unsigned)c);
-            al_cat(rid, st, sizeof rid);
-            row(rid, name, sub_, c ? lv : "", "", "", st, "nearby_unfollow", "Following");
-            i++;
-        }
-        if (i) section_end();
-        rows += i;
-    }
-    return rows + unfollowed_rows(any);
+    return stations_list(any, 0);
 }
 
 static void push_detail(const char *what, int open)
@@ -1740,98 +1718,36 @@ static void push_detail(const char *what, int open)
     {
         int rich = 1;
         if (al_eq(what, "total")) { al_cpy(title, "Check-ins", sizeof title); n = detail_checkins(&any); }
-        else if (al_eq(what, "time")) { al_cpy(title, "Time at places", sizeof title); n = detail_time(&any); }
-        else if (al_eq(what, "streak")) { al_cpy(title, "Streak", sizeof title); n = detail_streak(&any); }
-        else if (al_eq(what, "days")) { al_cpy(title, "Days out", sizeof title); n = detail_days(&any); }
-        else if (al_eq(what, "following")) { al_cpy(title, "Following", sizeof title); n = detail_following(&any); }
+        else if (al_eq(what, "time")) { al_cpy(title, "Time near stations", sizeof title); n = detail_time(&any); }
+        else if (al_eq(what, "streak")) { al_cpy(title, "Days in a row", sizeof title); n = detail_streak(&any); }
+        else if (al_eq(what, "stations")) { al_cpy(title, "Stations", sizeof title); n = detail_stations(&any); }
         else rich = 0;
         if (rich) {
             if (!n) {
                 section_begin("", &any);
                 g_icon = "info";
-                row("none", "Nothing yet", "Follow a station in reach: every day there is a check-in.", "", "", "", "", "", "");
+                row("none", "No check-ins yet", "Follow a station near you, and each day you're near it counts as a check-in.", "", "", "", "", "", "");
                 section_end();
             }
             rows_end();
             if (open) screen_open("Score detail", title);
             return;
         }
-        /* The other pages: their cards, then one list. */
+        /* The other pages: no cards, one list. */
         ds_begin();
-        if (al_eq(what, "stations")) {
-            unsigned long long today = ci_day(now_s(), zone());
-            p_begin(); p_int(today - 6); p_end();
-            ds_num("p", "Places", one_u("SELECT COUNT(*) AS n FROM spots WHERE " BEEN_AT, 0, "n"), "been at", "cell_tower", "#00897B");
-            ds_num("f", "Following", one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n"), "check in by themselves", "star", "#FDD835");
-            ds_num("w", "This week", one_u("SELECT COUNT(DISTINCT station) AS n FROM cdays WHERE day >= ?", 1, "n"), "checked in at", "schedule", "#3949AB");
-            ds_num("h", "Here now", one_u("SELECT COUNT(*) AS n FROM spots WHERE vstart > 0", 0, "n"), "in reach", "bolt", "#FB8C00");
-        } else if (al_eq(what, "visits")) {
-            unsigned long long nv = one_u("SELECT COUNT(*) AS n FROM visits", 0, "n");
-            unsigned long long sum = one_u("SELECT SUM(secs) AS n FROM visits", 0, "n");
-            unsigned long long lo = one_u("SELECT MAX(secs) AS n FROM visits", 0, "n");
-            unsigned long long open_ = one_u("SELECT COUNT(*) AS n FROM spots WHERE vstart > 0", 0, "n");
-            ds_num("v", "Visits", nv + open_, "stays in reach", "schedule", "#3949AB");
-            ds_time("u", "Usual stay", nv ? sum / nv : 0, "a visit", "timer", "#1E88E5");
-            ds_time("l", "Longest", lo, "one visit", "star", "#FDD835");
-            ds_num("o", "Going on", open_, "visits now", "bolt", "#FB8C00");
-        }
         ds_end();
     }
     section_begin("", &any);
-    if (al_eq(what, "local")) { al_cpy(title, "In person", sizeof title); n = log_rows("grade = 'local'", 0); }
-    else if (al_eq(what, "stations")) {
-        /* The stations checked in at, with their counts; then the ones
-         * been at in direct contact without a check-in (a place each). */
-        al_cpy(title, "Places", sizeof title);
-        n = group_rows("station", "", "st:");
-        if (db_query("SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts"
-                     " FROM spots WHERE checkins = 0 AND (contacts > 0 OR visits > 0 OR vstart > 0) ORDER BY last DESC LIMIT 200", 0)) {
-            static char rows_[24576];
-            al_cpy(rows_, g_rows, sizeof rows_);
-            const char *p = rows_;
-            while (*p && *p != '[') p++;
-            if (*p == '[') p++;
-            while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) { spot_row(); n++; }
-        }
-    }
-    else if (al_eq(what, "events")) { al_cpy(title, "Events attended", sizeof title); n = group_rows("title", "title != ''", "ev:"); }
+    if (al_eq(what, "events")) { al_cpy(title, "Events attended", sizeof title); n = group_rows("title", "title != ''", "ev:"); }
     else if (al_eq(what, "badges")) { al_cpy(title, "Badges collected", sizeof title); n = group_rows("badge", "badge != ''", "st:"); }
     else if (al_starts(what, "st:")) { al_cpy(title, what + 3, sizeof title); n = log_rows("station = ?", what + 3); }
     else if (al_starts(what, "ev:")) { label_name(title, sizeof title, what + 3); n = log_rows("title = ?", what + 3); }
-    else if (al_eq(what, "visits")) {
-        /* Every stay, newest first, at any place. */
-        al_cpy(title, "Visits", sizeof title);
-        if (db_query("SELECT v.call AS call, v.start AS start, v.stop AS stop, v.secs AS secs,"
-                     " s.nick AS nick, s.type AS type FROM visits v LEFT JOIN spots s ON s.call = v.call"
-                     " ORDER BY v.start DESC LIMIT 300", 0)) {
-            static char rows_[24576];
-            al_cpy(rows_, g_rows, sizeof rows_);
-            const char *p = rows_;
-            while (*p && *p != '[') p++;
-            if (*p == '[') p++;
-            char o[300];
-            while ((p = al_json_next(p, o, sizeof o)) != 0) {
-                char call[16], nick[48], type[24], v[24], w[24], d[40], id[48] = "st:";
-                al_json(o, "call", call, sizeof call);
-                al_json(o, "nick", nick, sizeof nick);
-                al_json(o, "type", type, sizeof type);
-                unsigned long long st = al_json(o, "start", v, sizeof v) ? u_of(v) : 0;
-                unsigned long long secs = al_json(o, "secs", v, sizeof v) ? u_of(v) : 0;
-                when(w, sizeof w, st);
-                ci_span(d, sizeof d, secs);
-                const ci_place_t *k = ci_place(type);
-                g_icon = k ? k->icon : "schedule";
-                al_cat(id, call, sizeof id);
-                row(id, nick[0] ? nick : call, w, d, nick[0] ? call : "", "", "", "", "");
-                n++;
-            }
-        }
-    } else if (al_starts(what, "vi:")) {
+    else if (al_starts(what, "vi:")) {
         al_cpy(title, "Visits", sizeof title);
         n = visit_rows(what + 3);
     }
     else if (al_starts(what, "day:")) {
-        /* One day out: each place checked in at, how, and the time there. */
+        /* One day: each station checked in at, how, and the time near it. */
         unsigned long long d = u_of(what + 4);
         long long from_ = (long long)(d * 86400ULL) - (long long)zone() * 60;
         unsigned long long from = from_ > 0 ? (unsigned long long)from_ : 0;
@@ -1854,20 +1770,20 @@ static void push_detail(const char *what, int open)
                 p_begin(); p_str(st); p_int(from); p_int(from + 86400ULL); p_end();
                 secs += one_u("SELECT SUM(vlast - vstart) AS n FROM spots WHERE call = ? AND vstart >= ? AND vstart < ?", 1, "n");
                 place_name(st, name, sizeof name);
-                if (secs >= 60) { ci_span(t, sizeof t, secs); al_cat(sub_, t, sizeof sub_); al_cat(sub_, " here", sizeof sub_); }
+                if (secs >= 60) { ci_span(t, sizeof t, secs); al_cat(sub_, t, sizeof sub_); al_cat(sub_, " near it", sizeof sub_); }
                 if (link[0]) { if (sub_[0]) al_cat(sub_, " \xc2\xb7 ", sizeof sub_); al_cat(sub_, entry_value("link", link), sizeof sub_); }
                 al_cat(rid, st, sizeof rid);
-                row(rid, name, sub_, sgn ? "signed by the station" : "by following", "", "", st, "", "");
+                row(rid, name, sub_, sgn ? "At the station" : "Automatic", "", "", st, "", "");
                 n++;
             }
         }
     }
     if (!n) {
         g_icon = "info";
-        row("none", "Nothing yet",
-            al_eq(what, "badges") ? "A station that signs check-ins gives its badge: follow one that says Gives check-ins."
-            : al_eq(what, "events") ? "Check in at a station during its event and it is kept here."
-            : "Follow a station in reach: every day there is a check-in.", "", "", "", "", "", "");
+        row("none", al_eq(what, "badges") ? "No badges yet" : al_eq(what, "events") ? "No events yet" : "Nothing yet",
+            al_eq(what, "badges") ? "Some stations give a badge when you check in there."
+            : al_eq(what, "events") ? "Check in at a station during its event and it shows up here."
+            : "Follow a station near you, and each day you're near it counts as a check-in.", "", "", "", "", "", "");
     }
     section_end();
     rows_end();
@@ -1875,7 +1791,7 @@ static void push_detail(const char *what, int open)
 }
 
 static void badges_section(int *any);
-static int spot_rows(void);
+static int stations_list(int *any, int filtered);
 static void push_chips(void);
 static int ftag_on(const char *label);
 /* The one screen: the tiles, the tags, who is in reach, then the places
@@ -1888,18 +1804,15 @@ static void push_log(void)
     push_chips();
     rows_begin("log");
     int any = 0;
-    reach_section(&any);
     if (ftag_on("event")) {
+        reach_section(&any, 1);
         section_begin("Events", &any);
         group_rows("title", "title != ''", "ev:");
         section_end();
     } else if (ftag_on("badge")) {
+        reach_section(&any, 1);
         badges_section(&any);
-    } else {
-        section_begin("Places", &any);
-        spot_rows();
-        section_end();
-    }
+    } else stations_list(&any, 1);
     rows_end();
 }
 
@@ -2306,7 +2219,14 @@ static unsigned long long u_of(const char *s)
     return v;
 }
 
-static void ago(char *out, unsigned cap, unsigned long long ts) { wst_ago(out, cap, ts, now_s()); }
+/* "just now", "12 min ago", "1 h ago", "3 d ago": past an hour in hours
+ * ("111 min ago" reads as a sum to do). */
+static void ago(char *out, unsigned cap, unsigned long long ts)
+{
+    unsigned long long now = now_s();
+    if (now > ts && now - ts >= 3600 && now - ts < 7200) { al_cpy(out, "1 h ago", cap); return; }
+    wst_ago(out, cap, ts, now);
+}
 
 static void push_map(void);
 static int point_find(const char *call);
@@ -2884,9 +2804,8 @@ static void spot_line(char *out, unsigned cap, unsigned long long visits, unsign
     out[0] = 0;
     if (visits) {
         al_cat_u(out, visits, cap);
-        al_cat(out, visits == 1 ? " visit \xc2\xb7 " : " visits \xc2\xb7 ", cap);
-        ci_span(t, sizeof t, secs);
-        al_cat(out, t, cap);
+        al_cat(out, visits == 1 ? " visit" : " visits", cap);
+        if (secs >= 60) { ci_span(t, sizeof t, secs); al_cat(out, " \xc2\xb7 ", cap); al_cat(out, t, cap); }
     } else if (!checkins && contacts) {
         /* Been here, no certificate: how (the newest contact's link). */
         al_cat(out, "Been here", cap);
@@ -2907,7 +2826,7 @@ static char g_query[64];
 
 /* One place as a row: its badge (else its kind's icon), its name, its
  * line, and tags: its kind, in range now, the callsign under a name. */
-static void spot_row(void)
+static void spot_row(const char *act, const char *lbl)
 {
     char call[16], nick[48], type[24], badge[80], tok[88] = "", v[24], line[120], id[24] = "st:", now_[24] = "";
     unsigned long long visits = 0, secs = 0, checkins = 0, last = 0, vstart = 0, vlast = 0, contacts = 0;
@@ -2933,13 +2852,13 @@ static void spot_row(void)
         al_cpy(g_obj, keep, sizeof g_obj);
     }
     spot_line(line, sizeof line, visits + (vstart ? 1 : 0), secs, checkins, last, contacts, link);
-    if (vstart) al_cpy(now_, "here now", sizeof now_);
+    (void)now_;
     const ci_place_t *k = ci_place(type);
     if (badge[0]) { al_cpy(tok, "file:", sizeof tok); al_cat(tok, badge, sizeof tok); fetch_badge(badge); }
     else g_icon = k ? k->icon : "cell_tower";
     g_tag3 = now_;
     al_cat(id, call, sizeof id);
-    row(id, nick[0] ? nick : call, line, k ? k->name : "", nick[0] ? call : "", tok, call, "", "");
+    row(id, nick[0] ? nick : call, line, k ? k->name : "", nick[0] ? call : "", tok, call, act, lbl);
 }
 
 /* The chosen tags and the search as SQL conditions on spots, their values
@@ -2985,24 +2904,60 @@ static int filter_passes(const char *call)
     return db_one(sql, 1, "call", got, sizeof got);
 }
 
-/* The places matching the tags and the search, freshest first. */
-static int spot_rows(void)
+/* g_obj's station was really been at: a check-in, a contact or a visit. */
+static int been_at(void)
 {
-    char sql[700] = "SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts FROM spots WHERE 1 = 1";
+    static const char *const cols[] = { "checkins", "contacts", "visits", "vstart" };
+    char v[24];
+    for (int i = 0; i < 4; i++) if (al_json(g_obj, cols[i], v, sizeof v) && u_of(v)) return 1;
+    return 0;
+}
+
+/* The stations below the ones near now, each once: the ones followed (with
+ * Following, a tap stops it), then the rest been to; freshest first.
+ * [filtered]: the chosen tags and the search narrow it. [nnear]: the
+ * first g_near rows, already shown under Near you now. */
+static int spot_rows(int *any, int filtered, int nnear)
+{
+    char sql[700] = "SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts, auto FROM spots WHERE 1 = 1";
     p_begin();
-    int np = filter_sql(sql, sizeof sql);
+    int np = filtered ? filter_sql(sql, sizeof sql) : 0;
     p_end();
-    /* Freshest first, a visit going on now counting as now. */
-    al_cat(sql, " ORDER BY (CASE WHEN vlast > last THEN vlast ELSE last END) DESC LIMIT 200", sizeof sql);
+    /* Followed first, then freshest, a visit going on now counting as now. */
+    al_cat(sql, " ORDER BY auto DESC, (CASE WHEN vlast > last THEN vlast ELSE last END) DESC LIMIT 200", sizeof sql);
     if (!db_query(sql, np ? 1 : 0)) return 0;
     static char rows_[24576];
     al_cpy(rows_, g_rows, sizeof rows_);
     const char *p = rows_;
     while (*p && *p != '[') p++;
     if (*p == '[') p++;
-    int n = 0;
-    while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) { spot_row(); n++; }
+    int n = 0, sec = -1;
+    char call[16], v[8];
+    while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
+        al_json(g_obj, "call", call, sizeof call);
+        int near_ = 0;
+        for (int i = 0; i < nnear; i++) if (al_eq(g_near[i].id, call)) near_ = 1;
+        if (near_) continue;
+        int fol = al_json(g_obj, "auto", v, sizeof v) && u_of(v);
+        if (!fol && !been_at()) continue;
+        if (fol != sec) {
+            if (sec >= 0) section_end();
+            section_begin(fol ? "Following" : "Been to", any);
+            sec = fol;
+        }
+        if (fol) spot_row("nearby_unfollow", "Following");
+        else spot_row("", "");
+        n++;
+    }
+    if (sec >= 0) section_end();
     return n;
+}
+
+/* Every station once: near now, followed, been to. */
+static int stations_list(int *any, int filtered)
+{
+    int nn = reach_section(any, filtered);
+    return nn + spot_rows(any, filtered, nn);
 }
 
 static int ftag_on(const char *label)
@@ -3101,6 +3056,10 @@ static void chip_of(const char *label, unsigned long long n, void *ctx)
     char name[48];
     int *first = (int *)ctx;
     if (ftag_on(label) != g_chips_on) return;
+    /* Following, In person and By radio are how the list is already
+     * sorted, or words only we use: not offered as filters (one chosen
+     * before stays, so it can be turned off). The Tags page keeps them. */
+    if (!g_chips_on && (al_eq(label, "auto") || al_eq(label, "in-person") || al_eq(label, "by-radio"))) return;
     tag_name(label, name, sizeof name);
     if (!*first) al_cat(g_out, ",", sizeof g_out);
     *first = 0;
@@ -3139,7 +3098,7 @@ static void tag_row(const char *label, unsigned long long n, void *ctx)
     unsigned long long s = one_u("SELECT SUM(secs) AS n FROM spots WHERE tags LIKE ?", 1, "n");
     line[0] = 0;
     al_cat_u(line, n, sizeof line);
-    al_cat(line, n == 1 ? " place \xc2\xb7 " : " places \xc2\xb7 ", sizeof line);
+    al_cat(line, n == 1 ? " station \xc2\xb7 " : " stations \xc2\xb7 ", sizeof line);
     al_cat_u(line, ci, sizeof line);
     al_cat(line, ci == 1 ? " check-in" : " check-ins", sizeof line);
     if (s) { ci_span(t, sizeof t, s); al_cat(line, " \xc2\xb7 ", sizeof line); al_cat(line, t, sizeof line); }
@@ -4447,7 +4406,7 @@ static void on_command(void)
         char b[160];
         al_cpy(b, on ? "Following " : "Stopped following ", sizeof b);
         al_cat(b, id, sizeof b);
-        al_cat(b, on ? ": check-ins and the time here are counted by themselves." : ".", sizeof b);
+        al_cat(b, on ? ". You'll be checked in automatically each day you're near it." : ".", sizeof b);
         toast(on ? "success" : "info", b);
         push_log();
         if (from_detail && g_detail[0]) push_detail(g_detail, 0);
@@ -4512,8 +4471,8 @@ static void on_command(void)
         if (!al_starts(g_about, "st:")) return;
         al_json(g_buf, "a_auto", v, sizeof v);
         follow_set(g_about + 3, al_eq(v, "true"));
-        toast("info", al_eq(v, "true") ? "Following: checked in by itself once a day, the time here counted."
-                                       : "Not following: no check-in by itself. The time here is still counted while it is in reach.");
+        toast("info", al_eq(v, "true") ? "Following. You'll be checked in automatically each day you're near it."
+                                       : "Not following. The time near it is still counted.");
         push_log();
         {
             char again[40];

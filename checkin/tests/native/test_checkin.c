@@ -357,35 +357,35 @@ static void test_chaser(void)
              "{\"id\":\"X4LAMP\",\"title\":\"X4LAMP\",\"subtitle\":\"LAN\",\"tags\":[],\"kind\":\"device\",\"heard\":{\"ble\":3}}]},"
              "{\"title\":\"Heard this hour (1)\",\"items\":[{\"id\":\"X3FAR1\",\"title\":\"X3FAR1\",\"kind\":\"station\"}]}]");
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("\"id\":\"X3STN1\"") && said("\"action\":\"nearby_follow\",\"actionLabel\":\"Follow\""),
+    CHECK(said("\"id\":\"st:X3STN1\"") && said("\"action\":\"nearby_follow\",\"actionLabel\":\"Follow\""),
           "a station in reach, with Follow (the host sends that action as the command)");
-    CHECK(!said("\"id\":\"X4LAMP\"") && !said("\"id\":\"X3FAR1\""), "no devices, nobody out of reach");
-    CHECK(said("\"id\":\"X3BOTH\"") && !said("heard 3 min ago"),
+    CHECK(!said("\"id\":\"st:X4LAMP\"") && !said("\"id\":\"st:X3FAR1\""), "no devices, nobody out of reach");
+    CHECK(said("\"id\":\"st:X3BOTH\"") && !said("3 min ago"),
           "heard on Bluetooth 3 minutes ago and on the LAN just now: in reach, by the freshest");
-    CHECK(said("\"id\":\"X3LAN1\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\""),
+    CHECK(said("\"id\":\"st:X3LAN1\"") && said("\"subtitle\":\"LAN \xc2\xb7 just now\""),
           "only on the LAN: in reach too, said as LAN, no signal");
     CHECK(!said("I was here") && !said("nearby_checkin"), "one button: Follow");
-    CHECK(!said("\"id\":\"X3OLD1\""), "Bluetooth more than ten minutes ago: not in reach");
-    CHECK(said("Bluetooth \xc2\xb7 -61 dBm \xc2\xb7 heard just now"), "how it is heard, its signal, how fresh");
+    CHECK(!said("\"id\":\"st:X3OLD1\""), "Bluetooth more than ten minutes ago: not in reach");
+    CHECK(said("Bluetooth \xc2\xb7 strong signal \xc2\xb7 just now") && !said("dBm"), "how it is heard, its signal in words, how fresh");
     {
         const char *a = 0, *b = 0;
         for (int i = g_said_n - 1; i >= 0 && !a; i--)
             if (strstr(g_said[i], "\"field\":\"log\"")) {
-                a = strstr(g_said[i], "\"id\":\"X3STN1\"");
-                b = strstr(g_said[i], "\"id\":\"X3BOTH\"");
+                a = strstr(g_said[i], "\"id\":\"st:X3STN1\"");
+                b = strstr(g_said[i], "\"id\":\"st:X3BOTH\"");
             }
         CHECK(a && b && a < b, "the strongest signal first");
     }
-    CHECK(said("\"field\":\"log\",\"sections\":[{\"title\":\"In reach\""),
-          "In reach is the first section of the one screen");
+    CHECK(said("\"field\":\"log\",\"sections\":[{\"title\":\"Near you now\""),
+          "Near you now is the first section of the one screen");
     {
         static char keep[sizeof g_stations];
         snprintf(keep, sizeof keep, "%s", g_stations);
         snprintf(g_stations, sizeof g_stations, "[{\"title\":\"Heard over the air (0)\",\"items\":[]}]");
         mock_clear();
         cmd("{\"command\":\"ready\"}");
-        CHECK(!said("\"title\":\"In reach\"") && said("\"title\":\"Places\""),
-              "nobody in reach: the list is the places");
+        CHECK(!said("\"title\":\"Near you now\"") && said("\"field\":\"log\""),
+              "nobody near: no Near you now, the rest of the list as it is");
         snprintf(g_stations, sizeof g_stations, "%s", keep);
     }
 
@@ -531,15 +531,15 @@ static void test_chaser(void)
     CHECK(said("\"id\":\"total\",\"label\":\"Check-ins\"") && said("\"tap\":true"),
           "the tiles say they can be tapped (the host takes no tap otherwise)");
     mock_clear();
-    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"local\"}");
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"st:X3STN1\"}");
     CHECK(said("\"tags\":[\"in person\",\"X3STN1\",\"Bluetooth"), "a row says how it was heard");
     CHECK(said("\"field\":\"detail\"") && said("\"call\":\"X3STN1\"") && said("\"in person\"") &&
-          said("\"name\":\"Score detail\",\"title\":\"In person\""),
-          "In person: the check-ins face to face (this one during an event, under its name)");
+          said("\"name\":\"Score detail\",\"title\":\"X3STN1\""),
+          "a station's check-ins, each saying how (this one face to face, during an event)");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
-    CHECK(said("\"id\":\"st:X3STN1\"") && said("1 check-in") && said("1 in person"),
-          "Stations: each once, how many check-ins, how many in person");
+    CHECK(said("\"id\":\"st:X3STN1\"") && said("\"title\":\"Stations\"") && said("\"label\":\"Following\""),
+          "Stations: each once, with its cards");
     mock_clear();
     cmd("{\"command\":\"detail_tap\",\"detail_id\":\"st:X3STN1\"}");
     CHECK(said("\"name\":\"About\",\"title\":\"X3STN1\"") && said("\"label\":\"Callsign\""),
@@ -554,7 +554,7 @@ static void test_chaser(void)
     CHECK(said("The station's signed reply") && said("\"name\":\"Entry\""), "and a check-in opens its entry");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"streak\"}");
-    CHECK(said("\"id\":\"day:") && said("\"title\":\"Streak\""), "Streak: its days");
+    CHECK(said("\"id\":\"day:") && said("\"title\":\"Days in a row\""), "Days in a row: its days");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"events\"}");
     CHECK(said("\"id\":\"ev:field-day-2026\"") && said("\"title\":\"Events attended\""),
@@ -831,7 +831,7 @@ static void test_places(void)
     g_now += 180; heard_ble("X3CAFE", 10); module_tick();
     mock_clear();
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("here now"), "in range: here now");
+    CHECK(said("\"title\":\"Near you now\"") && said("\"id\":\"st:X3CAFE\""), "in range: near you now");
     g_now += 900; heard_nobody(); module_tick();
     unsigned long long secs = (t0 + 360 - 10) - (t0 - 5);
     CHECK(one_u("SELECT COUNT(*) AS n FROM visits WHERE call = 'X3CAFE'", 0, "n") == 1 &&
@@ -840,7 +840,7 @@ static void test_places(void)
     mock_clear();
     cmd("{\"command\":\"ready\"}");
     CHECK(said("1 visit \xc2\xb7 5 min"), "the place says its visits and the time (355 s)");
-    CHECK(said("\"id\":\"time\",\"label\":\"Time at places\""), "and a tile counts all the time");
+    CHECK(said("\"id\":\"time\",\"label\":\"Time near stations\""), "and a tile counts the time");
 
     /* Passing by is not a visit. */
     g_now += 3600; heard_ble("X3CAFE", 1); module_tick();
@@ -899,8 +899,8 @@ static void test_places(void)
     cmd("{\"command\":\"log_search\",\"log_query\":\"\"}");
     mock_clear();
     cmd("{\"command\":\"tags_open\"}");
-    CHECK(said("\"field\":\"tags_list\"") && said("\"id\":\"tag:coffee\"") && said("1 place"),
-          "the Tags page: every tag, its places");
+    CHECK(said("\"field\":\"tags_list\"") && said("\"id\":\"tag:coffee\"") && said("1 station"),
+          "the Tags page: every tag, its stations");
     mock_clear();
     cmd("{\"command\":\"tags_list_tap\",\"tags_list_id\":\"tag:coffee\"}");
     CHECK(said("{\"id\":\"coffee\",\"label\":\"Coffee\",\"count\":1,\"on\":true}") &&
@@ -954,13 +954,13 @@ static void test_contacts(void)
     printf("crowd: %zu bytes\n", strlen(g_stations));
     mock_clear();
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("\"id\":\"X3BUSY\""), "a busy LAN: the station heard now is in reach, after ninety rows");
+    CHECK(said("\"id\":\"st:X3BUSY\""), "a busy LAN: the station heard now is in reach, after ninety rows");
     CHECK(!said("\"id\":\"X1P0"), "people are not places: no person in reach");
     CHECK(!said("\"id\":\"X3LORA\""), "a LoRa board a neighbour re-aired onto the LAN is not in front of us");
     heard_lan("X3HOME", 4);
     mock_clear();
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("\"id\":\"X3HOME\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\"") &&
+    CHECK(said("\"id\":\"st:X3HOME\"") && said("\"subtitle\":\"LAN \xc2\xb7 just now\"") &&
           said("\"actionLabel\":\"Follow\""),
           "a station on the LAN, not known to give check-ins, is in reach with Follow");
 
@@ -983,14 +983,19 @@ static void test_contacts(void)
     mock_clear();
     cmd("{\"command\":\"ready\"}");
     CHECK(said("\"id\":\"st:X3HOME\"") && said("Been here over LAN"), "the place says how you were there");
-    CHECK(said("here today") && said("\"action\":\"nearby_unfollow\",\"actionLabel\":\"Following\""),
+    CHECK((said("Here today") || said("1 check-in")) && said("\"action\":\"nearby_unfollow\",\"actionLabel\":\"Following\""),
           "and the row in reach says you were, and that you follow it");
-    CHECK(said("{\"id\":\"in-person\""), "it counts as in person");
+    CHECK(!said("{\"id\":\"in-person\"") && !said("{\"id\":\"auto\""), "In person and Following are not offered as filter chips");
+    mock_clear();
+    cmd("{\"command\":\"tags_open\"}");
+    CHECK(said("\"id\":\"tag:in-person\""), "it counts as in person, on the Tags page");
+    mock_clear();
+    cmd("{\"command\":\"ready\"}");
     {
         char want[120];
-        unsigned long long places = one_u("SELECT COUNT(*) AS n FROM spots WHERE checkins > 0 OR contacts > 0 OR visits > 0 OR vstart > 0", 0, "n");
-        snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Places\",\"value\":\"%llu\"", places);
-        CHECK(places >= 1 && said(want), "Stations visited counts the places, this one too");
+        unsigned long long fol = one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n");
+        snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Stations\",\"value\":\"%llu followed\"", fol);
+        CHECK(fol >= 1 && said(want), "Stations counts the followed ones, this one too");
     }
     mock_clear();
     cmd("{\"command\":\"log_tap\",\"log_id\":\"X3HOME\"}");
@@ -1034,11 +1039,11 @@ static void test_contacts(void)
         snprintf(g_stations, sizeof g_stations, "%s", two);
         mock_clear();
         cmd("{\"command\":\"log_tags_tap\",\"log_tags_id\":\"auto\"}");
-        CHECK(!said("\"id\":\"X3SEEN\""), "Following chosen: an unfollowed station is not in reach's list");
+        CHECK(!said("\"id\":\"st:X3SEEN\""), "Following chosen: an unfollowed station is not in reach's list");
         snprintf(g_stations, sizeof g_stations, "%s", two);
         mock_clear();
         cmd("{\"command\":\"log_tags_tap\",\"log_tags_id\":\"auto\"}");
-        CHECK(said("\"id\":\"X3SEEN\"") && said("nearby_follow"), "chip off: it is back, with Follow");
+        CHECK(said("\"id\":\"st:X3SEEN\"") && said("nearby_follow"), "chip off: it is back, with Follow");
     }
 
     /* The next day, still followed: the day's contact and one ask, by
@@ -1118,67 +1123,69 @@ static void test_score(void)
     cmd("{\"command\":\"ready\"}");
     snprintf(want, sizeof want, "\"id\":\"total\",\"label\":\"Check-ins\",\"value\":\"%llu\",\"hint\":\"1 today\"", n_all);
     CHECK(said(want), "the Check-ins card counts them, and today's");
-    CHECK(said("\"id\":\"streak\",\"label\":\"Streak\",\"value\":\"3 days\",\"hint\":\"4 more days to 7\"") &&
-          said("\"progress\":0.42"), "Streak: three days, a bar to the next goal");
-    snprintf(want, sizeof want, "\"id\":\"days\",\"label\":\"Days out\",\"value\":\"%llu\"", n_days);
-    CHECK(said(want), "Days out");
-    CHECK(said("\"id\":\"time\"") && said("\"wide\":true,\"spark\":["), "Time: the last fourteen days drawn");
-    snprintf(want, sizeof want, "\"id\":\"following\",\"label\":\"Following\",\"value\":\"%llu\"", n_follow);
-    CHECK(n_follow >= 1 && said(want), "Following counts the followed stations");
+    CHECK(said("\"id\":\"streak\",\"label\":\"Days in a row\",\"value\":\"3 days\",\"hint\":\"4 more days to reach 7\"") &&
+          said("\"progress\":0.42"), "Days in a row: three, a bar to the next goal");
+    CHECK(n_days >= 3 && said("\"id\":\"total\"") && said("\"wide\":true,\"spark\":["),
+          "Check-ins: the last fourteen days drawn, once there are three");
+    snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Stations\",\"value\":\"%llu followed\"", n_follow);
+    CHECK(n_follow >= 1 && said(want), "Stations counts the followed ones");
+    CHECK(!said("\"id\":\"days\"") && !said("\"id\":\"visits\"") && !said("\"id\":\"following\""),
+          "four cards: no Days out, Visits or a separate Following");
 
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"total\"}");
-    snprintf(want, sizeof want, "\"label\":\"Signed\",\"value\":\"%llu\"", n_signed);
-    CHECK(said("\"field\":\"dstats\"") && said(want), "Check-ins opens with its own cards");
+    snprintf(want, sizeof want, "\"label\":\"Check-ins\",\"value\":\"%llu\"", n_all);
+    CHECK(said("\"field\":\"dstats\"") && said(want) && !said("\"label\":\"Signed\""), "Check-ins opens with its own cards");
     CHECK(said("Where you check in most") && said("\"id\":\"st:X3HOME\",\"title\":\"X3HOME\",\"subtitle\":\"2 check-ins") &&
-          said("\"tags\":[\"#1\",\"Newcomer \xc2\xb7 1 to Visitor\"]"), "the most first, ranked, with its level and what is next");
-    CHECK(said("1 signed") && said("\"signed by the station\"") && said("\"by following\""), "and how each happened");
+          said("\"tags\":[\"#1\",\"Newcomer \xc2\xb7 1 more day to Visitor\"]"), "the most first, ranked, with its level and what is next");
+    CHECK(n_signed >= 1 && said("\"At the station\"") && said("\"Automatic\""), "and how each happened");
     CHECK(said("2 check-ins \xc2\xb7 last yesterday"), "the last one by its day");
     mock_clear();
     cmd("{\"command\":\"detail_tap\",\"detail_id\":\"st:X3HOME\"}");
-    CHECK(said("\"label\":\"Check-ins\",\"value\":\"2\"") && said("\"label\":\"Level\",\"value\":\"Newcomer \xc2\xb7 1 to Visitor\""),
+    CHECK(said("\"label\":\"Check-ins\",\"value\":\"2\"") && said("\"label\":\"Level\",\"value\":\"Newcomer \xc2\xb7 1 more day to Visitor\""),
           "a station's page counts its check-ins the same way, with its level");
 
     /* A station in reach, not followed: offered on the page, and Follow
      * there follows it and redraws the page. */
     heard_lan("X3SEEN", 2);
     mock_clear();
-    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"following\"}");
-    CHECK(said("In reach now, not followed") && said("\"id\":\"st:X3SEEN\"") && said("\"action\":\"nearby_follow\""),
-          "Following: the ones in reach that are not, with Follow");
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
+    CHECK(said("\"title\":\"Near you now\"") && said("\"id\":\"st:X3SEEN\"") && said("\"action\":\"nearby_follow\""),
+          "Stations: the ones near you now, with Follow");
     {
         const char *page = 0;
         for (int i = 0; i < g_said_n; i++) if (strstr(g_said[i], "\"field\":\"detail\"")) page = g_said[i];
-        const char *f = page ? strstr(page, "\"title\":\"Following\"") : 0, *u = page ? strstr(page, "In reach now, not followed") : 0;
-        CHECK(f && u && f < u, "the followed ones first: the first section is the tab the page opens on");
+        const char *u = page ? strstr(page, "\"title\":\"Near you now\"") : 0, *f = page ? strstr(page, "\"title\":\"Following\"") : 0;
+        int once = 0;
+        for (const char *q = page; q && (q = strstr(q, "\"id\":\"st:X3SEEN\"")) != 0; q++) once++;
+        once = once == 1;
+        CHECK(u && f && u < f && once, "near you now first, then the followed ones, each station once");
     }
     CHECK(said("\"id\":\"st:X3DESK\"") && said("\"action\":\"nearby_unfollow\""), "and the followed ones, with Following");
     heard_lan("X3SEEN", 2);
     mock_clear();
     cmd("{\"command\":\"nearby_follow\",\"detail_id\":\"st:X3SEEN\"}");
-    CHECK(strstr(g_follow_list, "X3SEEN") && said("\"field\":\"detail\"") && !said("In reach now, not followed"),
-          "Follow on the page follows it, and the page is drawn again");
+    CHECK(strstr(g_follow_list, "X3SEEN") && said("\"field\":\"detail\"") && said("\"actionLabel\":\"Following\"") &&
+          said("You'll be checked in automatically each day you're near it."),
+          "Follow on the page follows it, says what that means, and the page is drawn again");
     CHECK(one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = 'X3SEEN'", 0, "n") == 1, "and today is a check-in there at once");
 
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"streak\"}");
     CHECK(said("This streak") && said("\"title\":\"Today\"") && said("\"title\":\"Yesterday\"") &&
-          said("\"label\":\"Best\",\"value\":\"3\""), "Streak: its days, today first, and the best");
-    mock_clear();
-    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"days\"}");
-    CHECK(said("\"title\":\"Days\"") && said("\"id\":\"day:"), "Days out: each day");
+          said("\"label\":\"Best\",\"value\":\"3\"") && said("\"id\":\"day:"), "Days in a row: its days, today first, and the best");
     {
         char tap[80];
         snprintf(tap, sizeof tap, "{\"command\":\"detail_tap\",\"detail_id\":\"day:%llu\"}", ci_day(g_now, 0));
         mock_clear();
         cmd(tap);
-        CHECK(said("\"title\":\"Today\"") && said("\"id\":\"st:X3DESK\"") && said("signed by the station"),
-              "a day opens its places and how");
+        CHECK(said("\"title\":\"Today\"") && said("\"id\":\"st:X3DESK\"") && said("\"At the station\""),
+              "a day opens its stations and how");
     }
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"time\"}");
-    CHECK(said("\"label\":\"This week\"") && said("\"label\":\"All time\"") && said("Where your time goes"),
-          "Time: today, the week, the month, all of it, and where it goes");
+    CHECK(said("\"label\":\"This week\"") && said("\"label\":\"All time\"") && said("\"label\":\"Longest visit\"") &&
+          said("Where you spend time"), "Time: today, the week, all of it, the longest visit, and where it goes");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"badges\"}");
     CHECK(said("\"field\":\"dstats\",\"tiles\":[]"), "a page with no cards of its own clears the last one's");

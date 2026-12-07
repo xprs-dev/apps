@@ -310,3 +310,4 @@ pattern; the board a station does not announce is kept per station in kv
   retry timer.
 - **`hal_db_zx_fail(on)`** (`sdk/hal_db_zx.c`): native tests make every open, exec and
   query fail, as a locked profile or a busy store does at the host.
+- **signal_word(rssi)** (checkin/main.c): a Bluetooth RSSI as "strong/good/weak signal" for people, instead of dBm. Candidate for the SDK next to wst_ago when a second wapp shows signals.
