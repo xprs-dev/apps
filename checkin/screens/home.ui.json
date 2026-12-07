@@ -551,6 +551,11 @@
     "children": [
       {
         "$": "field",
+        "name": "dstats",
+        "$type": "stats"
+      },
+      {
+        "$": "field",
         "name": "detail",
         "$type": "people",
         "empty": ""

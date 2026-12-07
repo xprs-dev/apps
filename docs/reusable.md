@@ -236,6 +236,17 @@
   only it), `ints_of` (a JSON array of numbers), `detail_mono`. The pattern
   for any dashboard: tiles with `tap:true`, `<field>_tap` opens a hidden
   screen of its own, Back returns to the page.
+- Check-in's score (`checkin/main.c`, 0.12): `tile_in` writes a score card
+  (icon, colour, hint, raw extra JSON for `spark` / `progress` / `wide`)
+  into any buffer; `ds_begin` / `ds_num` / `ds_time` / `ds_end` give a
+  detail screen its own cards (a `stats` field over the list), and a page
+  with none sends an empty set so the last page's cards do not stay. The
+  first section of a `people` list is the tab it opens on: put the answer
+  first, the nudge ("In reach now, not followed", with Follow) last.
+  `ci_level` (levels by days at a place, with what the next needs),
+  `ci_goal` (streak goals) and `ci_streak` (current and best run from
+  distinct day numbers) are pure, in `checkin/ci.c`. `day_name` there is
+  the fourth copy (bots, chat, files): it belongs in the SDK.
 
 
 ## Files in a list (apps/collections)

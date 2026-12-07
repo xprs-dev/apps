@@ -451,3 +451,39 @@ int ci_build_badge(char *out, unsigned cap, const char *me,
     unsigned n = al_len(out);
     return n > CI_WIRE_UNSIGNED ? -1 : (int)n;
 }
+
+static const struct { unsigned days; const char *name; } k_levels[] = {
+    { 1, "Newcomer" }, { 3, "Visitor" }, { 7, "Regular" }, { 15, "Familiar face" },
+    { 30, "Local" }, { 60, "Fixture" }, { 100, "Legend" },
+};
+#define CI_NLEVELS (sizeof k_levels / sizeof k_levels[0])
+
+const char *ci_level(unsigned days, unsigned *next, const char **next_name)
+{
+    unsigned i = 0;
+    while (i + 1 < CI_NLEVELS && days >= k_levels[i + 1].days) i++;
+    if (next) *next = i + 1 < CI_NLEVELS ? k_levels[i + 1].days : 0;
+    if (next_name) *next_name = i + 1 < CI_NLEVELS ? k_levels[i + 1].name : "";
+    return days ? k_levels[i].name : "";
+}
+
+unsigned ci_goal(unsigned streak)
+{
+    static const unsigned goals[] = { 3, 7, 14, 30, 60, 100, 365 };
+    for (unsigned i = 0; i < sizeof goals / sizeof goals[0]; i++)
+        if (streak < goals[i]) return goals[i];
+    return (streak / 100 + 1) * 100;
+}
+
+unsigned ci_streak(const unsigned long long *days, int n, unsigned long long today, unsigned *best)
+{
+    unsigned cur = 0, run = 0, top = 0;
+    for (int i = 0; i < n; i++) {
+        run = i && days[i] + 1 == days[i - 1] ? run + 1 : 1;
+        if (run > top) top = run;
+        /* The current run: it starts today or yesterday and is unbroken. */
+        if (run == (unsigned)i + 1 && (days[0] == today || days[0] + 1 == today)) cur = run;
+    }
+    if (best) *best = top;
+    return cur;
+}

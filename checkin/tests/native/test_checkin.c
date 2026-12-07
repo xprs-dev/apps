@@ -528,7 +528,7 @@ static void test_chaser(void)
     /* The score's tiles open what they count. */
     mock_clear();
     cmd("{\"command\":\"ready\"}");
-    CHECK(said("\"id\":\"local\",\"label\":\"In person\"") && said("\"tap\":true"),
+    CHECK(said("\"id\":\"total\",\"label\":\"Check-ins\"") && said("\"tap\":true"),
           "the tiles say they can be tapped (the host takes no tap otherwise)");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"local\"}");
@@ -690,6 +690,8 @@ static void test_chaser(void)
         CHECK(said("ui.map.markers.clear") && !said(rid), "its pin is gone from the map");
         CHECK(!said("Uc3nRw8kFa5xPd1qGz7mYb0tJe6vHs2iLoA9XfCqK4E"), "and its badge from the wall");
         CHECK(said("ui.screen.close"), "and the entry closes, back to where they came from");
+        CHECK(one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = 'X3STN1' AND signed = 1", 0, "n") == 0,
+              "and that day is no longer a signed check-in");
         mock_clear();
         cmd("{\"command\":\"remove_entry\"}");
         CHECK(g_said_n == 0, "nothing selected: nothing removed");
@@ -838,7 +840,7 @@ static void test_places(void)
     mock_clear();
     cmd("{\"command\":\"ready\"}");
     CHECK(said("1 visit \xc2\xb7 5 min"), "the place says its visits and the time (355 s)");
-    CHECK(said("\"id\":\"time\",\"label\":\"Time\""), "and a tile counts all the time");
+    CHECK(said("\"id\":\"time\",\"label\":\"Time at places\""), "and a tile counts all the time");
 
     /* Passing by is not a visit. */
     g_now += 3600; heard_ble("X3CAFE", 1); module_tick();
@@ -987,7 +989,7 @@ static void test_contacts(void)
     {
         char want[120];
         unsigned long long places = one_u("SELECT COUNT(*) AS n FROM spots WHERE checkins > 0 OR contacts > 0 OR visits > 0 OR vstart > 0", 0, "n");
-        snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Stations\",\"value\":\"%llu\"", places);
+        snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Places\",\"value\":\"%llu\"", places);
         CHECK(places >= 1 && said(want), "Stations visited counts the places, this one too");
     }
     mock_clear();
@@ -1083,6 +1085,114 @@ static void test_contacts(void)
     heard_nobody();
 }
 
+/* The score: a check-in is a day at a place, signed or by following; the
+ * cards say what is next, and each opens where it comes from. Runs after
+ * test_contacts: X3HOME followed two days running, then X3DESK signed on
+ * the third. */
+static void test_score(void)
+{
+    unsigned nx = 0, best = 0;
+    const char *nn = "";
+    CHECK(!strcmp(ci_level(0, &nx, &nn), "") && !strcmp(ci_level(1, &nx, &nn), "Newcomer") && nx == 3 && !strcmp(nn, "Visitor"),
+          "levels: one day is a Newcomer, Visitor at 3");
+    CHECK(!strcmp(ci_level(7, &nx, &nn), "Regular") && !strcmp(ci_level(100, &nx, &nn), "Legend") && nx == 0,
+          "Regular at 7, Legend at 100 and nothing after");
+    CHECK(ci_goal(0) == 3 && ci_goal(3) == 7 && ci_goal(29) == 30 && ci_goal(365) == 400, "streak goals");
+    {
+        unsigned long long a[] = { 10, 9, 8, 5, 4 }, b[] = { 9, 8 }, c[] = { 8, 7 }, d[] = { 10, 9, 7, 6, 5, 4 };
+        CHECK(ci_streak(a, 5, 10, &best) == 3 && best == 3, "a streak ending today");
+        CHECK(ci_streak(b, 2, 10, &best) == 2, "one ending yesterday still counts");
+        CHECK(ci_streak(c, 2, 10, &best) == 0 && best == 2, "broken: 0 now, the best kept");
+        CHECK(ci_streak(d, 6, 10, &best) == 2 && best == 4, "the best run is found further back");
+    }
+    CHECK(one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = 'X3HOME' AND signed = 0", 0, "n") == 2 &&
+          one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = 'X3DESK' AND signed = 1", 0, "n") == 1,
+          "two check-ins by following X3HOME, one signed by X3DESK");
+    unsigned long long n_all = one_u("SELECT COUNT(*) AS n FROM cdays", 0, "n"),
+                       n_signed = one_u("SELECT COUNT(*) AS n FROM cdays WHERE signed = 1", 0, "n"),
+                       n_days = one_u("SELECT COUNT(DISTINCT day) AS n FROM cdays", 0, "n"),
+                       n_follow = one_u("SELECT COUNT(*) AS n FROM spots WHERE auto = 1", 0, "n");
+    char want[200];
+
+    mock_clear();
+    cmd("{\"command\":\"ready\"}");
+    snprintf(want, sizeof want, "\"id\":\"total\",\"label\":\"Check-ins\",\"value\":\"%llu\",\"hint\":\"1 today\"", n_all);
+    CHECK(said(want), "the Check-ins card counts them, and today's");
+    CHECK(said("\"id\":\"streak\",\"label\":\"Streak\",\"value\":\"3 days\",\"hint\":\"4 more days to 7\"") &&
+          said("\"progress\":0.42"), "Streak: three days, a bar to the next goal");
+    snprintf(want, sizeof want, "\"id\":\"days\",\"label\":\"Days out\",\"value\":\"%llu\"", n_days);
+    CHECK(said(want), "Days out");
+    CHECK(said("\"id\":\"time\"") && said("\"wide\":true,\"spark\":["), "Time: the last fourteen days drawn");
+    snprintf(want, sizeof want, "\"id\":\"following\",\"label\":\"Following\",\"value\":\"%llu\"", n_follow);
+    CHECK(n_follow >= 1 && said(want), "Following counts the followed stations");
+
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"total\"}");
+    snprintf(want, sizeof want, "\"label\":\"Signed\",\"value\":\"%llu\"", n_signed);
+    CHECK(said("\"field\":\"dstats\"") && said(want), "Check-ins opens with its own cards");
+    CHECK(said("Where you check in most") && said("\"id\":\"st:X3HOME\",\"title\":\"X3HOME\",\"subtitle\":\"2 check-ins") &&
+          said("\"tags\":[\"#1\",\"Newcomer \xc2\xb7 1 to Visitor\"]"), "the most first, ranked, with its level and what is next");
+    CHECK(said("1 signed") && said("\"signed by the station\"") && said("\"by following\""), "and how each happened");
+    CHECK(said("2 check-ins \xc2\xb7 last yesterday"), "the last one by its day");
+    mock_clear();
+    cmd("{\"command\":\"detail_tap\",\"detail_id\":\"st:X3HOME\"}");
+    CHECK(said("\"label\":\"Check-ins\",\"value\":\"2\"") && said("\"label\":\"Level\",\"value\":\"Newcomer \xc2\xb7 1 to Visitor\""),
+          "a station's page counts its check-ins the same way, with its level");
+
+    /* A station in reach, not followed: offered on the page, and Follow
+     * there follows it and redraws the page. */
+    heard_lan("X3SEEN", 2);
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"following\"}");
+    CHECK(said("In reach now, not followed") && said("\"id\":\"st:X3SEEN\"") && said("\"action\":\"nearby_follow\""),
+          "Following: the ones in reach that are not, with Follow");
+    {
+        const char *page = 0;
+        for (int i = 0; i < g_said_n; i++) if (strstr(g_said[i], "\"field\":\"detail\"")) page = g_said[i];
+        const char *f = page ? strstr(page, "\"title\":\"Following\"") : 0, *u = page ? strstr(page, "In reach now, not followed") : 0;
+        CHECK(f && u && f < u, "the followed ones first: the first section is the tab the page opens on");
+    }
+    CHECK(said("\"id\":\"st:X3DESK\"") && said("\"action\":\"nearby_unfollow\""), "and the followed ones, with Following");
+    heard_lan("X3SEEN", 2);
+    mock_clear();
+    cmd("{\"command\":\"nearby_follow\",\"detail_id\":\"st:X3SEEN\"}");
+    CHECK(strstr(g_follow_list, "X3SEEN") && said("\"field\":\"detail\"") && !said("In reach now, not followed"),
+          "Follow on the page follows it, and the page is drawn again");
+    CHECK(one_u("SELECT COUNT(*) AS n FROM cdays WHERE station = 'X3SEEN'", 0, "n") == 1, "and today is a check-in there at once");
+
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"streak\"}");
+    CHECK(said("This streak") && said("\"title\":\"Today\"") && said("\"title\":\"Yesterday\"") &&
+          said("\"label\":\"Best\",\"value\":\"3\""), "Streak: its days, today first, and the best");
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"days\"}");
+    CHECK(said("\"title\":\"Days\"") && said("\"id\":\"day:"), "Days out: each day");
+    {
+        char tap[80];
+        snprintf(tap, sizeof tap, "{\"command\":\"detail_tap\",\"detail_id\":\"day:%llu\"}", ci_day(g_now, 0));
+        mock_clear();
+        cmd(tap);
+        CHECK(said("\"title\":\"Today\"") && said("\"id\":\"st:X3DESK\"") && said("signed by the station"),
+              "a day opens its places and how");
+    }
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"time\"}");
+    CHECK(said("\"label\":\"This week\"") && said("\"label\":\"All time\"") && said("Where your time goes"),
+          "Time: today, the week, the month, all of it, and where it goes");
+    mock_clear();
+    cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"badges\"}");
+    CHECK(said("\"field\":\"dstats\",\"tiles\":[]"), "a page with no cards of its own clears the last one's");
+
+    /* Made once from what was kept before: the contacts and the log. */
+    n_all = one_u("SELECT COUNT(*) AS n FROM cdays", 0, "n");
+    n_signed = one_u("SELECT COUNT(*) AS n FROM cdays WHERE signed = 1", 0, "n");
+    db_exec("DELETE FROM cdays", 0);
+    kv_put_bool("cdays1", 0);
+    cdays_init();
+    CHECK(one_u("SELECT COUNT(*) AS n FROM cdays", 0, "n") == n_all &&
+          one_u("SELECT COUNT(*) AS n FROM cdays WHERE signed = 1", 0, "n") == n_signed, "rebuilt from contacts and signed check-ins");
+    heard_nobody();
+}
 
 int main(void)
 {
@@ -1093,6 +1203,7 @@ int main(void)
     test_place_rules();
     test_places();
     test_contacts();
+    test_score();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

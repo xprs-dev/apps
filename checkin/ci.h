@@ -183,4 +183,19 @@ int ci_visit_step(unsigned long long *start, unsigned long long *last,
  * "45 min", "3 h 20 min", "2 d 4 h", "3 wk 2 d", "4 mo 1 wk", "1 y 2 mo". */
 void ci_span(char *out, unsigned cap, unsigned long long secs);
 
+/* A place's level by the days checked in there: 1 Newcomer, 3 Visitor,
+ * 7 Regular, 15 Familiar face, 30 Local, 60 Fixture, 100 Legend. The name
+ * of [days]'s level; [next] the days the next one needs and [next_name]
+ * its name (0 and "" past Legend). */
+const char *ci_level(unsigned days, unsigned *next, const char **next_name);
+
+/* The streak goal after [streak] days: 3, 7, 14, 30, 60, 100, 365, then
+ * each further hundred. */
+unsigned ci_goal(unsigned streak);
+
+/* Days in a row from [days] (local day numbers, newest first, each once):
+ * the current run, ending today or yesterday (0 otherwise), and the best
+ * run in the list into [best]. */
+unsigned ci_streak(const unsigned long long *days, int n, unsigned long long today, unsigned *best);
+
 #endif
