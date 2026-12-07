@@ -515,6 +515,9 @@ static int near_before(int a, int b)
  * the world. The core says how long ago each station was heard on each
  * bearer ("heard"), so the freshest direct one counts, whatever came last. */
 #define REACH_S 600
+/* A place been at: checked in, a day's contact, or time in direct contact
+ * (a visit closed or one open now). The Stations tile and its list agree. */
+#define BEEN_AT "(checkins > 0 OR contacts > 0 OR visits > 0 OR vstart > 0)"
 static int json_int(const char *json, const char *key, int dflt)
 {
     char v[16];
@@ -602,9 +605,13 @@ static int gather_reach(void)
     return count;
 }
 
+static int filter_passes(const char *call);
 static void reach_section(int *any)
 {
-    int count = gather_reach();
+    int all = gather_reach(), count = 0;
+    /* A chip or a search narrows In reach as it does the places. */
+    for (int i = 0; i < all; i++)
+        if (filter_passes(g_near[i].id)) g_near[count++] = g_near[i];
     int order[NEAR_MAX];
     for (int i = 0; i < count; i++) {
         int j = i;
@@ -1054,7 +1061,7 @@ static void push_stats(void)
     count("SELECT COUNT(*) AS n FROM log", total, sizeof total);
     /* A station visited is a place: checked in at, or been at in direct
      * contact (a station that gives no check-ins). */
-    count("SELECT COUNT(*) AS n FROM spots", stations, sizeof stations);
+    count("SELECT COUNT(*) AS n FROM spots WHERE " BEEN_AT, stations, sizeof stations);
     count("SELECT COUNT(*) AS n FROM log WHERE grade = 'local'", local, sizeof local);
     count("SELECT COUNT(DISTINCT title) AS n FROM log WHERE title != ''", events, sizeof events);
     count("SELECT COUNT(DISTINCT badge) AS n FROM log WHERE badge != ''", badges, sizeof badges);
@@ -1239,7 +1246,7 @@ static void push_detail(const char *what, int open)
         al_cpy(title, "Stations visited", sizeof title);
         n = group_rows("station", "", "st:");
         if (db_query("SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts"
-                     " FROM spots WHERE checkins = 0 AND contacts > 0 ORDER BY last DESC LIMIT 200", 0)) {
+                     " FROM spots WHERE checkins = 0 AND (contacts > 0 OR visits > 0 OR vstart > 0) ORDER BY last DESC LIMIT 200", 0)) {
             static char rows_[24576];
             al_cpy(rows_, g_rows, sizeof rows_);
             const char *p = rows_;
@@ -2137,6 +2144,14 @@ static int pend_asking(const char *call)
     return 0;
 }
 
+/* [call] as a place (spots), kept with its history when it is one. */
+static void spot_ensure(const char *call)
+{
+    p_begin(); p_str(call); p_end();
+    db_exec("INSERT OR IGNORE INTO spots (call, nick, type, auto, checkins, here, first, last, visits,"
+            " secs, vstart, vlast, vrssi, atry, tags, contacts) VALUES (?, '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ',', 0)", 1);
+}
+
 /* Follow [call] (on) or stop (off). Following is the core's follow by
  * callsign; the place is made (or kept, with its history) and its
  * automatic check-ins follow the switch. In direct contact now: the day's
@@ -2146,9 +2161,7 @@ static void follow_set(const char *call, int on)
     if (!call[0]) return;
     hal_xprs_follow(call, al_len(call), on);
     followed_load();
-    p_begin(); p_str(call); p_end();
-    db_exec("INSERT OR IGNORE INTO spots (call, nick, type, auto, checkins, here, first, last, visits,"
-            " secs, vstart, vlast, vrssi, atry, tags, contacts) VALUES (?, '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ',', 0)", 1);
+    spot_ensure(call);
     p_begin(); p_int(on ? 1 : 0); p_str(call); p_end();
     db_exec("UPDATE spots SET auto = ? WHERE call = ?", 1);
     if (on && contact_note(call) && !checked_in_today(call) && !pend_asking(call)) {
@@ -2202,11 +2215,18 @@ static void visits_sample_now(void)
         const char *it = g_st_items;
         static char item[4096];
         while (nh < NEAR_MAX && it && (it = al_json_next(it, item, sizeof item)) != 0) {
-            char id[16];
+            char id[16], kind[12];
             al_json(item, "id", id, sizeof id);
             if (!id[0]) continue;
             int age = direct_age(item, 0, 0);
             if (age < 0) continue;
+            /* Every station in direct contact is a place whose time is
+             * counted, followed or not (followed adds the day's contact and
+             * check-in, below). People and things are not places. */
+            al_json(item, "kind", kind, sizeof kind);
+            if (age <= REACH_S && !al_eq(id, g_me) &&
+                (al_eq(kind, "station") || (!kind[0] && al_starts(id, "X3"))))
+                spot_ensure(id);
             al_cpy(h[nh].call, id, sizeof h[nh].call);
             h[nh].age = age;
             h[nh].rssi = json_int(item, "rssi", 0);
@@ -2347,12 +2367,12 @@ static void spot_row(void)
     row(id, nick[0] ? nick : call, line, k ? k->name : "", nick[0] ? call : "", tok, call, "", "");
 }
 
-/* The places matching the tags and the search, freshest first. */
-static int spot_rows(void)
+/* The chosen tags and the search as SQL conditions on spots, their values
+ * bound (between p_begin and p_end); how many were added. Places and In
+ * reach both go through it, so a chip or a search narrows the two alike. */
+static int filter_sql(char *sql, unsigned cap)
 {
-    char sql[700] = "SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts FROM spots WHERE 1 = 1";
     int np = 0;
-    p_begin();
     const char *t = g_ftags;
     while (*t) {
         char w[40], like[48] = "%,";
@@ -2363,7 +2383,7 @@ static int spot_rows(void)
         if (!w[0] || al_eq(w, "event") || al_eq(w, "badge")) continue;
         al_cat(like, w, sizeof like);
         al_cat(like, ",%", sizeof like);
-        al_cat(sql, " AND tags LIKE ?", sizeof sql);
+        al_cat(sql, " AND tags LIKE ?", cap);
         p_str(like);
         np++;
     }
@@ -2371,10 +2391,31 @@ static int spot_rows(void)
         char like[80] = "%";
         al_cat(like, g_query, sizeof like);
         al_cat(like, "%", sizeof like);
-        al_cat(sql, " AND (lower(call) LIKE lower(?) OR lower(nick) LIKE lower(?) OR lower(tags) LIKE lower(?))", sizeof sql);
+        al_cat(sql, " AND (lower(call) LIKE lower(?) OR lower(nick) LIKE lower(?) OR lower(tags) LIKE lower(?))", cap);
         p_str(like); p_str(like); p_str(like);
         np++;
     }
+    return np;
+}
+
+/* [call] passes the chosen tags and the search (all do with none chosen). */
+static int filter_passes(const char *call)
+{
+    char sql[700] = "SELECT call FROM spots WHERE call = ?", got[16];
+    p_begin();
+    p_str(call);
+    if (!filter_sql(sql, sizeof sql)) { p_end(); return 1; }
+    p_end();
+    al_cat(sql, " LIMIT 1", sizeof sql);
+    return db_one(sql, 1, "call", got, sizeof got);
+}
+
+/* The places matching the tags and the search, freshest first. */
+static int spot_rows(void)
+{
+    char sql[700] = "SELECT call, nick, type, badge, visits, secs, checkins, last, vstart, vlast, contacts FROM spots WHERE 1 = 1";
+    p_begin();
+    int np = filter_sql(sql, sizeof sql);
     p_end();
     /* Freshest first, a visit going on now counting as now. */
     al_cat(sql, " ORDER BY (CASE WHEN vlast > last THEN vlast ELSE last END) DESC LIMIT 200", sizeof sql);
@@ -2625,7 +2666,7 @@ static int visit_rows(const char *call)
             when(w, sizeof w, s);
             al_cat(sub_, w + 11, sizeof sub_);
             ci_span(d, sizeof d, l - s);
-            g_icon = "bluetooth";
+            g_icon = "cell_tower";   /* in reach by Bluetooth or the LAN */
             row("v:now", "Here now", sub_, d, "", "", "", "", "");
             n++;
         }
@@ -3868,8 +3909,13 @@ static void on_command(void)
         al_json(g_buf, "a_auto", v, sizeof v);
         follow_set(g_about + 3, al_eq(v, "true"));
         toast("info", al_eq(v, "true") ? "Following: checked in by itself once a day, the time here counted."
-                                       : "Not following: nothing is counted here by itself.");
+                                       : "Not following: no check-in by itself. The time here is still counted while it is in reach.");
         push_log();
+        {
+            char again[40];
+            al_cpy(again, g_about, sizeof again);
+            open_about(again);       /* its tags say Following no more */
+        }
         return;
     }
     if (al_eq(cmd, "add_tag") || al_eq(cmd, "remove_tag")) {
@@ -3898,6 +3944,18 @@ static void on_command(void)
             al_cat(what, t[0] ? t : q + 1, sizeof what);
             open_about(what);
             return;
+        }
+        /* A row of In reach is a station by its callsign, not a check-in:
+         * its page, as a place's (st:). */
+        {
+            char got[48];
+            p_begin(); p_str(id); p_end();
+            if (!db_one("SELECT id FROM log WHERE id = ? LIMIT 1", 1, "id", got, sizeof got)) {
+                char what[40] = "st:";
+                al_cat(what, id, sizeof what);
+                open_about(what);
+                return;
+            }
         }
         al_cpy(g_sel, id, sizeof g_sel);
         push_entry();

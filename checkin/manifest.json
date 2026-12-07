@@ -1,6 +1,6 @@
 {
   "id":              "tools.xprs.checkin",
-  "version":         "0.11.2",
+  "version":         "0.11.7",
   "kind":            "app",
   "title":           "Check-in",
   "description":     "Visit stations, check in and collect badges.",
@@ -10,6 +10,7 @@
   "tags":            ["xprs", "checkin", "logbook", "badges", "geocaching", "local"],
   "entry_ui":        "screens/home.ui.json",
   "tick_interval_ms": 0,
+  "background":      true,
   "permissions":     ["archive.read"],
   "platforms":       ["android", "linux", "windows", "macos"],
   "hardware":        ["N/A", "intel", "arm"],

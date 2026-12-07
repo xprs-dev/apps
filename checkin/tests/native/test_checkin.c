@@ -986,10 +986,14 @@ static void test_contacts(void)
     CHECK(said("{\"id\":\"in-person\""), "it counts as in person");
     {
         char want[120];
-        unsigned long long places = one_u("SELECT COUNT(*) AS n FROM spots", 0, "n");
+        unsigned long long places = one_u("SELECT COUNT(*) AS n FROM spots WHERE checkins > 0 OR contacts > 0 OR visits > 0 OR vstart > 0", 0, "n");
         snprintf(want, sizeof want, "\"id\":\"stations\",\"label\":\"Stations\",\"value\":\"%llu\"", places);
         CHECK(places >= 1 && said(want), "Stations visited counts the places, this one too");
     }
+    mock_clear();
+    cmd("{\"command\":\"log_tap\",\"log_id\":\"X3HOME\"}");
+    CHECK(said("X3HOME") && !said("Nothing to show") && !said("\"Entry\""),
+          "tapping a station in reach opens its page, not an empty check-in");
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
     CHECK(said("\"field\":\"detail\"") && said("\"id\":\"st:X3HOME\""), "Stations visited lists a place you were at without a check-in");
@@ -1002,6 +1006,38 @@ static void test_contacts(void)
     g_now += 300; heard_lan("X3HOME", 5); module_tick();
     g_now += 900; heard_nobody(); module_tick();
     CHECK(one_u("SELECT COUNT(*) AS n FROM visits WHERE call = 'X3HOME'", 0, "n") == 1, "a visit over the LAN");
+    /* A station never followed nor tapped, in direct contact: its time is
+     * counted too (the user, 2026-12-07: "all the stations close to us").
+     * A person in contact is not a place. */
+    {
+        const char *two =
+            "[{\"title\":\"Heard over the air (2)\",\"items\":["
+            "{\"id\":\"X3SEEN\",\"title\":\"X3SEEN\",\"kind\":\"station\",\"heard\":{\"lan\":2},\"direct\":{\"lan\":2}},"
+            "{\"id\":\"X1SOME\",\"title\":\"X1SOME\",\"kind\":\"user\",\"heard\":{\"lan\":2},\"direct\":{\"lan\":2}}]}]";
+        snprintf(g_stations, sizeof g_stations, "%s", two);
+        mock_clear();
+        module_tick();
+        g_now += 300; snprintf(g_stations, sizeof g_stations, "%s", two); module_tick();
+        g_now += 900; heard_nobody(); module_tick();
+        CHECK(one_u("SELECT COUNT(*) AS n FROM visits WHERE call = 'X3SEEN'", 0, "n") == 1 &&
+              one_u("SELECT secs FROM spots WHERE call = 'X3SEEN'", 0, "secs") >= 300,
+              "a station in contact, never followed: its time is counted");
+        CHECK(one_u("SELECT COUNT(*) AS n FROM spots WHERE call = 'X1SOME'", 0, "n") == 0, "a person is not a place");
+        CHECK(!strstr(g_follow_list, "X3SEEN") && g_aired_n == 0, "and it is not followed, nor asked anything");
+        mock_clear();
+        cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
+        CHECK(said("X3SEEN"), "it is in Stations visited, as the tile counts it");
+        /* The Following chip narrows In reach too: X3SEEN, in reach and not
+         * followed, is not shown under it, and is again without it. */
+        snprintf(g_stations, sizeof g_stations, "%s", two);
+        mock_clear();
+        cmd("{\"command\":\"log_tags_tap\",\"log_tags_id\":\"auto\"}");
+        CHECK(!said("\"id\":\"X3SEEN\""), "Following chosen: an unfollowed station is not in reach's list");
+        snprintf(g_stations, sizeof g_stations, "%s", two);
+        mock_clear();
+        cmd("{\"command\":\"log_tags_tap\",\"log_tags_id\":\"auto\"}");
+        CHECK(said("\"id\":\"X3SEEN\"") && said("nearby_follow"), "chip off: it is back, with Follow");
+    }
 
     /* The next day, still followed: the day's contact and one ask, by
      * themselves; a station that never answered is not asked again that day. */
