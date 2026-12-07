@@ -652,6 +652,9 @@ static void det_section(const char *title)
 static void det_row(const char *label, const char *value)
 {
     if (!value || !value[0]) return;
+    /* Rows live in a section; without one the host draws nothing (the
+     * Update screen showed no progress at all). */
+    if (g_det_first) det_section("");
     g_det_any = 1;
     if (g_det_rows++) dv_cat(g_out, ",", sizeof g_out);
     dv_cat(g_out, "{\"label\":\"", sizeof g_out);
@@ -786,6 +789,30 @@ static void push_place(const st_t *s, int have)
     say(m);
 }
 
+static char g_fwup[3072];          /* the last hal_fwup_state answer */
+
+/* Once the station announces the version it was sent, the update is over
+ * for its owner: "Now" says so instead of "its next announcement says what
+ * it runs". Call right after host_facts. */
+static void fw_settled(st_t *s, int have)
+{
+    char target[12] = "", sub[1024] = "", phase[16] = "", ver[24] = "", fw[24] = "";
+    if (!g_fwup[0] || !dv_json(g_fwup, "target", target, sizeof target) || !dv_eq(target, s->call)) return;
+    if (dv_json_obj(g_fwup, "send", sub, sizeof sub) <= 0 &&
+        dv_json_obj(g_fwup, "carry", sub, sizeof sub) <= 0) return;
+    dv_json(sub, "phase", phase, sizeof phase);
+    dv_json(sub, "version", ver, sizeof ver);
+    if (!dv_eq(phase, "done") || !ver[0]) return;
+    fw_of(s, have, fw, sizeof fw);
+    if (!dv_eq(fw, ver)) return;
+    char line[96] = "Updated: it runs ";
+    dv_cat(line, ver, sizeof line);
+    dv_cat(line, " now.", sizeof line);
+    if (dv_eq(s->now, line)) return;
+    dv_cpy(s->now, line, sizeof s->now);
+    log_line(s->call, line);
+}
+
 /* The Station screen, top to bottom: one line of what is happening, its
  * figures as tiles (the owner's diagnostics among them), who it reaches,
  * where it is, what it does for other people, then the owner's buttons and
@@ -797,6 +824,7 @@ static void push_hub(void)
     st_t *s = &g_st[g_sel];
     int have = host_facts(s);
     char v[96], w[64], serve[48];
+    fw_settled(s, have);
     int self = is_this_device(s);
     int soft = self || s->soft;
     /* An nRF52 station takes its owner's update and diagnostics asks and
@@ -2977,7 +3005,6 @@ static int st_nrf(const st_t *s)
  * bytes, signatures and transfer are the core's (hal_fwup_*); this half
  * chooses, asks and draws what `core.fwup` says. Stations do not announce
  * their board, so the owner names it once and it is kept per station. */
-static char g_fwup[3072];          /* the last hal_fwup_state answer */
 static int  g_sub_fwup;
 static char g_fw_for[12];          /* the station the transfer is for */
 
@@ -3085,11 +3112,10 @@ static void on_fwup(void)
  * (update-carriers.md 4: the relays only forward). */
 static void fw_start(st_t *s, const char *via, int resume)
 {
-    char b[24] = "", ch[12] = "", relay[16] = "", lease[8] = "", k[24];
+    char b[24] = "", ch[12] = "", relay[16] = "", k[24];
     fields("fw_board", b, sizeof b);
     fields("fw_channel", ch, sizeof ch);
     fields("fw_relay", relay, sizeof relay);
-    fields("fw_lease", lease, sizeof lease);
     if (!s->mine) { log_line(s->call, "Only its owner can update it"); return; }
     if (!b[0]) { log_line(s->call, "Which board is it? Choose it above first."); return; }
     fw_board_key(s, k, sizeof k);
@@ -3112,14 +3138,14 @@ static void fw_start(st_t *s, const char *via, int resume)
     for (unsigned x = 0; relay[x]; x++)
         if (relay[x] >= 'a' && relay[x] <= 'z') relay[x] = (char)(relay[x] - 32);
     /* The route is the one relay; it is a LoRa station, so it moves to the
-     * transfer channel with the target when the target does. */
+     * transfer channel with the target. Every station's LoRa firmware updates
+     * on that channel: the target is always asked to move, there is no
+     * choice to make. */
     dv_cat(j, "\",\"relay\":\"", sizeof j);
     dv_cat(j, relay, sizeof j);
     dv_cat(j, "\",\"leaseVia\":\"", sizeof j);
     dv_cat(j, relay, sizeof j);
-    dv_cat(j, "\",\"lease\":", sizeof j);
-    dv_cat(j, dv_eq(lease, "true") ? "true" : "false", sizeof j);
-    dv_cat(j, ",\"resume\":", sizeof j);
+    dv_cat(j, "\",\"lease\":true,\"resume\":", sizeof j);
     dv_cat(j, resume ? "true" : "false", sizeof j);
     dv_cat(j, "}", sizeof j);
     sub(&g_sub_fwup, 1, "core.fwup");

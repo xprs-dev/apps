@@ -1642,13 +1642,6 @@
     "default": ""
    },
    {
-    "$": "field",
-    "name": "fw_lease",
-    "$type": "bool",
-    "label": "It already runs firmware that moves to the XPRS LoRa channel for updates",
-    "default": false
-   },
-   {
     "$": "action",
     "name": "fw_route",
     "label": "From this phone, through that station",

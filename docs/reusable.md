@@ -53,6 +53,8 @@
 - **`det_begin` / `det_section` / `det_row` / `det_end` in
   `devices/stations.c`**: a `$type:"details"` field as titled sections of
   label/value rows, leaving out a row with no value instead of printing "?".
+  A row before any `det_section` opens an untitled one: the host draws
+  nothing for rows outside a section.
   The shape every "what is known about X" screen wants; candidate for the SDK.
 - **`ui.callsign.pick` {field, prefix, length}**: any wapp can ask the
   person to choose a callsign. The app opens its one picker

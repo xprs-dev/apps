@@ -1808,13 +1808,13 @@ static void test_firmware_roads(void)
     CHECK(cap_count("Which board is it?") >= 1, "and it says why");
 
     /* From this phone through X3CARY, which relays it over LoRa. */
-    command("{\"command\":\"fw_route\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_channel\":\"beta\",\"fw_relay\":\"x3cary\",\"fw_lease\":true}}");
+    command("{\"command\":\"fw_route\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_channel\":\"beta\",\"fw_relay\":\"x3cary\"}}");
     CHECK(g_fwup_starts == starts + 1, "the core is asked");
     CHECK(strstr(g_fwup_start, "\"target\":\"X3POLE\"") && strstr(g_fwup_start, "\"via\":\"route\"") &&
           strstr(g_fwup_start, "\"relay\":\"X3CARY\"") && strstr(g_fwup_start, "\"leaseVia\":\"X3CARY\"") &&
           strstr(g_fwup_start, "\"lease\":true") && strstr(g_fwup_start, "\"board\":\"sensecap-p1-pro\"") &&
           strstr(g_fwup_start, "\"channel\":\"beta\""),
-          "with the road spelled out: %s", g_fwup_start);
+          "with the road spelled out, the target always asked to move: %s", g_fwup_start);
     CHECK(!strstr(g_fwup_start, "\"carrier\""), "and no carrier: the relay only forwards");
     int heard = 0;
     for (int k = 0; k < g_subn; k++) if (strstr(g_subs[k], "core.fwup")) heard = 1;
@@ -1831,6 +1831,8 @@ static void test_firmware_roads(void)
     now = cap_last("\"field\":\"fw_now\"");
     CHECK(now && strstr(now, "120 of 640 pieces") && strstr(now, "3 to send again"),
           "progress: %s", now ? now : "");
+    CHECK(now && strstr(now, "\"value\":[{\"title\":\"\",\"items\":[{\"label\":"),
+          "in a section, or the host shows nothing: %s", now ? now : "");
     CHECK(cap_last("\"field\":\"fw_stop__hidden\",\"value\":false"), "Stop is offered while it runs");
 
     /* Stop. */
@@ -1845,7 +1847,7 @@ static void test_firmware_roads(void)
     deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":2}");
     CHECK(cap_last("\"field\":\"fw_resume__hidden\",\"value\":false"), "Go on is offered after a failure");
     CHECK(cap_count("stopped answering after 300/640") >= 1, "the failure is said");
-    command("{\"command\":\"fw_resume\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_relay\":\"X3CARY\",\"fw_lease\":true}}");
+    command("{\"command\":\"fw_resume\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\",\"fw_relay\":\"X3CARY\"}}");
     CHECK(strstr(g_fwup_start, "\"resume\":true") && strstr(g_fwup_start, "\"via\":\"route\""),
           "resume on the same road: %s", g_fwup_start);
 
@@ -1855,6 +1857,29 @@ static void test_firmware_roads(void)
     CHECK(cap_last("\"field\":\"fw_board\",\"value\":\"sensecap-p1-pro\""), "the board named before is kept");
     command("{\"command\":\"fw_ble\",\"fields\":{\"fw_board\":\"sensecap-p1-pro\"}}");
     CHECK(strstr(g_fwup_start, "\"via\":\"ble\"") && strstr(g_fwup_start, "\"resume\":false"), "Bluetooth: %s", g_fwup_start);
+
+    /* It took the image; "Now" says the update is over only once the station
+     * itself announces the version it was sent. */
+    snprintf(g_fwup_json, sizeof g_fwup_json,
+             "{\"phase\":\"done\",\"busy\":false,\"via\":\"ble\",\"target\":\"X3POLE\",\"message\":\"\","
+             "\"send\":{\"phase\":\"done\",\"target\":\"X3POLE\",\"version\":\"0.3.1\",\"done\":640,\"total\":640,"
+             "\"missing\":0,\"code\":202,"
+             "\"message\":\"It took 0.3.1 and restarted; its next announcement says what it runs.\"}}");
+    deliver("core.fwup", "{\"topic\":\"core.fwup\",\"rev\":3}");
+    int pu = find("X3POLE");
+    CHECK(pu >= 0, "the pole station is listed");
+    if (pu >= 0) {
+        take_state(&g_st[pu], "t:result f:X3POLE d:X1ME r:abc124 code:200 fw:0.3.0 uptime:5s");
+        cap_clear();
+        command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
+        CHECK(!cap_count("Updated: it runs"), "not before it says so");
+        CHECK(cap_count("It took 0.3.1 and restarted") >= 1, "it took it");
+        take_state(&g_st[pu], "t:result f:X3POLE d:X1ME r:abc125 code:200 fw:0.3.1 uptime:40s");
+        cap_clear();
+        command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
+        const char *nw = cap_last("\"field\":\"now\"");
+        CHECK(nw && strstr(nw, "Updated: it runs 0.3.1 now."), "and once it runs it, it is said: %s", nw ? nw : "");
+    }
 
     /* It says which board it is (zb: in its zdiag answer): the Update page
      * names the board without asking, and the page offers only what an
