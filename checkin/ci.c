@@ -64,6 +64,13 @@ static int is_local_link(const char *link)
            al_eq(link, "wifi") || al_eq(link, "espnow");
 }
 
+int ci_direct(const char *bearer)
+{
+    char link[12];
+    ci_link_of(bearer, link, sizeof link);
+    return link[0] && is_local_link(link);
+}
+
 const char *ci_grade(const char *link, const char *route)
 {
     if (route && route[0]) return "relayed";

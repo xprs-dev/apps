@@ -109,6 +109,11 @@ int ci_read_cert(const char *wire, ci_cert_t *c);
  * the air or a local network gives "". */
 void ci_link_of(const char *bearer, char *out, unsigned cap);
 
+/* 1 when a bearer word is a direct contact in person: Bluetooth (ble,
+ * ble5), the LAN, WiFi or ESP-NOW. LoRa and the rest are radio at a
+ * distance; Reticulum (rns) can be anywhere. */
+int ci_direct(const char *bearer);
+
 /* How close the meeting was: "local" (in person), "regional" (heard
  * directly over a radio) or "relayed" (through relays). */
 const char *ci_grade(const char *link, const char *route);

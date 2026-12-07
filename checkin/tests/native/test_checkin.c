@@ -359,9 +359,11 @@ static void test_chaser(void)
     CHECK(said("\"id\":\"X3STN1\"") && said("\"action\":\"nearby_checkin\""),
           "a station in reach, with Check in (the host sends that action as the command)");
     CHECK(!said("\"id\":\"X4LAMP\"") && !said("\"id\":\"X3FAR1\""), "no devices, nobody out of reach");
-    CHECK(said("\"id\":\"X3BOTH\"") && said("heard 3 min ago"),
-          "heard on Bluetooth 3 minutes ago and on the LAN just now: in reach, by its Bluetooth time");
-    CHECK(!said("\"id\":\"X3LAN1\""), "only on the LAN: not in reach");
+    CHECK(said("\"id\":\"X3BOTH\"") && !said("heard 3 min ago"),
+          "heard on Bluetooth 3 minutes ago and on the LAN just now: in reach, by the freshest");
+    CHECK(said("\"id\":\"X3LAN1\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\""),
+          "only on the LAN: in reach too, said as LAN, no signal");
+    CHECK(said("\"actionLabel\":\"I was here\""), "a station not known to give check-ins: I was here");
     CHECK(!said("\"id\":\"X3OLD1\""), "Bluetooth more than ten minutes ago: not in reach");
     CHECK(said("Bluetooth \xc2\xb7 -61 dBm \xc2\xb7 heard just now"), "how it is heard, its signal, how fresh");
     {
@@ -904,6 +906,89 @@ static void test_places(void)
     heard_nobody();
 }
 
+static void heard_lan(const char *call, int age)
+{
+    snprintf(g_stations, sizeof g_stations,
+             "[{\"title\":\"Heard over the air (1)\",\"items\":["
+             "{\"id\":\"%s\",\"title\":\"%s\",\"kind\":\"station\",\"heard\":{\"lan\":%d,\"rns\":1}}]}]",
+             call, call, age);
+}
+
+/* In direct contact over the LAN: a station that gives no check-ins is a
+ * place all the same, and one that does checks in over the LAN. */
+static void test_contacts(void)
+{
+    g_now += 3 * 86400;
+    as("X1CHSR");
+    heard_lan("X3HOME", 4);
+    mock_clear();
+    cmd("{\"command\":\"ready\"}");
+    CHECK(said("\"id\":\"X3HOME\"") && said("\"subtitle\":\"LAN \xc2\xb7 heard just now\"") &&
+          said("\"actionLabel\":\"I was here\""),
+          "a station on the LAN, not known to give check-ins, is in reach with I was here");
+
+    mock_clear();
+    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3HOME\"}");
+    CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), "scope:local"),
+          "it is asked all the same: it may give check-ins");
+    CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME' AND link = 'lan'", 0, "n") == 1,
+          "the contact is kept at once, with its link");
+    CHECK(one_u("SELECT auto FROM spots WHERE call = 'X3HOME'", 0, "auto") == 0,
+          "a place, its check-ins not automatic: it may give none");
+    {
+        char id[7], row_[200];
+        al_id(last_aired(), al_len(last_aired()), id);
+        snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", id);
+        mock_clear();
+        event("xprs.status.tx", row_);
+        CHECK(said("X3HOME gives no check-in. Your visit is kept."), "no answer: the visit is what there is");
+    }
+    mock_clear();
+    cmd("{\"command\":\"ready\"}");
+    CHECK(said("\"id\":\"st:X3HOME\"") && said("Been here over LAN"), "the place says how you were there");
+    CHECK(said("you were here today"), "and the row in reach that you were");
+    CHECK(said("{\"id\":\"in-person\""), "it counts as in person");
+    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3HOME\"}");
+    CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME'", 0, "n") == 1, "one contact a day");
+    memset(g_pend, 0, sizeof g_pend);
+
+    /* Time in direct contact over the LAN counts as visits. */
+    module_tick();
+    g_now += 300; heard_lan("X3HOME", 5); module_tick();
+    g_now += 900; heard_nobody(); module_tick();
+    CHECK(one_u("SELECT COUNT(*) AS n FROM visits WHERE call = 'X3HOME'", 0, "n") == 1, "a visit over the LAN");
+
+    /* The next day: no automatic asks to a station that never answered. */
+    g_now += 86400;
+    heard_lan("X3HOME", 3);
+    mock_clear();
+    module_tick();
+    CHECK(g_aired_n == 0, "no automatic ask where only a contact was kept");
+
+    /* A station that does give check-ins answers over the LAN: in person. */
+    heard_lan("X3DESK", 2);
+    mock_clear();
+    cmd("{\"command\":\"nearby_checkin\",\"nearby_id\":\"X3DESK\"}");
+    {
+        char row_[4096], ask[300], cert[300];
+        ci_ask_t a;
+        snprintf(ask, sizeof ask, "%s", last_aired());
+        ask_row(row_, sizeof row_, ask, "verified", "lan", 1, "");
+        CHECK(ci_read_ask(row_, &a) && ci_decide(&a, 0, g_now, 0) == CI_OK, "the station takes an ask heard on the LAN");
+        ci_build_result(cert, sizeof cert, "X3DESK", &a, g_now, CI_OK, "", "", "38.7071,-9.1393");
+        CHECK(strstr(cert, " link:lan ") != 0, "its certificate says LAN");
+        mock_clear();
+        result_row(row_, sizeof row_, cert);
+        event("xprs.result", row_);
+        CHECK(said("First check-in at X3DESK"), "checked in over the LAN");
+    }
+    CHECK(one_u("SELECT COUNT(*) AS n FROM log WHERE station = 'X3DESK' AND link = 'lan' AND grade = 'local'", 0, "n") == 1,
+          "in the log as in person, over the LAN");
+    CHECK(one_u("SELECT auto FROM spots WHERE call = 'X3DESK'", 0, "auto") == 1,
+          "the first certificate turns automatic check-ins on");
+    heard_nobody();
+}
+
 
 int main(void)
 {
@@ -913,6 +998,7 @@ int main(void)
     test_chaser();
     test_place_rules();
     test_places();
+    test_contacts();
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

@@ -115,8 +115,10 @@
   lists stations uses it; a new kind of station is a new tag, no code.
 - **Time in a station's range, from the core** (Check-in, `ci_visit_step` /
   `ci_span` in `checkin/ci.c`, `visits_sample` in `main.c`): sample
-  `hal_xprs_stations` on the wapp's tick, take `now - heard.ble` as when the
-  station was last heard, and let the pure step open, extend or close a visit
+  `hal_xprs_stations` on the wapp's tick, take the freshest direct bearer in
+  `heard` (`direct_age` in `main.c`, `ci_direct` in `ci.c`: Bluetooth, LAN,
+  WiFi, ESP-NOW; never LoRa or rns) as when the station was last heard in
+  person, and let the pure step open, extend or close a visit
   (gap 10 min, under 2 min is passing by); `ci_span` writes "3 h 20 min",
   "2 d 4 h", "3 wk 2 d". Any wapp that measures presence (a car, a club, a
   family member) reuses both.
