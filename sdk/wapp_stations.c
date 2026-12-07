@@ -197,6 +197,17 @@ void wst_base_call(char *out, unsigned cap, const char *call)
     out[k] = 0;
 }
 
+void wst_who(char *out, unsigned cap, const char *nick, const char *call)
+{
+    out[0] = 0;
+    /* A name that is the callsign itself says nothing more. */
+    if (!nick || !nick[0] || al_eq(nick, call)) { al_cpy(out, call, cap); return; }
+    al_cpy(out, nick, cap);
+    al_cat(out, " (", cap);
+    al_cat(out, call, cap);
+    al_cat(out, ")", cap);
+}
+
 void wst_ago(char *out, unsigned cap, unsigned long long ts, unsigned long long now)
 {
     unsigned long long s = now > ts ? now - ts : 0;

@@ -50,6 +50,10 @@ void wst_dist_text(long m, char *out, unsigned cap);
 int  wst_xprs_call(const char *call);
 /* A callsign without its -SSID. */
 void wst_base_call(char *out, unsigned cap, const char *call);
+/* Who a station is, as every list shows it: "Archiver (X3PTZM)" when it has
+ * a name, the callsign alone when not. The callsign always shows: names are
+ * chosen freely and repeat, callsigns do not. */
+void wst_who(char *out, unsigned cap, const char *nick, const char *call);
 /* "just now", "12 min ago", "5 h ago", "3 d ago". */
 void wst_ago(char *out, unsigned cap, unsigned long long ts, unsigned long long now);
 /* "Archivers" for serve:archive, "Solar" for source:solar, "On the map" for

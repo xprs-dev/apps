@@ -640,7 +640,7 @@ static int reach_section(int *any, int filtered)
     for (int k = 0; k < count; k++) {
         int i = order[k];
         const char *id = g_near[i].id;
-        char sub_[64], tag[32] = "", name[48], rid[24] = "st:";
+        char sub_[64], tag[32] = "", name[80], rid[24] = "st:";
         al_cpy(sub_, entry_value("link", g_near[i].link), sizeof sub_);
         if (g_near[i].rssi > -200) {
             al_cat(sub_, " \xc2\xb7 ", sizeof sub_);
@@ -1110,25 +1110,71 @@ static int days_load(void)
 
 /* Minutes in range of places on each of the last [nd] days, oldest first:
  * the closed visits by the day they began, and the ones open now. */
-static void minutes_by_day(unsigned long long *mins, int nd)
+/* The time near any station since [from], as spans of the clock: the
+ * visits closed and open, merged where they overlap. Five stations heard
+ * together for an hour are one hour near stations, not five. Oldest first;
+ * how many. */
+#define SPANS_MAX 2400
+static unsigned long long g_sp_a[SPANS_MAX], g_sp_b[SPANS_MAX];
+static int near_spans(unsigned long long from)
 {
-    unsigned long long today = ci_day(now_s(), zone()), from = today_start() - (unsigned long long)(nd - 1) * 86400ULL;
-    for (int i = 0; i < nd; i++) mins[i] = 0;
+    int n = 0;
     for (int pass = 0; pass < 2; pass++) {
         p_begin(); p_int(from); p_end();
-        if (!db_query(pass ? "SELECT vstart AS start, vlast - vstart AS secs FROM spots WHERE vstart >= ? LIMIT 300"
-                           : "SELECT start, secs FROM visits WHERE start >= ? ORDER BY start DESC LIMIT 400", 1)) continue;
+        if (!db_query(pass ? "SELECT vstart AS start, vlast - vstart AS secs FROM spots WHERE vstart > 0 AND vlast > vstart AND vlast >= ? LIMIT 300"
+                           : "SELECT start, secs FROM visits WHERE start + secs >= ? ORDER BY start DESC LIMIT 2000", 1)) continue;
         const char *q = g_rows;
         while (*q && *q != '[') q++;
         if (*q == '[') q++;
         char o[96], v[24];
-        while ((q = al_json_next(q, o, sizeof o)) != 0) {
+        while (n < SPANS_MAX && (q = al_json_next(q, o, sizeof o)) != 0) {
             unsigned long long st = al_json(o, "start", v, sizeof v) ? u_of(v) : 0;
             unsigned long long sc = al_json(o, "secs", v, sizeof v) ? u_of(v) : 0;
-            unsigned long long d = ci_day(st, zone());
-            if (d + (unsigned long long)nd > today && d <= today) mins[nd - 1 - (int)(today - d)] += sc / 60;
+            if (!sc) continue;
+            if (st < from) { if (st + sc <= from) continue; sc -= from - st; st = from; }
+            g_sp_a[n] = st;
+            g_sp_b[n] = st + sc;
+            n++;
         }
     }
+    /* By start, then merged. */
+    for (int i = 1; i < n; i++)
+        for (int k = i; k > 0 && g_sp_a[k] < g_sp_a[k - 1]; k--) {
+            unsigned long long a = g_sp_a[k], b = g_sp_b[k];
+            g_sp_a[k] = g_sp_a[k - 1]; g_sp_b[k] = g_sp_b[k - 1];
+            g_sp_a[k - 1] = a; g_sp_b[k - 1] = b;
+        }
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        if (m && g_sp_a[i] <= g_sp_b[m - 1]) {
+            if (g_sp_b[i] > g_sp_b[m - 1]) g_sp_b[m - 1] = g_sp_b[i];
+        } else { g_sp_a[m] = g_sp_a[i]; g_sp_b[m] = g_sp_b[i]; m++; }
+    }
+    return m;
+}
+
+/* Seconds near any station since [from] (see near_spans). */
+static unsigned long long secs_near(unsigned long long from)
+{
+    unsigned long long t = 0;
+    int m = near_spans(from);
+    for (int i = 0; i < m; i++) t += g_sp_b[i] - g_sp_a[i];
+    return t;
+}
+
+/* Minutes near any station on each of the last [nd] days, oldest first; a
+ * span over midnight counts on both days. */
+static void minutes_by_day(unsigned long long *mins, int nd)
+{
+    unsigned long long t0 = today_start(), from = t0 - (unsigned long long)(nd - 1) * 86400ULL;
+    for (int i = 0; i < nd; i++) mins[i] = 0;
+    int m = near_spans(from);
+    for (int i = 0; i < m; i++)
+        for (int d = 0; d < nd; d++) {
+            unsigned long long ds = from + (unsigned long long)d * 86400ULL, de = ds + 86400ULL;
+            unsigned long long a = g_sp_a[i] > ds ? g_sp_a[i] : ds, b = g_sp_b[i] < de ? g_sp_b[i] : de;
+            if (b > a) mins[d] += (b - a) / 60;
+        }
 }
 
 /* "12 min", "3 h 5 min" ... and "none yet" for nothing. */
@@ -1211,8 +1257,8 @@ static void push_stats(void)
     /* Time near stations: today, and the week under it. */
     {
         char t[40];
-        span_or(v, sizeof v, secs_since(0, t0), "0 min");
-        unsigned long long wk = secs_since(0, t0 - 6 * 86400ULL);
+        span_or(v, sizeof v, secs_near(t0), "0 min");
+        unsigned long long wk = secs_near(t0 - 6 * 86400ULL);
         al_cpy(hint, "today", sizeof hint);
         if (wk >= 60) {
             ci_span(t, sizeof t, wk);
@@ -1407,7 +1453,7 @@ static void place_name(const char *call, char *out, unsigned cap)
     char nick[48] = "";
     p_begin(); p_str(call); p_end();
     db_one("SELECT nick FROM spots WHERE call = ?", 1, "nick", nick, sizeof nick);
-    al_cpy(out, nick[0] ? nick : call, cap);
+    wst_who(out, cap, nick, call);
 }
 
 /* "#1", "#2" ... for a ranked row. */
@@ -1457,7 +1503,7 @@ static int unfollowed_rows(int *any)
         const char *id = g_near[i].id;
         if (is_followed(id)) continue;
         if (!n) section_begin("Near you, not followed yet", any);
-        char name[48], sub_[120] = "", t[40], rid[24] = "st:";
+        char name[80], sub_[120] = "", t[40], rid[24] = "st:";
         place_name(id, name, sizeof name);
         p_begin(); p_str(id); p_end();
         unsigned long long vs = one_u("SELECT vstart FROM spots WHERE call = ?", 1, "vstart");
@@ -1481,7 +1527,7 @@ static int unfollowed_rows(int *any)
 /* Follow or Following on a station's row, as on the main list. */
 static void station_row(const char *call, const char *sub_, const char *t1, const char *t2)
 {
-    char name[48], rid[24] = "st:";
+    char name[80], rid[24] = "st:";
     place_name(call, name, sizeof name);
     al_cat(rid, call, sizeof rid);
     if (is_followed(call)) row(rid, name, sub_, t1, t2, "", call, "nearby_unfollow", "Following");
@@ -1784,7 +1830,7 @@ static int detail_checkins(int *any, const char *sel)
         char o[200];
         int i = 0;
         while ((q = al_json_next(q, o, sizeof o)) != 0) {
-            char st[16], v[24], name[48], sub_[120] = "", t[40], rk[8], lv[48], rid[24] = "st:";
+            char st[16], v[24], name[80], sub_[120] = "", t[40], rk[8], lv[48], rid[24] = "st:";
             al_json(o, "station", st, sizeof st);
             unsigned long long c = al_json(o, "n", v, sizeof v) ? u_of(v) : 0;
             unsigned long long last = al_json(o, "last", v, sizeof v) ? u_of(v) : 0;
@@ -1816,7 +1862,7 @@ static int detail_checkins(int *any, const char *sel)
         char o[160];
         int i = 0;
         while ((q = al_json_next(q, o, sizeof o)) != 0) {
-            char st[16], v[24], link[8] = "", name[48], sub_[96], rid[24] = "st:";
+            char st[16], v[24], link[8] = "", name[80], sub_[96], rid[24] = "st:";
             al_json(o, "station", st, sizeof st);
             al_json(o, "link", link, sizeof link);
             unsigned long long ts = al_json(o, "ts", v, sizeof v) ? u_of(v) : 0;
@@ -1838,8 +1884,8 @@ static int detail_checkins(int *any, const char *sel)
 /* Time: today, the week, the month, all of it; where it goes; each day. */
 static int detail_time(int *any, const char *sel)
 {
-    unsigned long long t0 = today_start(), all = secs_since(0, 0);
-    unsigned long long month = secs_since(0, t0 - 29 * 86400ULL), m30[30];
+    unsigned long long t0 = today_start(), all = secs_near(0);
+    unsigned long long month = secs_near(t0 - 29 * 86400ULL), m30[30];
     unsigned out = 0;
     minutes_by_day(m30, 30);
     for (int i = 0; i < 30; i++) if (m30[i]) out++;
@@ -1850,8 +1896,8 @@ static int detail_time(int *any, const char *sel)
                        lo2 = one_u("SELECT MAX(vlast - vstart) AS n FROM spots WHERE vstart > 0", 0, "n");
     if (lo2 > lo) lo = lo2;
     ds_begin();
-    ds_time("d", "Today", secs_since(0, t0), "near stations", "timer", "#1E88E5");
-    ds_time("w", "This week", secs_since(0, t0 - 6 * 86400ULL), "last 7 days", "schedule", "#3949AB");
+    ds_time("d", "Today", secs_near(t0), "near stations", "timer", "#1E88E5");
+    ds_time("w", "This week", secs_near(t0 - 6 * 86400ULL), "last 7 days", "schedule", "#3949AB");
     ds_time("a", "All time", all, h, "history", "#8E24AA");
     ds_time("l", "Longest visit", lo, "near one station", "star", "#FDD835");
     ds_end();
@@ -1866,6 +1912,7 @@ static int detail_time(int *any, const char *sel)
         return 1;
     }
     int rows = 0;
+    unsigned long long stsum = one_u("SELECT SUM(secs + CASE WHEN vstart > 0 THEN vlast - vstart ELSE 0 END) AS n FROM spots", 0, "n");
     if (db_query("SELECT call, secs, visits, vstart, vlast,"
                  " (secs + CASE WHEN vstart > 0 THEN vlast - vstart ELSE 0 END) AS tot FROM spots"
                  " WHERE secs > 0 OR vstart > 0 ORDER BY tot DESC LIMIT 60", 0)) {
@@ -1877,7 +1924,7 @@ static int detail_time(int *any, const char *sel)
         char o[200];
         int i = 0;
         while ((q = al_json_next(q, o, sizeof o)) != 0) {
-            char st[16], v[24], name[48], sub_[120], rk[8], pc[16] = "", rid[24] = "st:";
+            char st[16], v[24], name[80], sub_[120], rk[8], pc[16] = "", rid[24] = "st:";
             al_json(o, "call", st, sizeof st);
             unsigned long long tot = al_json(o, "tot", v, sizeof v) ? u_of(v) : 0;
             unsigned long long vis = al_json(o, "visits", v, sizeof v) ? u_of(v) : 0;
@@ -1892,7 +1939,8 @@ static int detail_time(int *any, const char *sel)
             al_cat(sub_, vis == 1 ? " visit" : " visits", sizeof sub_);
             if (vs) al_cat(sub_, " \xc2\xb7 here now", sizeof sub_);
             rank_tag(rk, sizeof rk, i);
-            if (all) { al_cat_u(pc, tot * 100 / all, sizeof pc); al_cat(pc, "%", sizeof pc); }
+            /* Its share of the time spent near each station: together 100%. */
+            if (stsum) { al_cat_u(pc, tot * 100 / stsum, sizeof pc); al_cat(pc, "%", sizeof pc); }
             al_cat(rid, st, sizeof rid);
             row(rid, name, sub_, rk, pc, "", st, "", "");
             i++;
@@ -1957,7 +2005,7 @@ static int days_rows(int *any, const char *title, int run_only)
         }
         /* Named after the rows are read: a name is a query of its own. */
         for (int k = 0; k < np && k < 4; k++) {
-            char nm[48];
+            char nm[80];
             place_name(st[k], nm, sizeof nm);
             if (k) al_cat(sub_, ", ", sizeof sub_);
             al_cat(sub_, nm, sizeof sub_);
@@ -2117,7 +2165,7 @@ static void push_detail(const char *what, int open)
             if (*q == '[') q++;
             char o[160];
             while ((q = al_json_next(q, o, sizeof o)) != 0) {
-                char st[16], v[24], link[8] = "", name[48], sub_[96] = "", t[40], rid[24] = "st:";
+                char st[16], v[24], link[8] = "", name[80], sub_[96] = "", t[40], rid[24] = "st:";
                 al_json(o, "station", st, sizeof st);
                 al_json(o, "link", link, sizeof link);
                 int sgn = al_json(o, "signed", v, sizeof v) && u_of(v);
@@ -3248,7 +3296,9 @@ static void spot_row(const char *act, const char *lbl)
      * list; its kind is the tag. */
     g_tag3 = now_;
     al_cat(id, call, sizeof id);
-    row(id, nick[0] ? nick : call, line, k ? k->name : "", nick[0] ? call : "", tok, call, act, lbl);
+    char who[72];
+    wst_who(who, sizeof who, nick, call);
+    row(id, who, line, k ? k->name : "", "", tok, call, act, lbl);
 }
 
 /* The chosen tags and the search as SQL conditions on spots, their values
@@ -3443,7 +3493,7 @@ static void each_tag(tag_fn fn, void *ctx)
 static int g_chips_on;    /* chip_of's pass: the chosen ones, then the rest */
 static void chip_of(const char *label, unsigned long long n, void *ctx)
 {
-    char name[48];
+    char name[80];
     int *first = (int *)ctx;
     if (ftag_on(label) != g_chips_on) return;
     /* Following, In person and By radio are how the list is already
@@ -3478,7 +3528,7 @@ static void push_chips(void)
 static void tag_row(const char *label, unsigned long long n, void *ctx)
 {
     (void)ctx;
-    char name[48], like[48] = "%,", line[120], t[40], id[48] = "tag:";
+    char name[80], like[48] = "%,", line[120], t[40], id[48] = "tag:";
     tag_name(label, name, sizeof name);
     al_cat(like, label, sizeof like);
     al_cat(like, ",%", sizeof like);
@@ -3950,8 +4000,7 @@ static void push_about_event(const char *title)
     d_item("Name", nice);
     d_item("About", m);
     station_nick(from, nick, sizeof nick);
-    al_cpy(v, from, sizeof v);
-    if (nick[0]) { al_cat(v, " \xc2\xb7 ", sizeof v); al_cat(v, nick, sizeof v); }
+    wst_who(v, sizeof v, nick, from);
     d_item("Run by", v);
     unsigned long long since = al_epoch(s_), until = al_epoch(u), at = al_epoch(ts), now = now_s();
     if (!since) since = at;
@@ -4131,7 +4180,7 @@ static void push_about_station(const char *call)
         char words[300] = "";
         const char *t = tags;
         while (*t) {
-            char w[40], nm[48];
+            char w[40], nm[80];
             unsigned k = 0;
             while (*t == ',') t++;
             while (*t && *t != ',' && k + 1 < sizeof w) w[k++] = *t++;
@@ -4167,11 +4216,13 @@ static void open_about(const char *what)
         label_name(nice, sizeof nice, what + 3);
         screen_open("About", nice);
     } else if (al_starts(what, "st:")) {
-        char title[48];
+        char title[80];
         push_about_station(what + 3);
         /* Its name when it has one, as on the list. */
-        station_nick(what + 3, title, sizeof title);
-        screen_open("About", title[0] ? title : what + 3);
+        char nk[48];
+        station_nick(what + 3, nk, sizeof nk);
+        wst_who(title, sizeof title, nk, what + 3);
+        screen_open("About", title);
     }
 }
 
@@ -4793,7 +4844,7 @@ static void on_command(void)
         }
         if (al_starts(id, "st:")) { char b3[40]; al_cpy(b3, id + 3, sizeof b3); al_cpy(id, b3, sizeof id); }
         follow_set(id, on);
-        char b[160], nm[48];
+        char b[160], nm[80];
         place_name(id, nm, sizeof nm);
         al_cpy(b, on ? "Following " : "Stopped following ", sizeof b);
         al_cat(b, nm, sizeof b);

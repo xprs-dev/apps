@@ -515,7 +515,7 @@ static void test_chaser(void)
                           "\"rssi\":-61,\"agoMs\":180000,\"serve\":[\"archive\"],\"sig\":\"verified\"}");
     mock_clear();
     cmd("{\"command\":\"about_station\"}");
-    CHECK(said("\"name\":\"About\",\"title\":\"Hilltop club\"") &&
+    CHECK(said("\"name\":\"About\",\"title\":\"Hilltop club (X3STN1)\"") &&
           said("\"label\":\"Gives check-ins\",\"value\":\"Yes, until") &&
           said("\"label\":\"Events\",\"value\":\"Field Day 2026\""),
           "and from it, the station that runs it");
@@ -573,6 +573,19 @@ static void test_chaser(void)
             }
         }
         CHECK(ok, "all sixteen cards open a titled list");
+    }
+    {
+        /* Two stations heard over the same hour: one hour near stations. */
+        unsigned long long t = g_now - 2 * 3600;
+        char sql[300];
+        snprintf(sql, sizeof sql, "INSERT INTO visits (id, call, start, secs) VALUES ('ov1','X3OVA',%llu,3600),('ov2','X3OVB',%llu,3600)", t, t);
+        db_exec(sql, 0);
+        CHECK(secs_near(t - 1) == 3600, "overlapping visits are one span of the clock, not two");
+        char w[64];
+        wst_who(w, sizeof w, "Archiver", "X3PTZM");
+        CHECK(strcmp(w, "Archiver (X3PTZM)") == 0, "a named station shows its callsign beside the name");
+        wst_who(w, sizeof w, "", "X3PTZM");
+        CHECK(strcmp(w, "X3PTZM") == 0, "an unnamed one, its callsign alone");
     }
     mock_clear();
     cmd("{\"command\":\"lb_stats_tap\",\"lb_stats_id\":\"stations\"}");
