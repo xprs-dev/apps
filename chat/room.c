@@ -696,7 +696,9 @@ static void notify_msg(const char *room, const char *from, const char *body, con
   s_cat(m, "\",\"tag\":\"chat:", sizeof(m)); jesc(m, sizeof(m), room);
   s_cat(m, ":", sizeof(m)); jesc(m, sizeof(m), mid);
   if (late) { s_cat(m, "\",\"view\":\"msg:", sizeof(m)); jesc(m, sizeof(m), mid); }
-  s_cat(m, "\"}", sizeof(m));
+  /* For the person, not the room's traffic: the host lets it through a
+   * room silenced on its side too (ConversationStore.mayNotifyFor). */
+  s_cat(m, named ? "\",\"personal\":true}" : "\"}", sizeof(m));
   hal_msg_send(m, s_len(m));
 }
 

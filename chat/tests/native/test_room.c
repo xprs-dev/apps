@@ -2720,6 +2720,7 @@ TEST(a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted) {
   local_packet("X1PEER", "men002", "ask @X1TEST about it", "global");
   CHECK(cap_count("\"type\":\"notify\"") == 1);
   CHECK(cap_contains("X1PEER mentioned you in #GLOBAL"));
+  CHECK(cap_contains("\"personal\":true}"));
   /* Muted: still stored and shown, no longer rung. */
   cap_clear();
   inbox_set("{\"command\":\"rooms_mutementions\",\"rooms_call\":\"x1peer-3\",\"rooms_on\":\"1\"}");
