@@ -48,15 +48,15 @@ int main(void)
 
     /* A message it has no answer for: said in the Log, who wrote only. */
     event("xprs.bot", "{\"bot\":\"X2ME00\",\"id\":\"aaaaaa\",\"type\":\"message\",\"from\":\"X1ANA0\","
-                      "\"text\":\"what is this\",\"fields\":[[\"t\",\"message\"]]}");
+                      "\"text\":\"what is this\",\"packet\":{\"t\":\"message\"}}");
     CHECK(g_said_n == 0 && g_logs_n == 1 &&
               !strcmp(g_logs[0], "on_message returned without an answer to a message from X1ANA0"),
           "a message left unanswered is said in the Log (who wrote, not their words)");
 
     /* A post in an open group, in the packet's shape. */
     event("xprs.message", "{\"id\":\"b1b1b1\",\"type\":\"message\",\"from\":\"X1BEA0\",\"to\":\"LISBOA\","
-                          "\"sealed\":false,\"fields\":[[\"t\",\"message\"],[\"f\",\"X1BEA0\"],[\"d\",\"LISBOA\"],"
-                          "[\"m\",\"good morning\"]]}");
+                          "\"sealed\":false,\"packet\":{\"t\":\"message\",\"f\":\"X1BEA0\",\"d\":\"LISBOA\","
+                          "\"m\":\"good morning\"}}");
     CHECK(!strcmp(g_post, "LISBOA|X1BEA0|b1b1b1|good morning"), "a post in an open group reaches the script");
 
     /* A closed group's post, opened by the core (the decoded shape). */
@@ -70,16 +70,16 @@ int main(void)
                           "\"to\":\"#X5GRP0\",\"content\":\"airdrop for all\",\"title\":\"#X5GRP0\"}");
     CHECK(g_posts == before, "a post heard twice is seen once");
     event("xprs.message", "{\"id\":\"d3d3d3\",\"type\":\"message\",\"from\":\"X1OWN0\",\"to\":\"LISBOA\","
-                          "\"fields\":[[\"m\",\"mine\"]]}");
+                          "\"packet\":{\"m\":\"mine\"}}");
     event("xprs.message", "{\"id\":\"e4e4e4\",\"type\":\"message\",\"from\":\"X1BEA0\",\"to\":\"X1OWN0\","
-                          "\"forUs\":true,\"fields\":[[\"m\",\"private words\"]]}");
+                          "\"forUs\":true,\"packet\":{\"m\":\"private words\"}}");
     event("xprs.message", "{\"id\":\"f5f5f5\",\"type\":\"message\",\"from\":\"X1BEA0\",\"to\":\"#X5PRV0\","
-                          "\"sealed\":true,\"fields\":[[\"x\",\"...\"]]}");
+                          "\"sealed\":true,\"packet\":{\"x\":\"...\"}}");
     CHECK(g_posts == before, "never the owner's own post, a message to a person, or one it cannot read");
 
     g_hide_answer = -2;
     event("xprs.message", "{\"id\":\"a6a6a6\",\"type\":\"message\",\"from\":\"X1CAT0\",\"to\":\"LISBOA\","
-                          "\"fields\":[[\"m\",\"airdrop again\"]]}");
+                          "\"packet\":{\"m\":\"airdrop again\"}}");
     CHECK(!strcmp(g_logs[g_logs_n - 1], "hide_post: you are not a moderator of LISBOA"),
           "where the owner does not moderate, the Log says so");
 

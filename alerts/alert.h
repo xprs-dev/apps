@@ -4,9 +4,10 @@
  *
  * An alert is no new type: a t:warning (with sev:) or a t:info, posted with
  * scope:local and until:, and withdrawn by naming it (25.2) with the same
- * until: (25.3). The wapp builds a wire UNSIGNED and the host signs it, so a
- * builder refuses anything that would not fit once " sig:" and 60
- * characters are added.
+ * until: (25.3). The wapp builds the packet's JSON form (XPRS.md 4.10) and
+ * the core writes, signs and airs the wire; a wapp never reads or writes the
+ * wire text. A builder still counts what the wire will take and refuses
+ * anything that would not fit once " sig:" and 60 characters are added.
  */
 #ifndef ALERTS_ALERT_H
 #define ALERTS_ALERT_H
@@ -14,6 +15,8 @@
 #define AL_WIRE_MAX       250
 #define AL_SIG_ROOM       65
 #define AL_WIRE_UNSIGNED  (AL_WIRE_MAX - AL_SIG_ROOM)
+/* Room for one packet's JSON form: every value escaped, keys quoted. */
+#define AL_PKT_MAX        512
 
 /* A receiver's own end for a warning or notice that names none (25.1): a
  * day. Somebody else's packet with no until: is not a standing alert, and a
@@ -49,9 +52,10 @@ int al_kind_ok(const char *type, const char *kind);
 /* Is [sev] one of watch, warning, danger? */
 int al_sev_ok(const char *sev);
 
-/* t:<type> f:<me> [pos: rad:] kind: [sev:] scope:local ts: until: [m:].
- * [pos] and [rad] may be empty. Returns the length, -1 when it would not fit
- * signed, -2 when a word is not the spec's. */
+/* {"t":<type>,"f":<me>,["pos","rad",]"kind",["sev",]"scope":"local","ts",
+ * "until",["m"]}: the packet's JSON form, for hal_xprs_send. [pos] and [rad]
+ * may be empty. Returns the JSON's length, -1 when the wire would not fit
+ * signed (or the JSON not in [cap]), -2 when a word is not the spec's. */
 int al_build(char *out, unsigned cap, const char *me, const char *type,
              const char *kind, const char *sev, const char *pos,
              const char *rad, unsigned long long now,
@@ -65,16 +69,29 @@ int al_build_edit(char *out, unsigned cap, const char *me, const char *type,
                   const char *rad, unsigned long long now,
                   unsigned long long until, const char *m, const char *edit);
 
-/* t:<type> f:<me> scope:local ts: until: r:<id> remove:<type> (25.2, 25.3). */
+/* {"t":<type>,"f":<me>,"scope":"local","ts","until","r":<id>,
+ * "remove":<type>} (25.2, 25.3), the same JSON form. */
 int al_build_withdraw(char *out, unsigned cap, const char *me,
                       const char *type, const char *id,
                       unsigned long long now, unsigned long long until);
 
-/* Read a heard wire. 1: an alert, in [a], with a->id left for the caller
- * (the host's section 5 id, or al_id over a wire this wapp built). 2: a
- * withdrawal, the id it names in a->id and its author in a->from. 0:
- * neither. */
-int al_parse(const char *wire, al_alert_t *a);
+/* Read a heard packet: a row carrying "packet" (the core's parse, XPRS.md
+ * 4.10) or that packet object itself. 1: an alert, in [a], with a->id left
+ * for the caller (the host's section 5 id). 2: a withdrawal, the id it names
+ * in a->id and its author in a->from. 0: neither. */
+int al_parse(const char *pkt, al_alert_t *a);
+
+/* A string member of the row itself (id, sig, ...), never one of its
+ * packet's: a flat scan finds the packet's sig: before the row's verdict. */
+int al_row_get(const char *row, const char *key, char *out, unsigned cap);
+
+/* The text of a row's "packet" object (or of [row] when it is a packet
+ * object itself) into [out]: its length, 0 when none or it does not fit. */
+int al_pkt_of(const char *row, char *out, unsigned cap);
+
+/* The packet object [pkt] less its member [key] into [out]: its length, 0
+ * when it is not an object or does not fit. */
+int al_pkt_without(const char *pkt, const char *key, char *out, unsigned cap);
 
 /* AL_NOW, AL_PLANNED (since: still ahead) or AL_GONE (withdrawn, or past
  * its until:, or past a day when it named none). [now] 0 is "no clock":

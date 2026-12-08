@@ -31,6 +31,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_ai.h"
+#include "../sdk/wapp_xprs.h"
 #include "template_c.h"
 #include "snippets.h"
 
@@ -101,36 +102,6 @@ static int j_get(const char *json, const char *key, char *out, unsigned cap)
         while (v < end && *v != ',' && *v != '}' && *v != ']' && o + 1 < cap) out[o++] = *v++;
         out[o] = 0;
         return 1;
-    }
-    return 0;
-}
-
-/* The value of packet field [key] in an `xprs.bot` row, whose "fields" is
- * [["t","command"],["cmd","forecast"],...]. 1 when the packet has it. */
-static int pkt_field(const char *row, const char *key, char *out, unsigned cap)
-{
-    const char *e = row + b_len(row);
-    const char *p = wapp_ai__get(row, e, "fields");
-    out[0] = 0;
-    if (!p || *p != '[') return 0;
-    p++;
-    while (p < e && *p != ']') {
-        if (*p != '[') { p++; continue; }
-        p++;
-        char k[24];
-        if (!wapp_ai__str(p, e, k, sizeof k)) return 0;
-        /* past the key string */
-        for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
-        p++;
-        while (p < e && (*p == ',' || *p == ' ')) p++;
-        if (b_eq(k, key)) return wapp_ai__str(p, e, out, cap);
-        /* past the value string, to the pair's end */
-        if (p < e && *p == '"') {
-            for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
-            p++;
-        }
-        while (p < e && *p != ']') p++;
-        p++;
     }
     return 0;
 }
@@ -1381,13 +1352,13 @@ static void test_heard(const char *row)
 {
     /* Two shapes come on xprs.message (as the chat wapp reads them): a 1:1
      * the core unsealed has "call" and "content"; a packet as heard has
-     * "from" and its fields, with the words in "m". */
+     * "from" and its "packet" (parsed by the core), with the words in "m". */
     char from[16] = "", text[400] = "";
     if (g_screen != SC_SCRIPT) return;
     if (!j_get(row, "call", from, sizeof from) || !from[0]) j_get(row, "from", from, sizeof from);
     if (!b_eq(from, g_sel)) return;
     if (!j_get(row, "content", text, sizeof text) || !text[0]) {
-        if (!pkt_field(row, "m", text, sizeof text) || !text[0]) return;
+        if (!pkt_get(row, "m", text, sizeof text) || !text[0]) return;
     }
     heard_add(text);
 }

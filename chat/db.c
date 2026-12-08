@@ -33,7 +33,7 @@ void u_lltoa(unsigned long long v, char *out) {
 void u_itoa(unsigned v, char *out) { u_lltoa(v, out); }
 
 /* ── JSON, read ───────────────────────────────────────────────────── */
-static int hexv(char c) {
+static int jhexv(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -45,6 +45,19 @@ static const char *jfind(const char *buf, const char *key) {
   s_cat(pat, key, sizeof(pat)); s_cat(pat, "\":", sizeof(pat));
   unsigned pl = s_len(pat);
   for (const char *p = buf; *p; p++) {
+    /* A row's "packet" is the core's parse and has keys of its own (sig:,
+     * scope:, via:, ts:): a row field is never found inside it. */
+    if (*p == '"' && p != buf && (p[-1] == '{' || p[-1] == ',')) {
+      static const char pk[] = "\"packet\":";
+      unsigned k = 0;
+      while (pk[k] && p[k] == pk[k]) k++;
+      if (!pk[k] && !s_eq(key, "packet")) {
+        const char *after = json_skip(p + k);
+        if (!after) break;
+        p = after - 1;
+        continue;
+      }
+    }
     unsigned i = 0;
     while (i < pl && p[i] == pat[i]) i++;
     if (i == pl) return p + pl;
@@ -59,10 +72,10 @@ static const char *jdecode(const char *p, char *out, unsigned m) {
       p++;
       /* \uXXXX -> one byte. The host JSON-encodes received bytes, so the 0x1f
        * field separator arrives as . */
-      if (*p == 'u' && hexv(p[1]) >= 0 && hexv(p[2]) >= 0 &&
-          hexv(p[3]) >= 0 && hexv(p[4]) >= 0) {
-        int v = (hexv(p[1]) << 12) | (hexv(p[2]) << 8) |
-                (hexv(p[3]) << 4) | hexv(p[4]);
+      if (*p == 'u' && jhexv(p[1]) >= 0 && jhexv(p[2]) >= 0 &&
+          jhexv(p[3]) >= 0 && jhexv(p[4]) >= 0) {
+        int v = (jhexv(p[1]) << 12) | (jhexv(p[2]) << 8) |
+                (jhexv(p[3]) << 4) | jhexv(p[4]);
         p += 5;
         out[i++] = (char)(v & 0xff);
       } else if (*p == 'n') { out[i++] = '\n'; p++; }
@@ -101,42 +114,17 @@ int jbool_def(const char *buf, const char *key, int def) {
 }
 int jbool(const char *buf, const char *key) { return jbool_def(buf, key, 0); }
 
-/* The row carries the packet's fields verbatim and IN ORDER, as [key, value]
- * pairs -- pairs and not an object because XPRS allows a key to repeat and
- * the section 5 identifier is derived from the order. Values are quoted and
- * may contain `]`, so the walk skips strings rather than scanning bytes. */
-int jfield(const char *row, const char *key, char *out, unsigned m) {
-  out[0] = 0;
-  const char *arr = row;
-  {
-    const char *pat = "\"fields\":[";
-    unsigned pl = s_len(pat);
-    for (;; arr++) {
-      if (!*arr) return 0;
-      unsigned i = 0;
-      while (i < pl && arr[i] == pat[i]) i++;
-      if (i == pl) { arr += pl; break; }
-    }
-  }
-  char pat[40]; pat[0] = '['; pat[1] = '"'; pat[2] = 0;
-  s_cat(pat, key, sizeof(pat)); s_cat(pat, "\",\"", sizeof(pat));
-  unsigned pl = s_len(pat);
-  if (*arr == ']') return 0;
-  for (const char *q = arr; *q; q++) {
-    if (*q == ']' && q[1] == ']') break;
-    if (*q == '"') {
-      for (q++; *q && *q != '"'; q++) if (*q == '\\' && q[1]) q++;
-      if (!*q) break;
-      continue;
-    }
-    if (*q != '[') continue;
-    unsigned i = 0;
-    while (i < pl && q[i] == pat[i]) i++;
-    if (i != pl) continue;
-    jdecode(q + pl, out, m);
-    return 1;
-  }
-  return 0;
+unsigned jpacket(const char *row, char *out, unsigned cap) {
+  return pkt_copy(row, out, cap);
+}
+
+unsigned jpacket_size(const char *row) {
+  unsigned n = 0;
+  static char k[32], v[4096];
+  const char *q = pkt_obj(row);
+  while (q && (q = pkt_next(q, k, sizeof(k), v, sizeof(v))))
+    n += (n ? 1 : 0) + s_len(k) + 1 + s_len(v);
+  return n;
 }
 
 int next_object(const char **cur, char *out, unsigned cap) {

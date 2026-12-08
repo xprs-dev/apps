@@ -473,7 +473,7 @@ int main(void)
           "its answer, and only that");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"X2WX7K\",\"to\":\"X1ME00\","
-                          "\"fields\":[[\"t\",\"message\"],[\"m\",\"plain one\"]]}");
+                          "\"packet\":{\"t\":\"message\",\"m\":\"plain one\"}}");
     CHECK(ui_has("Watching: nothing\\nplain one"), "a second answer is added under the first");
     g_ui_n = 0;
     event("xprs.message", "{\"from\":\"npub1y\",\"call\":\"X1OTHR\",\"content\":\"not the bot\"}");

@@ -111,7 +111,8 @@ void wst_step(void);
 int  wst_busy(void);
 /* When the copy was last brought up to date (epoch s), 0 never. */
 unsigned long long wst_updated(void);
-/* One archive or history row (JSON with "wire", "sig") into the copy.
+/* One archive or history row (JSON with "sig" and the parsed "packet")
+ * into the copy.
  * 1 when it changed what is kept. */
 int  wst_take(const char *row);
 /* A station this device hears now, how (local|regional|global) and when

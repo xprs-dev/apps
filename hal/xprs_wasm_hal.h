@@ -820,7 +820,7 @@ uint32_t hal_lora_recv(char *buf, uint32_t buf_len);
  * frames under callsigns that were not this station's.
  *
  * A wapp says what it wants said with hal_xprs_post (or hal_xprs_send for
- * a packet it composed itself). What this radio hears arrives on the event
+ * a packet it composed itself, in its JSON form). What this radio hears arrives on the event
  * bus, demuxed, reassembled, unsealed and deduped, and only for the packet
  * types the wapp subscribed to. All that is left here is whether the adapter
  * is on.
@@ -961,6 +961,12 @@ int32_t hal_lib_call(const char *lib_id, uint32_t lib_id_len,
  *
  *   `xprs.<type>`   one topic per XPRS.md 4.2 packet type, plus
  *                   `xprs.status.tx` for what became of a message WE sent.
+ *                   Every packet delivered carries "packet": the packet as
+ *                   the core parsed it, in its JSON form (XPRS.md 4.10),
+ *                   e.g. "packet":{"t":"message","f":"X1QZ3N","d":"X3AAAA",
+ *                   "ts":"2026-12-08_10:00:00","m":"the words","sig":".."};
+ *                   "m" is the words alone. A wapp never reads the wire: the
+ *                   core is the one codec (sdk/wapp_xprs.h pkt_get reads it).
  *
  *   `core.<thing>`  the core's own state moved and whatever you read from it
  *                   is now stale. The event carries {"topic","rev"} and NOT
@@ -1633,18 +1639,22 @@ int32_t hal_xprs_names(const char *query, uint32_t query_len,
  *   {"bot":"X2..","id":"747ae8","type":"command|message|request",
  *    "from":"X1..","ts":"..","sig":"verified|unverified|unsigned",
  *    "sealed":false,"bearer":"ble","text":"words of a message",
- *    "fields":[["t","command"],["f","X1.."],["cmd","forecast"],...]}
- * A sealed message arrives opened, in "text".
+ *    "packet":{"t":"command","f":"X1..","cmd":"forecast",...}}
+ * A sealed message arrives opened, in "text". "packet" is the packet as the
+ * core parsed it, in its JSON form (XPRS.md 4.10).
  *
- * hal_bot_say airs one wire as a running bot: `f:` names it, the core adds
- * `ts:` and the signature and chooses how it travels. A `t:result` is
+ * hal_bot_say airs one packet as a running bot, given in its JSON form
+ * (4.10), e.g. {"t":"result","f":"X2..","d":"X1..","r":"747ae8",
+ * "code":"200","m":"done"}: `f` names the bot, the core puts it on the wire
+ * (t: first; m:, sig:, via: last), adds `ts:` and the signature and chooses
+ * how it travels. A wire string is refused (-1). A `t:result` is
  * remembered for its command; the answer to a sealed message leaves sealed.
- * 0 queued, -1 does not parse, -2 not a running bot of this wapp, -3 not a
- * bot's to say, -4 could not be sealed. */
+ * 0 queued, -1 not a packet's JSON form, -2 not a running bot of this wapp,
+ * -3 not a bot's to say, -4 could not be sealed. */
 __attribute__((import_module("hal"), import_name("bots")))
 int32_t hal_bots(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
 __attribute__((import_module("hal"), import_name("bot_say")))
-int32_t hal_bot_say(const char *wire, uint32_t wire_len);
+int32_t hal_bot_say(const char *json, uint32_t json_len);
 
 /* ── Collections (docs/plan-collections.md; permission `collections.share`)
  *
@@ -1899,17 +1909,25 @@ int32_t hal_mesh_held(char *out, uint32_t out_cap);
 __attribute__((import_module("hal"), import_name("mesh_set_pref")))
 int32_t hal_mesh_set_pref(const char *kv, uint32_t kv_len);
 
-/* Air one caller-composed XPRS wire. The host validates section 4 syntax,
- * signs it when it speaks as this station and carries no sig:, applies the
- * scope rules (13.11) and spools its own copy. A wire whose m: makes it too
- * long is split by the core into section 6.6 parts (receivers rejoin them
- * before any wapp sees the packet); only an envelope that does not fit
- * without m: is invalid. 0 queued, -1 invalid,
+/* Air one caller-composed XPRS packet, given in its JSON form (XPRS.md
+ * 4.10): an object of string values, e.g. {"t":"command","d":"X3..",
+ * "cmd":"history"} (sdk/wapp_xprs.h pkt_put/pkt_end build it). A wapp never
+ * writes the wire: the core puts t: first and m:, sig:, via: last, validates
+ * section 4, signs it when it speaks as this station and carries no sig,
+ * applies the scope rules (13.11) and spools its own copy. A packet whose m
+ * makes it too long is split by the core into section 6.6 parts (receivers
+ * rejoin them before any wapp sees the packet); only an envelope that does
+ * not fit without m is invalid. A wire string is refused (-1).
+ * To re-send a packet received, send its "packet" object back as it came.
+ * On success the section 5 identifier is written to [id_out] as a C string,
+ * NUL included (pass at least 7 bytes; [id_cap] counts the NUL; 0,0 when not
+ * wanted), as hal_xprs_post does. 0 queued, -1 invalid,
  * -2 refused: a post to a closed group this station is not a member of
  * (26.7) -- the core's decision, the same one its publisher applies to every
  * caller; a wapp only puts it into words. */
 __attribute__((import_module("hal"), import_name("xprs_send")))
-int32_t hal_xprs_send(const char *wire, uint32_t wire_len);
+int32_t hal_xprs_send(const char *json, uint32_t json_len,
+                      char *id_out, uint32_t id_cap);
 
 /* OPEN A REDACTED MESSAGE (9.2.1). A message with ((...)) spans arrives with
  * bars (U+2588) in its text and its hidden pieces in an `xr:` field the wapp
@@ -1999,7 +2017,9 @@ int32_t hal_xprs_read(const char *id, uint32_t id_len);
  * and a quiet one looks empty. A core older than the field ignores it. "id"
  * is one packet by its section 5 identifier (the primary key, one row), what a
  * message's Info page reads; it never sets off a fetch. Reply, newest first:
- *   [{ts,heardTs,bearer,rssi,from,to,type,id,mine,own,sig,heard,wire}]
+ *   [{ts,heardTs,bearer,rssi,from,to,type,id,mine,own,sig,heard,packet}]
+ * `packet` is the packet as the core parsed it, in its JSON form (4.10;
+ * read it with sdk/wapp_xprs.h pkt_get, never a wire), and comes last.
  * `sig` is verified|forged|unverified|unsigned; `heard` counts collapsed
  * duplicate sightings. Returns bytes written, negated size if out is small. */
 __attribute__((import_module("hal"), import_name("xprs_history")))

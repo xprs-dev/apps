@@ -30,6 +30,7 @@
 
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
+#include "../sdk/wapp_xprs.h"
 
 /* ── String helpers (no libc under wasm32-wasi -nostartfiles) ─────────── */
 static unsigned str_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -93,16 +94,16 @@ static int obj_copy(const char *p, char *out, unsigned m) {
 
 /* ── Buffers ─────────────────────────────────────────────────────────── */
 static char g_stations[32768];
-/* The core's ring is 200 sightings, each carrying its wire (up to ~250 B,
- * JSON-escaped) and a dozen fields: past 64 KiB when full, and a HAL reply
+/* The core's ring is 200 sightings, each carrying the packet (up to ~250 B,
+ * as the verbatim wire and/or its parsed JSON form) and a dozen fields: past 64 KiB when full, and a HAL reply
  * that does not fit returns a negative size, which froze the list. */
 static char g_traffic[196608];
 static char g_held[32768];
 static char g_scf[1024];
 static char g_msg[60000];
 static char g_favs[16384];     /* favourite packets, own JSON, 0x1E-separated */
-static char g_obj[1200];
-static char g_open[1200];      /* the packet the detail panel is showing      */
+static char g_obj[2400];
+static char g_open[2400];      /* the packet the detail panel is showing      */
 
 #define FAV_SEP '\036'         /* 0x1E: a record separator, never in JSON text */
 #define FAV_MAX 40
@@ -133,7 +134,7 @@ static const char *fav_next(const char *p, char *out, unsigned m) {
 }
 
 static int fav_has(const char *id) {
-    char rec[1200], want[16];
+    char rec[2400], want[16];
     for (const char *p = g_favs; (p = fav_next(p, rec, sizeof(rec))) || rec[0]; ) {
         if (json_raw(rec, "id", want, sizeof(want)) && str_eq(want, id)) return 1;
         if (!p) break;
@@ -143,7 +144,7 @@ static int fav_has(const char *id) {
 
 static void fav_remove(const char *id) {
     static char keep[16384];
-    char rec[1200], want[16];
+    char rec[2400], want[16];
     keep[0] = '\0';
     for (const char *p = g_favs; (p = fav_next(p, rec, sizeof(rec))) || rec[0]; ) {
         int drop = json_raw(rec, "id", want, sizeof(want)) && str_eq(want, id);
@@ -160,7 +161,7 @@ static void fav_remove(const char *id) {
 /* Count records, so the oldest can be shed at the cap. */
 static int fav_count(void) {
     int n = 0;
-    char rec[1200];
+    char rec[2400];
     for (const char *p = g_favs; (p = fav_next(p, rec, sizeof(rec))) || rec[0]; ) {
         if (rec[0]) n++;
         if (!p) break;
@@ -173,7 +174,7 @@ static void fav_add(const char *obj) {
     if (!json_raw(obj, "id", id, sizeof(id))) return;
     if (fav_has(id)) return;
     while (fav_count() >= FAV_MAX) {
-        char rec[1200], oldest[16] = "";
+        char rec[2400], oldest[16] = "";
         const char *p = fav_next(g_favs, rec, sizeof(rec));
         (void)p;
         if (!json_raw(rec, "id", oldest, sizeof(oldest))) break;
@@ -420,7 +421,7 @@ static void push_packets(void) {
         /* The star is written as an escape so the source stays ASCII. */
         str_cat(g_msg, "{\"title\":\"Favourites\",\"icon\":\"star\",\"items\":[", sizeof(g_msg));
         int emitted = 0;
-        char rec[1200];
+        char rec[2400];
         for (const char *p = g_favs; (p = fav_next(p, rec, sizeof(rec))) || rec[0]; ) {
             if (rec[0]) {
                 if (emitted) str_cat(g_msg, ",", sizeof(g_msg));
@@ -754,7 +755,7 @@ static int find_packet(const char *id, char *out, unsigned m) {
     for (int k = 0; k < g_rows_n; k++) {
         if (obj_copy(g_rows[k], out, m) && json_raw(out, "id", got, sizeof(got)) && str_eq(got, id)) return 1;
     }
-    char rec[1200];
+    char rec[2400];
     for (const char *p = g_favs; (p = fav_next(p, rec, sizeof(rec))) || rec[0]; ) {
         if (rec[0] && json_raw(rec, "id", got, sizeof(got)) && str_eq(got, id)) {
             str_copy(out, rec, m);
@@ -765,7 +766,7 @@ static int find_packet(const char *id, char *out, unsigned m) {
     return 0;
 }
 
-/* One row per field of the wire, with what that field means.
+/* One row per field of the packet, with what that field means.
  *
  * A `details` field, not a people list: a people row draws an identicon and a
  * name, so pointing it at the fields of a packet gave every one of them a
@@ -831,22 +832,15 @@ static void push_detail(const char *obj) {
     }
     str_cat(g_msg, "]},", sizeof(g_msg));
 
-    /* Every field of the wire, with what it means. */
+    /* Every field of the packet, with what it means. The core parsed it
+     * (its JSON form, XPRS.md 4.10, in the row's "packet"); the wapp never
+     * splits the wire text itself, so a change in the format cannot break
+     * this list. */
     str_cat(g_msg, "{\"title\":\"What it says\",\"items\":[", sizeof(g_msg));
     int first = 1;
-    unsigned i = 0;
-    while (wire[i]) {
-        while (wire[i] == ' ') i++;
-        if (!wire[i]) break;
-        char key[16] = ""; unsigned k = 0;
-        while (wire[i] && wire[i] != ':' && wire[i] != ' ' && k < sizeof(key) - 1) key[k++] = wire[i++];
-        key[k] = '\0';
-        if (wire[i] != ':') { while (wire[i] && wire[i] != ' ') i++; continue; }
-        i++;
-        char val[300] = ""; unsigned v = 0;
-        int greedy = str_eq(key, "m") || str_eq(key, "cw");
-        while (wire[i] && (greedy || wire[i] != ' ') && v < sizeof(val) - 1) val[v++] = wire[i++];
-        val[v] = '\0';
+    char key[16], val[300];
+    const char *q = pkt_obj(obj);
+    while (q && (q = pkt_next(q, key, sizeof(key), val, sizeof(val)))) {
         const char *mean = key_meaning(key);
         detail_item(mean[0] ? mean : "Field", val, key, looks_like_id(val), first);
         first = 0;
@@ -866,7 +860,8 @@ static void push_detail(const char *obj) {
         }
         if (rssi[0] && !str_eq(rssi, "0")) { str_cat(b, " at ", sizeof(b)); str_cat(b, rssi, sizeof(b)); str_cat(b, " dBm", sizeof(b)); }
         detail_item("Bearer that carried it - never the internet", b[0] ? b : "air", "", 0, 1);
-        detail_item("The packet exactly as it was on the air", wire, "", 1, 0);
+        /* Shown verbatim, never split: the fields above come from the core. */
+        if (wire[0]) detail_item("The packet exactly as it was on the air", wire, "", 1, 0);
         detail_item("Identifier - derived from the packet, never transmitted", id, "", 1, 0);
     }
     str_cat(g_msg, "]}]}", sizeof(g_msg));

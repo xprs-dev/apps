@@ -5,8 +5,10 @@
  * What these hold the wapp to:
  *   - it believes an ask to be claimed only when the core verified it and
  *     the callsign derives from the key it carries, and says so once;
- *   - every wire it builds fits 250 bytes once the host has signed it;
- *   - a password reaches hal_encrypt and nothing else: not a wire, not the
+ *   - every packet it hands the core is the packet's JSON form (XPRS.md
+ *     4.10), never a wire, and a sealed one carries at most 128 characters
+ *     of x: (11.10: what fits one packet once signed);
+ *   - a password reaches hal_encrypt and nothing else: not a packet, not the
  *     KV, not the screen, and the field is cleared;
  *   - it sends a command once and leaves the rest to the core: no clock, no
  *     re-send, and it hears answers only while it has asked something;
@@ -24,7 +26,8 @@
 extern char g_sealed_plain[16][256];
 extern char g_sealed_to[16][80];
 extern int g_sealed_n;
-extern char g_aired[64][260];
+extern char g_aired[64][600];
+extern char g_aired_id[64][8];
 extern int g_aired_n;
 extern int g_send_rc;
 extern uint64_t g_ms, g_epoch;
@@ -48,20 +51,22 @@ static const char *ST_NPUB = "npub1ab3dqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8g
 static const char *ST = "X3AB3D";
 static const char *NEW_NPUB = "npub1k7w2qpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp";
 
+/* A delivery the way the host makes one: the row's own keys, then the
+ * packet the core parsed, in its JSON form (XPRS.md 4.10). */
 static char g_row[1200];
 static const char *row_to(const char *type, const char *from, const char *sig, int for_us,
-                          const char *wire)
+                          const char *packet)
 {
     snprintf(g_row, sizeof g_row,
              "{\"id\":\"000000\",\"type\":\"%s\",\"from\":\"%s\",\"to\":\"\",\"ts\":\"\","
-             "\"fields\":[],\"forUs\":%s,\"sealed\":false,\"scope\":\"local\","
+             "\"forUs\":%s,\"sealed\":false,\"scope\":\"local\","
              "\"bearer\":\"ble\",\"rssi\":-71,\"via\":\"\",\"link\":\"\",\"sig\":\"%s\","
-             "\"wire\":\"%s\"}", type, from, for_us ? "true" : "false", sig, wire);
+             "\"packet\":%s}", type, from, for_us ? "true" : "false", sig, packet);
     return g_row;
 }
-static const char *row(const char *type, const char *from, const char *sig, const char *wire)
+static const char *row(const char *type, const char *from, const char *sig, const char *packet)
 {
-    return row_to(type, from, sig, 0, wire);
+    return row_to(type, from, sig, 0, packet);
 }
 
 static void deliver(const char *topic, const char *r) { event_push(topic, r); module_handle_event(); }
@@ -70,15 +75,17 @@ static void command(const char *json) { inbox_set(json); module_handle_event(); 
 static void ask_owner(const char *sig, const char *call, const char *npub)
 {
     char w[300];
-    snprintf(w, sizeof w, "t:request f:%s q:owner scope:local ts:2026-09-10_12:00:00 k:%s sig:KKKK", call, npub);
+    snprintf(w, sizeof w, "{\"t\":\"request\",\"f\":\"%s\",\"q\":\"owner\",\"scope\":\"local\",\"ts\":\"2026-09-10_12:00:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}", call, npub);
     deliver("xprs.request", row("request", call, sig, w));
 }
 
+/* [tail]: the answer's own members, "\"code\":\"200\",...". */
 static void result_as(const char *from, const char *id, const char *sig, int for_us,
                       const char *tail)
 {
-    char w[300];
-    snprintf(w, sizeof w, "t:result f:%s d:X1ME77 ts:2026-09-10_12:00:01 r:%s %s", from, id, tail);
+    char w[700];
+    snprintf(w, sizeof w, "{\"t\":\"result\",\"f\":\"%s\",\"d\":\"X1ME77\",\"ts\":\"2026-09-10_12:00:01\","
+             "\"r\":\"%s\",%s}", from, id, tail);
     deliver("xprs.result", row_to("result", from, sig, for_us, w));
 }
 static void result(const char *from, const char *id, const char *tail)
@@ -94,7 +101,13 @@ static void status_tx(const char *id, const char *state)
 }
 
 static const char *last_aired(void) { return g_aired_n ? g_aired[g_aired_n - 1] : ""; }
-static void last_id(char out[7]) { dv_id(last_aired(), dv_len(last_aired()), out); }
+/* The identifier the core gave what was aired last (the mock's, by
+ * hal_xprs_send's id_out). */
+static void last_id(char out[7]) { snprintf(out, 7, "%.6s", g_aired_n ? g_aired_id[g_aired_n - 1] : ""); }
+/* Handed over as JSON (4.10), never as a wire. */
+static int is_json(const char *w) { size_t n = strlen(w); return n > 2 && w[0] == '{' && w[n - 1] == '}'; }
+/* The sealed x: of a packet fits one packet once signed: 128 characters. */
+static int x_fits(const char *w) { char x[400]; return pkt_get(w, "x", x, sizeof x) && strlen(x) <= 128; }
 
 static void test_keys_are_real_length(void)
 {
@@ -147,19 +160,19 @@ static void test_claim(void)
     command("{\"command\":\"claim\",\"fields\":{}}");
     CHECK(g_aired_n == before + 1, "one claim aired");
     const char *w = last_aired();
-    CHECK(strstr(w, "t:command f:X1ME77 d:X3AB3D ts:") == w, "addressed to the station: %s", w);
-    CHECK(strstr(w, " cmd:set owner:X1ME77 k:npub1me77") != 0, "claims with our key: %s", w);
-    CHECK(strlen(w) + 65 <= 250, "fits once signed (%zu)", strlen(w) + 65);
+    CHECK(strstr(w, "{\"t\":\"command\",\"f\":\"X1ME77\",\"d\":\"X3AB3D\",\"ts\":\"") == w, "addressed to the station: %s", w);
+    CHECK(strstr(w, "\"cmd\":\"set\",\"owner\":\"X1ME77\",\"k\":\"npub1me77") != 0, "claims with our key: %s", w);
+    CHECK(is_json(w), "handed over as its JSON form: %s", w);
     CHECK(subscribed("xprs.result") && subscribed("xprs.status.tx"), "listening for its answer");
     CHECK(!subscribed("xprs.observation"), "and not for a clock");
 
     char id[7];
     last_id(id);
-    result_as(ST, id, "verified", 0, "code:200 owner:X1ME77 use:all first:none serve:archive");
+    result_as(ST, id, "verified", 0, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\"");
     CHECK(cap_count("Claimed.") == 0, "an answer to somebody else is not ours");
-    result_as(ST, id, "unverified", 1, "code:200 owner:X1ME77 use:all first:none serve:archive");
+    result_as(ST, id, "unverified", 1, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\"");
     CHECK(cap_count("Claimed.") == 0, "an answer nobody can check is not believed");
-    result(ST, id, "code:200 owner:X1ME77 use:all first:none serve:archive");
+    result(ST, id, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\"");
     CHECK(cap_count("Claimed.") == 1, "the person is told it is theirs");
     CHECK(cap_last("\"title\":\"Your stations\"") != 0, "and it moves to Your stations");
     CHECK(cap_count("\"field\":\"claim__hidden\",\"value\":true") >= 1, "Claim goes");
@@ -177,9 +190,9 @@ static void test_wifi_sealed_in_one(void)
           "the body is 11.10's lines: %s", g_sealed_plain[0]);
     CHECK(strcmp(g_sealed_to[0], ST_NPUB) == 0, "sealed to the station's key");
     const char *w = last_aired();
-    CHECK(strstr(w, " x:") != 0 && !strstr(w, "cmd:"), "cmd: rides inside x:: %s", w);
+    CHECK(strstr(w, "\"x\":\"") != 0 && !strstr(w, "\"cmd\""), "cmd: rides inside x:: %s", w);
     CHECK(!strstr(w, "sardinha") && !strstr(w, "Casa"), "no plaintext on the air");
-    CHECK(strlen(w) + 65 <= 250, "fits once signed (%zu)", strlen(w) + 65);
+    CHECK(is_json(w) && x_fits(w), "JSON, and its x: fits one packet: %s", w);
     CHECK(!strstr(kv_dump(), "sardinha"), "not in the KV");
     CHECK(cap_count("sardinha") == 0, "not on any screen");
     CHECK(cap_count("\"field\":\"wifi_pass\",\"value\":\"\"") == 1, "and the field is cleared");
@@ -187,9 +200,9 @@ static void test_wifi_sealed_in_one(void)
 
     char id[7];
     last_id(id);
-    result(ST, id, "code:202 wifi:joining ap:on zone:auto");
+    result(ST, id, "\"code\":\"202\",\"wifi\":\"joining\",\"ap\":\"on\",\"zone\":\"auto\"");
     CHECK(cap_count("Joining the network") >= 1, "202 says it is joining");
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:on zone:auto");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"on\",\"zone\":\"auto\"");
     CHECK(cap_count("On the network at 192.168.1.40") >= 1, "200 says where");
 }
 
@@ -205,13 +218,13 @@ static void test_wifi_long_goes_in_two(void)
     int aired = g_aired_n;
     char id[7];
     last_id(id);
-    CHECK(strlen(last_aired()) + 65 <= 250, "the first fits");
-    result(ST, id, "code:200 wifi:off ap:on zone:auto");
+    CHECK(x_fits(last_aired()), "the first fits");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"off\",\"ap\":\"on\",\"zone\":\"auto\"");
     CHECK(g_aired_n == aired + 1, "the password follows the name's 200");
-    CHECK(strlen(last_aired()) + 65 <= 250, "and fits (%zu)", strlen(last_aired()) + 65);
+    CHECK(x_fits(last_aired()), "and fits: %s", last_aired());
     last_id(id);
-    result(ST, id, "code:202 wifi:joining ap:on zone:auto");
-    result(ST, id, "code:500 wifi:failed ap:on zone:auto sig:KKKK m:wrong password");
+    result(ST, id, "\"code\":\"202\",\"wifi\":\"joining\",\"ap\":\"on\",\"zone\":\"auto\"");
+    result(ST, id, "\"code\":\"500\",\"wifi\":\"failed\",\"ap\":\"on\",\"zone\":\"auto\",\"sig\":\"KKKK\",\"m\":\"wrong password\"");
     CHECK(cap_count("Could not join: wrong password") >= 1, "the reason, in its own words");
 }
 
@@ -232,7 +245,7 @@ static void test_the_core_delivers(void)
     CHECK(!subscribed("xprs.result"), "and nothing is listened for any more");
     command("{\"command\":\"stats\",\"fields\":{}}");
     last_id(id);
-    result(ST, id, "code:202");
+    result(ST, id, "\"code\":\"202\"");
     status_tx(id, "unfinished");
     CHECK(cap_count("never said how it ended") >= 1, "taken and never finished is said so");
 }
@@ -242,16 +255,16 @@ static void test_408_restamps_once(void)
     cap_clear();
     command("{\"command\":\"station_apply\",\"fields\":{\"nick\":\"roof\",\"zone\":\"+01:00\",\"hotspot\":\"off\"}}");
     const char *w = last_aired();
-    CHECK(strstr(w, " cmd:set nick:roof zone:+01:00 ap:off") != 0, "the settings, in the clear: %s", w);
+    CHECK(strstr(w, "\"cmd\":\"set\",\"nick\":\"roof\",\"zone\":\"+01:00\",\"ap\":\"off\"") != 0, "the settings, in the clear: %s", w);
     char id[7];
     last_id(id);
     int aired = g_aired_n;
-    result(ST, id, "code:408 m:not newer than the last cmd:set");
+    result(ST, id, "\"code\":\"408\",\"m\":\"not newer than the last cmd:set\"");
     CHECK(g_aired_n == aired + 1, "said again, re-stamped");
     CHECK(strcmp(last_aired(), w) != 0, "a new ts:, a new command");
-    CHECK(strstr(last_aired(), " cmd:set nick:roof zone:+01:00 ap:off") != 0, "the same settings");
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"nick\":\"roof\",\"zone\":\"+01:00\",\"ap\":\"off\"") != 0, "the same settings");
     last_id(id);
-    result(ST, id, "code:408 m:not newer than the last cmd:set");
+    result(ST, id, "\"code\":\"408\",\"m\":\"not newer than the last cmd:set\"");
     CHECK(cap_count("phone's clock") >= 1, "the second 408 is the clock, said once");
 }
 
@@ -263,7 +276,7 @@ static void test_lora_mode(void)
     command("{\"command\":\"stats\",\"fields\":{}}");
     char id[7];
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:meshtastic nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"meshtastic\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     const char *st = cap_last("\"field\":\"st_station\"");
     CHECK(st && strstr(st, "\"label\":\"LoRa\",\"value\":\"+Meshtastic\""),
           "the running mode, shown: %s", st ? st : "");
@@ -273,10 +286,10 @@ static void test_lora_mode(void)
     CHECK(cap_count("\"field\":\"lora__hidden\",\"value\":false") >= 1,
           "a station with a radio offers the choice");
     command("{\"command\":\"station_apply\",\"fields\":{\"nick\":\"\",\"zone\":\"+01:00\",\"hotspot\":\"same\",\"lora\":\"xprs\"}}");
-    CHECK(strstr(last_aired(), " cmd:set lora:xprs") != 0, "a new mode is sent: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"lora\":\"xprs\"") != 0, "a new mode is sent: %s", last_aired());
     /* The station takes it at once: 200, and the mode it is now running. */
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:xprs nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"xprs\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
 
     cap_clear();
     int aired = g_aired_n;
@@ -288,16 +301,16 @@ static void test_lora_mode(void)
      * names a frequency and reads back where the station landed. */
     cap_clear();
     command("{\"command\":\"station_apply\",\"fields\":{\"nick\":\"\",\"zone\":\"+01:00\",\"hotspot\":\"same\",\"lora\":\"same\",\"freq\":\"433.900MHz\"}}");
-    CHECK(strstr(last_aired(), " cmd:set freq:433.900MHz") != 0,
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"freq\":\"433.900MHz\"") != 0,
           "the frequency is sent: %s", last_aired());
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:xprs "
-                   "freq:433.900MHz region:eu nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"xprs\","
+                   "\"freq\":\"433.900MHz\",\"region\":\"eu\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     cap_clear();
     command("{\"command\":\"stats\",\"fields\":{}}");
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:xprs "
-                   "freq:433.900MHz region:eu nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"xprs\","
+                   "\"freq\":\"433.900MHz\",\"region\":\"eu\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     const char *st3 = cap_last("\"field\":\"info\"");
     CHECK(st3 && strstr(st3, "\"label\":\"Channel\",\"value\":\"433.900MHz\""),
           "and shown with its setup: %s", st3 ? st3 : "");
@@ -309,14 +322,14 @@ static void test_lora_mode(void)
     /* The third mode is a mode like the others, not a special case. */
     cap_clear();
     command("{\"command\":\"station_apply\",\"fields\":{\"nick\":\"\",\"zone\":\"+01:00\",\"hotspot\":\"same\",\"lora\":\"meshcore\"}}");
-    CHECK(strstr(last_aired(), " cmd:set lora:meshcore") != 0,
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"lora\":\"meshcore\"") != 0,
           "MeshCore is sent too: %s", last_aired());
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:meshcore nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"meshcore\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     cap_clear();
     command("{\"command\":\"stats\",\"fields\":{}}");
     last_id(id);
-    result(ST, id, "code:200 wifi:up ip:192.168.1.40 ap:off lora:meshcore nick:roof zone:+01:00");
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"lora\":\"meshcore\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     const char *st2 = cap_last("\"field\":\"st_station\"");
     CHECK(st2 && strstr(st2, "\"label\":\"LoRa\",\"value\":\"+MeshCore\""),
           "and shown by name: %s", st2 ? st2 : "");
@@ -326,10 +339,10 @@ static void test_zdiag(void)
 {
     cap_clear();
     command("{\"command\":\"stats\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), " cmd:zdiag") != 0, "asks zdiag");
+    CHECK(strstr(last_aired(), "\"cmd\":\"zdiag\"") != 0, "asks zdiag");
     char id[7];
     last_id(id);
-    result(ST, id, "code:200 fw:0.1.0 uptime:2h peers:4 zr:power-on zm:58/31/35 zh:1e/1f zn:1/2/3/4 zs:5/6/0 zp:ota_0/2 zc:idx");
+    result(ST, id, "\"code\":\"200\",\"fw\":\"0.1.0\",\"uptime\":\"2h\",\"peers\":\"4\",\"zr\":\"power-on\",\"zm\":\"58/31/35\",\"zh\":\"1e/1f\",\"zn\":\"1/2/3/4\",\"zs\":\"5/6/0\",\"zp\":\"ota_0/2\",\"zc\":\"idx\"");
     const char *d = cap_last("\"field\":\"st_diag\"");
     CHECK(d && strstr(d, "\"hint\":\"58 KB memory free, lowest 35 KB\""),
           "memory with health, on one card: %s", d ? d : "");
@@ -363,14 +376,14 @@ static void test_update_over_after_restart(void)
     CHECK(subscribed("xprs.identity"), "identities are heard while it restarts");
     g_aired_n = 0;
     char w[300];
-    snprintf(w, sizeof w, "t:identity f:X3K7W2 ts:2026-09-10_12:30:00 k:%s sig:KKKK", NEW_NPUB);
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"X3K7W2\",\"ts\":\"2026-09-10_12:30:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}", NEW_NPUB);
     deliver("xprs.identity", row("identity", "X3K7W2", "verified", w));
-    CHECK(g_aired_n > 0 && strstr(last_aired(), "d:X3K7W2") && strstr(last_aired(), "cmd:zdiag"),
+    CHECK(g_aired_n > 0 && strstr(last_aired(), "\"d\":\"X3K7W2\"") && strstr(last_aired(), "\"cmd\":\"zdiag\""),
           "back from its restart it is asked for its stats: %s", last_aired());
     char id[7];
     last_id(id);
     cap_clear();
-    result("X3K7W2", id, "code:200 fw:0.9.9 uptime:30s");
+    result("X3K7W2", id, "\"code\":\"200\",\"fw\":\"0.9.9\",\"uptime\":\"30s\"");
     command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3K7W2\"}}");
     CHECK(cap_count("Updated: it runs 0.9.9 now.") >= 1, "and the page says the update is over");
     CHECK(!subscribed("xprs.identity"), "identities are nobody's business again");
@@ -380,19 +393,19 @@ static void test_new_key(void)
 {
     cap_clear();
     command("{\"command\":\"identity_apply\",\"fields\":{\"identity\":\"new\",\"nsec\":\"\"}}");
-    CHECK(strstr(last_aired(), " cmd:set key:new") != 0, "key:new, in the clear");
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"key\":\"new\"") != 0, "key:new, in the clear");
     CHECK(subscribed("xprs.identity"), "identities are heard while the key changes");
     char id[7];
     last_id(id);
     char tail[160];
-    snprintf(tail, sizeof tail, "code:202 k:%s", NEW_NPUB);
+    snprintf(tail, sizeof tail, "\"code\":\"202\",\"k\":\"%s\"", NEW_NPUB);
     result(ST, id, tail);
     CHECK(cap_count("Restarting under a new identity, X3K7W2") >= 1, "it names the new callsign");
     char w[300];
-    snprintf(w, sizeof w, "t:identity f:X3K7W2 ts:2026-09-10_12:00:20 k:%s sig:KKKK", NEW_NPUB);
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"X3K7W2\",\"ts\":\"2026-09-10_12:00:20\",\"k\":\"%s\",\"sig\":\"KKKK\"}", NEW_NPUB);
     deliver("xprs.identity", row("identity", "X3K7W2", "verified", w));
     CHECK(find("X3K7W2") >= 0 && find(ST) < 0, "the station is followed to its new callsign");
-    result("X3K7W2", id, "code:200 wifi:up ip:192.168.1.40 ap:off nick:roof zone:+01:00");
+    result("X3K7W2", id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
     CHECK(cap_count("New identity in use") >= 1, "and its 200 closes it");
     CHECK(!subscribed("xprs.identity"), "and identities are nobody's business again");
 }
@@ -407,9 +420,9 @@ static void test_new_key_202_missed(void)
      * answers under its new callsign. */
     const char *nk = "npub1h8zqqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp";
     char w[300];
-    snprintf(w, sizeof w, "t:identity f:X3H8ZQ ts:2026-09-10_12:01:00 k:%s sig:KKKK", nk);
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"X3H8ZQ\",\"ts\":\"2026-09-10_12:01:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}", nk);
     deliver("xprs.identity", row("identity", "X3H8ZQ", "verified", w));
-    result("X3H8ZQ", id, "code:200 wifi:up ip:192.168.1.40 ap:off zone:+01:00");
+    result("X3H8ZQ", id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"zone\":\"+01:00\"");
     CHECK(find("X3H8ZQ") >= 0, "followed by its announced key");
     CHECK(cap_count("New identity in use") >= 1, "and closed");
 }
@@ -424,7 +437,7 @@ static void test_new_key_answer_brings_its_key(void)
      * which key it is under. */
     const char *nk = "npub1t9vzqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp";
     char tail[160];
-    snprintf(tail, sizeof tail, "code:200 k:%s wifi:up ip:192.168.1.40", nk);
+    snprintf(tail, sizeof tail, "\"code\":\"200\",\"k\":\"%s\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\"", nk);
     result("X3T9VZ", id, tail);
     CHECK(find("X3T9VZ") >= 0, "followed by the key in its answer");
     CHECK(cap_count("New identity in use") >= 1, "and closed");
@@ -446,25 +459,25 @@ static void test_licensed_callsign(void)
     CHECK(cap_count("X1 to X5 come from a key") >= 1, "and it says why");
 
     command("{\"command\":\"call_apply\",\"fields\":{\"call\":\" ct1abc-9 \"}}");
-    CHECK(strstr(last_aired(), " cmd:set call:CT1ABC-9") != 0, "call:, uppercase, in the clear: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"call\":\"CT1ABC-9\"") != 0, "call:, uppercase, in the clear: %s", last_aired());
     CHECK(subscribed("xprs.identity"), "identities are heard while the name changes");
     char id[7];
     last_id(id);
-    result(was, id, "code:202 wifi:up ip:192.168.1.40 ap:off zone:+01:00");
+    result(was, id, "\"code\":\"202\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"zone\":\"+01:00\"");
     CHECK(cap_count("Restarting as CT1ABC-9") >= 1, "the 202 names it");
 
     char w[300];
-    snprintf(w, sizeof w, "t:identity f:CT1ABC-9 ts:2026-09-10_12:02:00 k:%s sig:KKKK", NEW_NPUB);
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"CT1ABC-9\",\"ts\":\"2026-09-10_12:02:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}", NEW_NPUB);
     deliver("xprs.identity", row("identity", "CT1ABC-9", "verified", w));
     CHECK(find("CT1ABC-9") < 0 && find(was) >= 0, "the name under another key is somebody else");
 
-    snprintf(w, sizeof w, "t:identity f:CT1ABC-9 ts:2026-09-10_12:02:00 k:%s sig:KKKK", npub);
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"CT1ABC-9\",\"ts\":\"2026-09-10_12:02:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}", npub);
     deliver("xprs.identity", row("identity", "CT1ABC-9", "verified", w));
     CHECK(find("CT1ABC-9") >= 0 && find(was) < 0, "followed by the key it keeps");
     CHECK(dv_eq(g_st[find("CT1ABC-9")].npub, npub), "and the key did not change");
 
     char tail[200];
-    snprintf(tail, sizeof tail, "code:200 k:%s wifi:up ip:192.168.1.40", npub);
+    snprintf(tail, sizeof tail, "\"code\":\"200\",\"k\":\"%s\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\"", npub);
     result("CT1ABC-9", id, tail);
     CHECK(cap_count("Transmitting as CT1ABC-9") >= 1, "its 200 closes it");
     CHECK(!subscribed("xprs.identity"), "and identities are nobody's business again");
@@ -476,9 +489,9 @@ static void test_licensed_callsign(void)
 
     /* Back to the derived one; only the 200 arrives. */
     command("{\"command\":\"call_derived\",\"fields\":{\"call\":\"CT1ABC-9\"}}");
-    CHECK(strstr(last_aired(), " cmd:set call:derived") != 0, "call:derived: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"call\":\"derived\"") != 0, "call:derived: %s", last_aired());
     last_id(id);
-    result("CT1ABC-9", id, "code:202 wifi:up");
+    result("CT1ABC-9", id, "\"code\":\"202\",\"wifi\":\"up\"");
     result(was, id, tail);
     CHECK(find(was) >= 0 && find("CT1ABC-9") < 0, "followed back by the k: in its answer");
 
@@ -514,7 +527,7 @@ static void test_stats_from_the_core(void)
     }
     {   /* the answers land, and the screen is redrawn with them */
         char id[7]; last_id(id);
-        result(g_st[g_sel].call, id, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
+        result(g_st[g_sel].call, id, "\"code\":\"200\",\"fw\":\"0.4.0\",\"uptime\":\"26h\",\"peers\":\"4\",\"zr\":\"sw\",\"zm\":\"60/40/30\",\"zh\":\"3/3\",\"zn\":\"0/0/0/0\",\"zs\":\"0/0/0\",\"zp\":\"ota_1/1\"");
         const char *d = cap_last("\"field\":\"st_diag\"");
         CHECK(d && strstr(d, "\"hint\":\"60 KB memory free, lowest 30 KB\""), "and the figures are on the screen");
         CHECK(d && !strstr(d, "ESP-NOW"), "no ESP-NOW card when it carried nothing");
@@ -537,17 +550,17 @@ static void test_stats_from_the_core(void)
     CHECK(cap_count("\"ui.screen.open\",\"name\":\"Station\"") == 1, "the one Station screen opens");
     {   /* close the open's zdiag so Refresh may send */
         char id[7]; last_id(id);
-        result(g_st[g_sel].call, id, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
+        result(g_st[g_sel].call, id, "\"code\":\"200\",\"fw\":\"0.4.0\",\"uptime\":\"26h\",\"peers\":\"4\",\"zr\":\"sw\",\"zm\":\"60/40/30\",\"zh\":\"3/3\",\"zn\":\"0/0/0/0\",\"zs\":\"0/0/0\",\"zp\":\"ota_1/1\"");
     }
 
     int aired = g_aired_n;
     command("{\"command\":\"stats\",\"fields\":{}}");
     CHECK(g_aired_n == aired + 3, "Refresh asks policy, mail and zdiag: %d", g_aired_n - aired);
-    CHECK(strstr(g_aired[aired], " q:policy") && strstr(g_aired[aired], "t:request "), "q:policy is a request: %s", g_aired[aired]);
-    CHECK(strstr(g_aired[aired + 1], " q:mail") != 0, "then q:mail");
+    CHECK(strstr(g_aired[aired], "\"q\":\"policy\"") && strstr(g_aired[aired], "\"t\":\"request\""), "q:policy is a request: %s", g_aired[aired]);
+    CHECK(strstr(g_aired[aired + 1], "\"q\":\"mail\"") != 0, "then q:mail");
     CHECK(subscribed("xprs.observation"), "observations are heard while the ask is out");
     char w[300];
-    snprintf(w, sizeof w, "t:observation f:%s d:X1ME77 s:policy owner:X1ME77 use:all first:none serve:archive ts:2026-09-10_12:05:00 sig:KKKK",
+    snprintf(w, sizeof w, "{\"t\":\"observation\",\"f\":\"%s\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"ts\":\"2026-09-10_12:05:00\",\"sig\":\"KKKK\"}",
              g_st[g_sel].call);
     deliver("xprs.observation", row_to("observation", g_st[g_sel].call, "verified", 1, w));
     const char *po = cap_last("\"field\":\"st_policy\"");
@@ -559,27 +572,27 @@ static void test_stats_from_the_core(void)
     {
         int a0 = g_aired_n;
         char id0[7]; last_id(id0);
-        result(g_st[g_sel].call, id0, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
+        result(g_st[g_sel].call, id0, "\"code\":\"200\",\"fw\":\"0.4.0\",\"uptime\":\"26h\",\"peers\":\"4\",\"zr\":\"sw\",\"zm\":\"60/40/30\",\"zh\":\"3/3\",\"zn\":\"0/0/0/0\",\"zs\":\"0/0/0\",\"zp\":\"ota_1/1\"");
         command("{\"command\":\"room_stop\",\"fields\":{}}");
-        CHECK(g_aired_n == a0 + 1 && strstr(last_aired(), " cmd:set room:no"), "room:no, a policy key: %s", last_aired());
+        CHECK(g_aired_n == a0 + 1 && strstr(last_aired(), "\"cmd\":\"set\",\"room\":\"no\""), "room:no, a policy key: %s", last_aired());
         char id1[7]; last_id(id1);
         cap_clear();
-        result(g_st[g_sel].call, id1, "code:200 owner:X1ME77 use:all first:none serve:archive room:no");
+        result(g_st[g_sel].call, id1, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"room\":\"no\"");
         const char *t = cap_last("\"field\":\"st_station\"");
         CHECK(t && strstr(t, "\"label\":\"Room\",\"value\":\"full\""), "the station says it, and the card shows it: %s", t ? t : "-");
         CHECK(cap_count("\"field\":\"room_take__hidden\",\"value\":false") >= 1, "and offers to take people again");
         command("{\"command\":\"room_take\",\"fields\":{}}");
         last_id(id1);
-        result(g_st[g_sel].call, id1, "code:200 owner:X1ME77 use:all first:none serve:archive room:yes");
+        result(g_st[g_sel].call, id1, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"room\":\"yes\"");
     }
     CHECK(!subscribed("xprs.observation"), "and observations are let go");
-    snprintf(w, sizeof w, "t:observation f:%s d:X1ME77 s:mail mail:7 ts:2026-09-10_12:05:01 sig:KKKK", g_st[g_sel].call);
+    snprintf(w, sizeof w, "{\"t\":\"observation\",\"f\":\"%s\",\"d\":\"X1ME77\",\"s\":\"mail\",\"mail\":\"7\",\"ts\":\"2026-09-10_12:05:01\",\"sig\":\"KKKK\"}", g_st[g_sel].call);
     deliver("xprs.observation", row_to("observation", g_st[g_sel].call, "verified", 1, w));
     st = cap_last("\"field\":\"st_station\"");
     CHECK(st && strstr(st, "3 messages waiting"), "the core's mail count stands while it has one");
     char id[7];
     last_id(id);
-    result(g_st[g_sel].call, id, "code:200 fw:0.4.0 uptime:26h peers:4 zr:sw zm:60/40/30 zh:3/3 zn:0/0/0/0 zs:0/0/0 zp:ota_1/1");
+    result(g_st[g_sel].call, id, "\"code\":\"200\",\"fw\":\"0.4.0\",\"uptime\":\"26h\",\"peers\":\"4\",\"zr\":\"sw\",\"zm\":\"60/40/30\",\"zh\":\"3/3\",\"zn\":\"0/0/0/0\",\"zs\":\"0/0/0\",\"zp\":\"ota_1/1\"");
     CHECK(cap_count("\"field\":\"crash__hidden\",\"value\":true") >= 1, "no crash, no crash button");
     g_station_json[0] = 0;
 }
@@ -598,10 +611,10 @@ static void test_somebody_elses_station(void)
     snprintf(tap, sizeof tap, "{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3XYZ1\"}}");
     int aired = g_aired_n;
     command(tap);
-    CHECK(g_aired_n == aired + 2 && strstr(g_aired[aired], " q:policy"), "opening it asks whose it is");
+    CHECK(g_aired_n == aired + 2 && strstr(g_aired[aired], "\"q\":\"policy\""), "opening it asks whose it is");
     g_station_json[0] = 0;
     deliver("xprs.observation", row_to("observation", "X3XYZ1", "verified", 1,
-            "t:observation f:X3XYZ1 d:X1ME77 s:policy owner:X1OTHER use:listed first:none serve:relay ts:2026-09-10_12:06:00 sig:KKKK"));
+            "{\"t\":\"observation\",\"f\":\"X3XYZ1\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X1OTHER\",\"use\":\"listed\",\"first\":\"none\",\"serve\":\"relay\",\"ts\":\"2026-09-10_12:06:00\",\"sig\":\"KKKK\"}"));
     CHECK(cap_last("\"title\":\"Other stations nearby\"") != 0, "listed under Other stations nearby");
     CHECK(cap_count("Somebody else's") >= 1, "and the Now line says so");
     CHECK(cap_count("\"field\":\"claim__hidden\",\"value\":true") >= 1, "no Claim");
@@ -624,7 +637,7 @@ static void test_open_network_clears_the_box(void)
     CHECK(cap_count("\"field\":\"wifi_pass\",\"value\":\"\"") == 1, "the password box is cleared either way");
     char id[7];
     last_id(id);
-    result(g_st[g_sel].call, id, "code:200 wifi:up ip:10.0.0.9 ap:on zone:auto");
+    result(g_st[g_sel].call, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"10.0.0.9\",\"ap\":\"on\",\"zone\":\"auto\"");
     CHECK(cap_count("On the network at 10.0.0.9") >= 1, "and it joins");
 }
 
@@ -633,7 +646,7 @@ static void test_reset_station_starts_over(void)
     int i = g_sel;
     cap_clear();
     char w[300];
-    snprintf(w, sizeof w, "t:request f:%s q:owner scope:local ts:2026-09-10_13:00:00 k:%s sig:KKKK",
+    snprintf(w, sizeof w, "{\"t\":\"request\",\"f\":\"%s\",\"q\":\"owner\",\"scope\":\"local\",\"ts\":\"2026-09-10_13:00:00\",\"k\":\"%s\",\"sig\":\"KKKK\"}",
              g_st[i].call, g_st[i].npub);
     deliver("xprs.request", row("request", g_st[i].call, "verified", w));
     CHECK(!g_st[i].mine && g_st[i].unowned, "back to waiting for an owner");
@@ -648,7 +661,7 @@ static void test_import_is_sealed(void)
             "\"nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\"}}");
     CHECK(g_sealed_n == 1 && strncmp(g_sealed_plain[0], "cmd:set\nnsec:nsec1", 18) == 0, "sealed");
     CHECK(!strstr(last_aired(), "nsec1"), "never on the air in the clear");
-    CHECK(strlen(last_aired()) + 65 <= 250, "fits (%zu)", strlen(last_aired()) + 65);
+    CHECK(is_json(last_aired()) && x_fits(last_aired()), "fits: %s", last_aired());
     CHECK(cap_count("\"field\":\"nsec\",\"value\":\"\"") == 1, "the field is cleared");
 }
 
@@ -659,7 +672,7 @@ static void test_refusal_words(void)
     last_id(id);
     command("{\"command\":\"stats\",\"fields\":{}}");
     last_id(id);
-    result(g_st[g_sel].call, id, "code:403 sig:KKKK m:not the owner");
+    result(g_st[g_sel].call, id, "\"code\":\"403\",\"sig\":\"KKKK\",\"m\":\"not the owner\"");
     CHECK(cap_count("Refused: not the owner") >= 1, "a 403 in its own words: %s",
           cap_last("ui.log.append") ? cap_last("ui.log.append") : "-");
 }
@@ -1009,11 +1022,11 @@ static void test_owned_station_is_found(void)
     command("{\"command\":\"refresh\",\"fields\":{}}");
     int own = 0, them = 0, late = 0, user = 0;
     for (int i = aired; i < g_aired_n; i++) {
-        if (!strstr(g_aired[i], " q:policy")) continue;
-        if (strstr(g_aired[i], " d:X3OWN1")) own++;
-        if (strstr(g_aired[i], " d:X3THEM")) them++;
-        if (strstr(g_aired[i], " d:X3LATE")) late++;
-        if (strstr(g_aired[i], " d:X1")) user++;
+        if (!strstr(g_aired[i], "\"q\":\"policy\"")) continue;
+        if (strstr(g_aired[i], "\"d\":\"X3OWN1\"")) own++;
+        if (strstr(g_aired[i], "\"d\":\"X3THEM\"")) them++;
+        if (strstr(g_aired[i], "\"d\":\"X3LATE\"")) late++;
+        if (strstr(g_aired[i], "\"d\":\"X1")) user++;
     }
     CHECK(own == 1 && them == 1, "the stations in earshot are asked whose they are (%d, %d)", own, them);
     CHECK(late == 0, "not one heard only earlier this hour");
@@ -1024,11 +1037,11 @@ static void test_owned_station_is_found(void)
     aired = g_aired_n;
     command("{\"command\":\"refresh\",\"fields\":{}}");
     int re = 0;
-    for (int k = aired; k < g_aired_n; k++) if (strstr(g_aired[k], " q:policy")) re++;
+    for (int k = aired; k < g_aired_n; k++) if (strstr(g_aired[k], "\"q\":\"policy\"")) re++;
     CHECK(re == 2, "a station that has not answered is asked again on the next refresh (%d)", re);
 
     deliver("xprs.observation", row_to("observation", "X3THEM", "verified", 1,
-            "t:observation f:X3THEM d:X1ME77 s:policy owner:X1OTHER use:listed first:none serve:relay ts:2026-09-10_12:07:00 sig:KKKK"));
+            "{\"t\":\"observation\",\"f\":\"X3THEM\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X1OTHER\",\"use\":\"listed\",\"first\":\"none\",\"serve\":\"relay\",\"ts\":\"2026-09-10_12:07:00\",\"sig\":\"KKKK\"}"));
     CHECK(find("X3THEM") >= 0 && g_st[find("X3THEM")].theirs, "somebody else's: listed apart, as theirs");
     CHECK(!owner_is_me("X3ME7") && !owner_is_me("X1ME770") && owner_is_me("X1OTHER,X1ME77")
           && owner_is_me("X2ME77") && !owner_is_me("CT1ME77"), "owner: read by callsign or key suffix");
@@ -1036,7 +1049,7 @@ static void test_owned_station_is_found(void)
     snprintf(g_station_json, sizeof g_station_json,
              "{\"call\":\"X3OWN1\",\"kind\":\"station\",\"bearer\":\"ble\",\"rssi\":-55,\"agoMs\":3000,\"npub\":\"%s\"}", OWN_NPUB);
     deliver("xprs.observation", row_to("observation", "X3OWN1", "verified", 1,
-            "t:observation f:X3OWN1 d:X1ME77 s:policy owner:X3ME77 use:all first:none serve:archive ts:2026-09-10_12:07:01 sig:KKKK"));
+            "{\"t\":\"observation\",\"f\":\"X3OWN1\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X3ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"ts\":\"2026-09-10_12:07:01\",\"sig\":\"KKKK\"}"));
     int i = find("X3OWN1");
     CHECK(i >= 0 && g_st[i].mine, "ours: kept, and mine, though owned by cable it names us X3ME77");
     CHECK(i >= 0 && strcmp(g_st[i].npub, OWN_NPUB) == 0, "with the key the core holds for it");
@@ -1051,18 +1064,18 @@ static void test_owned_station_is_found(void)
     aired = g_aired_n;
     command("{\"command\":\"refresh\",\"fields\":{}}");
     int again = 0;
-    for (int k = aired; k < g_aired_n; k++) if (strstr(g_aired[k], " q:policy")) again++;
+    for (int k = aired; k < g_aired_n; k++) if (strstr(g_aired[k], "\"q\":\"policy\"")) again++;
     CHECK(again == 0, "a refresh asks nobody again: one is listed, one said no (%d)", again);
 
     g_sealed_n = 0;
     command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3OWN1\"}}");
     command("{\"command\":\"wifi_apply\",\"fields\":{\"ssid\":\"Casa do Mar\",\"wifi_pass\":\"sardinha na brasa 2026\"}}");
     CHECK(g_sealed_n == 1 && strcmp(g_sealed_to[0], OWN_NPUB) == 0, "its WiFi is sealed to that key");
-    CHECK(strstr(last_aired(), " d:X3OWN1") && strstr(last_aired(), " x:"), "and goes to it: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"d\":\"X3OWN1\"") && strstr(last_aired(), "\"x\":\""), "and goes to it: %s", last_aired());
 
     char id[7];
     last_id(id);
-    result("X3OWN1", id, "code:500 wifi:up ip:192.168.1.7 ap:on zone:auto m:wrong password");
+    result("X3OWN1", id, "\"code\":\"500\",\"wifi\":\"up\",\"ip\":\"192.168.1.7\",\"ap\":\"on\",\"zone\":\"auto\",\"m\":\"wrong password\"");
     command("{\"command\":\"forget\",\"fields\":{}}");
     g_stations_json[0] = 0;
     g_station_json[0] = 0;
@@ -1126,15 +1139,15 @@ static void test_station_facts_and_update_over_the_air(void)
     command("{\"command\":\"update\",\"fields\":{}}");
     CHECK(cap_last("\"ui.screen.open\",\"name\":\"Update\""), "Update opens the roads to new firmware");
     command("{\"command\":\"fw_self\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), " d:X3UPDT") && strstr(last_aired(), " cmd:update ver:0.4.0"), "11.8, pinned to the newest: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"d\":\"X3UPDT\"") && strstr(last_aired(), "\"cmd\":\"update\",\"ver\":\"0.4.0\""), "11.8, pinned to the newest: %s", last_aired());
     char id[7];
     last_id(id);
-    result("X3UPDT", id, "code:202");
+    result("X3UPDT", id, "\"code\":\"202\"");
     CHECK(cap_count("Updating to 0.4.0") >= 1, "202: it is on its way, and restarts");
     snprintf(g_station_json, sizeof g_station_json,
              "{\"call\":\"X3UPDT\",\"kind\":\"station\",\"bearer\":\"lan\",\"agoMs\":1000,\"fw\":\"0.4.0\","
              "\"npub\":\"npub1updtqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
-    result("X3UPDT", id, "code:200 fw:0.4.0");
+    result("X3UPDT", id, "\"code\":\"200\",\"fw\":\"0.4.0\"");
     CHECK(cap_count("Updated: now XPRS 0.4.0") >= 1, "200, aired by the new firmware: done");
     CHECK(cap_last("\"field\":\"update__hidden\",\"value\":true"), "and nothing newer to offer");
 
@@ -1179,7 +1192,7 @@ static void test_a_chosen_callsign_follows_the_flash(void)
     CHECK(g_sealed_n == 0, "nothing is sent before the station's own key is known");
     CHECK(subscribed("xprs.identity"), "it listens for the board to say its key");
     char w[300];
-    snprintf(w, sizeof w, "t:identity f:X3NEWC ts:2026-09-10_12:10:00 k:npub1newcqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp sig:KKKK");
+    snprintf(w, sizeof w, "{\"t\":\"identity\",\"f\":\"X3NEWC\",\"ts\":\"2026-09-10_12:10:00\",\"k\":\"npub1newcqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\",\"sig\":\"KKKK\"}");
     deliver("xprs.identity", row("identity", "X3NEWC", "verified", w));
     CHECK(g_sealed_n == 1 && strstr(g_sealed_plain[0], "nsec:nsec1maxq") &&
           !strcmp(g_sealed_to[0], "npub1newcqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp"),
@@ -1268,14 +1281,14 @@ static void test_this_device_is_listed_as_yours(void)
     CHECK(cap_count("\"field\":\"open_identity__hidden\",\"value\":true") >= 1, "no Callsign");
     CHECK(cap_count("\"field\":\"forget__hidden\",\"value\":true") >= 1, "and it cannot be forgotten");
     /* Nothing hears its own beacons: its figures are its own answer. */
-    CHECK(strstr(last_aired(), " d:X3PH0N") && strstr(last_aired(), " cmd:zdiag"),
+    CHECK(strstr(last_aired(), "\"d\":\"X3PH0N\"") && strstr(last_aired(), "\"cmd\":\"zdiag\""),
           "the device is asked how it is doing, like any station of ours: %s", last_aired());
     {
         char id[7];
         last_id(id);
         cap_clear();
-        result("X3PH0N", id, "code:200 uptime:3h lifetime:9day peers:5 count:812 size:2GB mail:6 "
-                             "owner:X1ME77 use:all first:none serve:archive room:yes");
+        result("X3PH0N", id, "\"code\":\"200\",\"uptime\":\"3h\",\"lifetime\":\"9day\",\"peers\":\"5\",\"count\":\"812\",\"size\":\"2GB\",\"mail\":\"6\","
+                             "\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"room\":\"yes\"");
         const char *t = cap_last("\"field\":\"st_station\"");
         CHECK(t && strstr(t, "\"label\":\"Keeps\",\"value\":\"812\"") &&
               strstr(t, "\"label\":\"Room for\",\"value\":\"5.3 million\",\"unit\":\"more\",\"hint\":\"2GB free\"") &&
@@ -1298,28 +1311,28 @@ static void test_administrators_are_set_by_an_owner(void)
     /* The ask the screen made is answered, so a command may go out. */
     last_id(id);
     deliver("xprs.observation", row_to("observation", "X3PH0N", "verified", 1,
-            "t:observation f:X3PH0N d:X1ME77 s:policy owner:X1ME77 use:all first:none serve:none ts:2026-11-28_10:00:00 sig:KKKK"));
+            "{\"t\":\"observation\",\"f\":\"X3PH0N\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"none\",\"ts\":\"2026-11-28_10:00:00\",\"sig\":\"KKKK\"}"));
     /* The mock keeps the last 64 airings, so "nothing went out" is read off
      * the last one, not off a count. */
-    char was[260];
+    char was[600];
     snprintf(was, sizeof was, "%s", last_aired());
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"x1far9\",\"backups\":\"same\"}}");
     CHECK(strcmp(was, last_aired()) == 0, "a list without yourself is not sent: that would hand it over");
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1ME77, x1far9\",\"backups\":\"on\"}}");
-    CHECK(strstr(last_aired(), "d:X3PH0N") && strstr(last_aired(), " cmd:set owner:X1ME77,X1FAR9 serve:archive"),
+    CHECK(strstr(last_aired(), "\"d\":\"X3PH0N\"") && strstr(last_aired(), "\"cmd\":\"set\",\"owner\":\"X1ME77,X1FAR9\",\"serve\":\"archive\""),
           "owner list and the backups word: %s", last_aired());
     last_id(id);
-    result("X3PH0N", id, "code:200 owner:X1ME77,X1FAR9 use:all first:none serve:archive");
+    result("X3PH0N", id, "\"code\":\"200\",\"owner\":\"X1ME77,X1FAR9\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\"");
     CHECK(strcmp(s->pol_owner, "X1ME77,X1FAR9") == 0, "what the station says is what is kept: %s", s->pol_owner);
     CHECK(strcmp(s->pol_serve, "archive") == 0, "and what it serves: %s", s->pol_serve);
     CHECK(s->mine, "still ours");
     /* Turning backups off takes the one word out and keeps the rest. */
     dv_cpy(s->pol_serve, "relay,archive", sizeof s->pol_serve);
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1ME77,X1FAR9\",\"backups\":\"off\"}}");
-    CHECK(strstr(last_aired(), " cmd:set serve:relay") && !strstr(last_aired(), "owner:"),
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"serve\":\"relay\"") && !strstr(last_aired(), "owner:"),
           "only what changed is said: %s", last_aired());
     last_id(id);
-    result("X3PH0N", id, "code:200 owner:X1ME77,X1FAR9 use:all first:none serve:relay");
+    result("X3PH0N", id, "\"code\":\"200\",\"owner\":\"X1ME77,X1FAR9\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"relay\"");
     snprintf(was, sizeof was, "%s", last_aired());
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1ME77,X1FAR9\",\"backups\":\"same\"}}");
     CHECK(strcmp(was, last_aired()) == 0, "nothing to change sends nothing");
@@ -1344,31 +1357,31 @@ static void test_a_board_is_administered_from_its_page(void)
     CHECK(cap_count("\"name\":\"Position\"") >= 1, "the Position screen opens");
     int asked = 0;
     for (int q = 0; q < g_aired_n; q++)
-        if (strstr(g_aired[q], "d:X3BRD1") && strstr(g_aired[q], " q:policy")) asked = 1;
+        if (strstr(g_aired[q], "\"d\":\"X3BRD1\"") && strstr(g_aired[q], "\"q\":\"policy\"")) asked = 1;
     CHECK(asked, "it asks where it says it is");
     deliver("xprs.observation", row_to("observation", "X3BRD1", "verified", 1,
-            "t:observation f:X3BRD1 d:X1ME77 s:policy owner:X1ME77 use:all first:none serve:archive alerts:owner pos:- ts:2026-12-02_10:00:00 sig:KKKK"));
+            "{\"t\":\"observation\",\"f\":\"X3BRD1\",\"d\":\"X1ME77\",\"s\":\"policy\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"alerts\":\"owner\",\"pos\":\"-\",\"ts\":\"2026-12-02_10:00:00\",\"sig\":\"KKKK\"}"));
     CHECK(strcmp(s->pol_pos, "-") == 0, "it announces none: %s", s->pol_pos);
     g_mock_position = "";
-    char was[260];
+    char was[600];
     snprintf(was, sizeof was, "%s", last_aired());
     command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"10000\"}}");
     CHECK(strcmp(was, last_aired()) == 0, "a phone that shares no position sends nothing");
     g_mock_position = "{\"pos\":\"49.72,8.61\",\"acc\":1000}";
     s->pend_id[0] = 0;
     command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"10000\"}}");
-    CHECK(strstr(last_aired(), " cmd:set pos:49.72,8.61 acc:10000m"), "the phone's point at the range chosen: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"pos\":\"49.72,8.61\",\"acc\":\"10000m\""), "the phone's point at the range chosen: %s", last_aired());
     char id[7];
     last_id(id);
-    result("X3BRD1", id, "code:200 owner:X1ME77 use:all first:none serve:archive alerts:owner pos:49.7\xE2\x96\x88,8.6\xE2\x96\x88 acc:10000m");
+    result("X3BRD1", id, "\"code\":\"200\",\"owner\":\"X1ME77\",\"use\":\"all\",\"first\":\"none\",\"serve\":\"archive\",\"alerts\":\"owner\",\"pos\":\"49.7\xE2\x96\x88,8.6\xE2\x96\x88\",\"acc\":\"10000m\"");
     CHECK(strncmp(s->pol_pos, "49.7", 4) == 0 && strcmp(s->pol_acc, "10000m") == 0, "what it now says: %s %s", s->pol_pos, s->pol_acc);
     g_mock_position = "{\"pos\":\"49,8\",\"acc\":100000}";
     s->pend_id[0] = 0;
     command("{\"command\":\"pos_from_phone\",\"fields\":{\"pos_range\":\"100\"}}");
-    CHECK(strstr(last_aired(), " cmd:set pos:49,8 acc:100000m"), "never finer than this phone shares: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"pos\":\"49,8\",\"acc\":\"100000m\""), "never finer than this phone shares: %s", last_aired());
     s->pend_id[0] = 0;
     command("{\"command\":\"pos_off\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), " cmd:set pos:-"), "and it can stop: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"pos\":\"-\""), "and it can stop: %s", last_aired());
     g_mock_position = "";
 
     /* Radios: its usage profile, and the one we talk over is cut only on
@@ -1377,23 +1390,23 @@ static void test_a_board_is_administered_from_its_page(void)
     g_api_id[0] = 0;
     command("{\"command\":\"open_radios\",\"fields\":{}}");
     CHECK(cap_count("\"name\":\"Radios\"") >= 1, "the Radios screen opens");
-    CHECK(strstr(last_aired(), " cmd:zbearers") && !strstr(last_aired(), "zd:"), "it asks which are on: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zbearers\"") && !strstr(last_aired(), "zd:"), "it asks which are on: %s", last_aired());
     last_id(id);
-    result("X3BRD1", id, "code:200 zd:ble=on,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up");
+    result("X3BRD1", id, "\"code\":\"200\",\"zd\":\"ble=on,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up\"");
     CHECK(strstr(g_zbear, "lora=meshtastic") != NULL, "kept: %s", g_zbear);
     CHECK(cap_count("XPRS + Meshtastic") >= 1, "and shown in words");
     g_api_id[0] = 0;
     g_api_next[0] = 0;
     command("{\"command\":\"rad_apply\",\"fields\":{\"rad_ble\":\"off\",\"rad_espnow\":\"same\",\"rad_wifi\":\"same\",\"rad_ap\":\"same\"}}");
-    CHECK(strstr(last_aired(), " cmd:zbearers zd:ble=off") && !strstr(last_aired(), "force"), "one switch: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zbearers\",\"zd\":\"ble=off\"") && !strstr(last_aired(), "force"), "one switch: %s", last_aired());
     last_id(id);
-    result("X3BRD1", id, "code:409 m:that is the bearer this ask came on: force=1");
+    result("X3BRD1", id, "\"code\":\"409\",\"m\":\"that is the bearer this ask came on: force=1\"");
     CHECK(g_rad_409, "refused: it is the way we reach it");
     CHECK(cap_count("Turn it off anyway?") >= 1, "and the page says so");
     command("{\"command\":\"rad_force\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), " cmd:zbearers zd:ble=off,force=1"), "confirmed, it goes: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zbearers\",\"zd\":\"ble=off,force=1\""), "confirmed, it goes: %s", last_aired());
     last_id(id);
-    result("X3BRD1", id, "code:200 zd:ble=off/restart,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up");
+    result("X3BRD1", id, "\"code\":\"200\",\"zd\":\"ble=off/restart,espnow=on,wifi=on,ap=off,lora=meshtastic,rns=up\"");
     CHECK(!g_rad_409 && cap_count("off from its next start") >= 1, "and Bluetooth goes at its next start");
 
     /* Power: what keeps it going, in 13.0.4's words. */
@@ -1401,7 +1414,7 @@ static void test_a_board_is_administered_from_its_page(void)
     command("{\"command\":\"open_power\",\"fields\":{}}");
     CHECK(cap_count("\"name\":\"Power\"") >= 1, "the Power screen opens");
     command("{\"command\":\"pw_apply\",\"fields\":{\"pw_source\":\"solar\",\"pw_backup\":\"battery\",\"pw_uplink\":\"same\",\"pw_plan\":\"same\"}}");
-    CHECK(strstr(last_aired(), " cmd:set source:solar backup:battery") && !strstr(last_aired(), "uplink:"),
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"source\":\"solar\",\"backup\":\"battery\"") && !strstr(last_aired(), "uplink:"),
           "only what changed: %s", last_aired());
 
     /* Who may send through it, on the Administrators screen. */
@@ -1409,7 +1422,7 @@ static void test_a_board_is_administered_from_its_page(void)
     dv_cpy(s->pol_owner, "X1ME77", sizeof s->pol_owner);
     dv_cpy(s->pol_use, "all", sizeof s->pol_use);
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1ME77\",\"backups\":\"same\",\"use\":\"owners\",\"alerts\":\"same\"}}");
-    CHECK(strstr(last_aired(), " cmd:set use:owners"), "who may use it: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"set\",\"use\":\"owners\""), "who may use it: %s", last_aired());
 
     /* Heard only through another station: its stats ask says why the answer
      * may not come, rather than "Asking..." for five minutes. */
@@ -1418,7 +1431,7 @@ static void test_a_board_is_administered_from_its_page(void)
     s->pend_id[0] = 0;
     cap_clear();
     command("{\"command\":\"stats\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), "cmd:zdiag"), "the stats ask goes: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zdiag\""), "the stats ask goes: %s", last_aired());
     CHECK(cap_count("heard here only through X3SQS6") >= 1, "and the page says it is relayed");
     snprintf(g_station_json, sizeof g_station_json,
              "{\"call\":\"X3BRD1\",\"bearers\":[\"lan\",\"rns\"],\"hops\":1,\"via\":\"X3SQS6\"}");
@@ -1448,17 +1461,17 @@ static void test_a_station_owned_elsewhere_is_listed_unheard(void)
     dv_cpy(g_st[g_sel].pol_owner, "X1HOME,X1ME77", sizeof g_st[g_sel].pol_owner);
     g_st[g_sel].pend_id[0] = 0;
     command("{\"command\":\"admins_apply\",\"fields\":{\"owners\":\"X1HOME,X1ME77\",\"backups\":\"on\"}}");
-    CHECK(strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), " cmd:set serve:archive"),
+    CHECK(strstr(last_aired(), "\"d\":\"X3HOME\"") && strstr(last_aired(), "\"cmd\":\"set\",\"serve\":\"archive\""),
           "and commanded like any other: %s", last_aired());
     /* Its owner reads how it is doing, wherever it is: the diagnostics ask,
      * answered by a phone in the words every station uses. */
     g_st[g_sel].pend_id[0] = 0;
     cap_clear();
     command("{\"command\":\"stats\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), "cmd:zdiag"), "asking again asks: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"d\":\"X3HOME\"") && strstr(last_aired(), "\"cmd\":\"zdiag\""), "asking again asks: %s", last_aired());
     char id[7];
     last_id(id);
-    result("X3HOME", id, "code:200 uptime:26h count:1200 size:3GB mail:4");
+    result("X3HOME", id, "\"code\":\"200\",\"uptime\":\"26h\",\"count\":\"1200\",\"size\":\"3GB\",\"mail\":\"4\"");
     CHECK(cap_count("\"label\":\"Keeps\",\"value\":\"1,200\"") >= 1, "records held");
     CHECK(cap_count("\"hint\":\"3GB free\"") >= 1, "the disk room left, to its owner");
     CHECK(cap_count("4 messages waiting for their people") >= 1, "mail held");
@@ -1718,15 +1731,15 @@ static void test_the_owners_api(void)
     /* LAN: what it answers, then every address, over two pages. */
     cap_clear();
     command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"signal\"}}");
-    CHECK(strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), " cmd:zcaps"), "asks what it answers: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"d\":\"X3HOME\"") && strstr(last_aired(), "\"cmd\":\"zcaps\""), "asks what it answers: %s", last_aired());
     CHECK(subscribed("xprs.result"), "and listens for the answer");
     last_id(id);
-    result("X3HOME", id, "code:200 zd:cmd=znet,cmd=zstore,cmd=zrestart,store=limit,store=clear,api=1");
-    CHECK(strstr(last_aired(), " cmd:znet"), "then its network: %s", last_aired());
+    result("X3HOME", id, "\"code\":\"200\",\"zd\":\"cmd=znet,cmd=zstore,cmd=zrestart,store=limit,store=clear,api=1\"");
+    CHECK(strstr(last_aired(), "\"cmd\":\"znet\""), "then its network: %s", last_aired());
     last_id(id);
-    result("X3HOME", id, "code:206 zd:ip=cable/eth0/192.168.1.148/24,ip=wifi/wlan0/fe80::1/64");
+    result("X3HOME", id, "\"code\":\"206\",\"zd\":\"ip=cable/eth0/192.168.1.148/24,ip=wifi/wlan0/fe80::1/64\"");
     CHECK(cap_count("192.168.1.148") == 0, "a page is kept until the last");
-    result("X3HOME", id, "code:200 zd:port=web/8510,port=rns/4242,name=x3home.xprs.dev,wifi=Casa%20do%20Mar");
+    result("X3HOME", id, "\"code\":\"200\",\"zd\":\"port=web/8510,port=rns/4242,name=x3home.xprs.dev,wifi=Casa%20do%20Mar\"");
     const char *l = cap_last("\"field\":\"tile_list\"");
     CHECK(l && strstr(l, "\"title\":\"192.168.1.148\"") && strstr(l, "Cable (eth0)"), "an address per row: %s", l ? l : "");
     CHECK(l && strstr(l, "fe80::1") && strstr(l, "this network only"), "a link-local one says so");
@@ -1747,9 +1760,9 @@ static void test_the_owners_api(void)
     /* The disk: one card, the bar, and a limit it refuses. */
     cap_clear();
     command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
-    CHECK(strstr(last_aired(), " cmd:zstore") && !strstr(last_aired(), "zd:"), "asks its disk: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zstore\"") && !strstr(last_aired(), "zd:"), "asks its disk: %s", last_aired());
     last_id(id);
-    result("X3HOME", id, "code:200 zd:vol=data/214748364800/2147483648,limit=524288000,mine=10/4000,others=1000/314572800,mail=3/1200,fit=524288");
+    result("X3HOME", id, "\"code\":\"200\",\"zd\":\"vol=data/214748364800/2147483648,limit=524288000,mine=10/4000,others=1000/314572800,mail=3/1200,fit=524288\"");
     const char *f = cap_last("\"field\":\"tile_figs\"");
     CHECK(f && strstr(f, "Used of 200 GB") && strstr(f, "\"value\":\"198 GB\"") && strstr(f, "\"progress\":0.99"), "used of total, the bar: %s", f ? f : "");
     CHECK(f && strstr(f, "2 GB free, room for about 524,288 more messages"), "and what still fits");
@@ -1757,14 +1770,14 @@ static void test_the_owners_api(void)
     CHECK(d && strstr(d, "Held for people who are away") && strstr(d, "3 messages, 1.1 KB"), "where the space goes: %s", d ? d : "");
     CHECK(cap_count("\"field\":\"tile_clear__hidden\",\"value\":false") >= 1, "clear is offered");
     command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"900000\"}}");
-    CHECK(strstr(last_aired(), " cmd:zstore zd:limit=900000"), "a limit asked: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zstore\",\"zd\":\"limit=900000\""), "a limit asked: %s", last_aired());
     last_id(id);
-    result("X3HOME", id, "code:400 m:at most 2348 MB");
+    result("X3HOME", id, "\"code\":\"400\",\"m\":\"at most 2348 MB\"");
     CHECK(cap_count("at most 2348 MB") >= 1, "and its refusal said");
     command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"0,5\"}}");
-    CHECK(strstr(last_aired(), " cmd:zstore zd:limit=0.5"), "a board's half MB, typed with a comma: %s", last_aired());
+    CHECK(strstr(last_aired(), "\"cmd\":\"zstore\",\"zd\":\"limit=0.5\""), "a board's half MB, typed with a comma: %s", last_aired());
     last_id(id);
-    result("X3HOME", id, "code:400 m:at most 0.6 MB");
+    result("X3HOME", id, "\"code\":\"400\",\"m\":\"at most 0.6 MB\"");
     aired = g_aired_n;
     command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"0\"}}");
     CHECK(g_aired_n == aired && cap_count("like 500 or 0.5") >= 1, "nothing is not a limit");
@@ -1775,9 +1788,9 @@ static void test_the_owners_api(void)
     CHECK(cap_last("\"field\":\"tile_room_stop__hidden\"") && strstr(cap_last("\"field\":\"tile_room_stop__hidden\""), "true"),
           "and not the room switch, which is the disk's");
     command("{\"command\":\"tile_restart\",\"fields\":{}}");
-    CHECK(strstr(last_aired(), " cmd:zrestart"), "restart asked");
+    CHECK(strstr(last_aired(), "\"cmd\":\"zrestart\""), "restart asked");
     last_id(id);
-    result("X3HOME", id, "code:501 m:a phone or a desktop cannot restart itself");
+    result("X3HOME", id, "\"code\":\"501\",\"m\":\"a phone or a desktop cannot restart itself\"");
     CHECK(cap_count("cannot restart itself") >= 1, "a phone says it cannot");
     command("{\"command\":\"tile_ask\",\"fields\":{}}");
     command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
@@ -1900,12 +1913,12 @@ static void test_firmware_roads(void)
     int pu = find("X3POLE");
     CHECK(pu >= 0, "the pole station is listed");
     if (pu >= 0) {
-        take_state(&g_st[pu], "t:result f:X3POLE d:X1ME r:abc124 code:200 fw:0.3.0 uptime:5s");
+        take_state(&g_st[pu], "{\"t\":\"result\",\"f\":\"X3POLE\",\"d\":\"X1ME\",\"r\":\"abc124\",\"code\":\"200\",\"fw\":\"0.3.0\",\"uptime\":\"5s\"}");
         cap_clear();
         command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
         CHECK(!cap_count("Updated: it runs"), "not before it says so");
         CHECK(cap_count("It took 0.3.1 and restarted") >= 1, "it took it");
-        take_state(&g_st[pu], "t:result f:X3POLE d:X1ME r:abc125 code:200 fw:0.3.1 uptime:40s");
+        take_state(&g_st[pu], "{\"t\":\"result\",\"f\":\"X3POLE\",\"d\":\"X1ME\",\"r\":\"abc125\",\"code\":\"200\",\"fw\":\"0.3.1\",\"uptime\":\"40s\"}");
         cap_clear();
         command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
         const char *nw = cap_last("\"field\":\"now\"");
@@ -1919,7 +1932,7 @@ static void test_firmware_roads(void)
     CHECK(pi2 >= 0, "the pole station is still listed");
     if (pi2 >= 0) {
         kv_put("fwb.X3POLE", "");
-        take_state(&g_st[pi2], "t:result f:X3POLE d:X1ME r:abc123 code:200 fw:0.3.0 uptime:5s zb:sensecap-p1-pro boots:2");
+        take_state(&g_st[pi2], "{\"t\":\"result\",\"f\":\"X3POLE\",\"d\":\"X1ME\",\"r\":\"abc123\",\"code\":\"200\",\"fw\":\"0.3.0\",\"uptime\":\"5s\",\"zb\":\"sensecap-p1-pro\",\"boots\":\"2\"}");
         CHECK(dv_eq(g_st[pi2].board, "sensecap-p1-pro"), "zb: is kept as its board");
         cap_clear();
         command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");

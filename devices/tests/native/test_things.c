@@ -56,7 +56,8 @@ static int g_checks, g_fail;
 
 static void deliver(const char *topic) { event_push(topic, "{\"rev\":1}"); module_handle_event(); }
 /* One packet the core hands over on xprs.observation, the shape wapp_delivery
- * publishes: the 5 identifier, the packet's own fields and the wire. */
+ * publishes: the 5 identifier, the provenance and the packet the core parsed,
+ * in its JSON form (XPRS.md 4.10). [tail]: the packet's own members. */
 static void deliver_obs(const char *id, const char *from, const char *ts, const char *tail)
 {
     char row[600];
@@ -64,7 +65,7 @@ static void deliver_obs(const char *id, const char *from, const char *ts, const 
              "{\"id\":\"%s\",\"type\":\"observation\",\"from\":\"%s\",\"to\":\"\","
              "\"ts\":\"%s\",\"forUs\":false,\"sealed\":false,\"scope\":\"local\","
              "\"bearer\":\"lan\",\"rssi\":0,\"via\":\"\",\"link\":\"\",\"sig\":\"verified\","
-             "\"wire\":\"t:observation f:%s %s ts:%s\"}",
+             "\"packet\":{\"t\":\"observation\",\"f\":\"%s\",%s,\"ts\":\"%s\"}}",
              id, from, ts, from, tail, ts);
     event_push("xprs.observation", row);
     module_handle_event();
@@ -90,7 +91,8 @@ static const char *PUMP_HERE =
     "\"sig\":\"verified\",\"readings\":{\"state\":\"on\",\"volt\":\"12.1V\"}}";
 
 static char g_rows[8192];
-/* One archive row the way hal_xprs_history returns it. [ago_s] before now. */
+/* One archive row the way hal_xprs_history returns it, the packet in its
+ * JSON form. [ago_s] before now; [tail]: the packet's own members. */
 static void row(char *out, unsigned cap, const char *from, int ago_s, const char *tail)
 {
     char r[700];
@@ -98,7 +100,7 @@ static void row(char *out, unsigned cap, const char *from, int ago_s, const char
              "%s{\"id\":\"a%d\",\"ts\":%llu,\"heardTs\":%llu,\"bearer\":\"lan\",\"rssi\":0,"
              "\"from\":\"%s\",\"to\":\"\",\"type\":\"observation\",\"mine\":false,"
              "\"own\":false,\"sig\":\"unsigned\",\"heard\":1,"
-             "\"wire\":\"t:observation f:%s %s\"}",
+             "\"packet\":{\"t\":\"observation\",\"f\":\"%s\",%s}}",
              out[1] ? "," : "", ago_s,
              (unsigned long long)(g_epoch - (uint64_t)ago_s),
              (unsigned long long)(g_epoch - (uint64_t)ago_s), from, from, tail);
@@ -210,8 +212,8 @@ static void test_a_silent_pinned_device_shows_the_archive(void)
     g_followed_n = 1;
     strcpy(g_followed[0], "X4PL3M");
     rows_begin();
-    row(g_rows, sizeof g_rows, "X4PL3M", 600, "state:off volt:23.8V ts:x");
-    row(g_rows, sizeof g_rows, "X4PL3M", 3600, "state:on volt:24.1V batt:64% ts:x");
+    row(g_rows, sizeof g_rows, "X4PL3M", 600, "\"state\":\"off\",\"volt\":\"23.8V\",\"ts\":\"x\"");
+    row(g_rows, sizeof g_rows, "X4PL3M", 3600, "\"state\":\"on\",\"volt\":\"24.1V\",\"batt\":\"64%\",\"ts\":\"x\"");
     history_set("\"from\":\"X4PL3M\",\"types\":[\"observation\"]", rows_end());
     module_init();
     const char *l = cap_last("ui.people.set");
@@ -227,7 +229,7 @@ static void test_the_name_is_its_identity(void)
     strcpy(g_followed[0], "X4PL3M");
     history_set("\"from\":\"X4PL3M\",\"types\":[\"identity\"]",
                 "[{\"id\":\"i1\",\"ts\":1788999000,\"from\":\"X4PL3M\",\"type\":\"identity\","
-                "\"sig\":\"verified\",\"wire\":\"t:identity f:X4PL3M k:npub1pl3m nick:yard-pump\"}]");
+                "\"sig\":\"verified\",\"packet\":{\"t\":\"identity\",\"f\":\"X4PL3M\",\"k\":\"npub1pl3m\",\"nick\":\"yard-pump\"}}]");
     module_init();
     const char *l = cap_last("ui.people.set");
     CHECK(l && strstr(l, "\"title\":\"yard-pump\""), "named by its t:identity: %s", l ? l : "");
@@ -244,9 +246,9 @@ static void test_energy_is_split_by_source(void)
     strcpy(g_followed[0], "X3FARM");
     /* XPRS.md 15.5.2's farm: the total, then one packet per source. */
     rows_begin();
-    row(g_rows, sizeof g_rows, "X3FARM", 60, "source:wind produces:1400W ts:x");
-    row(g_rows, sizeof g_rows, "X3FARM", 60, "source:solar produces:3200W ts:x");
-    row(g_rows, sizeof g_rows, "X3FARM", 60, "source:mixed produces:4600W consumes:2900W grid:-1700W ts:x");
+    row(g_rows, sizeof g_rows, "X3FARM", 60, "\"source\":\"wind\",\"produces\":\"1400W\",\"ts\":\"x\"");
+    row(g_rows, sizeof g_rows, "X3FARM", 60, "\"source\":\"solar\",\"produces\":\"3200W\",\"ts\":\"x\"");
+    row(g_rows, sizeof g_rows, "X3FARM", 60, "\"source\":\"mixed\",\"produces\":\"4600W\",\"consumes\":\"2900W\",\"grid\":\"-1700W\",\"ts\":\"x\"");
     history_set("\"from\":\"X3FARM\",\"types\":[\"observation\"]", rows_end());
     module_init();
     command("{\"command\":\"things_tap\",\"fields\":{\"things_id\":\"X3FARM\"}}");
@@ -264,7 +266,7 @@ static void test_redraws_are_throttled_and_the_archive_cached(void)
     g_followed_n = 1;
     strcpy(g_followed[0], "X4PL3M");
     rows_begin();
-    row(g_rows, sizeof g_rows, "X4PL3M", 60, "state:on ts:x");
+    row(g_rows, sizeof g_rows, "X4PL3M", 60, "\"state\":\"on\",\"ts\":\"x\"");
     history_set("\"from\":\"X4PL3M\",\"types\":[\"observation\"]", rows_end());
     history_set("\"kind\":\"device\"", "[]");
     module_init();
@@ -298,7 +300,7 @@ static void test_the_archive_knows_devices_not_heard_now(void)
     reset();
     history_set("\"kind\":\"device\"",
                 "[{\"id\":\"i2\",\"ts\":1788990000,\"from\":\"X4GEN1\",\"type\":\"identity\","
-                "\"sig\":\"verified\",\"wire\":\"t:identity f:X4GEN1 k:npub1gen1 nick:cabin-generator\"}]");
+                "\"sig\":\"verified\",\"packet\":{\"t\":\"identity\",\"f\":\"X4GEN1\",\"k\":\"npub1gen1\",\"nick\":\"cabin-generator\"}}]");
     module_init();
     const char *l = cap_last("ui.people.set");
     CHECK(l && strstr(l, "\"title\":\"Equipment seen before\""), "a section for them: %s", l ? l : "");
@@ -339,8 +341,8 @@ static void test_opening_the_page_asks_the_core_to_look(void)
 static const char *BELL_ROWS =
     "[{\"id\":\"r1\",\"ts\":1788999990,\"heardTs\":1788999990,\"bearer\":\"lan\",\"rssi\":0,"
     "\"from\":\"X4DOOR\",\"to\":\"\",\"type\":\"observation\",\"mine\":false,\"own\":false,"
-    "\"sig\":\"verified\",\"heard\":1,\"wire\":\"t:observation f:X4DOOR state:pressed "
-    "url:http://192.168.1.9/door/snapshot.jpg ts:2026-09-10_14:26:30\"}]";
+    "\"sig\":\"verified\",\"heard\":1,\"packet\":{\"t\":\"observation\",\"f\":\"X4DOOR\",\"state\":\"pressed\","
+    "\"url\":\"http://192.168.1.9/door/snapshot.jpg\",\"ts\":\"2026-09-10_14:26:30\"}}]";
 
 static void test_a_doorbell_is_worked_out_from_what_it_says(void)
 {
@@ -422,28 +424,28 @@ static void test_one_press_is_told_once(void)
     command("{\"command\":\"things_tap\",\"fields\":{\"things_id\":\"X4DOOR\"}}");
     command("{\"command\":\"watch\",\"fields\":{}}");
     cap_clear();
-    deliver_obs("p1", "X4DOOR", "2026-09-10_14:30:00", "state:pressed url:http://1.2.3.4/s.jpg");
+    deliver_obs("p1", "X4DOOR", "2026-09-10_14:30:00", "\"state\":\"pressed\",\"url\":\"http://1.2.3.4/s.jpg\"");
     CHECK(cap_count("\"type\":\"notify\"") == 1, "one notification for one press");
     const char *n = cap_last("\"type\":\"notify\"");
     CHECK(n && strstr(n, "Someone at the door"), "and it says what happened: %s", n ? n : "");
     CHECK(n && strstr(n, "\"tag\":\"thing.X4DOOR.pressed.p1\""), "tagged with the packet: %s", n ? n : "");
     CHECK(n && strstr(n, "\"scope\":\"both\""), "and reaches the shade, not only the app");
     cap_clear();
-    deliver_obs("p1", "X4DOOR", "2026-09-10_14:30:00", "state:pressed url:http://1.2.3.4/s.jpg");
+    deliver_obs("p1", "X4DOOR", "2026-09-10_14:30:00", "\"state\":\"pressed\",\"url\":\"http://1.2.3.4/s.jpg\"");
     CHECK(cap_count("\"type\":\"notify\"") == 0, "the same packet twice is one press");
     cap_clear();
-    deliver_obs("p0", "X4DOOR", "2026-09-10_09:00:00", "state:pressed");
+    deliver_obs("p0", "X4DOOR", "2026-09-10_09:00:00", "\"state\":\"pressed\"");
     CHECK(cap_count("\"type\":\"notify\"") == 0, "a backlog replayed is not news");
     cap_clear();
-    deliver_obs("p2", "X4DOOR", "2026-09-10_14:31:00", "state:clear");
+    deliver_obs("p2", "X4DOOR", "2026-09-10_14:31:00", "\"state\":\"clear\"");
     CHECK(cap_count("\"type\":\"notify\"") == 0, "`clear` ends an event, it is not news");
     cap_clear();
-    deliver_obs("p3", "X4DOOR", "2026-09-10_14:32:00", "state:motion");
+    deliver_obs("p3", "X4DOOR", "2026-09-10_14:32:00", "\"state\":\"motion\"");
     CHECK(cap_count("\"type\":\"notify\"") == 0,
           "movement is not a ring: asked about rings, told about rings");
     command("{\"command\":\"watch_move\",\"fields\":{}}");
     cap_clear();
-    deliver_obs("p4", "X4DOOR", "2026-09-10_14:33:00", "state:motion");
+    deliver_obs("p4", "X4DOOR", "2026-09-10_14:33:00", "\"state\":\"motion\"");
     CHECK(cap_count("\"type\":\"notify\"") == 1, "asked about movement, told about it");
     n = cap_last("\"type\":\"notify\"");
     CHECK(n && strstr(n, "Movement seen"), "in its own words: %s", n ? n : "");
@@ -519,7 +521,7 @@ static void test_an_unwatched_packet_costs_nothing(void)
     strcpy(g_stations_json, NEARBY);
     module_init();
     cap_clear();
-    deliver_obs("q1", "X4PL3M", "2026-09-10_14:30:00", "state:pressed");
+    deliver_obs("q1", "X4PL3M", "2026-09-10_14:30:00", "\"state\":\"pressed\"");
     CHECK(cap_count("\"type\":\"notify\"") == 0, "nobody asked to be told about that one");
 }
 
@@ -546,7 +548,7 @@ static void test_what_it_is_survives_a_restart(void)
     CHECK(kept_subs, "a watched thing is still watched with no page");
     CHECK(cap_count("ui.people.set") == 0, "and nothing is drawn for nobody");
     cap_clear();
-    deliver_obs("p9", "X4DOOR", "2026-09-10_15:00:00", "state:pressed");
+    deliver_obs("p9", "X4DOOR", "2026-09-10_15:00:00", "\"state\":\"pressed\"");
     CHECK(cap_count("\"type\":\"notify\"") == 1, "and the ring still reaches the person");
     CHECK(cap_count("ui.people.set") == 0, "with no page drawn: %d", cap_count("ui.people.set"));
 }
@@ -839,14 +841,13 @@ static void deliver_full_obs(const char *id, const char *from, const char *ts,
     const char *sig = "Oek>da/_fIQUnM]TK,U9rdsIT/#2wv+;i0Y>r_d0PUg.SiPh,uZ/c&e1WNW[";
     snprintf(row, sizeof row,
              "{\"id\":\"%s\",\"type\":\"observation\",\"from\":\"%s\",\"to\":\"\","
-             "\"ts\":\"%s\",\"fields\":[[\"t\",\"observation\"],[\"f\",\"%s\"],"
-             "[\"state\",\"%s\"],[\"url\",\"%s\"],[\"ts\",\"%s\"],"
-             "[\"scope\",\"local\"],[\"sig\",\"%s\"]],"
+             "\"ts\":\"%s\","
              "\"forUs\":false,\"sealed\":false,\"obfuscated\":false,\"scope\":\"local\","
              "\"bearer\":\"lan\",\"rssi\":0,\"via\":\"\",\"link\":\"\","
              "\"sig\":\"verified\","
-             "\"wire\":\"t:observation f:%s state:%s url:%s ts:%s scope:local sig:%s\"}",
-             id, from, ts, from, state, url, ts, sig, from, state, url, ts, sig);
+             "\"packet\":{\"t\":\"observation\",\"f\":\"%s\",\"state\":\"%s\",\"url\":\"%s\","
+             "\"ts\":\"%s\",\"scope\":\"local\",\"sig\":\"%s\"}}",
+             id, from, ts, from, state, url, ts, sig);
     event_push("xprs.observation", row);
     module_handle_event();
 }

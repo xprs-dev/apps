@@ -15,6 +15,72 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+/* ── the core's codec, for the fixtures ─────────────────────────────────
+ *
+ * The fixtures write a packet the way the spec shows it, "wire":"t:status
+ * f:X1FRND ... m:words". The host never hands a wapp that any more: it hands
+ * "packet", the packet parsed by the core in its JSON form (XPRS.md 4.10).
+ * So every row the tests feed in goes through this first, the way the
+ * host's _packetRows does: "wire" dropped, "packet" in its place. m: runs to
+ * the end (the fixtures put nothing after it). */
+static unsigned put_esc(char *out, unsigned o, unsigned cap, const char *s, unsigned n) {
+    for (unsigned i = 0; i < n && o + 3 < cap; i++) {
+        if (s[i] == '"' || s[i] == '\\') out[o++] = '\\';
+        out[o++] = s[i];
+    }
+    return o;
+}
+
+/* The JSON form of a spec-written packet [wire] into [out]. */
+void mock_packet(const char *wire, char *out, unsigned cap) {
+    unsigned o = 0;
+    out[o++] = '{';
+    const char *p = wire;
+    int first = 1;
+    while (*p && o + 8 < cap) {
+        while (*p == ' ') p++;
+        const char *k = p;
+        while (*p && *p != ':' && *p != ' ') p++;
+        if (*p != ':') { while (*p && *p != ' ') p++; continue; }
+        unsigned kl = (unsigned)(p - k);
+        p++;
+        const char *v = p;
+        int m = kl == 1 && k[0] == 'm';
+        while (*p && (m || *p != ' ')) p++;
+        if (!first) out[o++] = ',';
+        out[o++] = '"';
+        o = put_esc(out, o, cap, k, kl);
+        out[o++] = '"'; out[o++] = ':'; out[o++] = '"';
+        o = put_esc(out, o, cap, v, (unsigned)(p - v));
+        out[o++] = '"';
+        first = 0;
+    }
+    out[o++] = '}';
+    out[o] = '\0';
+}
+
+/* [in] with every "wire":"..." member turned into "packet":{...}. */
+static void core_rows(const char *in, char *out, unsigned cap) {
+    static const char pat[] = "\"wire\":\"";
+    unsigned o = 0;
+    while (*in && o + 1 < cap) {
+        if (strncmp(in, pat, sizeof(pat) - 1)) { out[o++] = *in++; continue; }
+        in += sizeof(pat) - 1;
+        char wire[4096]; unsigned w = 0;
+        while (*in && *in != '"' && w + 1 < sizeof(wire)) {
+            if (*in == '\\' && in[1]) in++;
+            wire[w++] = *in++;
+        }
+        wire[w] = '\0';
+        if (*in == '"') in++;
+        char pk[8192];
+        mock_packet(wire, pk, sizeof(pk));
+        o += (unsigned)snprintf(out + o, cap - o, "\"packet\":%s", pk);
+        if (o >= cap) o = cap - 1;
+    }
+    out[o] = '\0';
+}
+
 /* ── outbox capture (hal_msg_send) ─────────────────────────────────────── */
 #define CAP_MAX 128
 static char *g_cap[CAP_MAX];
@@ -92,7 +158,7 @@ int  subscribed(const char *topic) {
 void event_push(const char *topic, const char *data) {
     if (g_evn >= EV_MAX) return;
     snprintf(g_ev_topic[g_evn], sizeof(g_ev_topic[0]), "%s", topic);
-    snprintf(g_ev_data[g_evn], sizeof(g_ev_data[0]), "%s", data ? data : "");
+    core_rows(data ? data : "", g_ev_data[g_evn], sizeof(g_ev_data[0]));
     g_evn++;
 }
 int32_t hal_event_subscribe(const char *topic, uint32_t len) {
@@ -200,10 +266,14 @@ int32_t hal_xprs_post(const char *json, uint32_t len, char *id_out, uint32_t id_
     if (id_cap > 0) snprintf(id_out, id_cap, "p%05d", ++g_id_seq);
     return 2;
 }
-int32_t hal_xprs_send(const char *wire, uint32_t len) {
+/* The packet door, JSON form only (a wire is refused, as the host does).
+ * Status never uses it: everything it says goes through hal_xprs_post. */
+int32_t hal_xprs_send(const char *json, uint32_t len, char *id_out, uint32_t id_cap) {
     g_send_calls++;
     int n = (int)len < (int)sizeof(g_last_wire) - 1 ? (int)len : (int)sizeof(g_last_wire) - 1;
-    memcpy(g_last_wire, wire, n); g_last_wire[n] = '\0';
+    memcpy(g_last_wire, json, n); g_last_wire[n] = '\0';
+    if (!len || json[0] != '{') return -1;
+    if (id_cap > 0) snprintf(id_out, id_cap, "s%05d", ++g_id_seq);
     return 0;
 }
 
@@ -216,7 +286,7 @@ static char g_hist[16384] = "[]";
  * became the newest 200 rows of anything. */
 static char g_last_query[256];
 const char *last_query(void) { return g_last_query; }
-void history_set(const char *json) { snprintf(g_hist, sizeof(g_hist), "%s", json); }
+void history_set(const char *json) { core_rows(json, g_hist, sizeof(g_hist)); }
 int32_t hal_xprs_history(const char *query, uint32_t qlen, char *out, uint32_t cap) {
     unsigned qn = qlen < sizeof(g_last_query) - 1 ? qlen : sizeof(g_last_query) - 1;
     memcpy(g_last_query, query, qn);

@@ -91,10 +91,10 @@ static unsigned long long g_asked_ms;   /* when the core last agreed to ask */
 static int  g_asked;                    /* 1 asked, 0 not asked, -1 never tried */
 
 /* A delivered packet is bigger than it looks: the core's row carries the
- * packet's fields as pairs AND the wire as one string AND the provenance
+ * packet the core parsed (its JSON form, every field) AND the provenance
  * (bearer, via:, link:, the signature verdict), so a doorbell's press --
  * seven fields, a url: and a 64-character signature -- lands at well over a
- * kilobyte. At 1024 the row arrived truncated: `from` parsed, `wire` did
+ * kilobyte. At 1024 the row arrived truncated: `from` parsed, the packet did
  * not, and the press was dropped without a word. Found with a real doorbell
  * on 2026-09-23; a weather station's observation is longer still. */
 #define g_ev    dv_ev
@@ -104,7 +104,7 @@ static char g_out[16384];
 static char g_big[65536];         /* hal_xprs_stations, hal_xprs_history */
 static char g_host[2048];         /* one hal_xprs_station answer */
 static char g_row[1200];
-static char g_wire[300];
+static char g_kv[300];            /* one row's packet, as a "k:v" list */
 
 /* Which of a thing's events are worth interrupting somebody for. A doorbell
  * rings AND sees movement, and those are not the same news: one is somebody
@@ -348,20 +348,20 @@ static const class_t CLASS[] = {
 };
 #define NCLASS ((int)(sizeof CLASS / sizeof CLASS[0]))
 
-/* Every capability [wire] is evidence for. A wire and the "k:v" list this
- * wapp keeps are the same shape, so one walker reads both. */
-static unsigned caps_of(const char *wire)
+/* Every capability [list] is evidence for: a packet's fields as this wapp
+ * keeps them (dv_pkt_list), or the readings it folded ("k:v k:v"). */
+static unsigned caps_of(const char *list)
 {
     unsigned caps = 0;
     char key[20], v[40];
-    for (const char *f = wire; *f; ) {
+    for (const char *f = list; *f; ) {
         while (*f == ' ') f++;
-        if (!*f || dv_starts(f, "m:")) break;
+        if (!*f) break;
         unsigned k = 0;
         while (f[k] && f[k] != ':' && f[k] != ' ' && k < sizeof key - 1) { key[k] = f[k]; k++; }
         key[k] = 0;
         while (*f && *f != ' ') f++;
-        if (!key[0] || !dv_field(wire, key, v, sizeof v)) continue;
+        if (!key[0] || !dv_kv(list, key, v, sizeof v)) continue;
         for (int i = 0; i < NEV; i++) {
             if (!dv_eq(EV[i].key, key)) continue;
             if (EV[i].word && !dv_eq(EV[i].word, v)) continue;
@@ -403,8 +403,9 @@ static const class_t *class_of(const th_t *t)
  * A capability learned from a packet has to outlive the packet: a doorbell
  * that rang yesterday is still a doorbell with the page closed and the
  * archive swept. The record is one line per thing in this wapp's own
- * key-value space, in the same "k:v" shape as a wire so one parser reads
- * both, plus an index key naming the things there are records for.
+ * key-value space, in the same "k:v" shape as the lists a packet's fields
+ * are folded into (dv_pkt_list), so one reader (dv_kv) reads both, plus an
+ * index key naming the things there are records for.
  */
 #define KV_INDEX "cap.list"
 
@@ -471,7 +472,7 @@ static void save_caps(th_t *t)
     kv_key(key, sizeof key, "cap.", t->call);
     unsigned seen = t->seen;
     if (kv_get(key, stored, sizeof stored) &&
-        dv_field(stored, "seen", v, sizeof v))
+        dv_kv(stored, "seen", v, sizeof v))
         seen |= (unsigned)dv_num(v);       /* what any engine ever saw */
     t->seen = seen;
     if (!worth_keeping(t)) { hal_kv_delete(key, dv_len(key)); return; }
@@ -536,11 +537,11 @@ static void load_thing(const char *call)
     if (kv_get(key, rec, sizeof rec)) {
         t = get(call);
         if (!t) return;
-        if (dv_field(rec, "seen", v, sizeof v)) t->seen = (unsigned)dv_num(v);
-        if (dv_field(rec, "denied", v, sizeof v)) t->denied = (unsigned)dv_num(v);
-        if (dv_field(rec, "forced", v, sizeof v)) t->forced = (unsigned)dv_num(v);
-        if (dv_field(rec, "class", v, sizeof v)) dv_cpy(t->klass, v, sizeof t->klass);
-        if (dv_field(rec, "url", v, sizeof v)) dv_cpy(t->url, v, sizeof t->url);
+        if (dv_kv(rec, "seen", v, sizeof v)) t->seen = (unsigned)dv_num(v);
+        if (dv_kv(rec, "denied", v, sizeof v)) t->denied = (unsigned)dv_num(v);
+        if (dv_kv(rec, "forced", v, sizeof v)) t->forced = (unsigned)dv_num(v);
+        if (dv_kv(rec, "class", v, sizeof v)) dv_cpy(t->klass, v, sizeof t->klass);
+        if (dv_kv(rec, "url", v, sizeof v)) dv_cpy(t->url, v, sizeof t->url);
     }
     kv_key(key, sizeof key, "name.", call);
     if (kv_get(key, rec, sizeof rec)) {
@@ -557,12 +558,12 @@ static void load_thing(const char *call)
     if (!kv_get(key, rec, sizeof rec)) return;
     if (!t) { t = get(call); if (!t) return; }
     /* `on:1` is what the one-flag version wrote, and it meant everything. */
-    if (dv_field(rec, "on", v, sizeof v)) {
+    if (dv_kv(rec, "on", v, sizeof v)) {
         unsigned m = (unsigned)dv_num(v);
         t->watch = (m == 1) ? (W_MAIN | W_MOVE) : m;
     }
-    if (dv_field(rec, "cts", v, sizeof v)) dv_cpy(t->cur_ts, v, sizeof t->cur_ts);
-    if (dv_field(rec, "cid", v, sizeof v)) dv_cpy(t->cur_id, v, sizeof t->cur_id);
+    if (dv_kv(rec, "cts", v, sizeof v)) dv_cpy(t->cur_ts, v, sizeof t->cur_ts);
+    if (dv_kv(rec, "cid", v, sizeof v)) dv_cpy(t->cur_id, v, sizeof t->cur_id);
 }
 
 static void load_records(void)
@@ -582,14 +583,14 @@ static void load_records(void)
     }
 }
 
-/* Fold one wire's evidence into [t], and keep the pointer and the state word
- * it carried. Newest first, so the first url: and the first state: win. */
-static void learn(th_t *t, const char *wire)
+/* Fold one packet's evidence into [t] ([list]: its fields, dv_pkt_list),
+ * and keep the pointer it carried. Newest first, so the first url: wins. */
+static void learn(th_t *t, const char *list)
 {
     unsigned before = t->seen;
-    t->seen |= caps_of(wire);
+    t->seen |= caps_of(list);
     char v[128];
-    if (!t->url[0] && dv_field(wire, "url", v, sizeof v)) dv_cpy(t->url, v, sizeof t->url);
+    if (!t->url[0] && dv_kv(list, "url", v, sizeof v)) dv_cpy(t->url, v, sizeof t->url);
     if (t->seen != before) save_thing(t);
 }
 
@@ -688,9 +689,9 @@ static void nick_of(th_t *t)
     for (const char *p = dv_json_top(g_big); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!g_row[0]) break;
-        if (!dv_json(g_row, "wire", g_wire, sizeof g_wire)) continue;
-        learn(t, g_wire);
-        if (dv_field(g_wire, "nick", t->nick, sizeof t->nick)) { save_name(t); return; }
+        if (!dv_pkt_list(g_row, g_kv, sizeof g_kv)) continue;
+        learn(t, g_kv);
+        if (dv_kv(g_kv, "nick", t->nick, sizeof t->nick)) { save_name(t); return; }
     }
 }
 
@@ -727,15 +728,15 @@ static void merge(th_t *t)
     for (const char *p = dv_json_top(g_big); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!g_row[0]) break;
-        if (dv_json(g_row, "wire", g_wire, sizeof g_wire) &&
-            dv_field(g_wire, "source", s, sizeof s) && dv_eq(s, "mixed")) mixed = 1;
+        if (dv_pkt_list(g_row, g_kv, sizeof g_kv) &&
+            dv_kv(g_kv, "source", s, sizeof s) && dv_eq(s, "mixed")) mixed = 1;
     }
     for (const char *p = dv_json_top(g_big); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!g_row[0]) break;
-        if (!dv_json(g_row, "wire", g_wire, sizeof g_wire)) continue;
-        learn(t, g_wire);
-        if (dv_field(g_wire, "state", v, sizeof v)) {
+        if (!dv_pkt_list(g_row, g_kv, sizeof g_kv)) continue;
+        learn(t, g_kv);
+        if (dv_kv(g_kv, "state", v, sizeof v)) {
             char ts[24];
             dv_json(g_row, "ts", ts, sizeof ts);
             if (!t->state[0]) {
@@ -749,7 +750,7 @@ static void merge(th_t *t)
                 if (t->events[0]) dv_cat(t->events, " ", sizeof t->events);
                 dv_cat(t->events, v, sizeof t->events);
                 char u[128];
-                if (dv_field(g_wire, "url", u, sizeof u)) dv_cat(t->events, "+pic", sizeof t->events);
+                if (dv_kv(g_kv, "url", u, sizeof u)) dv_cat(t->events, "+pic", sizeof t->events);
                 dv_cat(t->events, ",", sizeof t->events);
                 dv_cat(t->events, ts[0] ? ts : "0", sizeof t->events);
             }
@@ -759,25 +760,25 @@ static void merge(th_t *t)
             t->rd_ts = dv_num(v);
             dv_json(g_row, "sig", t->rd_sig, sizeof t->rd_sig);
         }
-        if (mixed && dv_field(g_wire, "source", s, sizeof s) && !dv_eq(s, "mixed")) {
+        if (mixed && dv_kv(g_kv, "source", s, sizeof s) && !dv_eq(s, "mixed")) {
             char had[24];
-            if (dv_field(g_wire, "produces", v, sizeof v) &&
-                !dv_field(t->src, s, had, sizeof had))
+            if (dv_kv(g_kv, "produces", v, sizeof v) &&
+                !dv_kv(t->src, s, had, sizeof had))
                 dv_put(t->src, s, v, sizeof t->src);
             continue;
         }
         /* Every key of the packet, in the order it came, first seen wins. */
-        for (const char *f = g_wire; *f; ) {
+        for (const char *f = g_kv; *f; ) {
             while (*f == ' ') f++;
-            if (!*f || dv_starts(f, "m:")) break;
+            if (!*f) break;
             char key[20];
             unsigned k = 0;
             while (f[k] && f[k] != ':' && f[k] != ' ' && k < sizeof key - 1) { key[k] = f[k]; k++; }
             key[k] = 0;
             while (*f && *f != ' ') f++;
             char had[40];
-            if (!known_key(key) || dv_field(t->rd, key, had, sizeof had)) continue;
-            if (dv_field(g_wire, key, v, sizeof v)) dv_put(t->rd, key, v, sizeof t->rd);
+            if (!known_key(key) || dv_kv(t->rd, key, had, sizeof had)) continue;
+            if (dv_kv(g_kv, key, v, sizeof v)) dv_put(t->rd, key, v, sizeof t->rd);
         }
     }
     t->rd_gen = g_arch_gen;
@@ -829,7 +830,7 @@ static int readings(th_t *t, int have, char *out, unsigned cap)
             /* The state word heard live is the newest there is: the archive's
              * copy of the same packet may not have been read yet. */
             char w[16], a[24];
-            if (dv_field(out, "state", w, sizeof w)) {
+            if (dv_kv(out, "state", w, sizeof w)) {
                 dv_cpy(t->state, w, sizeof t->state);
                 unsigned long long now = hal_time_epoch(), age = 0;
                 if (dv_json(g_host, "agoMs", a, sizeof a)) age = dv_num(a) / 1000ULL;
@@ -856,11 +857,11 @@ static void summary(const class_t *c, const char *rd, char *out, unsigned cap)
         key[i] = 0;
         while (*k == ',') k++;
         char v[40];
-        if (!key[0] || !dv_field(rd, key, v, sizeof v)) continue;
+        if (!key[0] || !dv_kv(rd, key, v, sizeof v)) continue;
         if (n++) dv_cat(out, ", ", cap);
         dv_cat(out, v, cap);
         char s[16];
-        if (dv_eq(key, "produces") && dv_field(rd, "source", s, sizeof s)) {
+        if (dv_eq(key, "produces") && dv_kv(rd, "source", s, sizeof s)) {
             dv_cat(out, " ", cap);
             dv_cat(out, s, cap);
         }
@@ -1055,9 +1056,9 @@ static void load_known(void)
          * it said about itself -- 11.7.2 puts a camera's url: here, and a
          * thing that has never been asked for is known by this alone. */
         th_t *t = get(from);
-        if (!t || !dv_json(g_row, "wire", g_wire, sizeof g_wire)) continue;
-        learn(t, g_wire);
-        if (!t->nick[0] && dv_field(g_wire, "nick", nick, sizeof nick)) {
+        if (!t || !dv_pkt_list(g_row, g_kv, sizeof g_kv)) continue;
+        learn(t, g_kv);
+        if (!t->nick[0] && dv_kv(g_kv, "nick", nick, sizeof nick)) {
             dv_cpy(t->nick, nick, sizeof t->nick);
             t->nick_tried = 1;
             t->nick_ms = hal_time_ms();
@@ -1207,15 +1208,15 @@ static void conn_load(const char *call, conn_t *c)
     char key[32], rec[400], v[200];
     conn_key(key, sizeof key, call);
     if (!kv_get(key, rec, sizeof rec)) return;
-    if (dv_field(rec, "vendor", v, sizeof v)) dv_cpy(c->vendor, v, sizeof c->vendor);
-    if (dv_field(rec, "host", v, sizeof v)) dv_cpy(c->host, v, sizeof c->host);
-    if (dv_field(rec, "user", v, sizeof v)) dv_cpy(c->user, v, sizeof c->user);
-    if (dv_field(rec, "path", v, sizeof v)) dv_cpy(c->path, v, sizeof c->path);
-    if (dv_field(rec, "svc", v, sizeof v)) dv_cpy(c->svc, v, sizeof c->svc);
-    if (dv_field(rec, "base", v, sizeof v)) dv_cpy(c->base, v, sizeof c->base);
-    if (dv_field(rec, "at", v, sizeof v)) c->at = dv_num(v);
+    if (dv_kv(rec, "vendor", v, sizeof v)) dv_cpy(c->vendor, v, sizeof c->vendor);
+    if (dv_kv(rec, "host", v, sizeof v)) dv_cpy(c->host, v, sizeof c->host);
+    if (dv_kv(rec, "user", v, sizeof v)) dv_cpy(c->user, v, sizeof c->user);
+    if (dv_kv(rec, "path", v, sizeof v)) dv_cpy(c->path, v, sizeof c->path);
+    if (dv_kv(rec, "svc", v, sizeof v)) dv_cpy(c->svc, v, sizeof c->svc);
+    if (dv_kv(rec, "base", v, sizeof v)) dv_cpy(c->base, v, sizeof c->base);
+    if (dv_kv(rec, "at", v, sizeof v)) c->at = dv_num(v);
     /* The password comes back only if this device's key can open it. */
-    if (dv_field(rec, "pass", v, sizeof v) && my_npub()[0]) {
+    if (dv_kv(rec, "pass", v, sizeof v) && my_npub()[0]) {
         char clear[80];
         uint32_t n = hal_decrypt(my_npub(), dv_len(my_npub()), v, dv_len(v),
                                  clear, sizeof clear - 1);
@@ -2256,7 +2257,7 @@ static void push_detail(void)
     int tiles = 0;
     char v[40];
     for (int i = 0; i < NNOW; i++) {
-        if (!dv_field(rd, NOW[i][0], v, sizeof v)) continue;
+        if (!dv_kv(rd, NOW[i][0], v, sizeof v)) continue;
         tile(NOW[i][0], NOW[i][1], v);
         tiles++;
     }
@@ -2269,7 +2270,7 @@ static void push_detail(void)
             while (f[k] && f[k] != ':' && k < sizeof s - 1) { s[k] = f[k]; k++; }
             s[k] = 0;
             while (*f && *f != ' ') f++;
-            if (!s[0] || !dv_field(t->src, s, v, sizeof v)) continue;
+            if (!s[0] || !dv_kv(t->src, s, v, sizeof v)) continue;
             char id[24] = "src_", label[24] = "From ";
             dv_cat(id, s, sizeof id);
             dv_cat(label, s, sizeof label);
@@ -2286,7 +2287,7 @@ static void push_detail(void)
      * screen. */
     {
         const class_t *cl = class_of(t);
-        int only_state = tiles <= 1 && (!tiles || dv_field(rd, "state", v, sizeof v));
+        int only_state = tiles <= 1 && (!tiles || dv_kv(rd, "state", v, sizeof v));
         flag_hidden("th_now", only_state && (cl->panels & P_EVENTS) != 0);
     }
 
@@ -2325,7 +2326,7 @@ static void push_detail(void)
 
     details_begin("th_totals");
     for (int i = 0; i < NTOTALS; i++)
-        if (dv_field(rd, TOTALS[i][0], v, sizeof v)) detail(TOTALS[i][1], v);
+        if (dv_kv(rd, TOTALS[i][0], v, sizeof v)) detail(TOTALS[i][1], v);
     details_end();
 
     /* What it did: the state: words it aired, newest first. Re-set whole on
@@ -2629,16 +2630,16 @@ static void on_observation(void)
     th_t *t = find(from);
     if (!t || !t->watch) return;          /* the whole cost of an unwatched packet */
 
-    char id[28] = "", ts[24] = "", wire[300] = "";
+    char id[28] = "", ts[24] = "", kv[300] = "";
     dv_json(g_ev, "id", id, sizeof id);
-    if (!dv_json(g_ev, "wire", wire, sizeof wire)) return;
-    dv_field(wire, "ts", ts, sizeof ts);   /* the packet's own 4.8 stamp */
+    if (!dv_pkt_list(g_ev, kv, sizeof kv)) return;
+    dv_kv(kv, "ts", ts, sizeof ts);     /* the packet's own 4.8 stamp */
 
-    learn(t, wire);
+    learn(t, kv);
     g_dirty = 1;
 
     char word[16];
-    if (!dv_field(wire, "state", word, sizeof word)) return;
+    if (!dv_kv(kv, "state", word, sizeof word)) return;
     const class_t *cl = class_of(t);
     unsigned bit = warn_bit(cl, word);
     /* `clear` is kept (it is what the screen shows as the end of an event)
@@ -2785,8 +2786,8 @@ static void on_command(void)
             if (history(q)) {
                 const char *p = dv_json_top(g_big);
                 if (p && dv_json_next(p, g_row, sizeof g_row) &&
-                    dv_json(g_row, "wire", g_wire, sizeof g_wire))
-                    dv_field(g_wire, "ts", t->cur_ts, sizeof t->cur_ts);
+                    dv_pkt_list(g_row, g_kv, sizeof g_kv))
+                    dv_kv(g_kv, "ts", t->cur_ts, sizeof t->cur_ts);
             }
         }
         save_watch(t);

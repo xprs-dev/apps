@@ -70,7 +70,9 @@ static void reset(void) {
 }
 
 /* A delivered packet, shaped exactly as wapp_delivery.dart builds one —
- * `fields` array included, and `ts` as the WIRE timestamp rather than the
+ * the core's parse under `packet` (the mock turns the spec-written packet
+ * into it; no `wire`, no `fields`), placed before the row's own `sig` as
+ * the host has it, and `ts` as the packet's timestamp rather than the
  * epoch the spool returns. The two doors disagree about that field, and a
  * fixture that quietly agreed with itself was how a live post came to be
  * dropped by the host as malformed JSON. */
@@ -80,15 +82,12 @@ static void deliver(const char *topic, const char *id, const char *from,
     char row[1600];
     snprintf(row, sizeof(row),
         "{\"id\":\"%s\",\"type\":\"%s\",\"from\":\"%s\",\"to\":\"\","
-        "\"ts\":\"2026-09-10_09:00:00\","
-        "\"fields\":[[\"t\",\"%s\"],[\"f\",\"%s\"],"
-        "[\"ts\",\"2026-09-10_09:00:00\"]],"
+        "\"ts\":\"2026-09-10_09:00:00\",\"wire\":\"%s\","
         "\"forUs\":false,\"sealed\":false,\"obfuscated\":false,"
         "\"scope\":\"global\",\"bearer\":\"lan\",\"rssi\":0,\"via\":\"\","
-        "\"link\":\"\",\"sig\":\"%s\",\"wire\":\"%s\"}",
+        "\"link\":\"\",\"sig\":\"%s\"}",
         id, strcmp(topic, "xprs.reaction") == 0 ? "reaction" : "status",
-        from, strcmp(topic, "xprs.reaction") == 0 ? "reaction" : "status",
-        from, g_sig, wire);
+        from, wire, g_sig);
     event_push(topic, row);
 }
 

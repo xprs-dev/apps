@@ -4,6 +4,7 @@
 #include "ci.h"
 #include "util.h"
 #include "wapp_stations.h"
+#include "wapp_xprs.h"
 
 static int is_true(const char *row, const char *key)
 {
@@ -27,12 +28,10 @@ static void cat_int(char *d, int v, unsigned cap)
 
 int ci_read_ask(const char *row, ci_ask_t *a)
 {
-    char type[16], wire[CI_WIRE_MAX + 64], ts[24], rssi[12];
+    char type[16], ts[24], rssi[12];
     for (unsigned i = 0; i < sizeof *a; i++) ((char *)a)[i] = 0;
     if (!al_json(row, "type", type, sizeof type) || !al_eq(type, "command")) return 0;
-    if (!al_json(row, "wire", wire, sizeof wire)) return 0;
-    al_field(wire, "cmd", a->cmd, sizeof a->cmd);
-    if (!al_eq(a->cmd, "checkin")) return 0;
+    if (!pkt_get(row, "cmd", a->cmd, sizeof a->cmd) || !al_eq(a->cmd, "checkin")) return 0;
     al_json(row, "id", a->id, sizeof a->id);
     al_json(row, "from", a->from, sizeof a->from);
     al_json(row, "scope", a->scope, sizeof a->scope);
@@ -44,6 +43,20 @@ int ci_read_ask(const char *row, ci_ask_t *a)
     a->for_us = is_true(row, "forUs");
     if (al_json(row, "ts", ts, sizeof ts)) a->ts = al_epoch(ts);
     return 1;
+}
+
+void ci_put(char *out, unsigned cap, unsigned *air, const char *key, const char *value)
+{
+    if (!value || !value[0]) return;
+    pkt_put(out, cap, key, value);
+    *air += (*air ? 1u : 0u) + al_len(key) + 1 + al_len(value);
+}
+
+/* The packet [out] closed: its length, or -1 when it did not fit [cap]. */
+static int done(char *out, unsigned cap)
+{
+    unsigned n = pkt_end(out, cap);
+    return n ? (int)n : -1;
 }
 
 void ci_link_of(const char *bearer, char *out, unsigned cap)
@@ -108,58 +121,50 @@ int ci_build_ask(char *out, unsigned cap, const char *me, const char *station,
                  unsigned long long now, const char *scope)
 {
     char ts[24];
+    unsigned air = 0;
     if (!me[0] || !station[0]) return -1;
     al_stamp(ts, sizeof ts, now);
     out[0] = 0;
-    al_cat(out, "t:command f:", cap);
-    al_cat(out, me, cap);
-    al_cat(out, " d:", cap);
-    al_cat(out, station, cap);
-    al_cat(out, " ts:", cap);
-    al_cat(out, ts, cap);
-    al_cat(out, " cmd:checkin scope:", cap);
-    al_cat(out, al_eq(scope, "regional") ? "regional" : "local", cap);
-    unsigned n = al_len(out);
-    return n > CI_WIRE_UNSIGNED || n + 1 >= cap ? -1 : (int)n;
+    ci_put(out, cap, &air, "t", "command");
+    ci_put(out, cap, &air, "f", me);
+    ci_put(out, cap, &air, "d", station);
+    ci_put(out, cap, &air, "ts", ts);
+    ci_put(out, cap, &air, "cmd", "checkin");
+    ci_put(out, cap, &air, "scope", al_eq(scope, "regional") ? "regional" : "local");
+    return air > CI_WIRE_UNSIGNED ? -1 : done(out, cap);
 }
 
-/* Append " key:value" when it still fits signed. */
-static void opt(char *out, unsigned cap, const char *key, const char *value)
+/* Put key and value when they still fit signed. 1 when they went in. */
+static int opt(char *out, unsigned cap, unsigned *air, const char *key, const char *value)
 {
-    if (!value || !value[0]) return;
-    if (al_len(out) + 2 + al_len(key) + al_len(value) > CI_WIRE_UNSIGNED) return;
-    al_cat(out, " ", cap);
-    al_cat(out, key, cap);
-    al_cat(out, ":", cap);
-    al_cat(out, value, cap);
+    if (!value || !value[0]) return 0;
+    if (*air + 2 + al_len(key) + al_len(value) > CI_WIRE_UNSIGNED) return 0;
+    ci_put(out, cap, air, key, value);
+    return 1;
 }
 
 int ci_build_result(char *out, unsigned cap, const char *me, const ci_ask_t *a,
                     unsigned long long now, int code, const char *file,
                     const char *title, const char *pos)
 {
-    char ts[24], link[12];
+    char ts[24], link[12], num[12] = "";
+    unsigned air = 0;
     if (!me[0] || !a->from[0] || !a->id[0]) return -1;
     al_stamp(ts, sizeof ts, now);
+    al_cat_u(num, (unsigned long long)code, sizeof num);
     out[0] = 0;
-    al_cat(out, "t:result f:", cap);
-    al_cat(out, me, cap);
-    al_cat(out, " d:", cap);
-    al_cat(out, a->from, cap);
-    al_cat(out, " ts:", cap);
-    al_cat(out, ts, cap);
-    al_cat(out, " r:", cap);
-    al_cat(out, a->id, cap);
-    al_cat(out, " code:", cap);
-    al_cat_u(out, (unsigned long long)code, cap);
+    ci_put(out, cap, &air, "t", "result");
+    ci_put(out, cap, &air, "f", me);
+    ci_put(out, cap, &air, "d", a->from);
+    ci_put(out, cap, &air, "ts", ts);
+    ci_put(out, cap, &air, "r", a->id);
+    ci_put(out, cap, &air, "code", num);
     /* The answer goes back as far as the ask came, and no further. An ask
      * with a wider scope is refused, and its refusal carries none, so it can
      * reach the asker the way the ask did. */
-    if (al_eq(a->scope, "local") || al_eq(a->scope, "regional")) {
-        al_cat(out, " scope:", cap);
-        al_cat(out, a->scope, cap);
-    }
-    if (al_len(out) > CI_WIRE_UNSIGNED) return -1;
+    if (al_eq(a->scope, "local") || al_eq(a->scope, "regional"))
+        ci_put(out, cap, &air, "scope", a->scope);
+    if (air > CI_WIRE_UNSIGNED) return -1;
     if (code == CI_OK) {
         /* A check-in is a meeting at a PLACE: without the station's position
          * there is no certificate (ci.h). The radio and the place go first,
@@ -169,41 +174,36 @@ int ci_build_result(char *out, unsigned cap, const char *me, const ci_ask_t *a,
         if (!wst_pos_ok(pos)) return -1;
         ci_link_of(a->bearer, link, sizeof link);
         ci_ref_of(file ? file : "", ref, sizeof ref);
-        opt(out, cap, "link", link);
-        opt(out, cap, "pos", pos);
-        if (!al_field(out, "pos", rssi, sizeof rssi)) return -1;
+        opt(out, cap, &air, "link", link);
+        if (!opt(out, cap, &air, "pos", pos)) return -1;
         /* The relays say how close the meeting really was (ci_grade): a
          * relayed check-in that cannot say so is not certified at all. */
-        if (a->via[0]) {
-            opt(out, cap, "route", a->via);
-            if (!al_field(out, "route", rssi, sizeof rssi)) return -1;
-        }
-        rssi[0] = 0;
-        opt(out, cap, "file", ref);
-        opt(out, cap, "title", title);
+        if (a->via[0] && !opt(out, cap, &air, "route", a->via)) return -1;
+        opt(out, cap, &air, "file", ref);
+        opt(out, cap, &air, "title", title);
         if (a->rssi) { cat_int(rssi, a->rssi, sizeof rssi); al_cat(rssi, "dBm", sizeof rssi); }
-        opt(out, cap, "rssi", rssi);
+        opt(out, cap, &air, "rssi", rssi);
     }
-    return (int)al_len(out);
+    return done(out, cap);
 }
 
-int ci_read_cert(const char *wire, ci_cert_t *c)
+int ci_read_cert(const char *pkt, ci_cert_t *c)
 {
     char t[12], code[8], ts[24];
     for (unsigned i = 0; i < sizeof *c; i++) ((char *)c)[i] = 0;
-    if (!al_field(wire, "t", t, sizeof t) || !al_eq(t, "result")) return 0;
-    al_field(wire, "f", c->station, sizeof c->station);
-    al_field(wire, "d", c->to, sizeof c->to);
-    al_field(wire, "r", c->r, sizeof c->r);
-    if (al_field(wire, "code", code, sizeof code)) c->code = to_int(code);
-    al_field(wire, "scope", c->scope, sizeof c->scope);
-    al_field(wire, "link", c->link, sizeof c->link);
-    al_field(wire, "rssi", c->rssi, sizeof c->rssi);
-    al_field(wire, "route", c->route, sizeof c->route);
-    al_field(wire, "pos", c->pos, sizeof c->pos);
-    al_field(wire, "title", c->title, sizeof c->title);
-    al_field(wire, "file", c->file, sizeof c->file);
-    if (al_field(wire, "ts", ts, sizeof ts)) c->ts = al_epoch(ts);
+    if (!pkt_get(pkt, "t", t, sizeof t) || !al_eq(t, "result")) return 0;
+    pkt_get(pkt, "f", c->station, sizeof c->station);
+    pkt_get(pkt, "d", c->to, sizeof c->to);
+    pkt_get(pkt, "r", c->r, sizeof c->r);
+    if (pkt_get(pkt, "code", code, sizeof code)) c->code = to_int(code);
+    pkt_get(pkt, "scope", c->scope, sizeof c->scope);
+    pkt_get(pkt, "link", c->link, sizeof c->link);
+    pkt_get(pkt, "rssi", c->rssi, sizeof c->rssi);
+    pkt_get(pkt, "route", c->route, sizeof c->route);
+    pkt_get(pkt, "pos", c->pos, sizeof c->pos);
+    pkt_get(pkt, "title", c->title, sizeof c->title);
+    pkt_get(pkt, "file", c->file, sizeof c->file);
+    if (pkt_get(pkt, "ts", ts, sizeof ts)) c->ts = al_epoch(ts);
     return 1;
 }
 
@@ -254,38 +254,34 @@ static int build_event(char *out, unsigned cap, const char *me,
                        unsigned long long since, unsigned long long until,
                        const char *file, const char *m, const char *type)
 {
-    char ts[24], s[24], u[24], label[32], ref[64];
+    char ts[24], s[24], u[24], label[32], ref[64], tag[48] = "checkin";
+    unsigned air = 0;
     ci_label(label, sizeof label, title);
     if (!me[0] || !label[0] || until <= since) return -1;
     ci_ref_of(file ? file : "", ref, sizeof ref);
     al_stamp(ts, sizeof ts, now);
     al_stamp(s, sizeof s, since);
     al_stamp(u, sizeof u, until);
+    if (type && ci_place(type)) { al_cat(tag, ",", sizeof tag); al_cat(tag, type, sizeof tag); }
     out[0] = 0;
-    al_cat(out, "t:event f:", cap);
-    al_cat(out, me, cap);
-    al_cat(out, " ts:", cap);
-    al_cat(out, ts, cap);
-    al_cat(out, " title:", cap);
-    al_cat(out, label, cap);
-    al_cat(out, " tag:checkin", cap);
-    if (type && ci_place(type)) { al_cat(out, ",", cap); al_cat(out, type, cap); }
+    ci_put(out, cap, &air, "t", "event");
+    ci_put(out, cap, &air, "f", me);
+    ci_put(out, cap, &air, "ts", ts);
+    ci_put(out, cap, &air, "title", label);
+    ci_put(out, cap, &air, "tag", tag);
     /* An event that starts when it is announced says so by its ts:. */
-    if (since != now) opt(out, cap, "since", s);
-    al_cat(out, " until:", cap);
-    al_cat(out, u, cap);
-    if (al_len(out) > CI_WIRE_UNSIGNED) return -1;
-    opt(out, cap, "file", ref);
-    opt(out, cap, "pos", pos);
-    if (al_len(out) > CI_WIRE_UNSIGNED) return -1;
-    /* m: runs to the end, whole: when it makes the packet too long the core
-     * airs it as parts (6.6) and every receiver rejoins them. */
+    if (since != now) opt(out, cap, &air, "since", s);
+    ci_put(out, cap, &air, "until", u);
+    if (air > CI_WIRE_UNSIGNED) return -1;
+    opt(out, cap, &air, "file", ref);
+    opt(out, cap, &air, "pos", pos);
+    /* m: is whole: when it makes the packet too long the core airs it as
+     * parts (6.6) and every receiver rejoins them. */
     if (m && m[0]) {
-        al_cat(out, " m:", cap);
-        al_cat(out, m, cap);
-        if (al_len(out) + 1 >= cap || al_len(out) > CI_EVENT_MAX) return -1;
+        ci_put(out, cap, &air, "m", m);
+        if (air > CI_EVENT_MAX) return -1;
     }
-    return (int)al_len(out);
+    return done(out, cap);
 }
 
 int ci_build_event(char *out, unsigned cap, const char *me,
@@ -369,11 +365,11 @@ const ci_place_t *ci_place(const char *id)
     return 0;
 }
 
-void ci_point_type(const char *wire, char *out, unsigned cap)
+void ci_point_type(const char *pkt, char *out, unsigned cap)
 {
     char v[96];
     out[0] = 0;
-    if (!al_field(wire, "tag", v, sizeof v)) return;
+    if (!pkt_get(pkt, "tag", v, sizeof v)) return;
     const char *p = v;
     while (*p) {
         char w[32];
@@ -435,21 +431,20 @@ int ci_build_badge(char *out, unsigned cap, const char *me,
                    unsigned long long now, const char *ref,
                    unsigned long long size)
 {
-    char ts[24], r[64];
+    char ts[24], r[64], sz[24] = "";
+    unsigned air = 0;
     ci_ref_of(ref, r, sizeof r);
     if (!me[0] || !r[0]) return -1;
     al_stamp(ts, sizeof ts, now);
+    if (size) { al_cat_u(sz, size, sizeof sz); al_cat(sz, "B", sizeof sz); }
     out[0] = 0;
-    al_cat(out, "t:file f:", cap);
-    al_cat(out, me, cap);
-    al_cat(out, " ts:", cap);
-    al_cat(out, ts, cap);
-    al_cat(out, " file:", cap);
-    al_cat(out, r, cap);
-    if (size) { al_cat(out, " size:", cap); al_cat_u(out, size, cap); al_cat(out, "B", cap); }
-    al_cat(out, " m:Check-in badge", cap);
-    unsigned n = al_len(out);
-    return n > CI_WIRE_UNSIGNED ? -1 : (int)n;
+    ci_put(out, cap, &air, "t", "file");
+    ci_put(out, cap, &air, "f", me);
+    ci_put(out, cap, &air, "ts", ts);
+    ci_put(out, cap, &air, "file", r);
+    ci_put(out, cap, &air, "size", sz);
+    ci_put(out, cap, &air, "m", "Check-in badge");
+    return air > CI_WIRE_UNSIGNED ? -1 : done(out, cap);
 }
 
 static const struct { unsigned days; const char *name; } k_levels[] = {

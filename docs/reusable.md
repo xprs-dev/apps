@@ -4,11 +4,15 @@
   a small JSON reader (`j_get`, `j_str`, `j_num`) and `http_take` for a
   finished `hal_http_request2`. All `static inline`. Lifted out of the AI
   add-on; include it instead of writing another JSON walker.
-- **`sdk/wapp_xprs.h`**: `wire_key` (a field of an XPRS wire), `wire_body`
-  (the words of `m:`, without the `sig:` and `via:` that follow them: XPRS.md 4,
-  a packet ends `m:`, `sig:`, `via:`) and `jesc` (append JSON-escaped). No libc, so a
-  `-nostartfiles` wapp includes it as it is. Chat and Status share it
-  (2026-12-06); a wapp reading wires uses it instead of its own copy.
+- **`sdk/wapp_xprs.h`**: the ONLY way a wapp touches a packet (2026-12-08:
+  one codec, in the core). `pkt_get(row, key, out, cap)` reads a field of the
+  `"packet"` object the host puts on every delivery and history row (the JSON
+  form, XPRS.md 4.10, parsed by the core; `m` is the words alone);
+  `pkt_put`/`pkt_end` build a packet's JSON form for
+  `hal_xprs_send(json, len, id_out, id_cap)` (the core places t:, m:, sig:,
+  via:, signs, splits, airs, and writes back the section 5 id) and
+  `hal_bot_say`. `jesc` appends JSON-escaped. No libc. A wapp never reads or
+  writes wire text: no `" m:"`, no `"t:command f:..."`.
 - **Saying a status: `hal_xprs_post` with `"kind":"status"`** (`text`, `r`,
   `edit`, `withdraw`), and a repost as `"react":"repost"`. Status's
   `status_say` is the shape; there is no other status verb.
@@ -324,7 +328,7 @@ pattern; the board a station does not announce is kept per station in kv
 - **wst_who(out, cap, nick, call)** (sdk/wapp_stations.c): a station as every list shows it, "Archiver (X3PTZM)", or the callsign alone when it has no name. Use it for any station title in any wapp instead of `nick[0] ? nick : call`; Check-in's place_name and About title go through it.
 - **near_spans / secs_near** (checkin/main.c): time near any station as merged clock spans (visits closed and open), so stations heard together are not counted twice. Reuse for any "time spent" total across several sources.
 - **Open the map where it was left** (mesh/browse.c `browse_viewport`, 2026-12-07): keep the host's `setViewport` ("lat,lon,zoom") in KV only when it changed, and say it back as `ui.map.viewport` the first time the map is drawn; fall back to the phone's position, then the screen's default. Reuse for any wapp map.
-- **Reading a raw wire's fields in a wapp** (`al_field` in `alerts/util.c`,
-  `dv_field` in `devices/wire.c`, `wire_body` in `sdk/wapp_xprs.h`): all three
-  take `sig:` and `via:` off the end of the message (XPRS.md 4). Never cut a
-  wire at ` m:` and keep the rest as the words: the signature follows them.
+- **Reading a packet in a wapp**: `pkt_get` on the row's `"packet"` (see
+  `sdk/wapp_xprs.h`). The old readers (`al_field`, `dv_field`, `wire_body`)
+  cut wires by hand and broke when m:, sig:, via: changed order; they are
+  gone.

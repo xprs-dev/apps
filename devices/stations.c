@@ -47,7 +47,8 @@
  * owner on the air, where anybody nearby could answer first; it joins the
  * list as yours when `core.flash` says so (on_claim).
  *
- * Every packet goes through hal_xprs_send and every secret through
+ * Every packet goes through hal_xprs_send, in its JSON form (XPRS.md 4.10:
+ * the core writes and reads the wire, never this wapp), and every secret through
  * hal_encrypt: the core owns the radio, the signature and the key, and this
  * wapp never learns which bearer carried anything (docs/architecture.md).
  * Passwords arrive in `$type:"secret"` fields, which the host never stores,
@@ -62,6 +63,7 @@
  */
 #include "../hal/xprs_wasm_hal.h"
 #include "wire.h"
+#include "../sdk/wapp_xprs.h"
 #include "devices.h"
 
 #define ST_MAX       32
@@ -90,14 +92,14 @@ typedef struct {
     int  unowned;                 /* asked to be claimed */
     int  mine;                    /* claimed by this profile */
     int  theirs;                  /* owned by somebody else */
-    /* The one command in flight to it. The wire is kept only to say it
-     * again after a 408, under a newer stamp. */
-    char pend[FW_WIRE_UNSIGNED + 1];
+    /* The one command in flight to it, in its JSON form, kept only to say
+     * it again after a 408, under a newer stamp. */
+    char pend[DV_PKT_MAX];
     char pend_id[7];
     char pend_what[8];            /* claim wifi set key zdiag zcore */
     int  pend_408, pend_final;
     char last_what[8];            /* what a late final answer was to */
-    char next_x[FW_WIRE_UNSIGNED];/* the second half of a long ssid+pass */
+    char next_x[200];             /* the second half of a long ssid+pass */
     char rekey_npub[70];          /* following a new key (11.10) */
     char want_call[12];           /* the callsign a call: asked for */
     unsigned long long last_ts;   /* the last ts: we used with it */
@@ -1360,13 +1362,13 @@ static void row_num(const char *label, const char *key, const char *mine)
 static void listen(void);
 static void stamp_for(st_t *s, char *ts, unsigned cap);
 static char g_api_id[8], g_api_call[16], g_api_what[8];
-static char g_api_next[96], g_api_next_what[8];
+static char g_api_next[16], g_api_next_zd[96], g_api_next_what[8];
 static char g_api_acc[1400];
 static unsigned long long g_api_ms;
 static char g_zstore[700], g_zcaps[240];  /* about g_zfor, with g_znet */
 static char g_zbear[160];            /* cmd:zbearers: which radios are on */
 static int g_rad_409;                /* it refused to cut the bearer we use */
-static char g_rad_pend[96];          /* what was asked, to repeat with force=1 */
+static char g_rad_pend[96];          /* the zd: asked, to repeat with force=1 */
 static void rad_draw(void);
 static unsigned long long g_znet_ms, g_zstore_ms;
 static int g_zcaps_asked, g_zbusy;
@@ -1385,24 +1387,28 @@ static void api_for(const st_t *s)
     g_zcaps_asked = g_zbusy = 0;
 }
 
-static void api_send(st_t *s, const char *cmd, const char *what)
+/* [cmd] is the command word ("zcaps", "zstore"); [zd] its zd: when it has
+ * one ("clear=others"). */
+static void api_send(st_t *s, const char *cmd, const char *zd, const char *what)
 {
     api_for(s);
     if (g_api_id[0]) {
         /* One out at a time; the newest wish waits behind it. */
         dv_cpy(g_api_next, cmd, sizeof g_api_next);
+        dv_cpy(g_api_next_zd, zd ? zd : "", sizeof g_api_next_zd);
         dv_cpy(g_api_next_what, what, sizeof g_api_next_what);
         return;
     }
     if (!g_me[0]) who_am_i();
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
-    if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd) < 0) return;
-    if (hal_xprs_send(w, dv_len(w)) != 0) {
+    const char *kv[] = { "zd", zd ? zd : "", 0 };
+    if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd, kv) < 0) return;
+    if (hal_xprs_send(w, dv_len(w), g_api_id, sizeof g_api_id) != 0) {
+        g_api_id[0] = 0;
         dv_cpy(g_zmsg, "This phone could not send the question.", sizeof g_zmsg);
         return;
     }
-    dv_id(w, dv_len(w), g_api_id);
     dv_cpy(g_api_call, s->call, sizeof g_api_call);
     dv_cpy(g_api_what, what, sizeof g_api_what);
     g_api_acc[0] = 0;
@@ -1430,20 +1436,22 @@ static void api_done(void)
     g_api_id[0] = 0;
     listen();
     if (g_api_next[0]) {
-        char c[96], w[8];
+        char c[16], z[96], w[8];
         dv_cpy(c, g_api_next, sizeof c);
+        dv_cpy(z, g_api_next_zd, sizeof z);
         dv_cpy(w, g_api_next_what, sizeof w);
         g_api_next[0] = 0;
         int i = find(g_api_call);
-        if (i >= 0) api_send(&g_st[i], c, w);
+        if (i >= 0) api_send(&g_st[i], c, z, w);
     }
 }
 
-/* A result to the ask out now: [code] and its `zd:` and `m:`. */
-static void api_result(const char *wire, const char *code, const char *m)
+/* A result to the ask out now: [code] and its `zd:` and `m:`, off the row
+ * that carried it. */
+static void api_result(const char *row, const char *code, const char *m)
 {
     char zd[260] = "";
-    dv_field(wire, "zd", zd, sizeof zd);
+    pkt_get(row, "zd", zd, sizeof zd);
     if (zd[0]) {
         if (g_api_acc[0]) dv_cat(g_api_acc, ",", sizeof g_api_acc);
         dv_cat(g_api_acc, zd, sizeof g_api_acc);
@@ -1512,11 +1520,11 @@ static void api_want(st_t *s, const char *what)
         (g_api_next[0] && dv_eq(g_api_next_what, what))) return;
     unsigned long long now = hal_time_ms();
     if (g_zfail_ms && now - g_zfail_ms < 300000ULL) return;
-    if (!g_zcaps_asked) { g_zcaps_asked = 1; api_send(s, "cmd:zcaps", "caps"); }
+    if (!g_zcaps_asked) { g_zcaps_asked = 1; api_send(s, "zcaps", 0, "caps"); }
     if (dv_eq(what, "net") && (!g_znet_ms || now - g_znet_ms > 60000ULL))
-        api_send(s, "cmd:znet", "net");
+        api_send(s, "znet", 0, "net");
     if (dv_eq(what, "store") && (!g_zstore_ms || now - g_zstore_ms > 60000ULL))
-        api_send(s, "cmd:zstore", "store");
+        api_send(s, "zstore", 0, "store");
 }
 
 /* ── Position, radios and power: the owner's page for a board ───────────
@@ -2041,17 +2049,19 @@ static void stamp_for(st_t *s, char *ts, unsigned cap)
     dv_stamp(ts, cap, now);
 }
 
-/* Air [wire], remember it as the command in flight to [s]. */
-static int send_cmd(st_t *s, const char *wire, const char *what)
+/* Air [pkt] (its JSON form), remember it as the command in flight to [s],
+ * by the identifier the core gave it. */
+static int send_cmd(st_t *s, const char *pkt, const char *what)
 {
-    int rc = hal_xprs_send(wire, dv_len(wire));
+    char id[8] = "";
+    int rc = hal_xprs_send(pkt, dv_len(pkt), id, sizeof id);
     if (rc != 0) {
         log_line(s->call, rc == -2 ? "Refused by this phone: not allowed to send that"
                                    : "This phone could not send that command");
         return rc;
     }
-    dv_cpy(s->pend, wire, sizeof s->pend);
-    dv_id(wire, dv_len(wire), s->pend_id);
+    dv_cpy(s->pend, pkt, sizeof s->pend);
+    dv_cpy(s->pend_id, id, sizeof s->pend_id);
     dv_cpy(s->pend_what, what, sizeof s->pend_what);
     dv_cpy(s->last_what, what, sizeof s->last_what);
     s->pend_final = 0;
@@ -2072,7 +2082,7 @@ static void done_pending(st_t *s)
 /* ── Commands to a station ────────────────────────────────────────────── */
 static void do_claim(st_t *s)
 {
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
     if (dv_claim(w, sizeof w, g_me, s->call, ts, g_my_npub) < 0) {
         log_line(s->call, "This phone's callsign is too long to claim with");
@@ -2095,12 +2105,12 @@ static void do_claim(st_t *s)
 /* Seal [body] to the station and air it; zero the body either way. */
 static int send_sealed(st_t *s, char *body, const char *what)
 {
-    static char x[FW_WIRE_UNSIGNED];
+    static char x[200];
     uint32_t n = hal_encrypt(s->npub, dv_len(s->npub), body, dv_len(body), x, sizeof x - 1);
     for (unsigned i = 0; body[i]; i++) body[i] = 0;
     if (!n) { log_line(s->call, "Could not seal it to the station's key"); return -1; }
     x[n] = 0;
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
     int rc = dv_sealed(w, sizeof w, g_me, s->call, ts, x);
     for (unsigned i = 0; x[i]; i++) x[i] = 0;
@@ -2155,7 +2165,7 @@ static void do_wifi(st_t *s, char *ssid, char *pass)
         char b2[96];
         if (dv_body(b2, sizeof b2, kv2) < 0) { log_line(s->call, "Password too long"); }
         else {
-            static char x2[FW_WIRE_UNSIGNED];
+            static char x2[200];
             uint32_t m = hal_encrypt(s->npub, dv_len(s->npub), b2, dv_len(b2), x2, sizeof x2 - 1);
             for (unsigned i = 0; b2[i]; i++) b2[i] = 0;
             x2[m] = 0;
@@ -2172,11 +2182,22 @@ static void do_wifi(st_t *s, char *ssid, char *pass)
     for (unsigned i = 0; ssid[i]; i++) ssid[i] = 0;
 }
 
-static void do_set(st_t *s, const char *fields, const char *what)
+/* The fields of one command, gathered as the person's choices are read:
+ * key, value, ..., NULL, for dv_set and dv_cmd. The values are the
+ * caller's buffers, which outlive the send. */
+typedef struct { const char *kv[17]; int n; } kvl_t;
+static void kv_add(kvl_t *l, const char *key, const char *value)
 {
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    if (l->n + 2 < (int)(sizeof l->kv / sizeof l->kv[0])) { l->kv[l->n++] = key; l->kv[l->n++] = value; }
+    l->kv[l->n] = 0;
+}
+
+/* cmd:set with [kv]: key, value, ..., NULL. */
+static void do_set(st_t *s, const char *const *kv, const char *what)
+{
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
-    if (dv_set(w, sizeof w, g_me, s->call, ts, fields) < 0) {
+    if (dv_set(w, sizeof w, g_me, s->call, ts, kv) < 0) {
         log_line(s->call, "Too much to say in one packet");
         return;
     }
@@ -2201,11 +2222,12 @@ static int only_relayed(st_t *s, char *out, unsigned cap)
     return 1;
 }
 
-static void do_cmd(st_t *s, const char *cmd, const char *what)
+/* A command word ("zdiag", "zcore", "update") and its [kv], NULL for none. */
+static void do_cmd(st_t *s, const char *cmd, const char *const *kv, const char *what)
 {
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
-    if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd) >= 0 && send_cmd(s, w, what) == 0) {
+    if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd, kv) >= 0 && send_cmd(s, w, what) == 0) {
         char line[200], via[16];
         dv_cpy(line, dv_eq(what, "zdiag") ? "Asking for its stats..."
                    : dv_eq(what, "update") ? "Asking it to update..." : "Asking for its crash report...",
@@ -2226,11 +2248,11 @@ static void do_cmd(st_t *s, const char *cmd, const char *what)
  * once, and read from xprs.observation while the ask is out. */
 static void do_ask(st_t *s)
 {
-    char ts[24], w[FW_WIRE_UNSIGNED + 1];
+    char ts[24], w[DV_PKT_MAX];
     stamp_for(s, ts, sizeof ts);
-    if (dv_ask(w, sizeof w, g_me, s->call, ts, "policy") > 0) hal_xprs_send(w, dv_len(w));
+    if (dv_ask(w, sizeof w, g_me, s->call, ts, "policy") > 0) hal_xprs_send(w, dv_len(w), 0, 0);
     stamp_for(s, ts, sizeof ts);
-    if (dv_ask(w, sizeof w, g_me, s->call, ts, "mail") > 0) hal_xprs_send(w, dv_len(w));
+    if (dv_ask(w, sizeof w, g_me, s->call, ts, "mail") > 0) hal_xprs_send(w, dv_len(w), 0, 0);
     s->ask_pol = 1;
     listen();
 }
@@ -2295,57 +2317,57 @@ static void discover(void)
 }
 
 /* ── What the station says ────────────────────────────────────────────── */
-static void take_state(st_t *s, const char *wire)
+/* [row]: a row or delivery carrying "packet", or the packet itself. */
+static void take_state(st_t *s, const char *row)
 {
     char v[48];
-    if (dv_field(wire, "wifi", v, sizeof v)) dv_cpy(s->wifi, v, sizeof s->wifi);
-    if (dv_field(wire, "ip", v, sizeof v)) dv_cpy(s->ip, v, sizeof s->ip);
-    else if (dv_field(wire, "wifi", v, sizeof v)) s->ip[0] = 0;
-    if (dv_field(wire, "ap", v, sizeof v)) dv_cpy(s->ap, v, sizeof s->ap);
-    if (dv_field(wire, "nick", v, sizeof v)) dv_cpy(s->nick, v, sizeof s->nick);
+    if (pkt_get(row, "wifi", v, sizeof v)) dv_cpy(s->wifi, v, sizeof s->wifi);
+    if (pkt_get(row, "ip", v, sizeof v)) dv_cpy(s->ip, v, sizeof s->ip);
+    else if (pkt_get(row, "wifi", v, sizeof v)) s->ip[0] = 0;
+    if (pkt_get(row, "ap", v, sizeof v)) dv_cpy(s->ap, v, sizeof s->ap);
+    if (pkt_get(row, "nick", v, sizeof v)) dv_cpy(s->nick, v, sizeof s->nick);
     /* 11.9: a result to a policy command states all four, as they are. */
-    if (dv_field(wire, "owner", v, sizeof v)) dv_cpy(s->pol_owner, v, sizeof s->pol_owner);
-    if (dv_field(wire, "serve", v, sizeof v)) dv_cpy(s->pol_serve, v, sizeof s->pol_serve);
-    if (dv_field(wire, "room", v, sizeof v)) dv_cpy(s->pol_room, v, sizeof s->pol_room);
-    if (dv_field(wire, "zone", v, sizeof v)) dv_cpy(s->zone, v, sizeof s->zone);
-    if (dv_field(wire, "lora", v, sizeof v)) dv_cpy(s->lora, v, sizeof s->lora);
-    if (dv_field(wire, "freq", v, sizeof v)) dv_cpy(s->freq, v, sizeof s->freq);
-    if (dv_field(wire, "fw", v, sizeof v)) dv_cpy(s->fw, v, sizeof s->fw);
-    if (dv_field(wire, "zb", v, sizeof v)) dv_cpy(s->board, v, sizeof s->board);
-    if (dv_field(wire, "uptime", v, sizeof v)) dv_cpy(s->uptime, v, sizeof s->uptime);
-    if (dv_field(wire, "peers", v, sizeof v)) dv_cpy(s->peers, v, sizeof s->peers);
+    if (pkt_get(row, "owner", v, sizeof v)) dv_cpy(s->pol_owner, v, sizeof s->pol_owner);
+    if (pkt_get(row, "serve", v, sizeof v)) dv_cpy(s->pol_serve, v, sizeof s->pol_serve);
+    if (pkt_get(row, "room", v, sizeof v)) dv_cpy(s->pol_room, v, sizeof s->pol_room);
+    if (pkt_get(row, "zone", v, sizeof v)) dv_cpy(s->zone, v, sizeof s->zone);
+    if (pkt_get(row, "lora", v, sizeof v)) dv_cpy(s->lora, v, sizeof s->lora);
+    if (pkt_get(row, "freq", v, sizeof v)) dv_cpy(s->freq, v, sizeof s->freq);
+    if (pkt_get(row, "fw", v, sizeof v)) dv_cpy(s->fw, v, sizeof s->fw);
+    if (pkt_get(row, "zb", v, sizeof v)) dv_cpy(s->board, v, sizeof s->board);
+    if (pkt_get(row, "uptime", v, sizeof v)) dv_cpy(s->uptime, v, sizeof s->uptime);
+    if (pkt_get(row, "peers", v, sizeof v)) dv_cpy(s->peers, v, sizeof s->peers);
     /* What a station holds, in the words of 13.0 and 15.5. A phone or a
      * server says these to its owner in answer to the diagnostics ask. */
-    if (dv_field(wire, "count", v, sizeof v)) dv_cpy(s->count, v, sizeof s->count);
-    if (dv_field(wire, "lifetime", v, sizeof v)) dv_cpy(s->life, v, sizeof s->life);
-    if (dv_field(wire, "size", v, sizeof v)) dv_cpy(s->room, v, sizeof s->room);
-    if (dv_field(wire, "mail", v, sizeof v)) dv_cpy(s->mail, v, sizeof s->mail);
-    if (dv_field(wire, "zm", v, sizeof v)) { dv_cpy(s->heap, v, sizeof s->heap); s->soft = 0; }
-    else if (dv_field(wire, "count", v, sizeof v) && dv_field(wire, "uptime", v, sizeof v) &&
-             !dv_field(wire, "fw", v, sizeof v) && !dv_field(wire, "wifi", v, sizeof v)) s->soft = 1;
-    if (dv_field(wire, "zr", v, sizeof v)) dv_cpy(s->reset, v, sizeof s->reset);
-    if (dv_field(wire, "zh", v, sizeof v)) dv_cpy(s->health, v, sizeof s->health);
-    if (dv_field(wire, "zp", v, sizeof v)) dv_cpy(s->slot, v, sizeof s->slot);
-    if (dv_field(wire, "zn", v, sizeof v)) {
+    if (pkt_get(row, "count", v, sizeof v)) dv_cpy(s->count, v, sizeof s->count);
+    if (pkt_get(row, "lifetime", v, sizeof v)) dv_cpy(s->life, v, sizeof s->life);
+    if (pkt_get(row, "size", v, sizeof v)) dv_cpy(s->room, v, sizeof s->room);
+    if (pkt_get(row, "mail", v, sizeof v)) dv_cpy(s->mail, v, sizeof s->mail);
+    if (pkt_get(row, "zm", v, sizeof v)) { dv_cpy(s->heap, v, sizeof s->heap); s->soft = 0; }
+    else if (pkt_get(row, "count", v, sizeof v) && pkt_get(row, "uptime", v, sizeof v) &&
+             !pkt_get(row, "fw", v, sizeof v) && !pkt_get(row, "wifi", v, sizeof v)) s->soft = 1;
+    if (pkt_get(row, "zr", v, sizeof v)) dv_cpy(s->reset, v, sizeof s->reset);
+    if (pkt_get(row, "zh", v, sizeof v)) dv_cpy(s->health, v, sizeof s->health);
+    if (pkt_get(row, "zp", v, sizeof v)) dv_cpy(s->slot, v, sizeof s->slot);
+    if (pkt_get(row, "zn", v, sizeof v)) {
         dv_cpy(s->radio, v, sizeof s->radio);
-        if (dv_field(wire, "zs", v, sizeof v)) { dv_cat(s->radio, " ", sizeof s->radio); dv_cat(s->radio, v, sizeof s->radio); }
+        if (pkt_get(row, "zs", v, sizeof v)) { dv_cat(s->radio, " ", sizeof s->radio); dv_cat(s->radio, v, sizeof s->radio); }
     }
-    if (dv_field(wire, "zc", v, sizeof v)) dv_cpy(s->crash, v, sizeof s->crash);
-    else if (dv_field(wire, "zm", v, sizeof v)) s->crash[0] = 0;   /* a zdiag without one */
+    if (pkt_get(row, "zc", v, sizeof v)) dv_cpy(s->crash, v, sizeof s->crash);
+    else if (pkt_get(row, "zm", v, sizeof v)) s->crash[0] = 0;   /* a zdiag without one */
 }
 
 static void on_request(const char *row)
 {
-    char wire[FW_WIRE_MAX + 1], q[12], call[16], k[80], sig[16];
+    char q[12], call[16], k[80], sig[16];
     /* Believed only when it is signed by the key it carries and the
      * callsign derives from that key (11.9): anything else is somebody
      * inviting this phone to hand a stranger its password. The core's
      * verdict first, because it is the cheapest test. */
     if (!dv_json(row, "sig", sig, sizeof sig) || !dv_eq(sig, "verified")) return;
-    if (!dv_json(row, "wire", wire, sizeof wire)) return;
-    if (!dv_field(wire, "q", q, sizeof q) || !dv_eq(q, "owner")) return;
-    if (!dv_field(wire, "f", call, sizeof call)) return;
-    if (!dv_field(wire, "k", k, sizeof k)) return;
+    if (!pkt_get(row, "q", q, sizeof q) || !dv_eq(q, "owner")) return;
+    if (!pkt_get(row, "f", call, sizeof call)) return;
+    if (!pkt_get(row, "k", k, sizeof k)) return;
     int known = find(call);
     /* A station is its key. A callsign is a few characters and anyone can
      * grind a key that derives it in a few thousand tries: a second key
@@ -2423,11 +2445,10 @@ static void rename_to(int i, const char *call)
 /* Heard only while a station is changing its key or its callsign (listen()). */
 static void on_identity(const char *row)
 {
-    char wire[FW_WIRE_MAX + 1], call[16], k[80], sig[16];
+    char call[16], k[80], sig[16];
     dv_json(row, "sig", sig, sizeof sig);
     if (!dv_eq(sig, "verified")) return;
-    if (!dv_json(row, "wire", wire, sizeof wire)) return;
-    if (!dv_field(wire, "f", call, sizeof call) || !dv_field(wire, "k", k, sizeof k)) return;
+    if (!pkt_get(row, "f", call, sizeof call) || !pkt_get(row, "k", k, sizeof k)) return;
     /* A station taking an issued callsign: it derives from no key, so the
      * only thing that says it is ours is the key it binds, the one we hold
      * (6.4.2), on a t:identity the core checked against that key. */
@@ -2444,7 +2465,7 @@ static void on_identity(const char *row)
     if (g_fw_wait[0] && dv_eq(call, g_fw_wait)) {
         /* Back from the restart that installed it: what does it run now? */
         int j = find(call);
-        if (j >= 0 && (!g_st[j].npub[0] || dv_eq(g_st[j].npub, k))) do_cmd(&g_st[j], "cmd:zdiag", "zdiag");
+        if (j >= 0 && (!g_st[j].npub[0] || dv_eq(g_st[j].npub, k))) do_cmd(&g_st[j], "zdiag", 0, "zdiag");
     }
     if (g_key_for[0] && dv_eq(call, g_key_for)) {
         int j = find(call);
@@ -2505,34 +2526,33 @@ static int owner_is_me(const char *owners)
 
 /* The policy keys in a station's words (an s:policy observation or a
  * cmd:set result, 11.7: what IS), kept as said. */
-static void policy_from(st_t *s, const char *wire)
+static void policy_from(st_t *s, const char *row)
 {
     char v[48];
-    if (dv_field(wire, "owner", v, sizeof v)) dv_cpy(s->pol_owner, v, sizeof s->pol_owner);
-    if (dv_field(wire, "use", v, sizeof v)) dv_cpy(s->pol_use, v, sizeof s->pol_use);
-    if (dv_field(wire, "first", v, sizeof v)) dv_cpy(s->pol_first, v, sizeof s->pol_first);
-    if (dv_field(wire, "serve", v, sizeof v)) dv_cpy(s->pol_serve, v, sizeof s->pol_serve);
-    if (dv_field(wire, "room", v, sizeof v)) dv_cpy(s->pol_room, v, sizeof s->pol_room);
-    if (dv_field(wire, "pos", v, sizeof v)) {
+    if (pkt_get(row, "owner", v, sizeof v)) dv_cpy(s->pol_owner, v, sizeof s->pol_owner);
+    if (pkt_get(row, "use", v, sizeof v)) dv_cpy(s->pol_use, v, sizeof s->pol_use);
+    if (pkt_get(row, "first", v, sizeof v)) dv_cpy(s->pol_first, v, sizeof s->pol_first);
+    if (pkt_get(row, "serve", v, sizeof v)) dv_cpy(s->pol_serve, v, sizeof s->pol_serve);
+    if (pkt_get(row, "room", v, sizeof v)) dv_cpy(s->pol_room, v, sizeof s->pol_room);
+    if (pkt_get(row, "pos", v, sizeof v)) {
         dv_cpy(s->pol_pos, v, sizeof s->pol_pos);
         if (dv_eq(v, "-")) s->pol_acc[0] = 0;
-        else if (dv_field(wire, "acc", v, sizeof v)) dv_cpy(s->pol_acc, v, sizeof s->pol_acc);
+        else if (pkt_get(row, "acc", v, sizeof v)) dv_cpy(s->pol_acc, v, sizeof s->pol_acc);
     }
 }
 
 static void on_observation(const char *row)
 {
-    char wire[FW_WIRE_MAX + 1], from[16], v[48], sub[12];
+    char from[16], v[48], sub[12];
     if (!dv_json(row, "forUs", v, sizeof v) || !dv_eq(v, "true")) return;
     if (!dv_json(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
-    if (!dv_json(row, "wire", wire, sizeof wire)) return;
-    if (!dv_field(wire, "f", from, sizeof from)) return;
+    if (!pkt_get(row, "f", from, sizeof from)) return;
     int i = find(from);
     if (i < 0) return;
     st_t *s = &g_st[i];
-    if (!dv_field(wire, "s", sub, sizeof sub)) return;
+    if (!pkt_get(row, "s", sub, sizeof sub)) return;
     if (dv_eq(sub, "policy")) {
-        policy_from(s, wire);
+        policy_from(s, row);
         /* Who it belongs to, from its own mouth: mine, nobody's, or another's. */
         if (dv_eq(s->pol_owner, "none")) { s->unowned = 1; s->mine = 0; s->theirs = 0; }
         else if (owner_is_me(s->pol_owner)) {
@@ -2560,29 +2580,27 @@ static void on_observation(const char *row)
         push_list();
         if (g_sel == i) push_hub();
     } else if (dv_eq(sub, "mail")) {
-        if (dv_field(wire, "mail", v, sizeof v)) dv_cpy(s->mail, v, sizeof s->mail);
+        if (pkt_get(row, "mail", v, sizeof v)) dv_cpy(s->mail, v, sizeof s->mail);
         if (g_sel == i) push_hub();
     }
 }
 
 static void on_result(const char *row)
 {
-    char wire[FW_WIRE_MAX + 1], from[16], r[8], code[8], m[100], v[16];
+    char from[16], r[8], code[8], m[100], v[16];
     /* The cheap tests first: most answers on the air are somebody else's. */
     if (!dv_json(row, "forUs", v, sizeof v) || !dv_eq(v, "true")) return;
     /* An answer is believed only when it is signed by the key the station
      * is known by (XPRS.md 9.1): the core says whether it is, and anything
      * else could be anybody claiming the station said yes. */
     if (!dv_json(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
-    if (!dv_json(row, "wire", wire, sizeof wire)) return;
-    dv_field(wire, "f", from, sizeof from);
-    if (!dv_field(wire, "r", r, sizeof r) || !dv_field(wire, "code", code, sizeof code)) return;
-    m[0] = 0;
-    dv_field(wire, "m", m, sizeof m);
+    pkt_get(row, "f", from, sizeof from);
+    if (!pkt_get(row, "r", r, sizeof r) || !pkt_get(row, "code", code, sizeof code)) return;
+    pkt_get(row, "m", m, sizeof m);
 
     /* The owner's API: answered by the station asked, by the ask's id. */
     if (g_api_id[0] && dv_eq(r, g_api_id)) {
-        if (dv_eq(from, g_api_call)) api_result(wire, code, m);
+        if (dv_eq(from, g_api_call)) api_result(row, code, m);
         return;
     }
     int i = -1;
@@ -2604,14 +2622,14 @@ static void on_result(const char *row)
             if (dv_eq(from, k2)) nk = s->rekey_npub;
         }
         static char rk[80];
-        if (dv_eq(s->pend_what, "call") && dv_field(wire, "k", rk, sizeof rk) &&
+        if (dv_eq(s->pend_what, "call") && pkt_get(row, "k", rk, sizeof rk) &&
             dv_eq(rk, s->npub)) {
             /* Its new callsign, under the key we already hold (6.4.2). */
             rename_to(i, from);
         } else {
             if (!nk && dv_eq(s->pend_what, "key")) {
                 /* Its own key, in the answer (11.10), or one it announced. */
-                if (dv_field(wire, "k", rk, sizeof rk) && dv_call_matches(from, rk)) nk = rk;
+                if (pkt_get(row, "k", rk, sizeof rk) && dv_call_matches(from, rk)) nk = rk;
                 for (int j = 0; !nk && j < 4; j++)
                     if (dv_eq(g_ids[j].call, from)) nk = g_ids[j].npub;
             }
@@ -2621,14 +2639,14 @@ static void on_result(const char *row)
             s->rekey_npub[0] = 0;
         }
     }
-    take_state(s, wire);
+    take_state(s, row);
     s->heard_ms = hal_time_ms();
     char what[8];
     dv_cpy(what, s->pend_what, sizeof what);
 
     if (dv_eq(code, "202")) {
         char k[80];
-        if (dv_eq(what, "key") && dv_field(wire, "k", k, sizeof k)) {
+        if (dv_eq(what, "key") && pkt_get(row, "k", k, sizeof k)) {
             dv_cpy(s->rekey_npub, k, sizeof s->rekey_npub);
             char nc[16], line[96] = "Restarting under a new identity, ";
             dv_call_of(k, "X3", nc, sizeof nc);
@@ -2665,7 +2683,7 @@ static void on_result(const char *row)
             set_now(s, "Yours. Put it on your WiFi, or give it a name.");
         } else if (dv_eq(what, "wifi") && s->next_x[0]) {
             /* The name went; now the password. */
-            char ts[24], w[FW_WIRE_UNSIGNED + 1];
+            char ts[24], w[DV_PKT_MAX];
             stamp_for(s, ts, sizeof ts);
             int rc = dv_sealed(w, sizeof w, g_me, s->call, ts, s->next_x);
             for (unsigned q = 0; s->next_x[q]; q++) s->next_x[q] = 0;
@@ -2705,7 +2723,7 @@ static void on_result(const char *row)
             log_line(s->call, line);
             set_now(s, "Crash report in Answers.");
         } else {
-            policy_from(s, wire);
+            policy_from(s, row);
             log_line(s->call, "Saved.");
             set_now(s, "Saved.");
             if (dv_eq(g_screen, "Position")) pos_draw(s);
@@ -2718,23 +2736,12 @@ static void on_result(const char *row)
         return;
     } else if (dv_eq(code, "408") && !s->pend_408) {
         /* Not newer than the last command it took: say it again, later. The
-         * same x: under a new ts: is the same secret, re-signed. */
+         * same packet under a new ts: (the same x:, the same secret), and
+         * the core signs it again. */
         s->pend_408 = 1;
-        char ts[24], w[FW_WIRE_UNSIGNED + 1], x[FW_WIRE_UNSIGNED], rest[FW_WIRE_UNSIGNED];
+        char ts[24], w[DV_PKT_MAX];
         stamp_for(s, ts, sizeof ts);
-        int rc = -1;
-        if (dv_field(s->pend, "x", x, sizeof x)) {
-            rc = dv_sealed(w, sizeof w, g_me, s->call, ts, x);
-        } else {
-            const char *c = s->pend;
-            while (*c && !dv_starts(c, "cmd:")) c++;
-            dv_cpy(rest, c, sizeof rest);
-            dv_cpy(w, "t:command f:", sizeof w);
-            dv_cat(w, g_me, sizeof w); dv_cat(w, " d:", sizeof w); dv_cat(w, s->call, sizeof w);
-            dv_cat(w, " ts:", sizeof w); dv_cat(w, ts, sizeof w); dv_cat(w, " ", sizeof w);
-            dv_cat(w, rest, sizeof w);
-            rc = dv_len(w) <= FW_WIRE_UNSIGNED ? (int)dv_len(w) : -1;
-        }
+        int rc = dv_pkt_restamp(s->pend, ts, w, sizeof w);
         done_pending(s);
         if (rc > 0) send_cmd(s, w, what);
         s->pend_408 = 1;              /* a second 408 is the clock, said once */
@@ -4125,7 +4132,7 @@ static void open_station(int i)
      * the ask to the device itself, XprsCommandCourier.toSelf). */
     if (st->mine && (!st->pend_id[0] || st->pend_final)) {
         if (st->pend_id[0]) done_pending(st);
-        do_cmd(st, "cmd:zdiag", "zdiag");
+        do_cmd(st, "zdiag", 0, "zdiag");
         st->asking = 1;
     }
     push_hub();
@@ -4211,7 +4218,7 @@ void st_command(void)
         if (!st->ask_pol && !(st->pend_id[0] && !st->pend_final)) { do_ask(st); st->asking = 1; }
         if (st->mine && (!st->pend_id[0] || st->pend_final)) {
             if (st->pend_id[0]) done_pending(st);
-            do_cmd(st, "cmd:zdiag", "zdiag");
+            do_cmd(st, "zdiag", 0, "zdiag");
         }
         push_hub();
         screen_open("Station", st->nick[0] ? st->nick : id);
@@ -4261,7 +4268,8 @@ void st_command(void)
         return;
     }
     if (dv_eq(cmd, "admins_apply")) {
-        char raw[80] = "", list[48] = "", how[8] = "", f[140] = "";
+        char raw[80] = "", list[48] = "", how[8] = "", serve[48] = "";
+        kvl_t f = { { 0 }, 0 };
         fields("owners", raw, sizeof raw);
         fields("backups", how, sizeof how);
         /* Callsigns, however they were typed: upper case, commas between. */
@@ -4290,11 +4298,10 @@ void st_command(void)
             set_now(s, "Keep your own callsign in the list");
             return;
         }
-        if (n && !dv_eq(list, s->pol_owner)) { dv_cat(f, "owner:", sizeof f); dv_cat(f, list, sizeof f); }
+        if (n && !dv_eq(list, s->pol_owner)) kv_add(&f, "owner", list);
         if (dv_eq(how, "on") || dv_eq(how, "off")) {
             /* serve: is the whole list (11.9), so the one word is added to
              * or taken from what the station said it serves. */
-            char serve[48] = "";
             int has = 0;
             for (const char *p = s->pol_serve; *p; ) {
                 char w[16];
@@ -4312,26 +4319,17 @@ void st_command(void)
                 dv_cat(serve, "archive", sizeof serve);
             }
             if (has != dv_eq(how, "on")) {
-                if (f[0]) dv_cat(f, " ", sizeof f);
-                dv_cat(f, "serve:", sizeof f);
-                dv_cat(f, serve[0] ? serve : "none", sizeof f);
+                if (!serve[0]) dv_cpy(serve, "none", sizeof serve);
+                kv_add(&f, "serve", serve);
             }
         }
         char use[12] = "", al[12] = "";
         fields("use", use, sizeof use);
         fields("alerts", al, sizeof al);
-        if (use[0] && !dv_eq(use, "same") && !dv_eq(use, s->pol_use)) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "use:", sizeof f);
-            dv_cat(f, use, sizeof f);
-        }
-        if (dv_eq(al, "owner") || dv_eq(al, "open")) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "alerts:", sizeof f);
-            dv_cat(f, al, sizeof f);
-        }
-        if (!f[0]) log_line(s->call, "Nothing to change");
-        else do_set(s, f, "set");
+        if (use[0] && !dv_eq(use, "same") && !dv_eq(use, s->pol_use)) kv_add(&f, "use", use);
+        if (dv_eq(al, "owner") || dv_eq(al, "open")) kv_add(&f, "alerts", al);
+        if (!f.n) log_line(s->call, "Nothing to change");
+        else do_set(s, f.kv, "set");
         return;
     }
     if (dv_eq(cmd, "open_position")) {
@@ -4347,7 +4345,7 @@ void st_command(void)
         return;
     }
     if (dv_eq(cmd, "pos_from_phone")) {
-        char j[96], pos[48] = "", acc[16] = "", rg[12] = "", f[96] = "pos:";
+        char j[96], pos[48] = "", acc[16] = "", rg[12] = "";
         int32_t n = hal_xprs_position(j, sizeof j - 1);
         if (n <= 0) {
             log_line(s->call, "This phone shares no position (Settings > Privacy)");
@@ -4369,15 +4367,14 @@ void st_command(void)
         do { tmp[k++] = (char)('0' + w % 10); w /= 10; } while (w && k < 15);
         for (int q = 0; q < k; q++) num[q] = tmp[k - 1 - q];
         num[k] = 0;
-        dv_cat(f, pos, sizeof f);
-        dv_cat(f, " acc:", sizeof f);
-        dv_cat(f, num, sizeof f);
-        dv_cat(f, "m", sizeof f);
-        do_set(s, f, "pos");
+        dv_cat(num, "m", sizeof num);
+        const char *kv[] = { "pos", pos, "acc", num, 0 };
+        do_set(s, kv, "pos");
         return;
     }
     if (dv_eq(cmd, "pos_off")) {
-        do_set(s, "pos:-", "pos");
+        const char *kv[] = { "pos", "-", 0 };
+        do_set(s, kv, "pos");
         return;
     }
     if (dv_eq(cmd, "open_radios")) {
@@ -4385,7 +4382,7 @@ void st_command(void)
         for (int q = 0; q < 4; q++) field_set(r[q], "same");
         g_rad_409 = 0;
         g_zmsg[0] = 0;
-        api_send(s, "cmd:zbearers", "bearers");
+        api_send(s, "zbearers", 0, "bearers");
         rad_draw();
         screen_open("Radios", s->nick[0] ? s->nick : s->call);
         return;
@@ -4394,7 +4391,7 @@ void st_command(void)
         if (dv_eq(cmd, "rad_apply")) {
             static const char *const r[4][2] = { { "rad_ble", "ble" }, { "rad_espnow", "espnow" },
                                                  { "rad_wifi", "wifi" }, { "rad_ap", "ap" } };
-            dv_cpy(g_rad_pend, "cmd:zbearers zd:", sizeof g_rad_pend);
+            g_rad_pend[0] = 0;
             int any = 0;
             for (int q = 0; q < 4; q++) {
                 char v[8] = "";
@@ -4412,7 +4409,7 @@ void st_command(void)
         }
         g_rad_409 = 0;
         g_zmsg[0] = 0;
-        api_send(s, g_rad_pend, "bearers");
+        api_send(s, "zbearers", g_rad_pend, "bearers");
         rad_draw();
         return;
     }
@@ -4426,7 +4423,8 @@ void st_command(void)
     if (dv_eq(cmd, "pw_apply")) {
         static const char *const r[4][2] = { { "pw_source", "source" }, { "pw_backup", "backup" },
                                              { "pw_uplink", "uplink" }, { "pw_plan", "plan" } };
-        char f[120] = "", k[24] = "pw.", old[96], val[4][16];
+        char k[24] = "pw.", old[96], val[4][16];
+        kvl_t f = { { 0 }, 0 };
         dv_cat(k, s->call, sizeof k);
         uint32_t n = hal_kv_get(k, dv_len(k), old, sizeof old - 1);
         old[n] = 0;
@@ -4438,17 +4436,14 @@ void st_command(void)
             fields(r[q][0], v, sizeof v);
             dv_cpy(val[q], o[q] ? o[q] : "", sizeof val[q]);
             if (!v[0] || dv_eq(v, "same")) continue;
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, r[q][1], sizeof f);
-            dv_cat(f, ":", sizeof f);
-            dv_cat(f, v, sizeof f);
             dv_cpy(val[q], v, sizeof val[q]);
+            kv_add(&f, r[q][1], val[q]);
         }
-        if (!f[0]) { log_line(s->call, "Nothing to change"); return; }
+        if (!f.n) { log_line(s->call, "Nothing to change"); return; }
         char kept[96] = "";
         for (int q = 0; q < 4; q++) { if (q) dv_cat(kept, "|", sizeof kept); dv_cat(kept, val[q], sizeof kept); }
         kv_put(k, kept);
-        do_set(s, f, "power");
+        do_set(s, f.kv, "power");
         pw_draw(s);
         return;
     }
@@ -4547,9 +4542,8 @@ void st_command(void)
         else if (!g_latest[0]) log_line(s->call, "No published firmware known yet: look again in a moment");
         else if (!behind(fw)) log_line(s->call, "It already runs the newest firmware");
         else {
-            char c[40] = "cmd:update ver:";
-            dv_cat(c, g_latest, sizeof c);
-            do_cmd(s, c, "update");
+            const char *kv[] = { "ver", g_latest, 0 };
+            do_cmd(s, "update", kv, "update");
         }
     } else if (dv_eq(cmd, "rekey_picked")) {
         char c[16] = "", nsec[72] = "";
@@ -4628,7 +4622,7 @@ void st_command(void)
                           "\"confirm\":\"Set\"}", sizeof g_out);
         say(g_out);
     } else if (dv_eq(cmd, "prompt")) {
-        char id[12] = "", in[16] = "", z[48] = "cmd:zstore zd:limit=";
+        char id[12] = "", in[16] = "", z[48] = "limit=";
         fields("prompt_id", id, sizeof id);
         if (!dv_eq(id, "zlimit")) return;
         fields("prompt_input", in, sizeof in);
@@ -4646,13 +4640,13 @@ void st_command(void)
         }
         for (char *q = in; *q; q++) if (*q == ',') *q = '.';
         dv_cat(z, in, sizeof z);
-        api_send(s, z, "store");
+        api_send(s, "zstore", z, "store");
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_clear")) {
-        api_send(s, "cmd:zstore zd:clear=others", "store");
+        api_send(s, "zstore", "clear=others", "store");
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_restart")) {
-        api_send(s, "cmd:zrestart", "restart");
+        api_send(s, "zrestart", 0, "restart");
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_room_stop") || dv_eq(cmd, "tile_room_take") ||
                dv_eq(cmd, "room_stop") || dv_eq(cmd, "room_take")) {
@@ -4660,45 +4654,40 @@ void st_command(void)
         /* 13.0.2: whether it takes new people. Those it already keeps for
          * stay kept; newcomers go to an archiver with room. */
         if (!s->mine) log_line(s->call, "Only its owner can change that");
-        else do_set(s, stop ? "room:no" : "room:yes", "set");
+        else {
+            const char *kv[] = { "room", stop ? "no" : "yes", 0 };
+            do_set(s, kv, "set");
+        }
     } else if (dv_eq(cmd, "wifi_off")) {
         if (!s->mine) log_line(s->call, "Claim it first");
-        else do_set(s, "wifi:off", "wifi");
+        else {
+            const char *kv[] = { "wifi", "off", 0 };
+            do_set(s, kv, "wifi");
+        }
     } else if (dv_eq(cmd, "station_apply")) {
         char nick[24] = "", zone[12] = "", ap[8] = "", lora[16] = "";
-        char freq[20] = "", f[160] = "";
+        char freq[20] = "";
+        kvl_t f = { { 0 }, 0 };
         fields("nick", nick, sizeof nick);
         fields("zone", zone, sizeof zone);
         fields("hotspot", ap, sizeof ap);
         fields("lora", lora, sizeof lora);
         fields("freq", freq, sizeof freq);
-        if (nick[0]) { dv_cat(f, "nick:", sizeof f); dv_cat(f, nick, sizeof f); }
-        if (zone[0] && !dv_eq(zone, s->zone[0] ? s->zone : "auto")) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "zone:", sizeof f); dv_cat(f, zone, sizeof f);
-        }
-        if (dv_eq(ap, "on") || dv_eq(ap, "off")) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "ap:", sizeof f); dv_cat(f, ap, sizeof f);
-        }
+        if (nick[0]) kv_add(&f, "nick", nick);
+        if (zone[0] && !dv_eq(zone, s->zone[0] ? s->zone : "auto")) kv_add(&f, "zone", zone);
+        if (dv_eq(ap, "on") || dv_eq(ap, "off")) kv_add(&f, "ap", ap);
         /* 14.8: the LoRa mode, taken at once (the station retunes and
          * answers 200; it does not restart). Only a change is sent. */
         if ((dv_eq(lora, "xprs") || dv_eq(lora, "meshtastic") ||
-             dv_eq(lora, "meshcore")) && !dv_eq(lora, s->lora)) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "lora:", sizeof f); dv_cat(f, lora, sizeof f);
-        }
+             dv_eq(lora, "meshcore")) && !dv_eq(lora, s->lora)) kv_add(&f, "lora", lora);
         /* 14.8: the channel. Not every board is an 868 MHz board, and a
          * network's presets differ by region, so the owner may name a
          * frequency (433.900MHz, or hertz) or `preset` to take the
          * region's own back. The station answers with where it landed. */
-        if (freq[0] && !dv_eq(freq, s->freq)) {
-            if (f[0]) dv_cat(f, " ", sizeof f);
-            dv_cat(f, "freq:", sizeof f); dv_cat(f, freq, sizeof f);
-        }
+        if (freq[0] && !dv_eq(freq, s->freq)) kv_add(&f, "freq", freq);
         if (!s->mine) log_line(s->call, "Claim it first");
-        else if (!f[0]) log_line(s->call, "Nothing to change");
-        else do_set(s, f, "set");
+        else if (!f.n) log_line(s->call, "Nothing to change");
+        else do_set(s, f.kv, "set");
     } else if (dv_eq(cmd, "identity_apply")) {
         char how[12] = "", nsec[72] = "";
         fields("identity", how, sizeof how);
@@ -4713,7 +4702,10 @@ void st_command(void)
                 if (dv_body(body, sizeof body, kv) > 0 && send_sealed(s, body, "key") == 0)
                     set_now(s, "Sending the key, sealed...");
             }
-        } else do_set(s, "key:new", "key");
+        } else {
+            const char *kv[] = { "key", "new", 0 };
+            do_set(s, kv, "key");
+        }
         for (unsigned i = 0; nsec[i]; i++) nsec[i] = 0;
         field_set("nsec", "");
     } else if (dv_eq(cmd, "call_apply") || dv_eq(cmd, "call_derived")) {
@@ -4736,20 +4728,19 @@ void st_command(void)
             log_line(s->call, "X1 to X5 come from a key. Enter the callsign on your licence.");
         else if (dv_eq(c, s->call)) log_line(s->call, "It already transmits as that");
         else {
-            char f[32] = "call:";
-            dv_cat(f, c[0] ? c : "derived", sizeof f);
+            const char *kv[] = { "call", c[0] ? c : "derived", 0 };
             dv_cpy(s->want_call, c, sizeof s->want_call);
-            do_set(s, f, "call");
+            do_set(s, kv, "call");
         }
     } else if (dv_eq(cmd, "stats")) {
         do_ask(s);
         s->asking = 1;
-        if (s->mine) do_cmd(s, "cmd:zdiag", "zdiag");
+        if (s->mine) do_cmd(s, "zdiag", 0, "zdiag");
         else set_now(s, "Asking what it does for others...");
         push_hub();
     } else if (dv_eq(cmd, "crash")) {
         if (!s->mine) log_line(s->call, "Only its owner may read that");
-        else do_cmd(s, "cmd:zcore", "zcore");
+        else do_cmd(s, "zcore", 0, "zcore");
     }
 }
 

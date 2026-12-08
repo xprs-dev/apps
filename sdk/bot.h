@@ -54,6 +54,7 @@
 
 #include "../hal/xprs_wasm_hal.h"
 #include "wapp_ai.h"
+#include "wapp_xprs.h"
 
 typedef struct {
     const char *from;   /* who wrote, "X1ABCD" */
@@ -124,31 +125,12 @@ static int bot__get(const char *json, const char *key, char *out, unsigned cap)
     return 1;
 }
 
-/* A field of a packet row: its "fields" are [["t","command"],["cmd",..]]. */
+/* A field of a packet row: the core parsed the packet and put it on the row
+ * as its JSON form ("packet":{"t":"command","cmd":..}); a bot never reads
+ * the wire. */
 static int field(const char *row, const char *key, char *out, unsigned cap)
 {
-    const char *e = row + bot__len(row);
-    const char *p = wapp_ai__get(row, e, "fields");
-    out[0] = 0;
-    if (!p || *p != '[') return 0;
-    p++;
-    while (p < e && *p != ']') {
-        if (*p != '[') { p++; continue; }
-        p++;
-        char k[24];
-        if (!wapp_ai__str(p, e, k, sizeof k)) return 0;
-        for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
-        p++;
-        while (p < e && (*p == ',' || *p == ' ')) p++;
-        if (bot__eq(k, key)) return wapp_ai__str(p, e, out, cap);
-        if (p < e && *p == '"') {
-            for (p++; p < e && *p != '"'; p++) if (*p == '\\') p++;
-            p++;
-        }
-        while (p < e && *p != ']') p++;
-        p++;
-    }
-    return 0;
+    return pkt_get(row, key, out, cap);
 }
 
 /* ── JSON: a web API's answer, a database row ─────────────────────────── */
@@ -214,21 +196,23 @@ static void bot__line(char *out, unsigned cap, const char *text, unsigned max)
     out[o] = 0;
 }
 
-static char bot__w[1024];
+/* The packet a bot says, in its JSON form: the core puts it on the wire
+ * (t: first; m:, sig:, via: last), signs and airs it. */
+static char bot__w[1600];
 
 static int bot__message(const char *to, const char *r, const char *text)
 {
     char m[700];
     bot__line(m, sizeof m, text, 600);
     if (!m[0] || !bot__me[0]) return -1;
-    bot__cpy(bot__w, "t:message f:", sizeof bot__w);
-    bot__cat(bot__w, bot__me, sizeof bot__w);
-    bot__cat(bot__w, " d:", sizeof bot__w);
-    bot__cat(bot__w, to, sizeof bot__w);
-    if (r && r[0]) { bot__cat(bot__w, " r:", sizeof bot__w); bot__cat(bot__w, r, sizeof bot__w); }
-    bot__cat(bot__w, " m:", sizeof bot__w);
-    bot__cat(bot__w, m, sizeof bot__w);
-    return hal_bot_say(bot__w, bot__len(bot__w));
+    bot__w[0] = 0;
+    pkt_put(bot__w, sizeof bot__w, "t", "message");
+    pkt_put(bot__w, sizeof bot__w, "f", bot__me);
+    pkt_put(bot__w, sizeof bot__w, "d", to);
+    pkt_put(bot__w, sizeof bot__w, "r", r);
+    pkt_put(bot__w, sizeof bot__w, "m", m);
+    unsigned n = pkt_end(bot__w, sizeof bot__w);
+    return n ? hal_bot_say(bot__w, n) : -1;
 }
 
 /* Set when the message or command being handled was answered: bot__packet
@@ -255,16 +239,15 @@ static int result(cmd_t *c, int code, const char *text)
     while (j) n[k++] = t[--j];
     n[k] = 0;
     bot__line(m, sizeof m, text ? text : "", 140);
-    bot__cpy(bot__w, "t:result f:", sizeof bot__w);
-    bot__cat(bot__w, bot__me, sizeof bot__w);
-    bot__cat(bot__w, " d:", sizeof bot__w);
-    bot__cat(bot__w, c->from, sizeof bot__w);
-    bot__cat(bot__w, " r:", sizeof bot__w);
-    bot__cat(bot__w, c->id, sizeof bot__w);
-    bot__cat(bot__w, " code:", sizeof bot__w);
-    bot__cat(bot__w, n, sizeof bot__w);
-    if (m[0]) { bot__cat(bot__w, " m:", sizeof bot__w); bot__cat(bot__w, m, sizeof bot__w); }
-    return hal_bot_say(bot__w, bot__len(bot__w));
+    bot__w[0] = 0;
+    pkt_put(bot__w, sizeof bot__w, "t", "result");
+    pkt_put(bot__w, sizeof bot__w, "f", bot__me);
+    pkt_put(bot__w, sizeof bot__w, "d", c->from);
+    pkt_put(bot__w, sizeof bot__w, "r", c->id);
+    pkt_put(bot__w, sizeof bot__w, "code", n);
+    pkt_put(bot__w, sizeof bot__w, "m", m);
+    unsigned len = pkt_end(bot__w, sizeof bot__w);
+    return len ? hal_bot_say(bot__w, len) : -1;
 }
 
 static void bot_log(const char *text) { hal_log(1, text, bot__len(text)); }

@@ -13,7 +13,7 @@
 {"type":"ui.convo.msg","id":"X14TNT","dir":"in","from":"X14TNT","text":"+ok see you","time":"22:13","date":"2023-11-14","key":"a00006","mid":"a00006","via":"Reticulum","auth":"verified","enc":true,"ts":1700000000,"backfill":true},
 {"type":"ui.convo.msg","id":"#X5GRPA","dir":"out","from":"X1TEST","text":"group out","time":"22:13","date":"2023-11-14","key":"m00005","mid":"m00005","parent":"117916","auth":"verified","enc":true,"ts":1700000000,"backfill":true},
 {"type":"ui.convo.msg","id":"#X5GRPA","dir":"in","from":"X1PEER","text":"group in","time":"22:13","date":"2023-11-14","key":"g00001","mid":"g00001","parent":"117916","via":"Reticulum","auth":"verified","enc":true,"ts":1700000000,"backfill":true},
-{"type":"ui.convo.msg","id":"#PICNIC","dir":"out","from":"X1TEST","text":"picnic out","time":"22:13","date":"2023-11-14","key":"88815d","mid":"88815d","parent":"117916","auth":"verified","ts":1700000000,"backfill":true},
+{"type":"ui.convo.msg","id":"#PICNIC","dir":"out","from":"X1TEST","text":"picnic out","time":"22:13","date":"2023-11-14","key":"s00001","mid":"s00001","parent":"117916","auth":"verified","ts":1700000000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"out","from":"X1TEST","text":"range out 0","time":"22:13","date":"2023-11-14","key":"b00006","mid":"b00006","parent":"117916","auth":"verified","ts":1700000000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"range in 0","time":"10:00","date":"2026-09-04","key":"r00000","mid":"r00000","parent":"117916","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#REGIONAL","dir":"out","from":"X1TEST","text":"range out 1","time":"22:13","date":"2023-11-14","key":"b00007","mid":"b00007","parent":"117916","auth":"verified","ts":1700000000,"backfill":true},
@@ -280,6 +280,6 @@
 {"type":"ui.convo.msg","id":"X1PEER","dir":"out","from":"X1TEST","text":"go now","time":"11:06","date":"2026-09-04","key":"plain1","mid":"plain1","auth":"verified","rid":"plain1","status":"sent","plain":true,"ts":1788520000,"backfill":true},
 {"type":"ui.convo.msg","id":"X1PEER","dir":"out","from":"X1TEST","text":"later","time":"11:06","date":"2026-09-04","key":"hold01","mid":"hold01","auth":"verified","rid":"hold01","status":"key","plain":true,"ts":1788520000,"backfill":true},
 {"type":"ui.convo.msg","id":"#X5ROOM","dir":"in","from":"X1BEA","text":"lunch on sunday","time":"11:06","date":"2026-09-04","key":"ab12cd","mid":"ab12cd","auth":"verified","enc":true,"ts":1788520000,"backfill":true},
-{"type":"ui.convo.msg","id":"#PICNIC","dir":"out","from":"X1TEST","text":"Great, I will bring a frisbee","time":"11:06","date":"2026-09-04","key":"b11dbb","mid":"b11dbb","parent":"c51151","auth":"verified","ts":1788520000,"backfill":true},
+{"type":"ui.convo.msg","id":"#PICNIC","dir":"out","from":"X1TEST","text":"Great, I will bring a frisbee","time":"11:06","date":"2026-09-04","key":"s00017","mid":"s00017","parent":"c51151","auth":"verified","ts":1788520000,"backfill":true},
 {"type":"ui.convo.msg","id":"#X5ROOM","dir":"in","from":"","text":"You are no longer a member of this group. New messages are not shown here, and you cannot post.","time":"11:06","date":"2026-09-04","key":"sys:1788520000:d351","mid":"sys:1788520000:d351","sys":true,"ts":1788520000,"backfill":true}
 ]

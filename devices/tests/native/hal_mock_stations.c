@@ -1,6 +1,6 @@
 /*
  * A native HAL for the Firmwares wapp's tests: an in-memory KV, a capture
- * of everything hal_msg_send says and every wire hal_xprs_send airs, an
+ * of everything hal_msg_send says and every packet hal_xprs_send airs, an
  * injectable event queue, a clock the test moves, and a hal_encrypt that
  * records what it was asked to seal and answers with ciphertext of the
  * right length and no plaintext in it.
@@ -77,14 +77,29 @@ int32_t hal_xprs_stations(char *out, uint32_t cap)
 }
 
 /* ── the air ──────────────────────────────────────────────────────────── */
-char g_aired[64][260];
+/* hal_xprs_send takes the packet's JSON form (XPRS.md 4.10) and refuses a
+ * wire (-1), as the host does. Each packet aired is kept with the identifier
+ * the mock gave it: six hex characters, the same for the same packet, as the
+ * core's section 5 identifier would be. */
+char g_aired[64][600];
+char g_aired_id[64][8];
 int  g_aired_n;
 int  g_send_rc;
-int32_t hal_xprs_send(const char *w, uint32_t n)
+int32_t hal_xprs_send(const char *w, uint32_t n, char *id_out, uint32_t id_cap)
 {
     if (g_send_rc) return g_send_rc;
-    if (g_aired_n >= 64) { memmove(g_aired[0], g_aired[1], sizeof g_aired - sizeof g_aired[0]); g_aired_n = 63; }
-    snprintf(g_aired[g_aired_n++], 260, "%.*s", (int)n, w);
+    if (n < 2 || w[0] != '{' || w[n - 1] != '}') return -1;
+    if (g_aired_n >= 64) {
+        memmove(g_aired[0], g_aired[1], sizeof g_aired - sizeof g_aired[0]);
+        memmove(g_aired_id[0], g_aired_id[1], sizeof g_aired_id - sizeof g_aired_id[0]);
+        g_aired_n = 63;
+    }
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0; i < n; i++) { h ^= (unsigned char)w[i]; h *= 16777619u; }
+    snprintf(g_aired_id[g_aired_n], 8, "%06x", h & 0xffffff);
+    snprintf(g_aired[g_aired_n], sizeof g_aired[0], "%.*s", (int)n, w);
+    if (id_out && id_cap) snprintf(id_out, id_cap, "%s", g_aired_id[g_aired_n]);
+    g_aired_n++;
     return 0;
 }
 

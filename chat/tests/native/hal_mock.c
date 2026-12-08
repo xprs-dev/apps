@@ -11,13 +11,14 @@
 #include <string.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include "../../../sdk/wapp_xprs.h"
 
 const char *g_root = "/tmp/chat_native_test";
 
 /* ---- multi-node simulator hooks (NULL = default single-node behaviour, so
  *      test_room.c is untouched; sim.c installs these to network N nodes) ---- */
 const char* (*g_hk_identity)(void) = 0;
-int32_t (*g_hk_send)(const char*,uint32_t) = 0;
+int32_t (*g_hk_send)(const char*,uint32_t,char*,uint32_t) = 0;
 int32_t (*g_hk_message)(const char*,uint32_t,const char*,uint32_t,uint32_t,char*,uint32_t) = 0;
 int32_t (*g_hk_broadcast)(const char*,uint32_t,const char*,uint32_t,const char*,uint32_t,char*,uint32_t) = 0;
 int32_t (*g_hk_read)(const char*,uint32_t) = 0;
@@ -56,9 +57,68 @@ uint32_t hal_msg_recv(char* buf, uint32_t cap){ if(!g_inbox_set) return 0; uint3
 /* ---- injectable core event queue ---- */
 #define EVQ 64
 static char* g_ev_topic[EVQ]; static char* g_ev_row[EVQ]; static int g_ev_r=0, g_ev_w=0;
+/* ---- the core's codec, for the fixtures ----
+ * A fixture may write a packet the old ways: "wire":"t:message f:.. m:words"
+ * (an archive row) or "fields":[["t","message"],...] (a delivery). The host
+ * hands a wapp neither any more, only "packet", the core's parse in its JSON
+ * form (XPRS.md 4.10). Every row the tests feed in is turned into that shape
+ * here, as the host's _packetRows and WappDelivery do. */
+static unsigned put_esc(char* o,unsigned n,unsigned cap,const char* s,unsigned l){
+  for(unsigned i=0;i<l&&n+3<cap;i++){ if(s[i]=='"'||s[i]=='\\') o[n++]='\\'; o[n++]=s[i]; }
+  return n;
+}
+/* The JSON form of a spec-written packet [w] (m: runs to the end). */
+void mock_packet(const char* w,char* o,unsigned cap){
+  unsigned n=0; o[n++]='{'; int first=1;
+  while(*w&&n+8<cap){
+    while(*w==' ') w++;
+    const char* k=w; while(*w&&*w!=':'&&*w!=' ') w++;
+    if(*w!=':'){ while(*w&&*w!=' ') w++; continue; }
+    unsigned kl=(unsigned)(w-k); w++;
+    const char* v=w; int m=kl==1&&k[0]=='m';
+    while(*w&&(m||*w!=' ')) w++;
+    if(!first){ o[n++]=','; } first=0;
+    o[n++]='"'; n=put_esc(o,n,cap,k,kl); o[n++]='"'; o[n++]=':'; o[n++]='"';
+    n=put_esc(o,n,cap,v,(unsigned)(w-v)); o[n++]='"';
+  }
+  o[n++]='}'; o[n]=0;
+}
+/* A JSON string at p (after its quote) decoded into o; returns past it. */
+static const char* jstr_at(const char* p,char* o,unsigned cap){
+  unsigned n=0;
+  while(*p&&*p!='"'){ if(*p=='\\'&&p[1]){ p++; if(*p=='n'){ if(n+1<cap) o[n++]='\n'; p++; continue; } } if(n+1<cap) o[n++]=*p; p++; }
+  o[n]=0; return *p?p+1:p;
+}
+/* [in] with every "wire":"..." and "fields":[[..]] turned into "packet":{..}. */
+static char* core_rows(const char* in){
+  size_t cap=strlen(in)*2+4096; char* out=malloc(cap); size_t n=0;
+  static char val[8192], pk[16384];
+  while(*in&&n+1<cap){
+    if(!strncmp(in,"\"wire\":\"",8)){
+      in=jstr_at(in+8,val,sizeof val);
+      mock_packet(val,pk,sizeof pk);
+      n+=snprintf(out+n,cap-n,"\"packet\":%s",pk); continue;
+    }
+    if(!strncmp(in,"\"fields\":[",10)){
+      in+=10; pk[0]=0;
+      while(*in==' '||*in==',') in++;
+      while(*in=='['){
+        in++; static char k[64]; in=jstr_at(in+1,k,sizeof k); in++; in=jstr_at(in+1,val,sizeof val);
+        while(*in&&*in!=']'){ in++; } if(*in) in++;
+        while(*in==' '||*in==',') in++;
+        pkt_put(pk,sizeof pk,k,val);
+      }
+      if(*in==']') in++;
+      if(!pkt_end(pk,sizeof pk)) strcpy(pk,"{}");
+      n+=snprintf(out+n,cap-n,"\"packet\":%s",pk); continue;
+    }
+    out[n++]=*in++;
+  }
+  out[n]=0; return out;
+}
 void event_push(const char* topic, const char* row){
   if(g_ev_w-g_ev_r>=EVQ) return;
-  g_ev_topic[g_ev_w%EVQ]=strdup(topic); g_ev_row[g_ev_w%EVQ]=strdup(row); g_ev_w++;
+  g_ev_topic[g_ev_w%EVQ]=strdup(topic); g_ev_row[g_ev_w%EVQ]=core_rows(row); g_ev_w++;
 }
 /* No lang/ files in the harness: every wtr() falls back to its English literal,
  * which is also what the tests compare against. */
@@ -107,11 +167,23 @@ static int g_ui_attached=1;
 void mock_ui_attached(int on){ g_ui_attached=on; }
 int32_t hal_ui_attached(void){ return g_ui_attached; }
 void mock_clear_wire(void){ g_last_wire[0]=0; }
-void mock_set_history(const char* json){ snprintf(g_history,sizeof(g_history),"%s",json); }
+void mock_set_history(const char* json){ char* c=core_rows(json); snprintf(g_history,sizeof(g_history),"%s",c); free(c); }
 /* The core's answer to a send: 0 aired, -2 "not a member of that group". */
 static int32_t g_send_rc = 0;
 void mock_set_send_rc(int32_t rc){ g_send_rc = rc; }
-int32_t hal_xprs_send(const char* w,uint32_t l){ if(g_hk_send) return g_hk_send(w,l); if(g_send_rc) return g_send_rc; if(l>=sizeof(g_last_wire)) return -1; memcpy(g_last_wire,w,l); g_last_wire[l]=0; return 0; }
+/* The packet door: the JSON form only (a wire is refused, as the host does),
+ * kept in g_last_wire as what the core was asked to air; the section 5 id it
+ * hands back is the mock's own. */
+static int g_send_seq=0;
+int32_t hal_xprs_send(const char* j,uint32_t l,char* id,uint32_t cap){ if(g_hk_send) return g_hk_send(j,l,id,cap); if(g_send_rc) return g_send_rc; if(!l||j[0]!='{') return -1; if(l>=sizeof(g_last_wire)) return -1; memcpy(g_last_wire,j,l); g_last_wire[l]=0; if(id&&cap>=7) snprintf(id,cap,"s%05d",++g_send_seq); return 0; }
+/* A note of what the core was asked to send, in the JSON form. */
+static void note_packet(const char* t,const char* d,const char* edit,const char* m){
+  g_last_wire[0]=0;
+  pkt_put(g_last_wire,sizeof g_last_wire,"t",t); pkt_put(g_last_wire,sizeof g_last_wire,"f","X1SELF");
+  pkt_put(g_last_wire,sizeof g_last_wire,"d",d); pkt_put(g_last_wire,sizeof g_last_wire,"edit",edit);
+  pkt_put(g_last_wire,sizeof g_last_wire,"x","sealed"); pkt_put(g_last_wire,sizeof g_last_wire,"m",m);
+  pkt_end(g_last_wire,sizeof g_last_wire);
+}
 int32_t hal_xprs_unlock(const char* id,uint32_t il,const char* pass,uint32_t pl){ if(g_hk_unlock) return g_hk_unlock(id,il,pass,pl); return 0; }
 int32_t hal_xprs_redact(const char* c,uint32_t cl,const char* t,uint32_t tl,const char* p,uint32_t pl){ if(g_hk_redact) return g_hk_redact(c,cl,t,tl,p,pl); return 0; }
 /* hal_xprs_kind: the core's xprsAddressKind, mirrored (a stand-in core,
@@ -133,10 +205,10 @@ int32_t hal_xprs_kind(const char* a,uint32_t l,char* o,uint32_t cap){
  * eight hex): never sealed (-3), plain through a gateway (3). */
 static int mock_is_foreign(const char* to,uint32_t tl){ if(tl!=10||to[0]!='M'||(to[1]!='T'&&to[1]!='C')) return 0; for(uint32_t i=2;i<tl;i++){ char c=to[i]; if(!((c>='0'&&c<='9')||(c>='A'&&c<='F'))) return 0; } return 1; }
 /* A closed group's post goes through here now (sealed by the core): what the
- * core was ASKED to send is kept as a pseudo-wire in g_last_wire, and the
+ * core was ASKED to send is kept (JSON form) in g_last_wire, and the
  * core's "not a member" (mock_set_send_rc(-2)) is answered for a group. */
 void mock_og_note(const char* to,uint32_t tl);
-int32_t hal_xprs_message(const char* to,uint32_t tl,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap){ if(g_hk_message) return g_hk_message(to,tl,t,l,priv,id,cap); if(tl>=2&&to[0]=='X'&&to[1]=='1'&&l>20&&strstr(t,"moderator")) mock_og_note(to,tl); int grp=tl>=2&&to[0]=='X'&&to[1]=='5'; if(grp&&g_send_rc) return g_send_rc; if(grp) snprintf(g_last_wire,sizeof(g_last_wire),"t:message f:X1SELF d:%.*s x:sealed m:%.*s",(int)tl,to,(int)l,t); int fx=mock_is_foreign(to,tl); if(fx&&priv) return -3; snprintf(id,cap,"m%05d",++g_bcast_n); return fx?3:(priv?1:2); }
+int32_t hal_xprs_message(const char* to,uint32_t tl,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap){ if(g_hk_message) return g_hk_message(to,tl,t,l,priv,id,cap); if(tl>=2&&to[0]=='X'&&to[1]=='1'&&l>20&&strstr(t,"moderator")) mock_og_note(to,tl); int grp=tl>=2&&to[0]=='X'&&to[1]=='5'; if(grp&&g_send_rc) return g_send_rc; if(grp){ char d[64],m[1200]; snprintf(d,sizeof d,"%.*s",(int)tl,to); snprintf(m,sizeof m,"%.*s",(int)l,t); note_packet("message",d,"",m); } int fx=mock_is_foreign(to,tl); if(fx&&priv) return -3; snprintf(id,cap,"m%05d",++g_bcast_n); return fx?3:(priv?1:2); }
 static char g_bcast_scope[16];
 /* The scope the wapp asked for on the last broadcast. 13.11 makes this the
  * only difference between the two broadcast rooms, so a test has to see it. */
@@ -199,21 +271,22 @@ int32_t hal_xprs_post(const char* j,uint32_t jl,char* id,uint32_t cap){
   /* Everything else is a plain packet, composed as XprsSend._plain does. */
   char self[24]=""; uint32_t sl=hal_identity(self,sizeof self-1); self[sl]=0;
   char ts[24]; xprs_stamp(ts,sizeof ts,(unsigned long long)hal_time_epoch());
-  static char wire[1300];
-  int n=snprintf(wire,sizeof wire,"t:%s f:%s",react[0]?"reaction":"message",self);
-  if(to[0]) n+=snprintf(wire+n,sizeof wire-n," d:%s",to);
-  n+=snprintf(wire+n,sizeof wire-n," ts:%s",ts);
-  if(!to[0]&&sc[0]&&strcmp(sc,"global")) n+=snprintf(wire+n,sizeof wire-n," scope:%s",sc);
-  if(react[0]) n+=snprintf(wire+n,sizeof wire-n," %s:like r:%s",strcmp(react,"like")?"remove":"add",r);
-  else if(wd[0]) n+=snprintf(wire+n,sizeof wire-n," r:%s remove:message",wd);
-  else if(ed[0]) n+=snprintf(wire+n,sizeof wire-n," edit:%s",ed);
-  else if(r[0]) n+=snprintf(wire+n,sizeof wire-n," r:%s",r);
-  if(text[0]) n+=snprintf(wire+n,sizeof wire-n," m:%s",text);
-  rc=hal_xprs_send(wire,(uint32_t)strlen(wire));
+  static char pk[2600]; pk[0]=0;
+  pkt_put(pk,sizeof pk,"t",react[0]?"reaction":"message"); pkt_put(pk,sizeof pk,"f",self);
+  pkt_put(pk,sizeof pk,"d",to); pkt_put(pk,sizeof pk,"ts",ts);
+  if(!to[0]&&strcmp(sc,"global")) pkt_put(pk,sizeof pk,"scope",sc);
+  if(react[0]){ pkt_put(pk,sizeof pk,strcmp(react,"like")?"remove":"add","like"); pkt_put(pk,sizeof pk,"r",r); }
+  else if(wd[0]){ pkt_put(pk,sizeof pk,"r",wd); pkt_put(pk,sizeof pk,"remove","message"); }
+  else if(ed[0]) pkt_put(pk,sizeof pk,"edit",ed);
+  else pkt_put(pk,sizeof pk,"r",r);
+  pkt_put(pk,sizeof pk,"m",text);
+  unsigned pn=pkt_end(pk,sizeof pk);
+  char wid[8]="";
+  rc=hal_xprs_send(pk,pn,wid,sizeof wid);
   g_post_r[0]=0;
   if(rc==-2) return -2;
   if(rc!=0) return 0;
-  char wid[7]; xprs_id(wire,strlen(wire),wid); snprintf(id,cap,"%s",wid);
+  snprintf(id,cap,"%s",wid);
   return 2;
 }
 static char g_reads[2048]; static int g_reads_n=0;
@@ -221,12 +294,13 @@ const char* mock_reads(void){ return g_reads; }
 int mock_reads_count(void){ return g_reads_n; }
 void mock_reads_clear(void){ g_reads[0]=0; g_reads_n=0; }
 int32_t hal_xprs_read(const char* id,uint32_t l){ if(g_hk_read) return g_hk_read(id,l); (void)l; size_t u=strlen(g_reads); snprintf(g_reads+u,sizeof(g_reads)-u,"[%s]",id); g_reads_n++; return 0; }
-/* The room a row is in, as the core files it: the scope word before m:. */
+/* The room a row is in, as the core files it: its packet's scope:. */
 static const char* mock_row_scope(const char* row, size_t len){
-  const char* w=memmem(row,len,"\"wire\":\"",8); if(!w) return "global";
-  const char* e=memmem(w,len-(size_t)(w-row)," m:",3); size_t hl=e?(size_t)(e-w):len-(size_t)(w-row);
-  if(memmem(w,hl," scope:local",12)) return "local";
-  if(memmem(w,hl," scope:regional",15)) return "regional";
+  static char r[4096]; char sc[16];
+  snprintf(r,sizeof r,"%.*s",(int)len,row);
+  pkt_get(r,"scope",sc,sizeof sc);
+  if(!strcmp(sc,"local")) return "local";
+  if(!strcmp(sc,"regional")) return "regional";
   return "global";
 }
 /* Answers what the core's hal_xprs_history answers for `scope`: only the rows
@@ -388,7 +462,7 @@ void mock_set_moderation(const char* json){ snprintf(g_moderation,sizeof(g_moder
 int32_t hal_xprs_edit(const char* to,uint32_t tl,const char* orig,uint32_t ol,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap){
   if(g_hk_edit) return g_hk_edit(to,tl,orig,ol,t,l,priv,id,cap);
   snprintf(g_edit_ask,sizeof(g_edit_ask),"%.*s|%.*s|%.*s|%u",(int)tl,to,(int)ol,orig,(int)l,t,priv);
-  if(tl>=2&&to[0]=='X'&&to[1]=='5') snprintf(g_last_wire,sizeof(g_last_wire),"t:message f:X1SELF d:%.*s edit:%.*s x:sealed m:%.*s",(int)tl,to,(int)ol,orig,(int)l,t);
+  if(tl>=2&&to[0]=='X'&&to[1]=='5'){ char d[64],e[32],m[1200]; snprintf(d,sizeof d,"%.*s",(int)tl,to); snprintf(e,sizeof e,"%.*s",(int)ol,orig); snprintf(m,sizeof m,"%.*s",(int)l,t); note_packet("message",d,e,m); }
   int fx=mock_is_foreign(to,tl);
   if(fx&&priv) return -3;
   snprintf(id,cap,"m%05d",++g_bcast_n);

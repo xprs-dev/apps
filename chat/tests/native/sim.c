@@ -24,6 +24,7 @@
  *
  *   sh tests/native/run-sim.sh
  */
+#include "../../../sdk/wapp_xprs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +50,7 @@ uint64_t hal_time_epoch(void);
 
 /* ---- the hooks hal_mock.c calls when installed ---- */
 extern const char* (*g_hk_identity)(void);
-extern int32_t (*g_hk_send)(const char*,uint32_t);
+extern int32_t (*g_hk_send)(const char*,uint32_t,char*,uint32_t);
 extern int32_t (*g_hk_message)(const char*,uint32_t,const char*,uint32_t,uint32_t,char*,uint32_t);
 extern int32_t (*g_hk_broadcast)(const char*,uint32_t,const char*,uint32_t,const char*,uint32_t,char*,uint32_t);
 extern int32_t (*g_hk_read)(const char*,uint32_t);
@@ -174,31 +175,14 @@ static void jesc_into(char* o, int cap, const char* s){
   o[n]=0;
 }
 
-/* ---- read a space-delimited XPRS field; m: is the rest of the line ---- */
-static int wfield(const char* wire, const char* key, char* out, int osz){
-  int kl=strlen(key);
-  const char* p=wire;
-  while(*p){
-    /* token starts at p (start of wire, or just after a space) */
-    if(!strncmp(p,key,kl)){
-      const char* v=p+kl; int n=0;
-      if(!strcmp(key,"m:")){ while(*v && n<osz-1) out[n++]=*v++; }   /* rest of line */
-      else { while(*v && *v!=' ' && n<osz-1) out[n++]=*v++; }
-      out[n]=0; return 1;
-    }
-    while(*p && *p!=' ') p++;                        /* skip to next space */
-    while(*p==' ') p++;
-  }
-  out[0]=0; return 0;
-}
-
 /* ────────────────── the hooks: a send becomes a delivery ────────────── */
 
 #define STAMP "2026-09-04_10:00:00"
 
 /* on_core_packet reads XPRS fields (m,r,add,remove,ts,n) from a `fields` array
  * and the envelope (from,to,id,scope,sealed,sig,bearer) from top level — the
- * shape WappDelivery.deliverPacket puts on the wire. */
+ * shape WappDelivery.deliverPacket had; hal_mock's event_push turns it into
+ * the "packet" object the host delivers now. */
 static void react_row(char* row,int cap,const char* from,const char* to,const char* scope,
                       const char* id,const char* r,const char* kindkey){
   snprintf(row,cap,
@@ -222,21 +206,26 @@ static void msg_packet(char* row,int cap,const char* from,const char* to,const c
 static const char* hk_identity(void){ return cur>=0 ? N[cur].call : "X1TEST"; }
 
 /* t:message / t:reaction composed by the wapp and handed to the core. */
-static int32_t hk_send(const char* w, uint32_t l){
+/* The wapp (through the mock door) hands the packet in its JSON form; the
+ * stand-in core reads its fields by key and names it by a hash of that text
+ * (its own stand-in for section 5), handing the id back as the core does. */
+static int32_t hk_send(const char* w, uint32_t l, char* id_out, uint32_t id_cap){
   (void)l;
-  char from[8]=""; wfield(w,"f:",from,sizeof from);
+  if(w[0]!='{') return -1;                         /* a wire is refused */
+  char from[8]=""; pkt_get(w,"f",from,sizeof from);
   if(!from[0]) return 0;
-  char t[16]=""; wfield(w,"t:",t,sizeof t);
+  char t[16]=""; pkt_get(w,"t",t,sizeof t);
   char id[7]="";   xprs_id(w, strlen(w), id);
-  char ts[24]="";  wfield(w,"ts:",ts,sizeof ts);
+  if(id_out&&id_cap>=7) snprintf(id_out,id_cap,"%s",id);
+  char ts[24]="";  pkt_get(w,"ts",ts,sizeof ts);
 
   if(!strcmp(t,"reaction")){
     char scope[12]="", d[8]="", r[70]="", add[8]="", rem[8]="";
-    wfield(w,"scope:",scope,sizeof scope);
-    wfield(w,"d:",d,sizeof d);
-    wfield(w,"r:",r,sizeof r);
-    wfield(w,"add:",add,sizeof add);
-    wfield(w,"remove:",rem,sizeof rem);
+    pkt_get(w,"scope",scope,sizeof scope);
+    pkt_get(w,"d",d,sizeof d);
+    pkt_get(w,"r",r,sizeof r);
+    pkt_get(w,"add",add,sizeof add);
+    pkt_get(w,"remove",rem,sizeof rem);
     char row[400];
     const char* kindkey = rem[0] ? "remove" : "add";
     if(!d[0]){                                       /* a vote in a room by range */
@@ -266,15 +255,15 @@ static int32_t hk_send(const char* w, uint32_t l){
 
   if(!strcmp(t,"message")){
     char d[8]="", m[900]="", r[8]="";
-    wfield(w,"d:",d,sizeof d);
-    wfield(w,"r:",r,sizeof r);
-    wfield(w,"m:",m,sizeof m);
+    pkt_get(w,"d",d,sizeof d);
+    pkt_get(w,"r",r,sizeof r);
+    pkt_get(w,"m",m,sizeof m);
     grp_t* g = grp_by_call(d);
     if(g){                                           /* closed-group post (26) */
       if(!is_posting_member(g,from)) return -2;      /* the core's door, verbatim */
       char row[1400];
       char ed[8]="", rm[16]="";
-      wfield(w,"edit:",ed,sizeof ed); wfield(w,"remove:",rm,sizeof rm);
+      pkt_get(w,"edit",ed,sizeof ed); pkt_get(w,"remove",rm,sizeof rm);
       int o=snprintf(row,sizeof row,
         "{\"call\":\"%s\",\"title\":\"#%s\",\"id\":\"%s\",\"ts\":%llu,"
         "\"sig\":\"verified\",\"bearer\":\"rns\",\"edit\":\"%s\",\"remove\":\"%s\",\"content\":\"",
@@ -289,7 +278,7 @@ static int32_t hk_send(const char* w, uint32_t l){
      * the flows these tests care about. */
     char row[1400];
     char ed[8]="", rm[16]="";
-    wfield(w,"edit:",ed,sizeof ed); wfield(w,"remove:",rm,sizeof rm);
+    pkt_get(w,"edit",ed,sizeof ed); pkt_get(w,"remove",rm,sizeof rm);
     if(ed[0]||rm[0]){                                /* a correction or a withdrawal */
       snprintf(row,sizeof row,
         "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"%s\",\"scope\":\"%s\","

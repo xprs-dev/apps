@@ -1,6 +1,7 @@
 /*
  * A native HAL for the Alerts wapp's tests: an in-memory KV, a capture of
- * everything hal_msg_send says and every wire hal_xprs_send airs, an
+ * everything hal_msg_send says and every packet (JSON form) hal_xprs_send
+ * airs with the id it hands back, an
  * injectable event queue, a history answer the test sets, a clock and a
  * position the test moves.
  */
@@ -23,7 +24,7 @@ int32_t hal_sensor_gps_lat(void) { return g_lat; }
 int32_t hal_sensor_gps_lon(void) { return g_lon; }
 
 /* ── kv ───────────────────────────────────────────────────────────────── */
-static struct { char k[32]; char v[512]; } kv[16];
+static struct { char k[32]; char v[1024]; } kv[16];
 uint32_t hal_kv_get(const char *k, uint32_t kl, char *out, uint32_t cap)
 {
     for (int i = 0; i < 16; i++)
@@ -56,14 +57,51 @@ void hal_msg_send(const char *j, uint32_t n)
 {
     if (g_said_n < 256) snprintf(g_said[g_said_n++], sizeof g_said[0], "%.*s", (int)n, j);
 }
-char g_aired[16][300];
+char g_aired[16][600];
+char g_aired_id[16][8];          /* the id the core gave each one */
 int  g_aired_n;
 int32_t g_send_rc;
-int32_t hal_xprs_send(const char *w, uint32_t n)
+int32_t hal_xprs_send(const char *j, uint32_t n, char *id_out, uint32_t id_cap)
 {
     if (g_send_rc) return g_send_rc;
-    if (g_aired_n < 16) snprintf(g_aired[g_aired_n++], sizeof g_aired[0], "%.*s", (int)n, w);
+    /* The host takes the JSON form only: a wire is refused. */
+    if (!n || j[0] != '{') return -1;
+    if (g_aired_n < 16) {
+        snprintf(g_aired[g_aired_n], sizeof g_aired[0], "%.*s", (int)n, j);
+        snprintf(g_aired_id[g_aired_n], sizeof g_aired_id[0], "%06x", 0xabc100 + g_aired_n);
+        if (id_out && id_cap >= 7) snprintf(id_out, id_cap, "%s", g_aired_id[g_aired_n]);
+        g_aired_n++;
+    }
     return 0;
+}
+
+/* The core's codec, for the tests only: a packet written the way the spec
+ * shows it ("t:warning f:X1QZ3N ... m:words", m: running to the end) as the
+ * JSON form the host hands a wapp. */
+void mock_packet(const char *wire, char *out, unsigned cap)
+{
+    unsigned o = (unsigned)snprintf(out, cap, "{");
+    const char *p = wire;
+    int first = 1;
+    while (*p && o + 8 < cap) {
+        while (*p == ' ') p++;
+        const char *k = p;
+        while (*p && *p != ':') p++;
+        if (!*p) break;
+        int kl = (int)(p - k);
+        p++;
+        const char *v = p;
+        int m = kl == 1 && k[0] == 'm';
+        while (*p && (m || *p != ' ')) p++;
+        o += (unsigned)snprintf(out + o, cap - o, "%s\"%.*s\":\"", first ? "" : ",", kl, k);
+        for (const char *c = v; c < p && o + 4 < cap; c++) {
+            if (*c == '"' || *c == '\\') out[o++] = '\\';
+            out[o++] = *c;
+        }
+        o += (unsigned)snprintf(out + o, cap - o, "\"");
+        first = 0;
+    }
+    snprintf(out + o, cap - o, "}");
 }
 
 /* ── commands in, events in ───────────────────────────────────────────── */

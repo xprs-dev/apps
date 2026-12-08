@@ -3,6 +3,7 @@
  */
 #include "alert.h"
 #include "util.h"
+#include "../sdk/wapp_xprs.h"
 
 unsigned long long al_duration(const char *n)
 {
@@ -42,8 +43,8 @@ int al_sev_ok(const char *sev)
     return one_of(sev, s);
 }
 
-/* No newline and no other control character: a field ends at a space and
- * m: at the end of the packet, and a byte below 0x20 is neither. */
+/* No newline and no other control character: the format carries none in a
+ * field, and the core would refuse the packet. */
 static int clean(const char *s)
 {
     for (; s && *s; s++) if ((unsigned char)*s < 0x20) return 0;
@@ -66,24 +67,37 @@ static int rad_ok(const char *v)
     return al_eq(v + n, "m") || al_eq(v + n, "km");
 }
 
-static void head(char *out, unsigned cap, const char *type, const char *me)
+/* A packet being built in its JSON form (XPRS.md 4.10), and how long its
+ * wire will be: the core writes the wire, but the limit is the wire's, so
+ * each field counts what it will take there ("key:value", a space between
+ * fields). Measured from our own values; nothing here writes a wire. */
+typedef struct { char *out; unsigned cap; unsigned size; } pk_t;
+
+static void put(pk_t *k, const char *key, const char *value)
 {
-    al_cpy(out, "t:", cap);
-    al_cat(out, type, cap);
-    al_cat(out, " f:", cap);
-    al_cat(out, me, cap);
+    if (!value || !value[0]) return;
+    pkt_put(k->out, k->cap, key, value);
+    k->size += (k->size ? 1 : 0) + al_len(key) + 1 + al_len(value);
 }
 
-static void stamps(char *out, unsigned cap, unsigned long long now,
-                   unsigned long long until)
+/* Close it: the JSON's length, -1 when the wire would not fit signed or the
+ * JSON does not fit [cap]. */
+static int done(pk_t *k)
+{
+    if (k->size > AL_WIRE_UNSIGNED) { k->out[0] = 0; return -1; }
+    unsigned n = pkt_end(k->out, k->cap);
+    if (!n || n + 1 >= k->cap) { k->out[0] = 0; return -1; }
+    return (int)n;
+}
+
+static void stamps(pk_t *k, unsigned long long now, unsigned long long until)
 {
     char ts[24];
-    al_cat(out, " scope:local ts:", cap);
+    put(k, "scope", "local");
     al_stamp(ts, sizeof ts, now);
-    al_cat(out, ts, cap);
-    al_cat(out, " until:", cap);
+    put(k, "ts", ts);
     al_stamp(ts, sizeof ts, until);
-    al_cat(out, ts, cap);
+    put(k, "until", ts);
 }
 
 static int build(char *out, unsigned cap, const char *me, const char *type,
@@ -100,30 +114,20 @@ static int build(char *out, unsigned cap, const char *me, const char *type,
     if (!clean(m)) return -2;
     if (pos && pos[0] && !pos_ok(pos)) return -2;
     if (rad && rad[0] && (!pos || !pos[0] || !rad_ok(rad))) return -2;
-    char w[AL_WIRE_MAX + 64];
-    head(w, sizeof w, type, me);
+    pk_t k = { out, cap, 0 };
+    put(&k, "t", type);
+    put(&k, "f", me);
     if (pos && pos[0]) {
-        al_cat(w, " pos:", sizeof w);
-        al_cat(w, pos, sizeof w);
-        if (rad && rad[0]) { al_cat(w, " rad:", sizeof w); al_cat(w, rad, sizeof w); }
+        put(&k, "pos", pos);
+        if (rad && rad[0]) put(&k, "rad", rad);
     }
-    al_cat(w, " kind:", sizeof w);
-    al_cat(w, kind, sizeof w);
-    if (warn) { al_cat(w, " sev:", sizeof w); al_cat(w, sev, sizeof w); }
-    stamps(w, sizeof w, now, until);
-    if (edit && edit[0]) { al_cat(w, " edit:", sizeof w); al_cat(w, edit, sizeof w); }
-    /* m: is last and runs to the end (section 4); an empty one is left out
-     * rather than sent as "m:". */
-    unsigned ml = al_len(m);
-    if (ml) {
-        if (al_len(w) + 3 + ml > AL_WIRE_UNSIGNED) return -1;
-        al_cat(w, " m:", sizeof w);
-        al_cat(w, m, sizeof w);
-    }
-    unsigned n = al_len(w);
-    if (n > AL_WIRE_UNSIGNED || n + 1 > cap) return -1;
-    al_cpy(out, w, cap);
-    return (int)n;
+    put(&k, "kind", kind);
+    if (warn) put(&k, "sev", sev);
+    stamps(&k, now, until);
+    if (edit && edit[0]) put(&k, "edit", edit);
+    /* The words; an empty one is left out rather than sent as "m:". */
+    put(&k, "m", m);
+    return done(&k);
 }
 
 int al_build(char *out, unsigned cap, const char *me, const char *type,
@@ -150,47 +154,63 @@ int al_build_withdraw(char *out, unsigned cap, const char *me,
     if (cap) out[0] = 0;
     if (!al_eq(type, "warning") && !al_eq(type, "info")) return -2;
     if (al_len(id) != 6 || !me || !me[0] || !now) return -2;
-    char w[AL_WIRE_MAX + 64];
-    head(w, sizeof w, type, me);
+    pk_t k = { out, cap, 0 };
+    put(&k, "t", type);
+    put(&k, "f", me);
     /* The alert's own until:, so a station keeps this exactly as long as
      * the alert (25.3). An alert that named none gets a day from now. */
-    stamps(w, sizeof w, now, until ? until : now + AL_DEFAULT_LIFE);
-    al_cat(w, " r:", sizeof w);
-    al_cat(w, id, sizeof w);
-    al_cat(w, " remove:", sizeof w);
-    al_cat(w, type, sizeof w);
-    unsigned n = al_len(w);
-    if (n > AL_WIRE_UNSIGNED || n + 1 > cap) return -1;
-    al_cpy(out, w, cap);
-    return (int)n;
+    stamps(&k, now, until ? until : now + AL_DEFAULT_LIFE);
+    put(&k, "r", id);
+    put(&k, "remove", type);
+    return done(&k);
 }
 
-int al_parse(const char *wire, al_alert_t *a)
+int al_parse(const char *pkt, al_alert_t *a)
 {
     for (unsigned i = 0; i < sizeof *a; i++) ((char *)a)[i] = 0;
     char v[24];
-    if (al_starts(wire, "t:warning ")) al_cpy(a->type, "warning", sizeof a->type);
-    else if (al_starts(wire, "t:info ")) al_cpy(a->type, "info", sizeof a->type);
+    pkt_get(pkt, "t", v, sizeof v);
+    if (al_eq(v, "warning") || al_eq(v, "info")) al_cpy(a->type, v, sizeof a->type);
     else return 0;
-    if (!al_field(wire, "f", a->from, sizeof a->from) || !a->from[0]) return 0;
-    if (al_field(wire, "ts", v, sizeof v)) a->ts = al_epoch(v);
-    if (al_field(wire, "until", v, sizeof v)) a->until = al_epoch(v);
-    if (al_field(wire, "remove", v, sizeof v)) {
-        if (!al_field(wire, "r", a->id, sizeof a->id) || al_len(a->id) != 6) return 0;
+    if (!pkt_get(pkt, "f", a->from, sizeof a->from) || !a->from[0]) return 0;
+    if (pkt_get(pkt, "ts", v, sizeof v)) a->ts = al_epoch(v);
+    if (pkt_get(pkt, "until", v, sizeof v)) a->until = al_epoch(v);
+    if (pkt_get(pkt, "remove", v, sizeof v)) {
+        if (!pkt_get(pkt, "r", a->id, sizeof a->id) || al_len(a->id) != 6) return 0;
         return 2;
     }
-    /* The id is the caller's: a heard wire carries sig: and maybe via:,
-     * which section 5 leaves out, and the host hands the id with it. */
-    if (al_field(wire, "since", v, sizeof v)) a->since = al_epoch(v);
-    al_field(wire, "kind", a->kind, sizeof a->kind);
-    al_field(wire, "sev", a->sev, sizeof a->sev);
-    al_field(wire, "pos", a->pos, sizeof a->pos);
-    al_field(wire, "rad", a->rad, sizeof a->rad);
-    al_field(wire, "scope", a->scope, sizeof a->scope);
-    if (al_field(wire, "edit", a->edit, sizeof a->edit) && al_len(a->edit) != 6)
+    /* The id is the caller's: the host hands the section 5 id with the row. */
+    if (pkt_get(pkt, "since", v, sizeof v)) a->since = al_epoch(v);
+    pkt_get(pkt, "kind", a->kind, sizeof a->kind);
+    pkt_get(pkt, "sev", a->sev, sizeof a->sev);
+    pkt_get(pkt, "pos", a->pos, sizeof a->pos);
+    pkt_get(pkt, "rad", a->rad, sizeof a->rad);
+    pkt_get(pkt, "scope", a->scope, sizeof a->scope);
+    if (pkt_get(pkt, "edit", a->edit, sizeof a->edit) && al_len(a->edit) != 6)
         a->edit[0] = 0;
-    al_field(wire, "m", a->m, sizeof a->m);
+    pkt_get(pkt, "m", a->m, sizeof a->m);
     return 1;
+}
+
+int al_row_get(const char *row, const char *key, char *out, unsigned cap)
+{
+    return row_get(row, key, out, cap);
+}
+
+int al_pkt_of(const char *row, char *out, unsigned cap)
+{
+    return (int)pkt_copy(row, out, cap);
+}
+
+int al_pkt_without(const char *pkt, const char *key, char *out, unsigned cap)
+{
+    if (cap) out[0] = 0;
+    char k[24], v[AL_PKT_MAX];
+    const char *q = pkt_obj(pkt);
+    if (!q) return 0;
+    while ((q = pkt_next(q, k, sizeof k, v, sizeof v)))
+        if (!al_eq(k, key)) pkt_put(out, cap, k, v);
+    return (int)pkt_end(out, cap);
 }
 
 int al_state(const al_alert_t *a, unsigned long long now)

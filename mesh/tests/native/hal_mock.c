@@ -8,6 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include "wapp_xprs.h"
 
 /* ── outbox capture (hal_msg_send) ─────────────────────────────────────── */
 #define CAP_MAX 4096
@@ -289,7 +290,7 @@ static int32_t gen_page(const char *q, char *out, uint32_t cap) {
         al_stamp(st, sizeof st, t);
         int k = snprintf(row, sizeof row,
                          "%s{\"id\":\"g%d\",\"type\":\"identity\",\"sig\":\"verified\","
-                         "\"wire\":\"t:identity f:X1G%04d ts:%s sig:x\"}",
+                         "\"packet\":{\"t\":\"identity\",\"f\":\"X1G%04d\",\"ts\":\"%s\",\"sig\":\"x\"}}",
                          rows ? "," : "", i, i % 10000, st);
         if (n + (uint32_t)k + 2 > cap) return -(int32_t)(n + (uint32_t)k + 2);
         memcpy(out + n, row, (size_t)k);
@@ -358,22 +359,13 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
         }
     } else {
         const char *p = g_archive;
-        while ((p = strstr(p, "\"wire\":\"")) != 0 && nc < 400) {
-            p += 8;
-            const char *e = strchr(p, '"');
-            if (!e) break;
-            char w[600];
-            size_t l = (size_t)(e - p) < sizeof w - 1 ? (size_t)(e - p) : sizeof w - 1;
-            memcpy(w, p, l); w[l] = 0;
-            p = e;
-            const char *f = strstr(w, " f:"), *ts = strstr(w, " ts:");
-            if (!f || !ts) continue;
-            char c[16]; int k = 0;
-            for (f += 3; *f && *f != ' ' && *f != '-' && k < 15; f++) c[k++] = *f;
-            c[k] = 0;
-            char t[24]; k = 0;
-            for (ts += 4; *ts && *ts != ' ' && k < 23; ts++) t[k++] = *ts;
-            t[k] = 0;
+        /* The rows as the core gives them: the parsed "packet" (4.10). */
+        while ((p = strstr(p, "\"packet\":")) != 0 && nc < 400) {
+            p += 9;
+            char c[16], t[24];
+            if (!pkt_get(p, "f", c, sizeof c) || !pkt_get(p, "ts", t, sizeof t)) continue;
+            char *dash = strchr(c, '-');
+            if (dash) *dash = 0;
             unsigned long long at = al_epoch(t);
             if (at > g_now + 300) at = g_now + 300;
             if (at < floor) continue;

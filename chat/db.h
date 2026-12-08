@@ -32,14 +32,20 @@ long long jint(const char *buf, const char *key);
 /* "key":true / 1 -> 1, false / 0 -> 0, absent -> def. */
 int  jbool_def(const char *buf, const char *key, int def);
 int  jbool(const char *buf, const char *key);
-/* One [key,value] pair of a delivered packet's "fields" array. */
-int  jfield(const char *row, const char *key, char *out, unsigned m);
+/* A row's packet is "packet", the core's parse (XPRS.md 4.10): read a field
+ * of it with pkt_get (sdk/wapp_xprs.h), never out of a wire. The text of that
+ * object into [out], to hand back through hal_xprs_send: its length, 0 when
+ * the row has none or it does not fit. */
+unsigned jpacket(const char *row, char *out, unsigned cap);
+/* How many bytes the packet takes as the core writes it ("key:value"
+ * fields, one space apart), counted from the row's "packet"; 0 when none. */
+unsigned jpacket_size(const char *row);
 /* Copy the next {...} object at/after *cur into out (string-aware, so a `}`
  * inside somebody's message does not end the walk). Advances *cur. 1 = found. */
 int  next_object(const char **cur, char *out, unsigned cap);
 
 /* ── JSON, write ──────────────────────────────────────────────────── */
-/* jesc (append, JSON-escaped), wire_key and wire_body: sdk/wapp_xprs.h. */
+/* jesc (append, JSON-escaped), pkt_get and pkt_put: sdk/wapp_xprs.h. */
 
 /* A bind-parameter array for hal_db: ["a",1,"b"]. */
 typedef struct { char b[2400]; int first; } pj_t;

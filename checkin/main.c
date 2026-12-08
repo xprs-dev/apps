@@ -52,6 +52,7 @@
 #include "../sdk/wapp_i18n.h"
 #include "util.h"
 #include "ci.h"
+#include "../sdk/wapp_xprs.h"
 
 #define PEND_MAX 8
 
@@ -85,7 +86,7 @@ static int  g_fit_here;           /* ... and that view included the person */
 static int  g_fit_zoom = -1;      /* the zoom that view chose */
 
 /* Asks out: the core delivers them; this is only what to match answers to. */
-static struct { char id[7]; char station[16]; unsigned long long ts; char wire[CI_WIRE_MAX + 1]; } g_pend[PEND_MAX];
+static struct { char id[7]; char station[16]; unsigned long long ts; char pkt[CI_PKT_MAX]; } g_pend[PEND_MAX];
 static int g_listening;           /* subscribed to the answer topics */
 static unsigned long long g_greet_until; /* take a greeting until then */
 static char g_greet_from[16];
@@ -323,9 +324,12 @@ static void db_init(void)
     db_exec("DROP TABLE IF EXISTS heard", 0);
     /* Asks out, so an answer that arrives after the page closed is still
      * matched by whichever engine runs then (the background one, when the
-     * owner turned it on). Results are never archived: missed is lost. */
-    db_exec("CREATE TABLE IF NOT EXISTS asks (id TEXT PRIMARY KEY, station TEXT,"
-            " ts INTEGER, wire TEXT)", 0);
+     * owner turned it on). Results are never archived: missed is lost.
+     * Each keeps the ask's JSON form (XPRS.md 4.10), never a wire: the
+     * table that held wires is gone, its asks long past answering. */
+    db_exec("DROP TABLE IF EXISTS asks", 0);
+    db_exec("CREATE TABLE IF NOT EXISTS asks_out (id TEXT PRIMARY KEY, station TEXT,"
+            " ts INTEGER, pkt TEXT)", 0);
     spots_init();
 }
 
@@ -357,7 +361,7 @@ static void listen_update(void)
 static void pend_drop(int i)
 {
     p_begin(); p_str(g_pend[i].id); p_end();
-    db_exec("DELETE FROM asks WHERE id = ?", 1);
+    db_exec("DELETE FROM asks_out WHERE id = ?", 1);
     g_pend[i].id[0] = 0;
 }
 
@@ -367,8 +371,8 @@ static void pend_load(void)
 {
     unsigned long long now = now_s();
     p_begin(); p_int(now > 900 ? now - 900 : 0); p_end();
-    db_exec("DELETE FROM asks WHERE ts < ?", 1);
-    if (!db_query("SELECT id, station, ts, wire FROM asks ORDER BY ts DESC LIMIT 8", 0)) return;
+    db_exec("DELETE FROM asks_out WHERE ts < ?", 1);
+    if (!db_query("SELECT id, station, ts, pkt FROM asks_out ORDER BY ts DESC LIMIT 8", 0)) return;
     const char *p = g_rows;
     while (*p && *p != '[') p++;
     if (*p == '[') p++;
@@ -376,7 +380,7 @@ static void pend_load(void)
         char ts[24];
         al_json(g_obj, "id", g_pend[i].id, sizeof g_pend[i].id);
         al_json(g_obj, "station", g_pend[i].station, sizeof g_pend[i].station);
-        al_json(g_obj, "wire", g_pend[i].wire, sizeof g_pend[i].wire);
+        al_json(g_obj, "pkt", g_pend[i].pkt, sizeof g_pend[i].pkt);
         al_json(g_obj, "ts", ts, sizeof ts);
         g_pend[i].ts = 0;
         for (const char *q = ts; *q >= '0' && *q <= '9'; q++) g_pend[i].ts = g_pend[i].ts * 10 + (unsigned)(*q - '0');
@@ -684,11 +688,11 @@ static int pend_find(const char *id)
 
 static void do_checkin(const char *station)
 {
-    char wire[CI_WIRE_MAX + 1];
+    char pkt[CI_PKT_MAX];
     who_am_i();
     unsigned long long now = now_s();
     /* In person: the station is in direct contact (see reach_section). */
-    int n = ci_build_ask(wire, sizeof wire, g_me, station, now, "local");
+    int n = ci_build_ask(pkt, sizeof pkt, g_me, station, now, "local");
     if (n < 0) { if (!g_quiet) toast("warning", "Set up your callsign first."); return; }
     /* Being here is a fact before any answer: the contact is kept, once a
      * day, whether or not the station gives check-ins. */
@@ -701,17 +705,20 @@ static void do_checkin(const char *station)
     int slot = -1;
     for (int i = 0; i < PEND_MAX; i++) if (!g_pend[i].id[0]) { slot = i; break; }
     if (slot < 0) { if (!g_quiet) toast("warning", "Too many open requests. Try again soon."); return; }
-    int rc = hal_xprs_send(wire, (uint32_t)n);
-    if (rc != 0) { if (!g_quiet) toast("warning", "Could not send. Try again."); return; }
-    /* The identifier of the wire we built is the one the signed copy has:
-     * a signature changes neither f:, ts: nor the payload (XPRS.md 5). */
-    al_id(wire, (unsigned)n, g_pend[slot].id);
+    /* The core writes, signs and airs it, and says its section 5
+     * identifier: the r: the station's answer names. */
+    int rc = hal_xprs_send(pkt, (uint32_t)n, g_pend[slot].id, sizeof g_pend[slot].id);
+    if (rc != 0 || !g_pend[slot].id[0]) {
+        g_pend[slot].id[0] = 0;
+        if (!g_quiet) toast("warning", "Could not send. Try again.");
+        return;
+    }
     al_cpy(g_pend[slot].station, station, sizeof g_pend[slot].station);
-    al_cpy(g_pend[slot].wire, wire, sizeof g_pend[slot].wire);
+    al_cpy(g_pend[slot].pkt, pkt, sizeof g_pend[slot].pkt);
     g_pend[slot].ts = now;
     push_nearby();
-    p_begin(); p_str(g_pend[slot].id); p_str(station); p_int(now); p_str(wire); p_end();
-    db_exec("INSERT OR REPLACE INTO asks (id, station, ts, wire) VALUES (?,?,?,?)", 1);
+    p_begin(); p_str(g_pend[slot].id); p_str(station); p_int(now); p_str(pkt); p_end();
+    db_exec("INSERT OR REPLACE INTO asks_out (id, station, ts, pkt) VALUES (?,?,?,?)", 1);
     listen_update();
     if (g_quiet) return;
     char b[96] = "Asking ";
@@ -720,8 +727,8 @@ static void do_checkin(const char *station)
     toast("info", b);
 }
 
-/* The signed copy of our own ask, from the archive; the unsigned one we
- * built when the archive does not have it yet. */
+/* The signed copy of our own ask, from the archive, in its JSON form; the
+ * unsigned one we built when the archive does not have it yet. */
 static void own_ask(const char *id, const char *built, char *out, unsigned cap)
 {
     char q[48] = "{\"id\":\"";
@@ -731,8 +738,8 @@ static void own_ask(const char *id, const char *built, char *out, unsigned cap)
     int32_t n = hal_xprs_history(q, al_len(q), g_big, sizeof g_big - 1);
     if (n <= 0) return;
     g_big[n] = 0;
-    char w[CI_WIRE_MAX + 64];
-    if (al_json(g_big, "wire", w, sizeof w) && w[0]) al_cpy(out, w, cap);
+    char w[CI_PKT_MAX];
+    if (al_json_obj(g_big, "packet", w, sizeof w) && w[1] && w[1] != '}') al_cpy(out, w, cap);
 }
 
 static void fetch_badge(const char *ref)
@@ -754,7 +761,7 @@ static void push_entry(void);
 static void open_about(const char *what);
 static const char *entry_value(const char *col, const char *v);
 static void push_map(void);
-static int has_tag(const char *wire, const char *tag);
+static int has_tag(const char *pkt, const char *tag);
 static void label_name(char *out, unsigned cap, const char *label);
 
 /* ── setting a station (XPRS.md 11.9.1) ────────────────────────────── */
@@ -769,31 +776,35 @@ static void tag_value(char *out, unsigned cap)
     if (g_local_only) al_cat(out, ",in-person", cap);
 }
 
-/* Send [keys] to the chosen station as its owner's cmd:set. The station
- * answers with what it is now (on_set_result); the courier airs it again
- * until it does. A typed welcome rides along, last (m: runs to the end). */
-static void send_set(const char *keys)
+/* Send up to three settings (key and value; 0 keys end the list) to the
+ * chosen station as its owner's cmd:set. The station answers with what it
+ * is now (on_set_result); the courier airs it again until it does. A typed
+ * welcome rides along as m:, which the core puts last. */
+static void send_set(const char *k1, const char *v1, const char *k2, const char *v2,
+                     const char *k3, const char *v3)
 {
-    char wire[CI_WIRE_MAX + 1], ts[24], m[160] = "";
+    char pkt[CI_PKT_MAX] = "", ts[24];
+    const char *k[3] = { k1, k2, k3 }, *v[3] = { v1, v2, v3 };
+    unsigned air = 0;
+    int has_m = 0;
     who_am_i();
     if (!g_me[0] || !g_target[0]) { toast("warning", "Set up your callsign first."); return; }
     al_stamp(ts, sizeof ts, now_s());
-    al_cpy(wire, "t:command f:", sizeof wire);
-    al_cat(wire, g_me, sizeof wire);
-    al_cat(wire, " d:", sizeof wire);
-    al_cat(wire, g_target, sizeof wire);
-    al_cat(wire, " ts:", sizeof wire);
-    al_cat(wire, ts, sizeof wire);
-    al_cat(wire, " cmd:set ", sizeof wire);
-    al_cat(wire, keys, sizeof wire);
-    if (g_welcome_dirty && g_greeting[0] && !al_field(keys, "m", m, sizeof m)) {
-        al_cat(wire, " m:", sizeof wire);
-        al_cat(wire, g_greeting, sizeof wire);
+    ci_put(pkt, sizeof pkt, &air, "t", "command");
+    ci_put(pkt, sizeof pkt, &air, "f", g_me);
+    ci_put(pkt, sizeof pkt, &air, "d", g_target);
+    ci_put(pkt, sizeof pkt, &air, "ts", ts);
+    ci_put(pkt, sizeof pkt, &air, "cmd", "set");
+    for (int i = 0; i < 3 && k[i]; i++) {
+        if (al_eq(k[i], "m")) has_m = 1;
+        ci_put(pkt, sizeof pkt, &air, k[i], v[i]);
     }
-    unsigned n = al_len(wire);
-    if (n > CI_WIRE_UNSIGNED) { toast("warning", "Too long for one packet: shorten the welcome."); return; }
-    if (hal_xprs_send(wire, n) != 0) { toast("warning", "Could not send. Try again."); return; }
-    al_id(wire, n, g_set_id);
+    if (g_welcome_dirty && g_greeting[0] && !has_m) ci_put(pkt, sizeof pkt, &air, "m", g_greeting);
+    unsigned n = pkt_end(pkt, sizeof pkt);
+    if (air > CI_WIRE_UNSIGNED || !n) { toast("warning", "Too long for one packet: shorten the welcome."); return; }
+    char id[8] = "";
+    if (hal_xprs_send(pkt, n, id, sizeof id) != 0 || !id[0]) { toast("warning", "Could not send. Try again."); return; }
+    al_cpy(g_set_id, id, sizeof g_set_id);
     al_cpy(g_set_call, g_target, sizeof g_set_call);
     g_welcome_dirty = 0;
     target_save();
@@ -801,19 +812,19 @@ static void send_set(const char *keys)
 }
 
 /* The station's answer to send_set: 200 and what it is now, or why not. */
-static int on_set_result(const char *wire)
+static int on_set_result(const char *row_)
 {
     char r[8] = "", f[16] = "", code[8] = "", v[96], body[120];
-    al_field(wire, "r", r, sizeof r);
+    pkt_get(row_, "r", r, sizeof r);
     if (!g_set_id[0] || !al_eq(r, g_set_id)) return 0;
-    al_field(wire, "f", f, sizeof f);
+    pkt_get(row_, "f", f, sizeof f);
     if (!al_eq(f, g_set_call)) return 0;
-    al_field(wire, "code", code, sizeof code);
+    pkt_get(row_, "code", code, sizeof code);
     g_set_id[0] = 0;
     listen_update();
     al_cpy(body, f, sizeof body);
     if (al_eq(code, "200")) {
-        if (al_eq(f, g_target) && al_field(wire, "tag", v, sizeof v)) {
+        if (al_eq(f, g_target) && pkt_get(row_, "tag", v, sizeof v)) {
             g_bot_on = al_starts(v, "checkin");
             g_local_only = 0;
             g_ptype[0] = 0;
@@ -848,11 +859,12 @@ static int on_set_result(const char *wire)
 
 static void on_result(const char *row_)
 {
-    char wire[CI_EVENT_MAX + 64], sig[12];
+    char pkt[CI_PKT_MAX], sig[12];
     ci_cert_t c;
-    if (!al_json(row_, "wire", wire, sizeof wire)) return;
-    if (on_set_result(wire)) return;
-    if (!ci_read_cert(wire, &c)) return;
+    /* The certificate is kept as the core parsed it: its JSON form. */
+    if (!al_json_obj(row_, "packet", pkt, sizeof pkt)) return;
+    if (on_set_result(pkt)) return;
+    if (!ci_read_cert(pkt, &c)) return;
     int i = pend_find(c.r);
     if (i < 0 || !al_eq(c.station, g_pend[i].station)) return;
     al_json(row_, "sig", sig, sizeof sig);
@@ -868,7 +880,7 @@ static void on_result(const char *row_)
         al_cat(body, " sent no location. Not counted.", sizeof body);
         if (!automatic) tell("warning", body);
     } else if (c.code == CI_OK) {
-        char ask[CI_WIRE_MAX + 64];
+        char ask[CI_PKT_MAX];
         /* What is new about this one, for the message: a station never met
          * before, a badge not yet on the wall. */
         int first_here = log_count_for(station) == 0;
@@ -878,12 +890,12 @@ static void on_result(const char *row_)
             p_begin(); p_str(c.file); p_end();
             new_badge = !(db_one("SELECT id FROM log WHERE badge = ? LIMIT 1", 1, "id", v, sizeof v) && v[0]);
         }
-        own_ask(g_pend[i].id, g_pend[i].wire, ask, sizeof ask);
+        own_ask(g_pend[i].id, g_pend[i].pkt, ask, sizeof ask);
         p_begin();
         p_str(c.r); p_str(station); p_int(c.ts ? c.ts : now_s());
         p_str(c.link); p_str(ci_grade(c.link, c.route)); p_str(c.rssi);
         p_str(c.route); p_str(c.pos); p_str(c.title); p_str(c.file);
-        p_str(wire); p_str(ask);
+        p_str(pkt); p_str(ask);
         p_end();
         db_exec("INSERT OR REPLACE INTO log (id, station, ts, link, grade, rssi, route,"
                 " pos, title, badge, cert, ask, greeting) VALUES"
@@ -963,16 +975,13 @@ static void on_message(const char *row_)
     char from[80], text[200];
     if (!g_greet_until || now_s() > g_greet_until) { listen_update(); return; }
     /* Two shapes reach this topic: a packet heard on the air (from: the
-     * callsign, the words in its wire) and a message that came over LXMF
-     * (call: the callsign, the words in content). */
+     * callsign, the words in its packet's m) and a message that came over
+     * LXMF (call: the callsign, the words in content). */
     if (!al_json(row_, "call", from, sizeof from) || !from[0])
         al_json(row_, "from", from, sizeof from);
     if (!al_eq(from, g_greet_from)) return;
-    if (!al_json(row_, "content", text, sizeof text) || !text[0]) {
-        char wire[CI_EVENT_MAX + 64];
-        if (!al_json(row_, "wire", wire, sizeof wire)) return;
-        al_field(wire, "m", text, sizeof text);
-    }
+    if (!al_json(row_, "content", text, sizeof text) || !text[0])
+        pkt_get(row_, "m", text, sizeof text);
     if (!text[0]) return;
     p_begin(); p_str(text); p_str(from); p_end();
     db_exec("UPDATE log SET greeting = ? WHERE id = (SELECT id FROM log WHERE station = ?"
@@ -2410,12 +2419,13 @@ static void save_overview(void)
 /* Every check-in event known, from the one archive: the core keeps the
  * events this station heard itself and those its archivers replayed
  * (hal_xprs_follow_kind "event"), one row per packet. [fn] gets each one's
- * identifier and wire. */
-typedef void (*ev_fn)(const char *id, const char *wire, void *ctx);
+ * identifier and packet, in its JSON form (read with pkt_get). */
+typedef void (*ev_fn)(const char *id, const char *pkt, void *ctx);
 static char g_evrows[32768];
 static void each_event(ev_fn fn, void *ctx)
 {
-    char id[8], wire[CI_EVENT_MAX + 64];
+    char id[8];
+    static char pkt[CI_EVENT_PKT];
     static const char q[] = "{\"types\":[\"event\"],\"limit\":300}";
     int32_t n = hal_xprs_history(q, sizeof q - 1, g_big, sizeof g_big - 1);
     if (n <= 0) return;
@@ -2424,10 +2434,10 @@ static void each_event(ev_fn fn, void *ctx)
     const char *p = g_evrows;
     while (*p && *p != '[') p++;
     if (*p == '[') p++;
-    static char obj[CI_EVENT_MAX + 400];
+    static char obj[CI_EVENT_PKT + 600];
     while ((p = al_json_next(p, obj, sizeof obj)) != 0) {
         al_json(obj, "id", id, sizeof id);
-        if (al_json(obj, "wire", wire, sizeof wire) && has_tag(wire, "checkin")) fn(id, wire, ctx);
+        if (al_json_obj(obj, "packet", pkt, sizeof pkt) && has_tag(pkt, "checkin")) fn(id, pkt, ctx);
     }
 }
 
@@ -2443,17 +2453,17 @@ static struct {
 static int g_npts;
 
 static char g_here[40];
-static void point_seen(const char *id, const char *wire, void *ctx)
+static void point_seen(const char *id, const char *pkt, void *ctx)
 {
     (void)ctx;
     char from[16], title[32], u[24], ts[24], pos[40];
-    al_field(wire, "title", title, sizeof title);
+    pkt_get(pkt, "title", title, sizeof title);
     if (!al_eq(title, CI_POINT_TITLE)) return;
-    al_field(wire, "f", from, sizeof from);
+    pkt_get(pkt, "f", from, sizeof from);
     if (!from[0] || al_eq(from, g_me)) return;
-    al_field(wire, "pos", pos, sizeof pos);
-    al_field(wire, "until", u, sizeof u);
-    al_field(wire, "ts", ts, sizeof ts);
+    pkt_get(pkt, "pos", pos, sizeof pos);
+    pkt_get(pkt, "until", u, sizeof u);
+    pkt_get(pkt, "ts", ts, sizeof ts);
     unsigned long long t = al_epoch(ts);
     int k = 0;
     while (k < g_npts && !al_eq(g_pts[k].call, from)) k++;
@@ -2464,8 +2474,8 @@ static void point_seen(const char *id, const char *wire, void *ctx)
     g_pts[k].closed = al_epoch(u) <= now_s() || !wst_pos_ok(pos);
     al_cpy(g_pts[k].call, from, sizeof g_pts[k].call);
     al_cpy(g_pts[k].pos, pos, sizeof g_pts[k].pos);
-    al_field(wire, "m", g_pts[k].intro, sizeof g_pts[k].intro);
-    al_field(wire, "file", g_pts[k].file, sizeof g_pts[k].file);
+    pkt_get(pkt, "m", g_pts[k].intro, sizeof g_pts[k].intro);
+    pkt_get(pkt, "file", g_pts[k].file, sizeof g_pts[k].file);
     al_cpy(g_pts[k].id, id, sizeof g_pts[k].id);
     g_pts[k].ts = t;
     g_pts[k].dist = g_here[0] ? wst_dist_m(g_here, pos) : -1;
@@ -2557,18 +2567,18 @@ static int seen_once(const char *id)
 
 /* An event's sheet: what it is, who runs it, until when, where. */
 static char g_want_ev[8];
-static void event_sheet_of(const char *id, const char *wire, void *ctx)
+static void event_sheet_of(const char *id, const char *pkt, void *ctx)
 {
     (void)ctx;
     if (!al_eq(id, g_want_ev)) return;
     g_want_ev[0] = 0;
     char from[16], title[32], u[24], pos[40], m[160], nice[40], wu[24];
     char extra[80] = "By ", sid[16] = "ev:";
-    al_field(wire, "title", title, sizeof title);
-    al_field(wire, "f", from, sizeof from);
-    al_field(wire, "until", u, sizeof u);
-    al_field(wire, "pos", pos, sizeof pos);
-    al_field(wire, "m", m, sizeof m);
+    pkt_get(pkt, "title", title, sizeof title);
+    pkt_get(pkt, "f", from, sizeof from);
+    pkt_get(pkt, "until", u, sizeof u);
+    pkt_get(pkt, "pos", pos, sizeof pos);
+    pkt_get(pkt, "m", m, sizeof m);
     label_name(nice, sizeof nice, title);
     when(wu, sizeof wu, al_epoch(u));
     al_cat(extra, from, sizeof extra);
@@ -2592,37 +2602,37 @@ static void fit_put(const char *pos)
     if (g_here[0] && wst_pos_ok(pos) && wst_dist_m(g_here, pos) <= NEAR_M) box_put(&g_fit_near, pos);
 }
 
-static void event_pin(const char *id, const char *wire, void *ctx)
+static void event_pin(const char *id, const char *pkt, void *ctx)
 {
     (void)ctx;
     char from[16], title[32], u[24], pos[40], mid[16] = "ev:", nice[40];
-    al_field(wire, "title", title, sizeof title);
+    pkt_get(pkt, "title", title, sizeof title);
     if (al_eq(title, CI_POINT_TITLE)) return;     /* drawn as a station */
-    al_field(wire, "pos", pos, sizeof pos);
-    al_field(wire, "until", u, sizeof u);
+    pkt_get(pkt, "pos", pos, sizeof pos);
+    pkt_get(pkt, "until", u, sizeof u);
     if (!wst_pos_ok(pos) || al_epoch(u) <= now_s() || !seen_once(id)) return;
-    al_field(wire, "f", from, sizeof from);
+    pkt_get(pkt, "f", from, sizeof from);
     al_cat(mid, id, sizeof mid);
     label_name(nice, sizeof nice, title);
     marker(mid, pos, nice, "#FFC107", from);
     fit_put(pos);
 }
 
-static void event_row(const char *id, const char *wire, void *ctx)
+static void event_row(const char *id, const char *pkt, void *ctx)
 {
     (void)ctx;
     char from[16], title[32], s_[24], u[24], file[80], tok[88] = "", m[160], ws[24], wu[24], tag[48];
-    al_field(wire, "title", title, sizeof title);
+    pkt_get(pkt, "title", title, sizeof title);
     if (al_eq(title, CI_POINT_TITLE)) return;     /* a station, listed above */
-    al_field(wire, "f", from, sizeof from);
-    al_field(wire, "since", s_, sizeof s_);
-    al_field(wire, "until", u, sizeof u);
-    al_field(wire, "file", file, sizeof file);
-    al_field(wire, "m", m, sizeof m);
+    pkt_get(pkt, "f", from, sizeof from);
+    pkt_get(pkt, "since", s_, sizeof s_);
+    pkt_get(pkt, "until", u, sizeof u);
+    pkt_get(pkt, "file", file, sizeof file);
+    pkt_get(pkt, "m", m, sizeof m);
     unsigned long long now = now_s(), until = al_epoch(u), since = al_epoch(s_);
     if (!since) {     /* no since: it started when it was announced */
         char ts[24];
-        al_field(wire, "ts", ts, sizeof ts);
+        pkt_get(pkt, "ts", ts, sizeof ts);
         since = al_epoch(ts);
     }
     if (!until || until <= now || !seen_once(id)) return;
@@ -2975,14 +2985,14 @@ static void spots_backfill(void)
 }
 
 /* The kinds of place the check-in points say, for the places we have. */
-static void spot_type_of(const char *id, const char *wire, void *ctx)
+static void spot_type_of(const char *id, const char *pkt, void *ctx)
 {
     (void)id; (void)ctx;
     char t[32], f[16], type[24], have[24] = "";
-    al_field(wire, "title", t, sizeof t);
+    pkt_get(pkt, "title", t, sizeof t);
     if (!al_eq(t, CI_POINT_TITLE)) return;
-    al_field(wire, "f", f, sizeof f);
-    ci_point_type(wire, type, sizeof type);
+    pkt_get(pkt, "f", f, sizeof f);
+    ci_point_type(pkt, type, sizeof type);
     if (!f[0] || !type[0]) return;
     p_begin(); p_str(f); p_end();
     if (!db_one("SELECT type FROM spots WHERE call = ?", 1, "type", have, sizeof have)) return;
@@ -3768,22 +3778,22 @@ static void where_text(char *out, unsigned cap, const char *pos)
 }
 
 /* The newest announcement [from] made under [title] (any, when [from] is
- * empty), from the archive: its wire in g_evf.wire, 1 when found. */
-static struct { char from[16], title[32], wire[CI_EVENT_MAX + 64]; unsigned long long ts; int found; } g_evf;
-static void ev_find_of(const char *id, const char *wire, void *ctx)
+ * empty), from the archive: its packet's JSON form in g_evf.pkt, 1 when found. */
+static struct { char from[16], title[32], pkt[CI_EVENT_PKT]; unsigned long long ts; int found; } g_evf;
+static void ev_find_of(const char *id, const char *pkt, void *ctx)
 {
     (void)id; (void)ctx;
     char f[16], t[32], ts[24];
-    al_field(wire, "title", t, sizeof t);
+    pkt_get(pkt, "title", t, sizeof t);
     if (!al_eq(t, g_evf.title)) return;
-    al_field(wire, "f", f, sizeof f);
+    pkt_get(pkt, "f", f, sizeof f);
     if (g_evf.from[0] && !al_eq(f, g_evf.from)) return;
-    al_field(wire, "ts", ts, sizeof ts);
+    pkt_get(pkt, "ts", ts, sizeof ts);
     unsigned long long v = al_epoch(ts);
     if (g_evf.found && v <= g_evf.ts) return;
     g_evf.found = 1;
     g_evf.ts = v;
-    al_cpy(g_evf.wire, wire, sizeof g_evf.wire);
+    al_cpy(g_evf.pkt, pkt, sizeof g_evf.pkt);
 }
 static int find_event(const char *from, const char *title)
 {
@@ -3791,7 +3801,7 @@ static int find_event(const char *from, const char *title)
     al_cpy(g_evf.title, title, sizeof g_evf.title);
     g_evf.found = 0;
     g_evf.ts = 0;
-    g_evf.wire[0] = 0;
+    g_evf.pkt[0] = 0;
     each_event(ev_find_of, 0);
     return g_evf.found;
 }
@@ -3984,13 +3994,13 @@ static void push_about_event(const char *title)
     al_cpy(from, g_mine.st, sizeof from);
     m[0] = s_[0] = u[0] = ts[0] = 0;
     if (find_event(from, title) || find_event("", title)) {
-        al_field(g_evf.wire, "f", from, sizeof from);
-        al_field(g_evf.wire, "m", m, sizeof m);
-        al_field(g_evf.wire, "since", s_, sizeof s_);
-        al_field(g_evf.wire, "until", u, sizeof u);
-        al_field(g_evf.wire, "ts", ts, sizeof ts);
-        al_field(g_evf.wire, "pos", pos, sizeof pos);
-        al_field(g_evf.wire, "file", file, sizeof file);
+        pkt_get(g_evf.pkt, "f", from, sizeof from);
+        pkt_get(g_evf.pkt, "m", m, sizeof m);
+        pkt_get(g_evf.pkt, "since", s_, sizeof s_);
+        pkt_get(g_evf.pkt, "until", u, sizeof u);
+        pkt_get(g_evf.pkt, "ts", ts, sizeof ts);
+        pkt_get(g_evf.pkt, "pos", pos, sizeof pos);
+        pkt_get(g_evf.pkt, "file", file, sizeof file);
     }
     if (!pos[0]) al_cpy(pos, g_mine.pos, sizeof pos);
     badge_set("a_badge", file[0] ? file : g_mine.badge);
@@ -4035,10 +4045,10 @@ static void push_about_station(const char *call)
     int open_ = 0;
     if (find_event(call, CI_POINT_TITLE)) {
         char pp[40];
-        al_field(g_evf.wire, "m", intro, sizeof intro);
-        al_field(g_evf.wire, "file", file, sizeof file);
-        al_field(g_evf.wire, "until", u, sizeof u);
-        al_field(g_evf.wire, "pos", pp, sizeof pp);
+        pkt_get(g_evf.pkt, "m", intro, sizeof intro);
+        pkt_get(g_evf.pkt, "file", file, sizeof file);
+        pkt_get(g_evf.pkt, "until", u, sizeof u);
+        pkt_get(g_evf.pkt, "pos", pp, sizeof pp);
         if (wst_pos_ok(pp)) al_cpy(pos, pp, sizeof pos);
         open_ = al_epoch(u) > now_s();
     }
@@ -4050,7 +4060,7 @@ static void push_about_station(const char *call)
     d_begin("a_info");
     /* Its kind, from its check-in point's tag:, kept on its place. */
     char type[24] = "";
-    if (g_evf.found && al_eq(g_evf.title, CI_POINT_TITLE)) ci_point_type(g_evf.wire, type, sizeof type);
+    if (g_evf.found && al_eq(g_evf.title, CI_POINT_TITLE)) ci_point_type(g_evf.pkt, type, sizeof type);
     p_begin(); p_str(call); p_end();
     int have = one_u("SELECT COUNT(*) AS n FROM spots WHERE call = ?", 1, "n") > 0;
     if (have) {
@@ -4256,8 +4266,8 @@ static void push_entry(void)
     /* What the announcements say about the station and the event. */
     char nick[48], intro[104] = "", about_ev[CI_EVENT_MAX] = "";
     station_nick(st, nick, sizeof nick);
-    if (find_event(st, CI_POINT_TITLE)) al_field(g_evf.wire, "m", intro, sizeof intro);
-    if (ev[0] && find_event(st, ev)) al_field(g_evf.wire, "m", about_ev, sizeof about_ev);
+    if (find_event(st, CI_POINT_TITLE)) pkt_get(g_evf.pkt, "m", intro, sizeof intro);
+    if (ev[0] && find_event(st, ev)) pkt_get(g_evf.pkt, "m", about_ev, sizeof about_ev);
 
     d_begin("e_info");
     d_section("Check-in");
@@ -4420,10 +4430,10 @@ static void label_name(char *out, unsigned cap, const char *label)
     out[o] = 0;
 }
 
-static int has_tag(const char *wire, const char *tag)
+static int has_tag(const char *pkt, const char *tag)
 {
     char v[96];
-    if (!al_field(wire, "tag", v, sizeof v)) return 0;
+    if (!pkt_get(pkt, "tag", v, sizeof v)) return 0;
     const char *p = v;
     unsigned tl = al_len(tag);
     while (*p) {
@@ -4611,7 +4621,7 @@ static int import_picture(const char *path, char *token, unsigned cap)
  * and places the bytes with this station's archivers (XPRS.md 12.9.2). */
 static void publish_badge(const char *token)
 {
-    char ref[64], wire[CI_WIRE_MAX + 1], meta[512], size[24] = "";
+    char ref[64], pkt[CI_PKT_MAX], meta[512], size[24] = "";
     ci_ref_of(token, ref, sizeof ref);
     if (!ref[0]) return;
     uint32_t mn = hal_media_meta(token, al_len(token), meta, sizeof meta - 1);
@@ -4619,8 +4629,8 @@ static void publish_badge(const char *token)
     unsigned long long sz = 0;
     for (const char *q = size; *q >= '0' && *q <= '9'; q++) sz = sz * 10 + (unsigned)(*q - '0');
     who_am_i();
-    int n = ci_build_badge(wire, sizeof wire, g_me, now_s(), ref, sz);
-    if (n > 0) hal_xprs_send(wire, (uint32_t)n);
+    int n = ci_build_badge(pkt, sizeof pkt, g_me, now_s(), ref, sz);
+    if (n > 0) hal_xprs_send(pkt, (uint32_t)n, 0, 0);
 }
 
 static void pick_picture(const char *title)
@@ -4651,15 +4661,15 @@ static void on_picked(void)
     /* The picture is published by this device and placed with its
      * archivers; the station hands out only its reference (11.9.1). */
     publish_badge(g_badge);
-    char ref[64], keys[80] = "file:";
+    char ref[64];
     ci_ref_of(g_badge, ref, sizeof ref);
-    if (ref[0]) { al_cat(keys, ref, sizeof keys); send_set(keys); }
+    if (ref[0]) send_set("file", ref, 0, 0, 0, 0);
     push_station();
 }
 
 static void publish_event(void)
 {
-    char title[64], desc[160], len[8], label[32], wire[CI_EVENT_MAX + 1], pos[40];
+    char title[64], desc[160], len[8], label[32], pkt[CI_EVENT_PKT], pos[40];
     al_json(g_buf, "ev_title", title, sizeof title);
     al_json(g_buf, "ev_desc", desc, sizeof desc);
     if (!al_json(g_buf, "ev_len", len, sizeof len) || !len[0]) al_cpy(len, "day", sizeof len);
@@ -4670,10 +4680,10 @@ static void publish_event(void)
     unsigned long long span = al_eq(len, "month") ? 30ULL * 86400 : al_eq(len, "week") ? 7ULL * 86400 : 86400ULL;
     who_am_i();
     my_pos(pos, sizeof pos);
-    int n = ci_build_event(wire, sizeof wire, g_me, now, pos, label, now, now + span,
+    int n = ci_build_event(pkt, sizeof pkt, g_me, now, pos, label, now, now + span,
                            g_draft.badge, desc);
     if (n < 0) { toast("warning", "Name too long."); return; }
-    if (hal_xprs_send(wire, (uint32_t)n) != 0) { toast("warning", "Could not announce. Try again."); return; }
+    if (hal_xprs_send(pkt, (uint32_t)n, 0, 0) != 0) { toast("warning", "Could not announce. Try again."); return; }
     if (g_draft.badge[0]) publish_badge(g_draft.badge);
     char ref[64];
     ci_ref_of(g_draft.badge, ref, sizeof ref);
@@ -4683,13 +4693,9 @@ static void publish_event(void)
     db_exec("INSERT OR REPLACE INTO events (title, since, until, badge, m) VALUES (?,?,?,?,?)", 1);
     {   /* The station puts the event's title and badge on every
          * certificate while it runs (11.9.1). */
-        char keys[160] = "title:", u[24];
-        al_cat(keys, label, sizeof keys);
+        char u[24];
         al_stamp(u, sizeof u, now + span);
-        al_cat(keys, " until:", sizeof keys);
-        al_cat(keys, u, sizeof keys);
-        if (ref[0]) { al_cat(keys, " file:", sizeof keys); al_cat(keys, ref, sizeof keys); }
-        send_set(keys);
+        send_set("title", label, "until", u, "file", ref);
     }
     g_draft.badge[0] = 0;
     say("{\"type\":\"ui.screen.close\"}");
@@ -4732,9 +4738,7 @@ static void push_targets(void)
 static void choose_target(const char *call)
 {
     if (g_welcome_dirty) {
-        char keys[160] = "m:";
-        al_cat(keys, g_greeting, sizeof keys);
-        send_set(keys);
+        send_set("m", g_greeting, 0, 0, 0, 0);
     }
     char c[16];
     unsigned k = 0;
@@ -4755,13 +4759,11 @@ static void migrate_point(void)
     kv_put_bool("migrated", 1);
     al_cpy(g_target, g_dev, sizeof g_target);
     target_load();
-    char keys[CI_WIRE_MAX] = "tag:", tag[64], ref[64];
+    char tag[64], ref[64];
     tag_value(tag, sizeof tag);
-    al_cat(keys, tag, sizeof keys);
     ci_ref_of(g_badge, ref, sizeof ref);
-    if (ref[0]) { al_cat(keys, " file:", sizeof keys); al_cat(keys, ref, sizeof keys); }
     g_welcome_dirty = g_greeting[0] != 0;
-    send_set(keys);
+    send_set("tag", tag, "file", ref, 0, 0);
 }
 
 /* ── the page ─────────────────────────────────────────────────────────── */
@@ -5128,14 +5130,12 @@ static void on_command(void)
         /* Nobody is looking: stop following the station table (8.31). */
         if (g_page_seen) { sub("core.monitor", 0); g_page_seen = 0; }
         if (g_welcome_dirty) {
-            char keys[160] = "m:";
-            al_cat(keys, g_greeting, sizeof keys);
-            send_set(keys);
+            send_set("m", g_greeting, 0, 0, 0, 0);
         }
         return;
     }
     if (al_eq(cmd, "set_bot") || al_eq(cmd, "set_local") || al_eq(cmd, "save_type")) {
-        char v[24], keys[96] = "tag:", tag[64];
+        char v[24], tag[64];
         if (al_eq(cmd, "set_bot")) {
             al_json(g_buf, "bot_on", v, sizeof v);
             g_bot_on = al_eq(v, "true");
@@ -5159,8 +5159,7 @@ static void on_command(void)
             al_cpy(g_ptype, ci_place(v) ? v : "", sizeof g_ptype);
         }
         tag_value(tag, sizeof tag);
-        al_cat(keys, tag, sizeof keys);
-        send_set(keys);
+        send_set("tag", tag, 0, 0, 0, 0);
         push_station();
         push_map();
         return;

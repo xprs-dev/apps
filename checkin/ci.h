@@ -6,8 +6,11 @@
  * Nothing here is new to XPRS. The ask is an operator-defined command
  * (XPRS.md 11: what a cmd: word means is agreed between the two stations),
  * the certificate is that command's t:result (11.1), and every key on it is
- * one the format already has. The wapp builds a wire UNSIGNED and the core
- * signs it, so a builder leaves room for " sig:" and 60 characters.
+ * one the format already has. A builder gives the packet's JSON form
+ * (XPRS.md 4.10, sdk/wapp_xprs.h) to hal_xprs_send and the core writes,
+ * signs and airs the wire; a wapp never reads or writes wire text. What a
+ * packet takes on the air is counted as it is built (ci_put), so a builder
+ * still leaves room for " sig:" and 60 characters.
  */
 #ifndef CHECKIN_CI_H
 #define CHECKIN_CI_H
@@ -22,6 +25,10 @@
 #define CI_EVENT_MAX      600
 #define CI_SIG_ROOM       65
 #define CI_WIRE_UNSIGNED  (CI_WIRE_MAX - CI_SIG_ROOM)
+/* Room for a packet's JSON form: one packet, and an event with its words
+ * (escaping can lengthen them). */
+#define CI_PKT_MAX        640
+#define CI_EVENT_PKT      1600
 
 /* How old an ask may be when it arrives (11.4's window), and how far ahead
  * of our clock it may claim to be (a phone's clock is not a GNSS clock). */
@@ -84,8 +91,17 @@ int ci_read_ask(const char *row, ci_ask_t *a);
 int ci_decide(const ci_ask_t *a, const ci_rules_t *r,
               unsigned long long now, int checked_today);
 
-/* The ask: t:command f:<me> d:<station> ts: cmd:checkin scope:<local|regional>.
- * Length, or -1 when it would not fit signed. */
+/* Append "key":"value" to the packet [out] being built (pkt_put) and add to
+ * [*air] what it takes on the air: the key, its colon, its value and the
+ * space before it. An empty value is skipped (an absent key). The count is
+ * how a builder knows the packet still fits signed. */
+void ci_put(char *out, unsigned cap, unsigned *air, const char *key, const char *value);
+
+/* Every builder below writes the packet's JSON form into [out] and returns
+ * its length, or -1.
+ *
+ * The ask: t:command f:<me> d:<station> ts: cmd:checkin scope:<local|regional>.
+ * -1 when it would not fit signed. */
 int ci_build_ask(char *out, unsigned cap, const char *me, const char *station,
                  unsigned long long now, const char *scope);
 
@@ -102,8 +118,9 @@ int ci_build_result(char *out, unsigned cap, const char *me, const ci_ask_t *a,
                     unsigned long long now, int code, const char *file,
                     const char *title, const char *pos);
 
-/* Read a heard t:result wire. 1 when it is one. */
-int ci_read_cert(const char *wire, ci_cert_t *c);
+/* Read a heard t:result: a row carrying "packet", or the packet object
+ * itself. 1 when it is one. */
+int ci_read_cert(const char *pkt, ci_cert_t *c);
 
 /* The bearer word as a link: value (15.6.1): ble5 is ble; anything not on
  * the air or a local network gives "". */
@@ -166,8 +183,9 @@ extern const ci_place_t ci_places[];
 extern const unsigned ci_places_n;
 /* The kind named [id], or 0. */
 const ci_place_t *ci_place(const char *id);
-/* The kind of place a check-in point's wire says, "" when none. */
-void ci_point_type(const char *wire, char *out, unsigned cap);
+/* The kind of place a check-in point says (a row carrying "packet", or the
+ * packet object), "" when none. */
+void ci_point_type(const char *pkt, char *out, unsigned cap);
 
 /* Time in range: a visit is [start]..[last], 0..0 when none is open.
  * [heard_at] is when the station was last heard (0: not heard), [now] the

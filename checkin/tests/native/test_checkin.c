@@ -16,8 +16,12 @@ extern uint64_t g_now;
 extern int32_t g_lat, g_lon;
 extern char g_said[512][4096];
 extern int g_said_n;
-extern char g_aired[64][300];
+extern char g_aired[64][1600];
+extern char g_aired_id[64][8];
 extern int g_aired_n;
+extern int g_aired_not_json;
+int mock_wire(const char *json, char *out, unsigned cap);
+void mock_id(const char *json, char out[7]);
 extern char g_msg_to[16], g_msg_text[200];
 extern int g_msg_n;
 extern char g_fetched[16][96];
@@ -47,48 +51,69 @@ static void as(const char *call) { snprintf(g_mock_call, sizeof g_mock_call, "%s
 static void cmd(const char *json) { snprintf(g_cmd, sizeof g_cmd, "%s", json); module_handle_event(); }
 static void event(const char *topic, const char *json) { mock_event(topic, json); module_handle_event(); }
 
+/* What the wapp last handed the core: a packet in its JSON form. */
 static const char *last_aired(void) { return g_aired_n ? g_aired[g_aired_n - 1] : ""; }
+/* Its section 5 identifier, as the core gave it back. */
+static const char *last_id(void) { return g_aired_n ? g_aired_id[g_aired_n - 1] : ""; }
+/* 1 when packet [p] (JSON form) has [key] equal to [v]. */
+static int P(const char *p, const char *key, const char *v)
+{
+    char b[1200];
+    return pkt_get(p, key, b, sizeof b) && !strcmp(b, v);
+}
+/* How long packet [p] is on the air, by the mock core's encoding. */
+static unsigned air_len(const char *p)
+{
+    char w[4096];
+    return mock_wire(p, w, sizeof w) ? (unsigned)strlen(w) : 0;
+}
 static int said(const char *needle)
 {
     for (int i = 0; i < g_said_n; i++) if (strstr(g_said[i], needle)) return 1;
     return 0;
 }
 
-/* The row the core publishes on xprs.command for [wire]. */
-static void ask_row(char *out, unsigned cap, const char *wire, const char *sig,
+/* The row the core publishes on xprs.command for packet [pkt]. */
+static void ask_row(char *out, unsigned cap, const char *pkt, const char *sig,
                     const char *bearer, int in_range, const char *via)
 {
     char id[7], from[16] = "", to[16] = "", ts[24] = "", scope[12] = "global";
-    al_id(wire, al_len(wire), id);
-    al_field(wire, "f", from, sizeof from);
-    al_field(wire, "d", to, sizeof to);
-    al_field(wire, "ts", ts, sizeof ts);
-    al_field(wire, "scope", scope, sizeof scope);
+    mock_id(pkt, id);
+    pkt_get(pkt, "f", from, sizeof from);
+    pkt_get(pkt, "d", to, sizeof to);
+    pkt_get(pkt, "ts", ts, sizeof ts);
+    if (!pkt_get(pkt, "scope", scope, sizeof scope)) strcpy(scope, "global");
     snprintf(out, cap,
              "{\"id\":\"%s\",\"type\":\"command\",\"from\":\"%s\",\"to\":\"%s\",\"ts\":\"%s\","
              "\"forUs\":true,\"scope\":\"%s\",\"inRange\":%s,\"bearer\":\"%s\",\"rssi\":-61,"
-             "\"via\":\"%s\",\"sig\":\"%s\",\"wire\":\"%s\"}",
-             id, from, to, ts, scope, in_range ? "true" : "false", bearer, via, sig, wire);
+             "\"via\":\"%s\",\"sig\":\"%s\",\"packet\":%s}",
+             id, from, to, ts, scope, in_range ? "true" : "false", bearer, via, sig, pkt);
 }
 
-static void result_row(char *out, unsigned cap, const char *wire)
+static void result_row(char *out, unsigned cap, const char *pkt)
 {
     char id[7], from[16] = "";
-    al_id(wire, al_len(wire), id);
-    al_field(wire, "f", from, sizeof from);
+    mock_id(pkt, id);
+    pkt_get(pkt, "f", from, sizeof from);
     snprintf(out, cap,
              "{\"id\":\"%s\",\"type\":\"result\",\"from\":\"%s\",\"forUs\":true,"
-             "\"bearer\":\"ble\",\"sig\":\"verified\",\"wire\":\"%s\"}", id, from, wire);
+             "\"bearer\":\"ble\",\"sig\":\"verified\",\"packet\":%s}", id, from, pkt);
+}
+
+/* A history row the archive hands back for packet [pkt]. */
+static void hist_row(char *out, unsigned cap, const char *id, const char *pkt)
+{
+    snprintf(out, cap, "{\"id\":\"%s\",\"type\":\"event\",\"packet\":%s}", id, pkt);
 }
 
 static void test_rules(void)
 {
     char w[700];
     int n = ci_build_ask(w, sizeof w, "X1CHSR", "X3STN1", 1786960000ULL, "local");
-    CHECK(n > 0 && !strcmp(w, "t:command f:X1CHSR d:X3STN1 ts:2026-08-17_09:46:40 cmd:checkin scope:local"),
-          "the ask is an ordinary command");
+    CHECK(n > 0 && !strcmp(w, "{\"t\":\"command\",\"f\":\"X1CHSR\",\"d\":\"X3STN1\",\"ts\":\"2026-08-17_09:46:40\",\"cmd\":\"checkin\",\"scope\":\"local\"}"),
+          "the ask is an ordinary command, in its JSON form");
     ci_build_ask(w, sizeof w, "X1CHSR", "X3STN1", 1786960000ULL, "global");
-    CHECK(strstr(w, "scope:local") != 0, "no ask wider than regional is ever built");
+    CHECK(P(w, "scope", "local"), "no ask wider than regional is ever built");
 
     ci_ask_t a;
     memset(&a, 0, sizeof a);
@@ -119,21 +144,22 @@ static void test_rules(void)
     strcpy(a.bearer, "lora"); strcpy(a.via, "X3RLY7"); a.rssi = -112;
     n = ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_OK,
                         "file:Uc3nRw8kFa5xPd1qGz7mYb0tJe6vHs2iLoA9XfCqK4E.png", "field-day", "38.7071,-9.1393");
-    CHECK(n > 0 && n <= CI_WIRE_UNSIGNED, "the certificate fits once signed");
-    CHECK(strstr(w, "t:result f:X3STN1 d:X1CHSR ts:2026-08-17_09:46:41 r:abc123 code:200 scope:regional link:lora pos:38.7071,-9.1393 route:X3RLY7 file:") == w,
+    CHECK(n > 0 && air_len(w) <= CI_WIRE_UNSIGNED, "the certificate fits once signed");
+    CHECK(strstr(w, "{\"t\":\"result\",\"f\":\"X3STN1\",\"d\":\"X1CHSR\",\"ts\":\"2026-08-17_09:46:41\",\"r\":\"abc123\",\"code\":\"200\","
+                    "\"scope\":\"regional\",\"link\":\"lora\",\"pos\":\"38.7071,-9.1393\",\"route\":\"X3RLY7\",\"file\":") == w,
           "the head, the radio and the place first");
     CHECK(ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_OK, REF, "", "") < 0 &&
           ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_OK, REF, "", "91,0") < 0,
           "no certificate without a valid place");
     n = ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_OK,
                         "file:Uc3nRw8kFa5xPd1qGz7mYb0tJe6vHs2iLoA9XfCqK4E.png", "field-day", "38.7071,-9.1393");
-    CHECK(strstr(w, " route:X3RLY7 file:") != 0, "the relays always, then the badge");
+    CHECK(strstr(w, "\"route\":\"X3RLY7\",\"file\":") != 0, "the relays always, then the badge");
     {
         ci_ask_t d = a;
         d.via[0] = 0;
-        char w2[300];
+        char w2[800];
         ci_build_result(w2, sizeof w2, "X3STN1", &d, 1786960001ULL, CI_OK, REF, "field-day", "38.7071,-9.1393");
-        CHECK(strstr(w2, " title:field-day") != 0, "the event when it fits");
+        CHECK(P(w2, "title", "field-day"), "the event when it fits");
     }
     ci_cert_t c;
     CHECK(ci_read_cert(w, &c) && c.code == 200 && !strcmp(c.r, "abc123") && !strcmp(c.link, "lora")
@@ -141,10 +167,11 @@ static void test_rules(void)
     CHECK(!strcmp(ci_grade(c.link, c.route), "relayed"), "through a relay");
     CHECK(!strcmp(ci_grade("ble", ""), "local") && !strcmp(ci_grade("lora", ""), "regional"), "grades");
 
-    n = ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_REFUSED, REF, "x", "1,2");
-    CHECK(n > 0 && !strstr(w, "link:") && !strstr(w, "file:") && strstr(w, "code:403"), "a refusal says only no");
-
     char pn[40];
+    n = ci_build_result(w, sizeof w, "X3STN1", &a, 1786960001ULL, CI_REFUSED, REF, "x", "1,2");
+    CHECK(n > 0 && !pkt_get(w, "link", pn, sizeof pn) && !pkt_get(w, "file", pn, sizeof pn) && P(w, "code", "403"),
+          "a refusal says only no");
+
     long la = 0, lo = 0;
     CHECK(wst_pos_parse("38.7071,-9.1393", &la, &lo) && la == 387071000L && lo == -91393000L, "a position reads");
     CHECK(!wst_pos_ok("38.7") && !wst_pos_ok("x,y") && !wst_pos_ok("12,190") && !wst_pos_ok("-90.5,0") && wst_pos_ok("-33,151.2"),
@@ -193,20 +220,26 @@ static void test_rules(void)
     memset(m, 'a', 150); m[150] = 0;
     n = ci_build_event(w, sizeof w, "X3STN1", 1786960000ULL, "38.7071,-9.1393", "Field Day",
                        1786960000ULL, 1786960000ULL + 86400, REF, m);
-    CHECK(n > CI_WIRE_UNSIGNED && strstr(w, "tag:checkin") && strstr(w, "title:field-day")
-          && strstr(w, REF) && strstr(w, "pos:38.7071,-9.1393") && !strstr(w, "since:") && strstr(w, m),
+    CHECK(n > 0 && air_len(w) > CI_WIRE_UNSIGNED && P(w, "tag", "checkin") && P(w, "title", "field-day")
+          && P(w, "file", REF) && P(w, "pos", "38.7071,-9.1393") && !strstr(w, "\"since\"") && P(w, "m", m),
           "an event keeps all its words: the core airs a long one as parts (6.6)");
     n = ci_build_badge(w, sizeof w, "X3STN1", 1786960000ULL, REF, 640);
-    CHECK(n > 0 && strstr(w, "t:file f:X3STN1") && strstr(w, " size:640B") && strstr(w, REF), "the badge's description");
+    CHECK(n > 0 && P(w, "t", "file") && P(w, "f", "X3STN1") && P(w, "size", "640B") && P(w, "file", REF) &&
+          P(w, "m", "Check-in badge"), "the badge's description");
 }
 
 /* The station's answer to the owner's last setting, as the core hands it. */
 static void answer_set(const char *station, const char *code, const char *keys)
 {
-    char id[8], w[300], row_[1024];
-    snprintf(id, sizeof id, "%s", g_set_id);
-    snprintf(w, sizeof w, "t:result f:%s d:X1OWNR ts:2026-08-17_09:46:41 r:%s code:%s%s%s",
-             station, id, code, keys[0] ? " " : "", keys);
+    char w[300] = "", row_[1024];
+    pkt_put(w, sizeof w, "t", "result");
+    pkt_put(w, sizeof w, "f", station);
+    pkt_put(w, sizeof w, "d", "X1OWNR");
+    pkt_put(w, sizeof w, "ts", "2026-08-17_09:46:41");
+    pkt_put(w, sizeof w, "r", g_set_id);
+    pkt_put(w, sizeof w, "code", code);
+    if (!strncmp(keys, "tag:", 4)) pkt_put(w, sizeof w, "tag", keys + 4);
+    pkt_end(w, sizeof w);
     result_row(row_, sizeof row_, w);
     event("xprs.result", row_);
 }
@@ -230,8 +263,8 @@ static void test_station(void)
 
     mock_clear();
     cmd("{\"command\":\"set_bot\",\"bot_on\":true}");
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "t:command f:X1OWNR d:X3STN1 ") &&
-          strstr(last_aired(), " cmd:set tag:checkin,in-person m:Welcome to the hill, 73!"),
+    CHECK(g_aired_n == 1 && strstr(last_aired(), "{\"t\":\"command\",\"f\":\"X1OWNR\",\"d\":\"X3STN1\",") == last_aired() &&
+          strstr(last_aired(), ",\"cmd\":\"set\",\"tag\":\"checkin,in-person\",\"m\":\"Welcome to the hill, 73!\"}"),
           "on: its owner's cmd:set to this device's station, the welcome riding last");
     CHECK(mock_subscribed("xprs.result"), "and the answer is listened for");
     mock_clear();
@@ -241,11 +274,11 @@ static void test_station(void)
 
     mock_clear();
     cmd("{\"command\":\"set_local\",\"local_only\":false}");
-    CHECK(strstr(last_aired(), " cmd:set tag:checkin") && !strstr(last_aired(), "in-person") &&
-          !strstr(last_aired(), " m:"), "LoRa range too: the labels again, the welcome already sent");
+    CHECK(P(last_aired(), "cmd", "set") && P(last_aired(), "tag", "checkin") &&
+          !strstr(last_aired(), "\"m\":"), "LoRa range too: the labels again, the welcome already sent");
     answer_set("X3STN1", "200", "tag:checkin");
     cmd("{\"command\":\"save_type\",\"place_type\":\"park\"}");
-    CHECK(strstr(last_aired(), " cmd:set tag:checkin,park") != 0, "the kind of place is a label");
+    CHECK(P(last_aired(), "cmd", "set") && P(last_aired(), "tag", "checkin,park"), "the kind of place is a label");
     answer_set("X3STN1", "200", "tag:checkin,park");
 
     mock_clear();
@@ -253,8 +286,8 @@ static void test_station(void)
     {
         int pub = 0, set = 0;
         for (int i = 0; i < g_aired_n; i++) {
-            if (strstr(g_aired[i], "t:file f:X1OWNR") && strstr(g_aired[i], REF)) pub = 1;
-            if (strstr(g_aired[i], "d:X3STN1") && strstr(g_aired[i], " cmd:set file:") && strstr(g_aired[i], REF)) set = 1;
+            if (P(g_aired[i], "t", "file") && P(g_aired[i], "f", "X1OWNR") && P(g_aired[i], "file", REF)) pub = 1;
+            if (P(g_aired[i], "d", "X3STN1") && P(g_aired[i], "cmd", "set") && P(g_aired[i], "file", REF)) set = 1;
         }
         CHECK(pub, "the badge is published by this device");
         CHECK(set, "and the station is given its reference, never its bytes");
@@ -272,9 +305,9 @@ static void test_station(void)
     {
         int saw_event = 0, set = 0;
         for (int i = 0; i < g_aired_n; i++) {
-            if (strstr(g_aired[i], "t:event") && strstr(g_aired[i], "tag:checkin") &&
-                strstr(g_aired[i], "title:field-day-2026") && strstr(g_aired[i], EREF)) saw_event = 1;
-            if (strstr(g_aired[i], " cmd:set title:field-day-2026 until:") && strstr(g_aired[i], EREF)) set = 1;
+            if (P(g_aired[i], "t", "event") && P(g_aired[i], "tag", "checkin") &&
+                P(g_aired[i], "title", "field-day-2026") && P(g_aired[i], "file", EREF)) saw_event = 1;
+            if (strstr(g_aired[i], "\"cmd\":\"set\",\"title\":\"field-day-2026\",\"until\":") && P(g_aired[i], "file", EREF)) set = 1;
         }
         CHECK(saw_event, "the event is announced, tagged, with its badge's hash");
         CHECK(set, "and the station carries its title and badge while it runs");
@@ -293,15 +326,14 @@ static void test_station(void)
     CHECK(said("\"field\":\"share_location__hidden\",\"value\":true"), "its place is its own to share");
     mock_clear();
     cmd("{\"command\":\"set_bot\",\"bot_on\":true}");
-    CHECK(strstr(last_aired(), "d:X3ROOF") && strstr(last_aired(), " cmd:set tag:checkin,in-person"),
+    CHECK(P(last_aired(), "d", "X3ROOF") && P(last_aired(), "cmd", "set") && P(last_aired(), "tag", "checkin,in-person"),
           "set from here, wherever it is");
     answer_set("X3ROOF", "403", "");
     CHECK(said("only its owners may change it"), "a station that is not the person's says so");
     cmd("{\"command\":\"set_bot\",\"bot_on\":true}");
     {
-        char id[7], row_[200];
-        al_id(last_aired(), al_len(last_aired()), id);
-        snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", id);
+        char row_[200];
+        snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", last_id());
         mock_clear();
         event("xprs.status.tx", row_);
         CHECK(said("X3ROOF did not answer"), "and one out of reach is reported, not waited on");
@@ -331,8 +363,8 @@ static void test_migration(void)
     hal_kv_set("X3OLDD.bot", 10, "", 0);
     mock_clear();
     module_init();
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3OLDD") &&
-          strstr(last_aired(), " cmd:set tag:checkin,coffee,in-person") && strstr(last_aired(), " m:Hi"),
+    CHECK(g_aired_n == 1 && P(last_aired(), "d", "X3OLDD") && P(last_aired(), "cmd", "set") &&
+          P(last_aired(), "tag", "checkin,coffee,in-person") && P(last_aired(), "m", "Hi"),
           "the old settings, given to the station");
     answer_set("X3OLDD", "200", "tag:checkin,coffee,in-person");
     mock_clear();
@@ -344,7 +376,7 @@ static void test_migration(void)
 
 static void test_chaser(void)
 {
-    char row_[4096], ask[300], cert[300];
+    char row_[4096], ask[800], cert[800];
     g_now += 3 * 86400;                      /* another day: the guestbook allows again */
     as("X1CHSR");
     mock_clear();
@@ -391,7 +423,7 @@ static void test_chaser(void)
 
     mock_clear();
     cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3STN1\"}");
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "cmd:checkin scope:local") && strstr(last_aired(), "d:X3STN1"),
+    CHECK(g_aired_n == 1 && P(last_aired(), "cmd", "checkin") && P(last_aired(), "scope", "local") && P(last_aired(), "d", "X3STN1"),
           "the ask goes to the core");
     snprintf(ask, sizeof ask, "%s", last_aired());
     CHECK(mock_subscribed("xprs.result") && mock_subscribed("xprs.status.tx"), "listening while it is out");
@@ -413,7 +445,8 @@ static void test_chaser(void)
     hal_event_unsubscribe("xprs.status.tx", 14);
     hal_event_unsubscribe("xprs.message", 12);
     module_init();
-    CHECK(mock_subscribed("xprs.result") && pend_find(g_pend[0].id) == 0 && !strcmp(g_pend[0].station, "X3STN1"),
+    CHECK(mock_subscribed("xprs.result") && pend_find(g_pend[0].id) == 0 && !strcmp(g_pend[0].station, "X3STN1") &&
+          P(g_pend[0].pkt, "cmd", "checkin"),
           "an ask out survives the engine that sent it");
 
     /* The core carries it to the station, which certifies it (its own
@@ -451,15 +484,21 @@ static void test_chaser(void)
 
     /* A certificate that names no place is not a check-in. */
     {
-        char forged_ask[300], noplace[300], row2[4096];
+        char forged_ask[800], noplace[800], row2[4096];
         ci_build_ask(forged_ask, sizeof forged_ask, "X1CHSR", "X3NOPL", g_now, "local");
         snprintf(g_stations, sizeof g_stations,
                  "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3NOPL\",\"title\":\"X3NOPL\",\"kind\":\"station\",\"heard\":{\"ble\":4}}]}]");
         cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3NOPL\"}");
-        char aid[7];
-        al_id(last_aired(), al_len(last_aired()), aid);
-        snprintf(noplace, sizeof noplace,
-                 "t:result f:X3NOPL d:X1CHSR ts:2026-08-20_09:46:41 r:%s code:200 scope:local link:ble", aid);
+        noplace[0] = 0;
+        pkt_put(noplace, sizeof noplace, "t", "result");
+        pkt_put(noplace, sizeof noplace, "f", "X3NOPL");
+        pkt_put(noplace, sizeof noplace, "d", "X1CHSR");
+        pkt_put(noplace, sizeof noplace, "ts", "2026-08-20_09:46:41");
+        pkt_put(noplace, sizeof noplace, "r", last_id());
+        pkt_put(noplace, sizeof noplace, "code", "200");
+        pkt_put(noplace, sizeof noplace, "scope", "local");
+        pkt_put(noplace, sizeof noplace, "link", "ble");
+        pkt_end(noplace, sizeof noplace);
         mock_clear();
         result_row(row2, sizeof row2, noplace);
         event("xprs.result", row2);
@@ -478,22 +517,24 @@ static void test_chaser(void)
 
     /* The evidence. */
     char id[7];
-    al_id(ask, al_len(ask), id);
+    mock_id(ask, id);
     char tap[96];
     /* What the archive keeps of the station: its event's announcement and
      * its check-in point, with their words. */
     {
-        static char evw[700], ptw[400];
+        static char evw[1600], ptw[1600], r1[1700], r2[1700];
         ci_build_event(evw, sizeof evw, "X3STN1", g_now - 3600, "38.7071,-9.1393", "Field Day 2026",
                        0, g_now + 6 * 86400ULL, EREF, "On the hill all weekend");
         ci_build_event(ptw, sizeof ptw, "X3STN1", g_now - 60, "38.7071,-9.1393", CI_POINT_TITLE,
                        0, g_now + 3600, "", "Hilltop shack, ring the bell");
-        snprintf(g_history, sizeof g_history, "[{\"id\":\"ev0001\",\"wire\":\"%s\"},{\"id\":\"pt0001\",\"wire\":\"%s\"}]", evw, ptw);
+        hist_row(r1, sizeof r1, "ev0001", evw);
+        hist_row(r2, sizeof r2, "pt0001", ptw);
+        snprintf(g_history, sizeof g_history, "[%s,%s]", r1, r2);
     }
     snprintf(tap, sizeof tap, "{\"command\":\"log_tap\",\"log_id\":\"%s\"}", id);
     mock_clear();
     cmd(tap);
-    CHECK(said("The station's signed reply") && said("cmd:checkin") && said("code:200"),
+    CHECK(said("The station's signed reply") && said("\\\"cmd\\\":\\\"checkin\\\"") && said("\\\"code\\\":\\\"200\\\""),
           "the entry shows both packets");
     CHECK(said("\"field\":\"e_place\",\"value\":{\"lat\":38.7071,\"lon\":-9.1393,\"label\":\"X3STN1\"}"),
           "the entry shows where it was on a small map");
@@ -640,7 +681,7 @@ static void test_chaser(void)
     snprintf(g_stations, sizeof g_stations,
              "[{\"title\":\"Heard over the air (1)\",\"items\":[{\"id\":\"X3MUTE\",\"title\":\"X3MUTE\",\"kind\":\"station\",\"heard\":{\"lan\":4}}]}]");
     cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3MUTE\"}");
-    al_id(last_aired(), al_len(last_aired()), id);
+    snprintf(id, sizeof id, "%s", last_id());
     char st[160];
     snprintf(st, sizeof st, "{\"id\":\"%s\",\"peer\":\"X3MUTE\",\"state\":\"unanswered\"}", id);
     event("xprs.status.tx", st);
@@ -652,7 +693,7 @@ static void test_chaser(void)
     /* Stations giving check-ins that share where they are: listed nearest
      * first, pinned green, and their details carry coordinates to copy. */
     {
-        char ev[400];
+        char ev[800], r1[1000], r2[1000];
         g_lat = 387071000; g_lon = -91393000;          /* the visitor is here */
         ci_build_event(ev, sizeof ev, "X3PNT1", g_now - 60, "38.7161,-9.1393", CI_POINT_TITLE,
                        g_now - 60, g_now + 7200, "", "Rooftop station, ask at the bar");
@@ -660,9 +701,9 @@ static void test_chaser(void)
          * type (heard here or replayed by an archiver), and the wapp reads it. */
         CHECK(strstr(g_followed_kind, "event") && mock_subscribed("xprs.event"),
               "check-in events are followed, and listened for to redraw");
-        char evrow[600];
-        snprintf(g_history, sizeof g_history, "[{\"id\":\"aa11bb\",\"wire\":\"%s\"}]", ev);
-        snprintf(evrow, sizeof evrow, "{\"id\":\"aa11bb\",\"type\":\"event\",\"wire\":\"%s\"}", ev);
+        char evrow[1000];
+        hist_row(evrow, sizeof evrow, "aa11bb", ev);
+        snprintf(g_history, sizeof g_history, "[%s]", evrow);
         event("xprs.event", evrow);
         mock_clear();
         cmd("{\"command\":\"events_refresh\"}");
@@ -685,10 +726,12 @@ static void test_chaser(void)
         CHECK(said("\"copy\":\"38.7161,-9.1393\""), "the pin opens the same details");
         /* An event's pin opens its sheet too, and Show on map goes there. */
         {
-            char fd[400], hist[1400];
+            char fd[800], hist[2400];
             ci_build_event(fd, sizeof fd, "X3EVT1", g_now - 30, "38.7300,-9.1500", "Hill Day",
                            g_now - 30, g_now + 3600, "", "Bring a radio");
-            snprintf(hist, sizeof hist, "[{\"id\":\"ee33ff\",\"wire\":\"%s\"},{\"id\":\"aa11bb\",\"wire\":\"%s\"}]", fd, ev);
+            hist_row(r1, sizeof r1, "ee33ff", fd);
+            hist_row(r2, sizeof r2, "aa11bb", ev);
+            snprintf(hist, sizeof hist, "[%s,%s]", r1, r2);
             strcpy(g_history, hist);
             mock_clear();
             cmd("{\"command\":\"marker_tap\",\"id\":\"ev:ee33ff\"}");
@@ -700,15 +743,16 @@ static void test_chaser(void)
             mock_clear();
             cmd("{\"command\":\"events_tap\",\"events_id\":\"ee33ff\"}");
             CHECK(said("\"title\":\"Hill Day\""), "the Explore row opens it as well");
-            snprintf(hist, sizeof hist, "[{\"id\":\"aa11bb\",\"wire\":\"%s\"}]", ev);
+            snprintf(hist, sizeof hist, "[%s]", r2);
             strcpy(g_history, hist);
         }
         /* It closes: it leaves the list. */
-        char closing[400];
+        char closing[800];
         ci_build_event(closing, sizeof closing, "X3PNT1", g_now, "38.7161,-9.1393", CI_POINT_TITLE,
                        g_now, g_now + 60, "", "");
-        snprintf(g_history, sizeof g_history,
-                 "[{\"id\":\"cc22dd\",\"wire\":\"%s\"},{\"id\":\"aa11bb\",\"wire\":\"%s\"}]", closing, ev);
+        hist_row(r1, sizeof r1, "cc22dd", closing);
+        hist_row(r2, sizeof r2, "aa11bb", ev);
+        snprintf(g_history, sizeof g_history, "[%s,%s]", r1, r2);
         g_now += 120;
         mock_clear();
         cmd("{\"command\":\"events_refresh\"}");
@@ -780,7 +824,7 @@ static void station_answer(const char *station, const char *ask, char *cert, uns
 
 static int round_trip(const char *chaser, const char *station, int automatic)
 {
-    char row_[4096], ask[300], cert[300];
+    char row_[4096], ask[800], cert[800];
     as(chaser);
     int before = g_aired_n;
     if (!automatic) {
@@ -793,7 +837,7 @@ static int round_trip(const char *chaser, const char *station, int automatic)
     station_answer(station, ask, cert, sizeof cert);
     result_row(row_, sizeof row_, cert);
     event("xprs.result", row_);
-    return strstr(cert, "code:200") != 0;
+    return P(cert, "code", "200");
 }
 
 static void heard_ble(const char *call, int age)
@@ -828,13 +872,13 @@ static void test_place_rules(void)
     ci_span(t, sizeof t, 130 * 86400);      CHECK(!strcmp(t, "4 mo 1 wk"), "months and weeks");
     ci_span(t, sizeof t, 31 * 86400 + 3600); CHECK(!strcmp(t, "1 mo 1 d"), "a month and the days left");
 
-    char w[400], k[24];
+    char w[800], k[24];
     int n = ci_build_point(w, sizeof w, "X3CAFE", g_now, "38.7100,-9.1400", g_now + 3600, "", "By the river", "coffee");
-    CHECK(n > 0 && strstr(w, "title:check-ins-open tag:checkin,coffee "), "the kind rides on tag:, no new word");
+    CHECK(n > 0 && strstr(w, "\"title\":\"check-ins-open\",\"tag\":\"checkin,coffee\","), "the kind rides on tag:, no new word");
     ci_point_type(w, k, sizeof k);
     CHECK(!strcmp(k, "coffee"), "and is read back");
     ci_build_point(w, sizeof w, "X3CAFE", g_now, "38.7100,-9.1400", g_now + 3600, "", "", "spaceship");
-    CHECK(strstr(w, "tag:checkin ") != 0, "a kind not on the list is left out");
+    CHECK(P(w, "tag", "checkin"), "a kind not on the list is left out");
     CHECK(ci_places_n >= 50 && ci_place("campsite") && ci_place("boat") && ci_place("car") && ci_place("bus"),
           "some fifty kinds, the moving ones too");
     CHECK(!ci_place("event") && !ci_place("badge") && !ci_place("auto"),
@@ -854,13 +898,13 @@ static void test_places(void)
     {
         /* The station says what kind of place it is on its check-in point,
          * and the visitor's archive holds that announcement. */
-        char w[400], hist[900];
+        char w[800], row1[1000];
         int n = ci_build_point(w, sizeof w, "X3CAFE", g_now, "38.7071,-9.1393",
                                g_now + 3600, "", "", "coffee");
-        CHECK(n > 0 && strstr(w, "title:check-ins-open tag:checkin,coffee") != 0,
+        CHECK(n > 0 && P(w, "title", "check-ins-open") && P(w, "tag", "checkin,coffee"),
               "the station says what kind of place it is on its check-in point");
-        snprintf(hist, sizeof hist, "[{\"id\":\"cf0001\",\"wire\":\"%s\"}]", w);
-        strcpy(g_history, hist);
+        hist_row(row1, sizeof row1, "cf0001", w);
+        snprintf(g_history, sizeof g_history, "[%s]", row1);
     }
 
     /* The first check-in is asked by hand. */
@@ -904,10 +948,10 @@ static void test_places(void)
     mock_clear();
     as("X1CHSR");
     module_tick();
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "cmd:checkin") && strstr(last_aired(), "d:X3CAFE") &&
+    CHECK(g_aired_n == 1 && P(last_aired(), "cmd", "checkin") && P(last_aired(), "d", "X3CAFE") &&
           !said("Asking X3CAFE"), "in reach the next day: asked automatically, quietly");
     {
-        char row_[4096], ask[300], cert[300];
+        char row_[4096], ask[800], cert[800];
         snprintf(ask, sizeof ask, "%s", last_aired());
         station_answer("X3CAFE", ask, cert, sizeof cert);
         mock_clear();
@@ -1017,16 +1061,15 @@ static void test_contacts(void)
 
     mock_clear();
     cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3HOME\"}");
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3HOME") && strstr(last_aired(), "scope:local"),
+    CHECK(g_aired_n == 1 && P(last_aired(), "d", "X3HOME") && P(last_aired(), "scope", "local"),
           "it is asked all the same: it may give check-ins");
     CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME' AND link = 'lan'", 0, "n") == 1,
           "the contact is kept at once, with its link");
     CHECK(one_u("SELECT auto FROM spots WHERE call = 'X3HOME'", 0, "auto") == 1 && strstr(g_follow_list, "\"X3HOME\""),
           "followed: a place, counted by itself from now on");
     {
-        char id[7], row_[200];
-        al_id(last_aired(), al_len(last_aired()), id);
-        snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", id);
+        char row_[200];
+        snprintf(row_, sizeof row_, "{\"id\":\"%s\",\"state\":\"unanswered\"}", last_id());
         mock_clear();
         event("xprs.status.tx", row_);
         CHECK(!said("gives no check-ins"), "no answer from a followed station: no news, the visit and the day are kept");
@@ -1103,7 +1146,7 @@ static void test_contacts(void)
     heard_lan("X3HOME", 3);
     mock_clear();
     module_tick();
-    CHECK(g_aired_n == 1 && strstr(last_aired(), "d:X3HOME") && !said("Asking"), "followed: asked by itself, quietly, once");
+    CHECK(g_aired_n == 1 && P(last_aired(), "d", "X3HOME") && !said("Asking"), "followed: asked by itself, quietly, once");
     CHECK(one_u("SELECT COUNT(*) AS n FROM contacts WHERE station = 'X3HOME'", 0, "n") == 2, "and the day's contact kept by itself");
     memset(g_pend, 0, sizeof g_pend);
     mock_clear();
@@ -1122,13 +1165,13 @@ static void test_contacts(void)
     mock_clear();
     cmd("{\"command\":\"nearby_follow\",\"nearby_id\":\"X3DESK\"}");
     {
-        char row_[4096], ask[300], cert[300];
+        char row_[4096], ask[800], cert[800];
         ci_ask_t a;
         snprintf(ask, sizeof ask, "%s", last_aired());
         ask_row(row_, sizeof row_, ask, "verified", "lan", 1, "");
         CHECK(ci_read_ask(row_, &a) && ci_decide(&a, 0, g_now, 0) == CI_OK, "the station takes an ask heard on the LAN");
         ci_build_result(cert, sizeof cert, "X3DESK", &a, g_now, CI_OK, "", "", "38.7071,-9.1393");
-        CHECK(strstr(cert, " link:lan ") != 0, "its certificate says LAN");
+        CHECK(P(cert, "link", "lan"), "its certificate says LAN");
         mock_clear();
         result_row(row_, sizeof row_, cert);
         event("xprs.result", row_);
@@ -1262,6 +1305,7 @@ int main(void)
     test_places();
     test_contacts();
     test_score();
+    CHECK(g_aired_not_json == 0, "everything handed to hal_xprs_send was a packet's JSON form, never a wire");
     printf("%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

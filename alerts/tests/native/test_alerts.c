@@ -20,7 +20,8 @@
 
 extern char g_said[256][2048];
 extern int g_said_n;
-extern char g_aired[16][300];
+extern char g_aired[16][600];
+extern char g_aired_id[16][8];
 extern int g_aired_n;
 extern int32_t g_send_rc;
 extern char g_cmd[4096];
@@ -32,6 +33,7 @@ extern int g_subs_n;
 void mock_reset(void);
 void mock_kv_clear(void);
 void mock_event(const char *topic, const char *json);
+void mock_packet(const char *wire, char *out, unsigned cap);
 
 static int g_checks, g_fail;
 #define CHECK(c, ...) do { g_checks++; if (!(c)) { g_fail++; \
@@ -74,14 +76,45 @@ static void command(const char *json)
     module_handle_event();
 }
 
+/* A row as the host delivers it: the packet parsed by the core, its JSON
+ * form under "packet", and no wire. */
+static void row_of(char *row, unsigned cap, const char *id, const char *type, const char *wire)
+{
+    char pk[800];
+    mock_packet(wire, pk, sizeof pk);
+    snprintf(row, cap, "{\"id\":\"%s\",\"type\":\"%s\",\"packet\":%s,\"sig\":\"verified\"}",
+             id, type, pk);
+}
+
 static void heard(const char *topic, const char *id, const char *wire)
 {
     char row[1024];
-    snprintf(row, sizeof row,
-             "{\"id\":\"%s\",\"type\":\"%s\",\"sig\":\"verified\",\"wire\":\"%s\"}",
-             id, topic + 5, wire);
+    row_of(row, sizeof row, id, topic + 5, wire);
     mock_event(topic, row);
     module_handle_event();
+}
+
+/* A field of a packet the wapp aired, read from its JSON form. */
+static const char *aired(int i, const char *key)
+{
+    static char v[8][300];
+    static int r;
+    char *o = v[r++ % 8];
+    pkt_get(g_aired[i], key, o, 300);
+    return o;
+}
+
+/* What the aired packet's wire will take, counted from its fields the way
+ * the core writes it ("k:v", a space between): the 250-byte limit is the
+ * wire's. */
+static unsigned wire_size(const char *pkt)
+{
+    unsigned n = 0;
+    char k[24], v[300];
+    const char *q = pkt_obj(pkt);
+    while (q && (q = pkt_next(q, k, sizeof k, v, sizeof v)))
+        n += (n ? 1 : 0) + strlen(k) + 1 + strlen(v);
+    return n;
 }
 
 static void test_subscribes_both_topics(void)
@@ -133,17 +166,20 @@ static void test_post_a_warning(void)
     CHECK(strstr(said_last("post__hidden"), "false") != 0, "Post hidden on a good draft");
     CHECK(g_aired_n == 0, "aired before Post was pressed");
     command("{\"command\":\"post\"}");
-    CHECK(g_aired_n == 1, "aired %d wires", g_aired_n);
+    CHECK(g_aired_n == 1, "aired %d packets", g_aired_n);
     const char *w = g_aired[0];
-    CHECK(!strncmp(w, "t:warning f:X1ME77 kind:flood sev:danger scope:local ts:", 56),
-          "wire head: %s", w);
-    char ts[24], until[24];
-    al_field(w, "ts", ts, sizeof ts);
-    al_field(w, "until", until, sizeof until);
-    CHECK(al_epoch(until) - al_epoch(ts) == 7ULL * 86400ULL, "until is not a week on: %s", w);
-    CHECK(strlen(w) + 65 <= 250, "does not fit signed: %zu", strlen(w));
-    CHECK(!strstr(w, "pos:"), "a position without being asked: %s", w);
-    CHECK(strstr(w, " m:the lower car park floods") != 0, "message lost: %s", w);
+    /* The JSON form, keys in the old order; never wire text. */
+    static const char head[] = "{\"t\":\"warning\",\"f\":\"X1ME77\",\"kind\":\"flood\","
+                               "\"sev\":\"danger\",\"scope\":\"local\",\"ts\":";
+    CHECK(!strncmp(w, head, sizeof head - 1),
+          "packet head: %s", w);
+    CHECK(!strstr(w, "t:warning") && !strstr(w, " m:"), "wire text went to the host: %s", w);
+    CHECK(al_epoch(aired(0, "until")) - al_epoch(aired(0, "ts")) == 7ULL * 86400ULL,
+          "until is not a week on: %s", w);
+    CHECK(wire_size(w) + 65 <= 250, "does not fit signed: %u", wire_size(w));
+    CHECK(!aired(0, "pos")[0], "a position without being asked: %s", w);
+    CHECK(!strcmp(aired(0, "m"), "the lower car park floods"), "message lost: %s", w);
+    CHECK(g_nal == 1 && !strcmp(g_al[0].id, g_aired_id[0]), "own row not keyed on the core's id");
     const char *l = said_last("ui.people.set");
     CHECK(strstr(l, "\"Yours\"") && strstr(l, "Danger: flood") && strstr(l, "\"block\""),
           "own alert not shown at once, as itself: %s", l);
@@ -173,10 +209,8 @@ static void test_review_changes_one_answer(void)
     CHECK(strstr(said_last("ui.screen.open"), "\"Review\"") != 0, "did not come back to the review");
     CHECK(strstr(said_last("\"p_review\""), "1 month") != 0, "the change is not shown");
     command("{\"command\":\"post\"}");
-    char ts[24], until[24];
-    al_field(g_aired[0], "ts", ts, sizeof ts);
-    al_field(g_aired[0], "until", until, sizeof until);
-    CHECK(al_epoch(until) - al_epoch(ts) == 30ULL * 86400ULL, "a month was not posted: %s", g_aired[0]);
+    CHECK(al_epoch(aired(0, "until")) - al_epoch(aired(0, "ts")) == 30ULL * 86400ULL,
+          "a month was not posted: %s", g_aired[0]);
 }
 
 static void test_too_long_is_refused(void)
@@ -204,9 +238,9 @@ static void test_post_with_a_place(void)
     command("{\"command\":\"post\"}");
     g_lat = g_lon = (int32_t)0x80000000;
     CHECK(g_aired_n == 1, "aired %d", g_aired_n);
-    CHECK(strstr(g_aired[0], " pos:38.7071,-9.1355 rad:500m kind:fog scope:local ") != 0,
+    CHECK(strstr(g_aired[0], "\"pos\":\"38.7071,-9.1355\",\"rad\":\"500m\",\"kind\":\"fog\",\"scope\":\"local\",") != 0,
           "place: %s", g_aired[0]);
-    CHECK(!strstr(g_aired[0], " m:"), "an empty m: went out: %s", g_aired[0]);
+    CHECK(!strstr(g_aired[0], "\"m\":"), "an empty m: went out: %s", g_aired[0]);
 }
 
 static void test_closing_abandons_the_draft(void)
@@ -232,8 +266,11 @@ static void test_announced_once(void)
     heard("xprs.warning", "a1b2c3", HEARD_FLOOD " via:X3HW9U");
     CHECK(said_count("\"notify\"") == 1, "a second copy was announced again");
     /* A restart reads it back from the archive and says nothing. */
-    snprintf(g_history, sizeof g_history,
-             "[{\"id\":\"a1b2c3\",\"sig\":\"verified\",\"wire\":\"%s\"}]", HEARD_FLOOD);
+    {
+        char r[1024];
+        row_of(r, sizeof r, "a1b2c3", "warning", HEARD_FLOOD);
+        snprintf(g_history, sizeof g_history, "[%s]", r);
+    }
     restart();
     CHECK(said_count("\"notify\"") == 0, "announced again after a restart");
     CHECK(strstr(said_last("ui.people.set"), "\"Now\"") != 0, "not listed after a restart");
@@ -269,7 +306,9 @@ static void test_ended_is_hidden(void)
     CHECK(!strstr(said_last("ui.people.set"), "old fog"), "an ended alert is listed");
     /* No clock: nothing is ended by time. */
     al_alert_t a;
-    al_parse("t:info f:X1QZ3N kind:fog ts:2026-08-01_10:00:00 until:2026-08-02_10:00:00", &a);
+    char pk[300];
+    mock_packet("t:info f:X1QZ3N kind:fog ts:2026-08-01_10:00:00 until:2026-08-02_10:00:00", pk, sizeof pk);
+    CHECK(al_parse(pk, &a) == 1, "a bare packet object not read");
     CHECK(al_state(&a, 0) == AL_NOW, "ended without a clock");
 }
 
@@ -293,10 +332,13 @@ static void test_withdrawn_by_author_only(void)
           "until:2026-08-23_10:00:00 r:a1b2c3 remove:warning");
     CHECK(!strstr(said_last("ui.people.set"), "car park"), "its author's withdrawal ignored");
     /* The withdrawal can come first, as the archive reads newest first. */
-    snprintf(g_history, sizeof g_history,
-             "[{\"id\":\"eeeeee\",\"sig\":\"verified\",\"wire\":\"t:warning f:X1QZ3N scope:local "
-             "ts:2026-08-16_11:00:00 until:2026-08-23_10:00:00 r:a1b2c3 remove:warning\"},"
-             "{\"id\":\"a1b2c3\",\"sig\":\"verified\",\"wire\":\"%s\"}]", HEARD_FLOOD);
+    {
+        char r1[1024], r2[1024];
+        row_of(r1, sizeof r1, "eeeeee", "warning", "t:warning f:X1QZ3N scope:local "
+               "ts:2026-08-16_11:00:00 until:2026-08-23_10:00:00 r:a1b2c3 remove:warning");
+        row_of(r2, sizeof r2, "a1b2c3", "warning", HEARD_FLOOD);
+        snprintf(g_history, sizeof g_history, "[%s,%s]", r1, r2);
+    }
     mock_kv_clear();
     restart();
     CHECK(!strstr(said_last("ui.people.set"), "car park"), "withdrawn, then read back alive");
@@ -310,10 +352,9 @@ static void test_withdraw_own(void)
     tap("p_for", "1m"); tap("p_where", "none");
     command("{\"command\":\"post\"}");
     CHECK(g_aired_n == 1, "not posted");
-    char id[7];
-    al_id(g_aired[0], strlen(g_aired[0]), id);
+    const char *id = g_aired_id[0];
     char until[24];
-    al_field(g_aired[0], "until", until, sizeof until);
+    snprintf(until, sizeof until, "%s", aired(0, "until"));
     char cmd[200];
     snprintf(cmd, sizeof cmd, "{\"command\":\"alerts_tap\",\"fields\":{\"alerts_id\":\"%s\"}}", id);
     command(cmd);
@@ -323,9 +364,10 @@ static void test_withdraw_own(void)
           "time left not shown: %s", said_last("a_hub"));
     command("{\"command\":\"withdraw\"}");
     CHECK(g_aired_n == 2, "no withdrawal aired");
-    char want[80];
-    snprintf(want, sizeof want, " until:%s r:%s remove:info", until, id);
-    CHECK(strstr(g_aired[1], want) != 0, "withdrawal: %s (want %s)", g_aired[1], want);
+    CHECK(!strcmp(aired(1, "t"), "info") && !strcmp(aired(1, "until"), until) &&
+          !strcmp(aired(1, "r"), id) && !strcmp(aired(1, "remove"), "info"),
+          "withdrawal: %s (want until %s r %s)", g_aired[1], until, id);
+    CHECK(strstr(g_aired[1], "\"r\":") < strstr(g_aired[1], "\"remove\":"), "order: %s", g_aired[1]);
     CHECK(!strstr(said_last("ui.people.set"), "east gate"), "still listed after withdrawing");
 }
 
@@ -397,8 +439,8 @@ static void test_edit_own_and_history(void)
     tap("p_for", "1m"); tap("p_where", "none");
     command("{\"command\":\"post\"}");
     CHECK(g_aired_n == 1, "not posted");
-    char id[7];
-    al_id(g_aired[0], strlen(g_aired[0]), id);
+    char id[8];
+    snprintf(id, sizeof id, "%s", g_aired_id[0]);
     char cmd[200];
     snprintf(cmd, sizeof cmd, "{\"command\":\"alerts_tap\",\"fields\":{\"alerts_id\":\"%s\"}}", id);
     command(cmd);
@@ -414,11 +456,9 @@ static void test_edit_own_and_history(void)
     write_msg("east gate open again");
     command("{\"command\":\"save\"}");
     CHECK(g_aired_n == 2, "no edit aired");
-    char want[40];
-    snprintf(want, sizeof want, " edit:%s", id);
-    CHECK(strstr(g_aired[1], want) != 0, "edit does not name the original: %s", g_aired[1]);
-    CHECK(strstr(g_aired[1], "m:east gate open again") != 0, "edit words: %s", g_aired[1]);
-    CHECK(strlen(g_aired[1]) <= AL_WIRE_UNSIGNED, "edit too long to sign");
+    CHECK(!strcmp(aired(1, "edit"), id), "edit does not name the original: %s", g_aired[1]);
+    CHECK(!strcmp(aired(1, "m"), "east gate open again"), "edit words: %s", g_aired[1]);
+    CHECK(wire_size(g_aired[1]) <= AL_WIRE_UNSIGNED, "edit too long to sign");
     CHECK(strstr(said_last("ui.screen.open"), "\"name\":\"Alert\"") != 0,
           "saving did not land back on the alert");
     CHECK(g_nal == 1, "the edit became a second row");
@@ -458,7 +498,7 @@ static void test_edit_announced_and_withdrawal_scrubs_ring(void)
     heard("xprs.warning", "eeeeee", "t:warning f:X1QZ3N scope:local ts:2026-08-16_13:00:00 "
           "until:2026-08-23_10:00:00 r:a1b2c3 remove:warning");
     for (int i = 0; i < KEEP_MAX; i++) {
-        char k[4], v[AL_WIRE_MAX + 16];
+        char k[4], v[AL_PKT_MAX + 16];
         keep_key(k, i);
         uint32_t l = hal_kv_get(k, 3, v, sizeof v - 1);
         if (l >= sizeof v) continue;
@@ -467,24 +507,34 @@ static void test_edit_announced_and_withdrawal_scrubs_ring(void)
     }
 }
 
-/* XPRS.md 4: m:, then sig:, then via:, read off the end; the old order still reads. */
-static void test_field_order(void)
+/* The packet comes parsed by the core: m is the words alone, sig and via
+ * their own keys, whatever order the wire had; and the row's own verdict is
+ * read from the row, never the packet's signature. */
+static void test_reads_the_packet_object(void)
 {
-    char v[200];
-    const char *sig = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567";
-    char nw[300], ow[300];
-    snprintf(nw, sizeof nw, "t:warning f:X1QZ3N kind:flood m:road shut: use the bridge sig:%s via:X3AAAA,X3BBBB", sig);
-    snprintf(ow, sizeof ow, "t:warning f:X1QZ3N kind:flood sig:%s via:X3AAAA,X3BBBB m:road shut: use the bridge", sig);
-    const char *ws[2] = { nw, ow };
-    for (int i = 0; i < 2; i++) {
-        CHECK(al_field(ws[i], "m", v, sizeof v) && !strcmp(v, "road shut: use the bridge"), "[%d] m: '%s'", i, v);
-        CHECK(al_field(ws[i], "sig", v, sizeof v) && !strcmp(v, sig), "[%d] sig: '%s'", i, v);
-        CHECK(al_field(ws[i], "via", v, sizeof v) && !strcmp(v, "X3AAAA,X3BBBB"), "[%d] via: '%s'", i, v);
-        CHECK(al_field(ws[i], "kind", v, sizeof v) && !strcmp(v, "flood"), "[%d] kind: '%s'", i, v);
-    }
-    CHECK(al_field("t:warning f:A m:meet me via: the bridge", "m", v, sizeof v) &&
-          !strcmp(v, "meet me via: the bridge"), "a mention of via: is text: '%s'", v);
-    CHECK(!al_field("t:warning f:A m:meet me via: the bridge", "via", v, sizeof v), "and no via:");
+    const char *row =
+        "{\"id\":\"a1b2c3\",\"type\":\"warning\",\"packet\":{\"t\":\"warning\",\"f\":\"X1QZ3N\","
+        "\"kind\":\"flood\",\"scope\":\"local\",\"ts\":\"2026-08-16_10:00:00\","
+        "\"m\":\"road shut: use the \\\"bridge\\\" via: the ford sig:x\",\"sig\":\"forged-looking\","
+        "\"via\":\"X3AAAA,X3BBBB\"},\"sig\":\"verified\"}";
+    al_alert_t a;
+    CHECK(al_parse(row, &a) == 1, "row not read");
+    CHECK(!strcmp(a.m, "road shut: use the \"bridge\" via: the ford sig:x"), "m: '%s'", a.m);
+    CHECK(!strcmp(a.from, "X1QZ3N") && !strcmp(a.kind, "flood"), "fields: %s %s", a.from, a.kind);
+    char v[32];
+    CHECK(al_row_get(row, "sig", v, sizeof v) && !strcmp(v, "verified"), "row verdict read as '%s'", v);
+    CHECK(!forged(row), "a verified row read as forged");
+    mock_reset(); mock_kv_clear(); restart();
+    mock_event("xprs.warning", row);
+    module_handle_event();
+    CHECK(strstr(said_last("ui.people.set"), "use the") != 0, "a delivered packet not listed: %s",
+          said_last("ui.people.set"));
+    /* What the wapp keeps is the packet's JSON form, never a wire. */
+    char k[4], kept[AL_PKT_MAX + 16];
+    keep_key(k, 0);
+    uint32_t l = hal_kv_get(k, 3, kept, sizeof kept - 1);
+    kept[l] = 0;
+    CHECK(l > 8 && kept[7] == '{' && !strstr(kept, "t:warning"), "kept: %s", kept);
 }
 
 int main(void)
@@ -508,7 +558,7 @@ int main(void)
     test_edit_own_and_history();
     test_edit_announced_and_withdrawal_scrubs_ring();
     test_time_round_trip();
-    test_field_order();
+    test_reads_the_packet_object();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

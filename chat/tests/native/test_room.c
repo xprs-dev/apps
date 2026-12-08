@@ -10,6 +10,14 @@
 #include "room.h"
 #include "db.h"
 
+/* What the core was asked to air, read as the JSON form it now takes: never
+ * wire text (2026-12-08). */
+static int wjson(const char *w) { return w && w[0] == '{'; }
+static int whas(const char *w, const char *k) { char o[1200]; return wjson(w) && pkt_get(w, k, o, sizeof o); }
+static int wis(const char *w, const char *k, const char *v) {
+  char o[1200]; return wjson(w) && pkt_get(w, k, o, sizeof o) && !strcmp(o, v);
+}
+
 /* hal_mock.c */
 void cap_clear(void); int cap_count(const char*); int cap_contains(const char*);
 const char* cap_find(const char*); const char* cap_nth(int); int cap_n(void);
@@ -277,12 +285,12 @@ TEST(each_room_sends_with_its_own_scope) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"vvv333\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "scope:regional"));
+  CHECK(w && wis(w, "scope", "regional"));
   local_packet("X1PEER", "vvv444", "worth two", "global");
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#GLOBAL\",\"rooms_mid\":\"vvv444\",\"rooms_on\":\"1\"}");
   module_handle_event();
   w = mock_last_wire();
-  CHECK(w && strstr(w, "t:reaction") && !strstr(w, "scope:"));
+  CHECK(w && wis(w, "t", "reaction") && !whas(w, "scope"));
 }
 
 /* The Local room sends with scope:local, composed by the core or hand-built
@@ -298,8 +306,8 @@ TEST(the_local_room_sends_and_votes_with_scope_local) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#LOCAL\",\"rooms_mid\":\"vvv222\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "t:reaction"));
-  CHECK(w && strstr(w, "scope:local"));
+  CHECK(w && wis(w, "t", "reaction"));
+  CHECK(w && wis(w, "scope", "local"));
 }
 
 /* An install whose index once had the global room taken out (meta
@@ -832,15 +840,14 @@ TEST(a_group_post_is_corrected_with_a_wire_the_core_signs) {
   snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_edit\",\"rooms_convo\":\"#X5GRPA\",\"rooms_mid\":\"%s\",\"rooms_input\":\"better words\"}", mid);
   inbox_set(cmd); module_handle_event();
   { const char *w = mock_last_wire();
-    CHECK(w && strstr(w, "d:X5GRPA") && strstr(w, "edit:") && strstr(w, "m:better words"));
-    char want[40]; snprintf(want, sizeof(want), "edit:%s", mid);
-    CHECK(w && strstr(w, want)); }
+    CHECK(w && wis(w, "d", "X5GRPA") && whas(w, "edit") && wis(w, "m", "better words"));
+    CHECK(wis(w, "edit", mid)); }
   CHECK(cap_contains("better words") && cap_contains("\"edited\":true"));
   cap_clear(); mock_clear_wire();
   snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_unsend\",\"rooms_convo\":\"#X5GRPA\",\"rooms_mid\":\"%s\"}", mid);
   inbox_set(cmd); module_handle_event();
   { const char *w = mock_last_wire();
-    CHECK(w && strstr(w, "remove:message") && strstr(w, "r:") && !strstr(w, "m:")); }
+    CHECK(w && wis(w, "remove", "message") && whas(w, "r") && !whas(w, "m")); }
   CHECK(cap_contains("ui.convo.remove"));
   mock_set_groups("[]");
 }
@@ -1038,8 +1045,8 @@ TEST(a_like_and_a_reply_are_asked_for_one_way_in_every_room) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#LISBOA\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"0\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(strstr(w, "t:reaction") && strstr(w, "d:LISBOA") && strstr(w, "remove:like") && strstr(w, "r:abc123"));
-  CHECK(!strstr(w, "m:"));
+  CHECK(wis(w, "t", "reaction") && wis(w, "d", "LISBOA") && wis(w, "remove", "like") && wis(w, "r", "abc123"));
+  CHECK(!whas(w, "m"));
 }
 
 /* A like from anywhere -- the web page, another phone -- in an open group
@@ -1695,11 +1702,11 @@ TEST(a_1to1_like_is_a_directed_reaction_65) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"X1PEER\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "t:reaction"));
-  CHECK(w && strstr(w, "d:X1PEER"));
-  CHECK(w && strstr(w, "add:like"));
-  CHECK(w && strstr(w, "r:abc123"));
-  CHECK(w && !strstr(w, "scope:local"));
+  CHECK(w && wis(w, "t", "reaction"));
+  CHECK(w && wis(w, "d", "X1PEER"));
+  CHECK(w && wis(w, "add", "like"));
+  CHECK(w && wis(w, "r", "abc123"));
+  CHECK(w && !wis(w, "scope", "local"));
   CHECK(cap_contains("ui.convo.react"));  /* local echo of our own like */
 }
 
@@ -1714,8 +1721,8 @@ TEST(a_closed_group_like_is_a_directed_reaction_with_a_local_echo_65) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#X5ROOM\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"1\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "t:reaction") && strstr(w, "d:X5ROOM") && strstr(w, "add:like") && strstr(w, "r:abc123"));
-  CHECK(w && !strstr(w, "m:"));
+  CHECK(w && wis(w, "t", "reaction") && wis(w, "d", "X5ROOM") && wis(w, "add", "like") && wis(w, "r", "abc123"));
+  CHECK(w && !whas(w, "m"));
   CHECK(cap_contains("ui.convo.react"));      /* local echo */
   CHECK(cap_count("ui.convo.msg") == 0);      /* not a bubble */
 
@@ -1723,7 +1730,7 @@ TEST(a_closed_group_like_is_a_directed_reaction_with_a_local_echo_65) {
   inbox_set("{\"command\":\"rooms_like\",\"rooms_convo\":\"#X5ROOM\",\"rooms_mid\":\"abc123\",\"rooms_on\":\"0\"}");
   module_handle_event();
   w = mock_last_wire();
-  CHECK(w && strstr(w, "remove:like") && strstr(w, "d:X5ROOM"));
+  CHECK(w && wis(w, "remove", "like") && wis(w, "d", "X5ROOM"));
 
   /* And a member's reaction to a group post lands in that group's room. */
   cap_clear();
@@ -1748,7 +1755,7 @@ TEST(utf8_in_the_composer_reaches_the_wire_untouched) {
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5ROOM\",\"rooms_input\":\"hi \xF0\x9F\x98\x80 there\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "m:hi \xF0\x9F\x98\x80 there"));
+  CHECK(w && wis(w, "m", "hi \xF0\x9F\x98\x80 there"));
 }
 
 TEST(a_1to1_reaction_addressed_to_us_is_applied_and_local_still_routes) {
@@ -1783,7 +1790,7 @@ TEST(finding_a_group_opens_the_group_room_and_the_core_decides_posting) {
   cap_clear();
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5ROOM\",\"rooms_input\":\"let me in\"}");
   module_handle_event();
-  CHECK(mock_last_wire() == 0 || !strstr(mock_last_wire(), "d:X5ROOM"));
+  CHECK(mock_last_wire() == 0 || !wis(mock_last_wire(), "d", "X5ROOM"));
   /* Somebody never invited is offered to send the words as a request to
    * join (10.3), and they are not drawn as if they had gone. */
   CHECK(cap_contains("xgask:#X5ROOM") && cap_contains("Ask to join"));
@@ -1800,10 +1807,10 @@ TEST(finding_a_group_opens_the_group_room_and_the_core_decides_posting) {
   cap_clear();
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5ROOM\",\"rooms_input\":\"hello all\"}");
   module_handle_event();
-  CHECK(mock_last_wire() && strstr(mock_last_wire(), "d:X5ROOM"));
+  CHECK(mock_last_wire() && wis(mock_last_wire(), "d", "X5ROOM"));
   /* Through the core's message door, which seals it to the group's reading
    * key: never a plain wire composed here. */
-  CHECK(mock_last_wire() && strstr(mock_last_wire(), "x:sealed"));
+  CHECK(mock_last_wire() && wis(mock_last_wire(), "x", "sealed"));
   CHECK(cap_count("ui.convo.msg") == 1);
 }
 
@@ -2590,8 +2597,8 @@ TEST(a_reply_in_an_open_group_names_its_parent_in_r_and_keeps_every_word) {
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#PICNIC\",\"rooms_parent\":\"c51151\",\"rooms_input\":\"Great, I will bring a frisbee\"}");
   module_handle_event();
   const char *w = mock_last_wire();
-  CHECK(w && strstr(w, "d:PICNIC") && strstr(w, " r:c51151 "));
-  CHECK(w && strstr(w, "m:Great, I will bring a frisbee"));
+  CHECK(w && wis(w, "d", "PICNIC") && wis(w, "r", "c51151"));
+  CHECK(w && wis(w, "m", "Great, I will bring a frisbee"));
   CHECK(w && !strstr(w, "+c51151"));
   CHECK(cap_contains("Great, I will bring a frisbee"));
 }
@@ -2666,7 +2673,31 @@ TEST(info_tells_the_words_versions_and_how_the_packet_travelled) {
     CHECK(strstr(m, "\"heard\":3"));
     CHECK(strstr(m, "\"parts\":\"1/2\""));
     CHECK(strstr(m, "\"signed\":true") && strstr(m, "\"sealedWire\":true"));
+    /* Its size, counted from the core's parse: what the wire takes. */
+    { char want[32]; snprintf(want, sizeof(want), "\"bytes\":%u",
+        (unsigned)strlen("t:message f:X1PEER d:X1SELF ts:2023-11-14_22:13:20 via:X3RLY7,X32DVA n:1/2 sig:abc x:QQ"));
+      CHECK(strstr(m, want)); }
+    CHECK(!strstr(m, "\"wire\""));                    /* no wire reaches the wapp */
   }
+  mock_set_history("[]");
+}
+
+/* Sent again (rooms_repeat): the archived packet goes back to the core as
+ * the core parsed it, its JSON form, signature included; never a wire. */
+TEST(a_repeat_hands_the_core_the_packet_it_parsed) {
+  fresh();
+  mock_set_history(
+    "[{\"id\":\"rp0001\",\"ts\":1700000000,\"bearer\":\"ble\",\"from\":\"X1SELF\",\"to\":\"\","
+    "\"type\":\"message\",\"own\":true,\"sig\":\"verified\","
+    "\"wire\":\"t:message f:X1SELF ts:2023-11-14_22:13:20 scope:local sig:abcdef m:same words, again\"}]");
+  mock_clear_wire();
+  inbox_set("{\"command\":\"rooms_repeat\",\"rooms_mid\":\"rp0001\"}");
+  module_handle_event();
+  const char *w = mock_last_wire();
+  CHECK(wjson(w));
+  CHECK(wis(w, "t", "message") && wis(w, "f", "X1SELF") && wis(w, "scope", "local"));
+  CHECK(wis(w, "m", "same words, again") && wis(w, "sig", "abcdef"));
+  CHECK(cap_contains("Sent again"));
   mock_set_history("[]");
 }
 
@@ -3332,6 +3363,7 @@ int main(void) {
   run_a_request_to_join_reaches_the_moderator_who_accepts_it();
   run_a_new_group_is_public_unless_the_toggle_says_private();
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
+  run_a_repeat_hands_the_core_the_packet_it_parsed();
   bubbles_write();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

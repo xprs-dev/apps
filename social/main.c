@@ -42,6 +42,19 @@ static int json_raw(const char *json, const char *key, char *out, unsigned m) {
     str_cat(pat, "\":", sizeof(pat));
     unsigned pl = str_len(pat);
     for (const char *p = json; *p; p++) {
+        /* A row's "packet" is the core's parse of it and has keys of its own
+         * (sig:, ts:, via:): a row field is never read out of it. */
+        if (p[0] == '"' && p != json && (p[-1] == '{' || p[-1] == ',')) {
+            static const char pk[] = "\"packet\":";
+            unsigned k = 0;
+            while (pk[k] && p[k] == pk[k]) k++;
+            if (!pk[k]) {
+                const char *after = json_skip(p + k);
+                if (!after) break;
+                p = after - 1;
+                continue;
+            }
+        }
         unsigned i = 0;
         while (i < pl && p[i] == pat[i]) i++;
         if (i != pl) continue;
@@ -98,7 +111,7 @@ static void cat_time_fields(char *dst, const char *ts, unsigned m) {
 /* ── Walking a JSON array of objects ─────────────────────────────────── */
 
 /* Copy the next top-level {...} out of [s] starting at *pos into [out].
- * Brace-counting that respects strings and escapes, so a `wire` containing a
+ * Brace-counting that respects strings and escapes, so words containing a
  * brace cannot end the object early. Returns 1 when one was copied. */
 static int next_obj(const char *s, unsigned *pos, char *out, unsigned cap) {
     unsigned i = *pos;
@@ -123,9 +136,26 @@ static int next_obj(const char *s, unsigned *pos, char *out, unsigned cap) {
     return o > 0;
 }
 
-/* ── Reading an XPRS wire ────────────────────────────────────────────── */
+/* ── Reading an XPRS packet ──────────────────────────────────────────── */
 
-/* wire_key and wire_body are the SDK's (sdk/wapp_xprs.h). */
+/* A wapp never reads the wire text: every row carries "packet", the packet
+ * parsed by the core in its JSON form (XPRS.md 4.10), and pkt_get (the SDK's,
+ * sdk/wapp_xprs.h) reads a field of it. One codec, in the core (2026-12-08). */
+
+/* The text of [row]'s "packet" object into [out]; "" when it has none. */
+static void row_packet(const char *row, char *out, unsigned cap) {
+    if (!pkt_copy(row, out, cap)) out[0] = '\0';
+}
+
+/* The words of [pkt] (its m:, which the core gives without sig: or via:),
+ * JSON-escaped, as the feed has always carried them. 1 when there are any. */
+static int pkt_words(const char *pkt, char *out, unsigned cap) {
+    char m[1100];
+    out[0] = '\0';
+    pkt_get(pkt, "m", m, sizeof(m));
+    jesc(out, cap, m);
+    return out[0] != '\0';
+}
 
 /* What a status says, for the feed: its words, and the picture it carries.
  *
@@ -135,9 +165,9 @@ static int next_obj(const char *s, unsigned *pos, char *out, unsigned cap) {
  * once, after the words. Statuses from before the field carried the token in
  * the text already, and keep it. The bytes are the core's to fetch; this only
  * names them. Returns 0 when there is neither words nor picture. */
-static void add_file_ref(const char *wire, char *out, unsigned cap) {
+static void add_file_ref(const char *pkt, char *out, unsigned cap) {
     char ref[80] = "";
-    if (wire_key(wire, "file", ref, sizeof(ref)) && ref[0]) {
+    if (pkt_get(pkt, "file", ref, sizeof(ref)) && ref[0]) {
         char tok[90] = "file:";
         str_cat(tok, ref, sizeof(tok));
         if (!contains_ci(out, tok)) {
@@ -147,9 +177,9 @@ static void add_file_ref(const char *wire, char *out, unsigned cap) {
     }
 }
 
-static int status_text(const char *wire, char *out, unsigned cap) {
-    wire_body(wire, out, cap);
-    add_file_ref(wire, out, cap);
+static int status_text(const char *pkt, char *out, unsigned cap) {
+    pkt_words(pkt, out, cap);
+    add_file_ref(pkt, out, cap);
     return out[0] ? 1 : 0;
 }
 
@@ -316,9 +346,9 @@ static void mark_seen(const char *id) {
  * again all carry it, while their packet ids differ. The key goes in the seen
  * ring beside the ids ("X1ABC@2026-11-18_17:24:59" never looks like an id),
  * so whichever copy arrives first is the one drawn. */
-static void post_key(const char *person, const char *wire, char *key, unsigned cap) {
+static void post_key(const char *person, const char *pkt, char *key, unsigned cap) {
     char t[24] = "";
-    wire_key(wire, "ts", t, sizeof(t));
+    pkt_get(pkt, "ts", t, sizeof(t));
     str_copy(key, person, cap);
     str_cat(key, "@", cap);
     str_cat(key, t, cap);
@@ -406,7 +436,7 @@ static const char *my_call(void) {
  * arithmetic the chat wapp uses; exact for any date this will ever stamp. */
 static void two(char *d, int v) { d[0] = (char)('0' + (v / 10) % 10); d[1] = (char)('0' + v % 10); }
 /* Now, as the seconds the feed sorts by. `ts` in a row from the spool is the
- * unix time (cat_time_fields divides and multiplies it); the wire's
+ * unix time (cat_time_fields divides and multiplies it); the packet's
  * "YYYY-MM-DD_hh:mm:ss" is a different thing and putting one where the other
  * belongs produced `"t":2026-08-29_10:40:00000`, which is not JSON — the whole
  * append was dropped by the host and the post never appeared. */
@@ -423,7 +453,7 @@ static void epoch_now(char *out, unsigned cap) {
 /* "YYYY-MM-DD_hh:mm:ss" (section 4.8) -> unix seconds, as text.
  *
  * The two doors a post arrives through do not agree about `ts`: a row out of
- * the spool carries the epoch, and a packet delivered live carries the wire's
+ * the spool carries the epoch, and a packet delivered live carries the packet's
  * civil timestamp. The feed sorts on the epoch, and a civil timestamp put
  * where it belongs produced `"t":2026-09-10_08:32:06000` -- not JSON, so the
  * host dropped the whole append and a post that HAD arrived never appeared.
@@ -747,54 +777,54 @@ static void revise(const char *root) {
 /* The words of a correction, once whole. A correction is split like any
  * status (6.6) and repeats its head in every part, so it is gathered the way a
  * long post is. Returns 1 with the text when complete. */
-static int edit_text(const char *wire, const char *person, char *out, unsigned cap) {
+static int edit_text(const char *pkt, const char *person, char *out, unsigned cap) {
     char nfield[12] = "";
-    if (wire_key(wire, "n", nfield, sizeof(nfield)) && nfield[0]) {
+    if (pkt_get(pkt, "n", nfield, sizeof(nfield)) && nfield[0]) {
         int idx = 0, tot = 0; const char *p = nfield;
         while (*p >= '0' && *p <= '9') idx = idx * 10 + (*p++ - '0');
         if (*p == '/') { p++; while (*p >= '0' && *p <= '9') tot = tot * 10 + (*p++ - '0'); }
         if (idx >= 1 && idx <= 9 && tot >= 1 && tot <= 9) {
-            char pts[24] = ""; wire_key(wire, "ts", pts, sizeof(pts));
+            char pts[24] = ""; pkt_get(pkt, "ts", pts, sizeof(pts));
             group_t *g = group_for(person, pts, tot);
-            char words[1100] = ""; wire_body(wire, words, sizeof(words));
+            char words[1100] = ""; pkt_words(pkt, words, sizeof(words));
             if (!g->part[idx - 1][0]) { str_copy(g->part[idx - 1], words, sizeof(g->part[0])); g->have++; }
             if (g->have < g->total) return 0;
             out[0] = '\0';
             for (int i = 0; i < g->total; i++) str_cat(out, g->part[i], cap);
-            add_file_ref(wire, out, cap);
+            add_file_ref(pkt, out, cap);
             return out[0] ? 1 : 0;
         }
     }
-    return status_text(wire, out, cap);
+    return status_text(pkt, out, cap);
 }
 
 /* A correction or a withdrawal met in the spool or on the air: remember it if
  * it verified. Returns 1 when [row] was one (whether or not it counted), so
  * the caller does not draw it as a post. */
 static int note_version(const char *row, int *changed, char *root_out) {
-    char wire[1100] = "", from[CALL_MAX] = "", id[20] = "", target[20] = "", root[20] = "";
-    json_raw(row, "wire", wire, sizeof(wire));
+    char pkt[1100] = "", from[CALL_MAX] = "", id[20] = "", target[20] = "", root[20] = "";
+    row_packet(row, pkt, sizeof(pkt));
     json_raw(row, "from", from, sizeof(from));
     json_raw(row, "id", id, sizeof(id));
-    int gone = wire_key(wire, "remove", target, sizeof(target));
-    int fix = wire_key(wire, "edit", root, sizeof(root)) && root[0];
+    int gone = pkt_get(pkt, "remove", target, sizeof(target));
+    int fix = pkt_get(pkt, "edit", root, sizeof(root)) && root[0];
     if (!gone && !fix) return 0;
     *changed = 0;
     if (!sig_verified(row) || !from[0]) return 1;
     char person[CALL_MAX]; person_of(from, person, sizeof(person));
     char wts[24] = "", ets[24] = "";
-    wire_key(wire, "ts", wts, sizeof(wts));
+    pkt_get(pkt, "ts", wts, sizeof(wts));
     epoch_from_ts(wts, ets, sizeof(ets));
     if (gone) {
         if (!str_eq(target, "status")) return 1;
         char r[20] = "";
-        if (!wire_key(wire, "r", r, sizeof(r)) || !r[0]) return 1;
+        if (!pkt_get(pkt, "r", r, sizeof(r)) || !r[0]) return 1;
         *changed = ed_note(r, person, ets, id, "", 1);
         str_copy(root_out, r, 20);
         return 1;
     }
     char text[1100];
-    if (!edit_text(wire, person, text, sizeof(text))) return 1;
+    if (!edit_text(pkt, person, text, sizeof(text))) return 1;
     *changed = ed_note(root, person, ets, id, text, 0);
     str_copy(root_out, root, 20);
     return 1;
@@ -850,8 +880,8 @@ static void feed_from_spool(const char *field, const char *query,
             json_raw(g_row, "type", t, sizeof(t));
             if (!str_eq(t, "status")) continue;
             json_raw(g_row, "from", f, sizeof(f));
-            json_raw(g_row, "wire", w, sizeof(w));
-            if (!w[0] || wire_key(w, "n", x, sizeof(x))) continue;
+            row_packet(g_row, w, sizeof(w));
+            if (!w[0] || pkt_get(w, "n", x, sizeof(x))) continue;
             char who[CALL_MAX]; unsigned o = 0;
             for (const char *c = f; *c && *c != '-' && o < sizeof(who) - 1; c++) who[o++] = uc(*c);
             who[o] = '\0';
@@ -869,15 +899,15 @@ static void feed_from_spool(const char *field, const char *query,
         json_raw(g_row, "type", type, sizeof(type));
         /* A reaction (6.5) is a tally on a post, never a row of its own. */
         if (str_eq(type, "reaction")) {
-            char rid[20] = "", rfrom[CALL_MAX] = "", rwire[300] = "";
+            char rid[20] = "", rfrom[CALL_MAX] = "", rpkt[600] = "";
             json_raw(g_row, "id", rid, sizeof(rid));
             json_raw(g_row, "from", rfrom, sizeof(rfrom));
-            json_raw(g_row, "wire", rwire, sizeof(rwire));
+            row_packet(g_row, rpkt, sizeof(rpkt));
             if (!rid[0] || !rfrom[0] || seen(rid)) continue;
             char tgt[12] = "", act[12] = "";
-            wire_key(rwire, "r", tgt, sizeof(tgt));
-            int add = wire_key(rwire, "add", act, sizeof(act)) && str_eq(act, "like");
-            int rem = !add && wire_key(rwire, "remove", act, sizeof(act)) && str_eq(act, "like");
+            pkt_get(rpkt, "r", tgt, sizeof(tgt));
+            int add = pkt_get(rpkt, "add", act, sizeof(act)) && str_eq(act, "like");
+            int rem = !add && pkt_get(rpkt, "remove", act, sizeof(act)) && str_eq(act, "like");
             if (!tgt[0] || (!add && !rem)) continue;
             mark_seen(rid);
             char person[CALL_MAX]; unsigned o = 0;
@@ -889,18 +919,18 @@ static void feed_from_spool(const char *field, const char *query,
         if (!str_eq(type, "status")) continue;
 
         char id[20] = "", from[CALL_MAX] = "", ts[24] = "", sig[16] = "",
-             bearer[12] = "", wire[1100] = "", own[8] = "";
+             bearer[12] = "", pkt[1100] = "", own[8] = "";
         json_raw(g_row, "id", id, sizeof(id));
         json_raw(g_row, "from", from, sizeof(from));
         json_raw(g_row, "ts", ts, sizeof(ts));
         json_raw(g_row, "sig", sig, sizeof(sig));
         json_raw(g_row, "bearer", bearer, sizeof(bearer));
         json_raw(g_row, "own", own, sizeof(own));
-        json_raw(g_row, "wire", wire, sizeof(wire));
-        if (!id[0] || !wire[0]) continue;
+        row_packet(g_row, pkt, sizeof(pkt));
+        if (!id[0] || !pkt[0]) continue;
         {   /* A correction or a withdrawal is a version, never a post (7.8). */
             char x[12] = "";
-            if (wire_key(wire, "edit", x, sizeof(x)) || wire_key(wire, "remove", x, sizeof(x))) continue;
+            if (pkt_get(pkt, "edit", x, sizeof(x)) || pkt_get(pkt, "remove", x, sizeof(x))) continue;
         }
 
         /* The bare callsign is the person (section 3.1). */
@@ -911,7 +941,7 @@ static void feed_from_spool(const char *field, const char *query,
         const char *source = followed(person) ? "following" : "xprs";
 
         char body[1100] = "";
-        if (!status_text(wire, body, sizeof(body))) continue;
+        if (!status_text(pkt, body, sizeof(body))) continue;
         int edited = 0, deleted = 0;
         ed_apply(id, person, ts, body, sizeof(body), &edited, &deleted);
         if (deleted && !str_eq(field, "activity")) continue;
@@ -925,25 +955,25 @@ static void feed_from_spool(const char *field, const char *query,
 
         /* r: names the status this one replies to (section 27). */
         char parent[12] = "";
-        wire_key(wire, "r", parent, sizeof(parent));
+        pkt_get(pkt, "r", parent, sizeof(parent));
 
         /* Section 6.6: `n:i/k` means this is one piece of a longer status. */
         char nfield[12] = "";
-        if (wire_key(wire, "n", nfield, sizeof(nfield)) && nfield[0]) {
+        if (pkt_get(pkt, "n", nfield, sizeof(nfield)) && nfield[0]) {
             int idx = 0, tot = 0; const char *p = nfield;
             while (*p >= '0' && *p <= '9') idx = idx * 10 + (*p++ - '0');
             if (*p == '/') { p++; while (*p >= '0' && *p <= '9') tot = tot * 10 + (*p++ - '0'); }
             if (idx >= 1 && idx <= 9 && tot >= 1 && tot <= 9) {
-                char pts[24] = ""; wire_key(wire, "ts", pts, sizeof(pts));
+                char pts[24] = ""; pkt_get(pkt, "ts", pts, sizeof(pts));
                 group_t *g = group_for(person, pts, tot);
                 /* Every part repeats `file:` (7.7.7): keep the words of each
                  * part and name the picture once, on the whole. */
-                char words[1100] = ""; wire_body(wire, words, sizeof(words));
+                char words[1100] = ""; pkt_words(pkt, words, sizeof(words));
                 if (!g->part[idx - 1][0]) { str_copy(g->part[idx - 1], words, sizeof(g->part[0])); g->have++; }
                 if (g->have < g->total) continue;    /* still incomplete */
                 if (seen(id)) continue;
                 char key[40];
-                post_key(person, wire, key, sizeof(key));
+                post_key(person, pkt, key, sizeof(key));
                 if (seen(key)) continue;
                 int held_whole = 0;
                 for (int i = 0; i < nwhole && !held_whole; i++)
@@ -952,7 +982,7 @@ static void feed_from_spool(const char *field, const char *query,
                 mark_seen(key);
                 char whole[2200] = "";
                 join_parts(g, whole, sizeof(whole));
-                add_file_ref(wire, whole, sizeof(whole));
+                add_file_ref(pkt, whole, sizeof(whole));
                 int wed = 0, wdel = 0;
                 ed_apply(id, person, ts, whole, sizeof(whole), &wed, &wdel);
                 if (wdel && !str_eq(field, "activity")) continue;
@@ -966,7 +996,7 @@ static void feed_from_spool(const char *field, const char *query,
         if (seen(id)) continue;
         {
             char key[40];
-            post_key(person, wire, key, sizeof(key));
+            post_key(person, pkt, key, sizeof(key));
             if (seen(key)) continue;
             mark_seen(key);
         }
@@ -984,8 +1014,9 @@ static void feed_from_spool(const char *field, const char *query,
  * same way and marked seen under the same section 5 identifier -- whichever
  * copy arrives first wins, and the other one is a no-op.
  *
- * The event carries `wire`, so the parsing below is the parsing feed_from_spool
- * already does; nothing about a packet is read two different ways here.
+ * The event carries `packet` (the core's parse), as a spool row does, so the
+ * reading below is the reading feed_from_spool already does; nothing about a
+ * packet is read two different ways here.
  *
  * [live] is 1 for a packet arriving now and 0 for the backfill. It decides one
  * thing only: whether this may raise a notification. A restart re-reads sixty
@@ -1019,11 +1050,11 @@ static void row_from_event(const char *row, int live, int draw) {
     char type[24] = "";
     json_raw(row, "type", type, sizeof(type));
 
-    char id[20] = "", from[CALL_MAX] = "", wire[1100] = "";
+    char id[20] = "", from[CALL_MAX] = "", pkt[1100] = "";
     json_raw(row, "id", id, sizeof(id));
     json_raw(row, "from", from, sizeof(from));
-    json_raw(row, "wire", wire, sizeof(wire));
-    if (!id[0] || !from[0] || !wire[0]) return;
+    row_packet(row, pkt, sizeof(pkt));
+    if (!id[0] || !from[0] || !pkt[0]) return;
 
     /* The bare callsign is the person (section 3.1). */
     char person[CALL_MAX]; unsigned o = 0;
@@ -1034,8 +1065,8 @@ static void row_from_event(const char *row, int live, int draw) {
 
     if (str_eq(type, "reaction")) {
         char tgt[20] = "", act[12] = "";
-        wire_key(wire, "r", tgt, sizeof(tgt));
-        if (wire_key(wire, "add", act, sizeof(act)) && str_eq(act, "repost")) {
+        pkt_get(pkt, "r", tgt, sizeof(tgt));
+        if (pkt_get(pkt, "add", act, sizeof(act)) && str_eq(act, "repost")) {
             /* Somebody passed a post of ours on (7.5.1). */
             if (tgt[0] && !seen(id)) {
                 mark_seen(id);
@@ -1044,8 +1075,8 @@ static void row_from_event(const char *row, int live, int draw) {
             }
             return;
         }
-        int add = wire_key(wire, "add", act, sizeof(act)) && str_eq(act, "like");
-        int rem = !add && wire_key(wire, "remove", act, sizeof(act)) && str_eq(act, "like");
+        int add = pkt_get(pkt, "add", act, sizeof(act)) && str_eq(act, "like");
+        int rem = !add && pkt_get(pkt, "remove", act, sizeof(act)) && str_eq(act, "like");
         if (!tgt[0] || (!add && !rem) || seen(id)) return;
         mark_seen(id);
         if (draw) push_react(tgt, person, add, ours);
@@ -1073,30 +1104,30 @@ static void row_from_event(const char *row, int live, int draw) {
     /* 7.6: a part is never a post. It joins its set; the set is drawn once,
      * complete, joined with single spaces -- as the spool walk does. */
     char nfield[12] = "";
-    if (wire_key(wire, "n", nfield, sizeof(nfield)) && nfield[0]) {
+    if (pkt_get(pkt, "n", nfield, sizeof(nfield)) && nfield[0]) {
         int idx = 0, tot = 0; const char *p = nfield;
         while (*p >= '0' && *p <= '9') idx = idx * 10 + (*p++ - '0');
         if (*p == '/') { p++; while (*p >= '0' && *p <= '9') tot = tot * 10 + (*p++ - '0'); }
         if (idx < 1 || idx > 9 || tot < 1 || tot > 9 || idx > tot) return;
-        char pts[24] = ""; wire_key(wire, "ts", pts, sizeof(pts));
+        char pts[24] = ""; pkt_get(pkt, "ts", pts, sizeof(pts));
         group_t *g = group_for(person, pts, tot);
-        char words[1100] = ""; wire_body(wire, words, sizeof(words));
+        char words[1100] = ""; pkt_words(pkt, words, sizeof(words));
         if (!g->part[idx - 1][0]) { str_copy(g->part[idx - 1], words, sizeof(g->part[0])); g->have++; }
         if (g->have < g->total) return;     /* still incomplete: held */
         join_parts(g, body, sizeof(body));
-        add_file_ref(wire, body, sizeof(body));
-    } else if (!status_text(wire, body, sizeof(body))) {
+        add_file_ref(pkt, body, sizeof(body));
+    } else if (!status_text(pkt, body, sizeof(body))) {
         return;
     }
     {
         char key[40];
-        post_key(person, wire, key, sizeof(key));
+        post_key(person, pkt, key, sizeof(key));
         if (seen(key)) return;               /* this status is already drawn */
         mark_seen(key);
     }
 
     char parent[20] = "";
-    wire_key(wire, "r", parent, sizeof(parent));
+    pkt_get(pkt, "r", parent, sizeof(parent));
 
     mark_seen(id);
     /* Ours: this post, and the conversation it was an answer in. Somebody who
@@ -1138,15 +1169,15 @@ static void mine_from_spool(void) {
     g_hist[n] = '\0';
     unsigned pos = 0;
     while (next_obj(g_hist, &pos, g_row, sizeof(g_row))) {
-        char own[8] = "", id[20] = "", wire[1100] = "";
+        char own[8] = "", id[20] = "", pkt[1100] = "";
         json_raw(g_row, "own", own, sizeof(own));
         if (!str_eq(own, "true")) continue;
         json_raw(g_row, "id", id, sizeof(id));
-        json_raw(g_row, "wire", wire, sizeof(wire));
+        row_packet(g_row, pkt, sizeof(pkt));
         if (!id[0]) continue;
         mark_mine(id);
         char parent[20] = "";
-        if (wire[0] && wire_key(wire, "r", parent, sizeof(parent)))
+        if (pkt[0] && pkt_get(pkt, "r", parent, sizeof(parent)))
             mark_mine(parent);
     }
 }
@@ -1279,7 +1310,7 @@ static void fill_page(void) {
  * and asking, and it is what a person watching the screen actually feels. */
 static void drain_core_events(void) {
     static char topic[48];
-    /* A delivered packet, not a counter: the row carries the wire, the
+    /* A delivered packet, not a counter: the row carries the packet, the
      * provenance and the signature verdict. 256 bytes held none of it. */
     static char data[4096];
     int refill = 0;
@@ -1308,7 +1339,7 @@ static void drain_core_events(void) {
 #define HV_MAX 12
 typedef struct {
     char ets[24];                       /* epoch of the version, as text    */
-    char wts[24];                       /* its ts: on the wire              */
+    char wts[24];                       /* its ts:, as the packet says it   */
     int  orig;
     int  total, have;
     char part[9][260];
@@ -1345,20 +1376,20 @@ static void push_history(const char *mid) {
     g_nhv = 0;
     unsigned pos = 0;
     while (next_obj(g_hist, &pos, g_row, sizeof(g_row))) {
-        char from[CALL_MAX] = "", wire[1100] = "", id[20] = "", person[CALL_MAX];
+        char from[CALL_MAX] = "", pkt[1100] = "", id[20] = "", person[CALL_MAX];
         json_raw(g_row, "from", from, sizeof(from));
-        json_raw(g_row, "wire", wire, sizeof(wire));
+        row_packet(g_row, pkt, sizeof(pkt));
         json_raw(g_row, "id", id, sizeof(id));
         person_of(from, person, sizeof(person));
-        if (!str_eq(person, who) || !wire[0]) continue;
+        if (!str_eq(person, who) || !pkt[0]) continue;
         char x[20] = "", wts[24] = "", ets[24] = "";
-        wire_key(wire, "ts", wts, sizeof(wts));
+        pkt_get(pkt, "ts", wts, sizeof(wts));
         epoch_from_ts(wts, ets, sizeof(ets));
-        int is_edit = wire_key(wire, "edit", x, sizeof(x)) && str_eq(x, mid);
+        int is_edit = pkt_get(pkt, "edit", x, sizeof(x)) && str_eq(x, mid);
         int is_orig = 0;
         if (!is_edit) {
             char y[12] = "";
-            if (wire_key(wire, "edit", y, sizeof(y)) || wire_key(wire, "remove", y, sizeof(y))) continue;
+            if (pkt_get(pkt, "edit", y, sizeof(y)) || pkt_get(pkt, "remove", y, sizeof(y))) continue;
             is_orig = str_eq(id, mid) || str_eq(ets, d->ts);
             if (!is_orig) continue;
         } else if (num(ets) <= num(d->ts)) {
@@ -1366,7 +1397,7 @@ static void push_history(const char *mid) {
         }
         int idx = 1, tot = 1;
         char nf[12] = "";
-        if (wire_key(wire, "n", nf, sizeof(nf)) && nf[0]) {
+        if (pkt_get(pkt, "n", nf, sizeof(nf)) && nf[0]) {
             idx = 0; tot = 0; const char *p = nf;
             while (*p >= '0' && *p <= '9') idx = idx * 10 + (*p++ - '0');
             if (*p == '/') { p++; while (*p >= '0' && *p <= '9') tot = tot * 10 + (*p++ - '0'); }
@@ -1374,7 +1405,7 @@ static void push_history(const char *mid) {
         }
         hv_t *h = hv_for(wts, is_orig, tot);
         if (!h) continue;
-        char words[1100] = ""; wire_body(wire, words, sizeof(words));
+        char words[1100] = ""; pkt_words(pkt, words, sizeof(words));
         if (!h->part[idx - 1][0]) { str_copy(h->part[idx - 1], words, sizeof(h->part[0])); h->have++; }
     }
 

@@ -9,6 +9,7 @@
 #include "util.h"
 #include "wapp_stations.h"
 #include "wapp_i18n.h"
+#include "wapp_xprs.h"
 
 /* ── pure helpers ─────────────────────────────────────────────────────── */
 
@@ -444,36 +445,36 @@ static int same(const st_row_t *a, const st_row_t *b)
 
 static unsigned long long g_top;   /* the newest row's ts seen by a walk */
 
+/* A row's own key (not its packet's): "sig" is the row's verdict
+ * (verified|forged|..), the packet's "sig" the signature itself. */
+static int row_key(const char *row, const char *key, char *out, unsigned cap)
+{
+    return pkt__str(pkt__member(row, key), out, cap);
+}
+
 int wst_take(const char *row)
 {
-    static char wire[1200];
     char type[12], f[16], call[16], ts[24], pos[80], nick[48], sig[12], mid[40] = "";
-    if (!al_json(row, "wire", wire, sizeof wire)) return 0;
-    if (al_json(row, "sig", sig, sizeof sig) && al_eq(sig, "forged")) return 0;
-    if (!al_starts(wire, "t:")) return 0;
-    {
-        unsigned k = 0;
-        const char *p = wire + 2;
-        while (*p && *p != ' ' && k + 1 < sizeof type) type[k++] = *p++;
-        type[k] = 0;
-    }
+    /* The packet as the core parsed it (row "packet", XPRS.md 4.10). */
+    if (!pkt_get(row, "t", type, sizeof type) || !type[0]) return 0;
+    if (row_key(row, "sig", sig, sizeof sig) && al_eq(sig, "forged")) return 0;
     int is_id = al_eq(type, "identity"), is_svc = al_eq(type, "service");
     if (!is_id && !is_svc) return 0;
     /* Addressed to one station (d:), not announced: not what it is. */
     {
         char d[16];
-        if (al_field(wire, "d", d, sizeof d) && d[0] && !al_eq(d, "-")) return 0;
+        if (pkt_get(row, "d", d, sizeof d) && d[0] && !al_eq(d, "-")) return 0;
     }
-    al_field(wire, "f", f, sizeof f);
+    pkt_get(row, "f", f, sizeof f);
     wst_base_call(call, sizeof call, f);
     if (!wst_xprs_call(call) || (g_me[0] && al_eq(call, g_me))) return 0;
-    al_field(wire, "ts", ts, sizeof ts);
+    pkt_get(row, "ts", ts, sizeof ts);
     unsigned long long t = al_epoch(ts);
     if (!t) return 0;
     if (t > g_top) g_top = t;
     if (t < forget_floor()) return 0;
 
-    int has_pos = al_field(wire, "pos", pos, sizeof pos) && pos[0];
+    int has_pos = pkt_get(row, "pos", pos, sizeof pos) && pos[0];
     long half = 0;
     if (has_pos && !al_eq(pos, "-") && !wst_pos_square(pos, mid, sizeof mid, &half)) has_pos = 0;
     if (has_pos && al_eq(pos, "-")) mid[0] = 0;
@@ -485,12 +486,12 @@ int wst_take(const char *row)
     r = o;
     if (has_pos && t >= o.pts) { al_cpy(r.pos, mid, sizeof r.pos); r.half = half; r.pts = t; }
     if (is_id) {
-        int has_nick = al_field(wire, "nick", nick, sizeof nick) && nick[0] && !al_eq(nick, "-");
+        int has_nick = pkt_get(row, "nick", nick, sizeof nick) && nick[0] && !al_eq(nick, "-");
         if (has_nick && (t >= o.seen || !o.nick[0])) al_cpy(r.nick, nick, sizeof r.nick);
         /* Its key, from an identity whose signature was checked: who can be
          * messaged (sealed to it). */
         char k[80];
-        if (al_eq(sig, "verified") && al_field(wire, "k", k, sizeof k) && k[0] && t >= o.kts) {
+        if (al_eq(sig, "verified") && pkt_get(row, "k", k, sizeof k) && k[0] && t >= o.kts) {
             al_cpy(r.key, k, sizeof r.key);
             r.kts = t;
         }
@@ -498,13 +499,13 @@ int wst_take(const char *row)
     if (is_svc && t >= o.sts) {
         char sv[90], src[24];
         r.serve[0] = 0;
-        if (al_field(wire, "serve", sv, sizeof sv) && sv[0] && !al_eq(sv, "-")) {
+        if (pkt_get(row, "serve", sv, sizeof sv) && sv[0] && !al_eq(sv, "-")) {
             al_cpy(r.serve, ",", sizeof r.serve);
             al_cat(r.serve, sv, sizeof r.serve);
             al_cat(r.serve, ",", sizeof r.serve);
         }
         r.src[0] = 0;
-        if (al_field(wire, "source", src, sizeof src) && !al_eq(src, "-")) al_cpy(r.src, src, sizeof r.src);
+        if (pkt_get(row, "source", src, sizeof src) && !al_eq(src, "-")) al_cpy(r.src, src, sizeof r.src);
         r.sts = t;
     }
     if (t > r.seen) r.seen = t;
@@ -650,9 +651,9 @@ void wst_step(void)
         unsigned long long oldest = 0;
         exec_("BEGIN", 0);
         while ((p = al_json_next(p, obj, sizeof obj)) != 0) {
-            char w[1200], ts[24];
+            char ts[24];
             rows++;
-            if (al_json(obj, "wire", w, sizeof w) && al_field(w, "ts", ts, sizeof ts)) {
+            if (pkt_get(obj, "ts", ts, sizeof ts)) {
                 unsigned long long t = al_epoch(ts);
                 if (t && (!oldest || t < oldest)) oldest = t;
             }

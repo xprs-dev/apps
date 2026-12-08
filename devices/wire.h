@@ -2,17 +2,17 @@
  * wire.h -- the packets of XPRS.md 11.9 and 11.10, built and read.
  *
  * Pure: no HAL, so the native tests exercise exactly what the wapp runs.
- * The wapp builds a wire UNSIGNED and the host signs it (hal_xprs_send adds
- * " sig:" and 60 characters), so every builder here refuses a wire longer
- * than FW_WIRE_UNSIGNED: past that, the signed packet would not fit the 250
- * bytes of section 4, and a command cut short is worse than one not sent.
+ * No wire text is read or written here (2026-12-08: one codec, in the
+ * core). A packet is built in its JSON form (XPRS.md 4.10) for
+ * hal_xprs_send, which encodes, signs, splits and airs it, and refuses one
+ * that cannot fit; a packet heard arrives already parsed, as the "packet"
+ * object of its row.
  */
 #ifndef DEVICES_WIRE_H
 #define DEVICES_WIRE_H
 
-#define FW_WIRE_MAX       250
-#define FW_SIG_ROOM       65
-#define FW_WIRE_UNSIGNED  (FW_WIRE_MAX - FW_SIG_ROOM)
+/* Room for one packet's JSON form, sealed x: included. */
+#define DV_PKT_MAX        512
 /* A sealed ssid and pass share one command while the body is at most this
  * (11.10): 79 bytes seal to 128 characters of x:. */
 #define FW_BODY_ONE_MAX   79
@@ -27,16 +27,23 @@ void     dv_cat_u(char *d, unsigned long long v, unsigned cap);
 char     dv_up(char c);
 
 /* ── Section 5 and section 4.8 ────────────────────────────────────────── */
-/* The identifier: sha256 of the wire (which carries no sig:/via: when the
- * wapp built it), first six lowercase hex. */
-void dv_id(const char *wire, unsigned len, char out[7]);
 /* YYYY-MM-DD_HH:MM:SS, UTC. */
 void dv_stamp(char *out, unsigned cap, unsigned long long epoch);
 
 /* ── Reading ──────────────────────────────────────────────────────────── */
-/* One field's value off a wire: up to the next space, or for m: to the end.
- * 1 when found. */
-int dv_field(const char *wire, const char *key, char *out, unsigned cap);
+/* A packet as the host hands it over: [row] is a history row or an event
+ * delivery carrying "packet" (or the packet object itself). Values are read
+ * with pkt_get (sdk/wapp_xprs.h).
+ * dv_pkt_list: its fields as this wapp's own "k:v k:v" list (dv_kv reads
+ * it), m:, sig:, via: and any value holding a space left out. 1 when [row]
+ * carries a packet.
+ * dv_pkt_obj: the packet object's text, braces included, to keep or to
+ * hand back to hal_xprs_send. 1 when it fits. */
+int dv_pkt_list(const char *row, char *out, unsigned cap);
+int dv_pkt_obj(const char *row, char *out, unsigned cap);
+/* The same packet under a new ts: (a command said again, 11.4). Its length,
+ * -1 when it does not fit [cap]. */
+int dv_pkt_restamp(const char *pkt, const char *ts, char *out, unsigned cap);
 /* The callsign a key derives to (section 3): the prefix, then the first
  * four characters after "npub1", uppercased (what a station names itself). */
 void dv_call_of(const char *npub, const char *prefix, char *out, unsigned cap);
@@ -44,19 +51,19 @@ void dv_call_of(const char *npub, const char *prefix, char *out, unsigned cap);
  * takes two to five characters of the key, and says itself how many. */
 int dv_call_matches(const char *call, const char *npub);
 
-/* ── Building (unsigned; the host signs) ──────────────────────────────── */
-/* Each returns the wire's length, or -1 when it would not fit signed. */
+/* ── Building (the JSON form; the host encodes and signs) ─────────────── */
+/* Each returns the packet's length, or -1 when it does not fit [cap]. [kv]
+ * alternates key and value and ends with a NULL key; an empty value is left
+ * out. Keys keep the order given, after t: f: d: ts: (and cmd:). */
 int dv_claim(char *out, unsigned cap, const char *me, const char *station,
              const char *ts, const char *my_npub);
 int dv_set(char *out, unsigned cap, const char *me, const char *station,
-           const char *ts, const char *fields);
+           const char *ts, const char *const *kv);
 int dv_sealed(char *out, unsigned cap, const char *me, const char *station,
               const char *ts, const char *x);
-int dv_zdiag(char *out, unsigned cap, const char *me, const char *station,
-             const char *ts);
-/* Any other command word: "cmd:zcore", "cmd:update". */
+/* Any other command word ("zdiag", "zcore", "update") and its fields. */
 int dv_cmd(char *out, unsigned cap, const char *me, const char *station,
-           const char *ts, const char *cmd);
+           const char *ts, const char *cmd, const char *const *kv);
 /* A t:request with q:<what> to the station: "policy", "mail" (11.9, 9.12.3). */
 int dv_ask(char *out, unsigned cap, const char *me, const char *station,
            const char *ts, const char *what);
@@ -95,8 +102,11 @@ const char *dv_json_next(const char *p, char *out, unsigned cap);
 /* ── The reading half Things brought ──────────────────────────────────── */
 /* A decimal, leading digits only; 0 when there are none. */
 unsigned long long dv_num(const char *s);
-/* Append " key:value" to a "k:v k:v" list. */
+/* This wapp's own "k:v k:v" lists (records it keeps, readings it folds):
+ * never a wire. dv_put appends " key:value"; dv_kv reads one value, up to
+ * the next space, 1 when found. */
 void dv_put(char *list, const char *key, const char *value, unsigned cap);
+int  dv_kv(const char *list, const char *key, char *out, unsigned cap);
 /* A top-level array: where its elements start, NULL when [json] is not one. */
 const char *dv_json_top(const char *json);
 /* Copy the string at [p] (a top-level array of strings) into [out] and

@@ -14,9 +14,10 @@
  *   Alert    one of them: the facts as tiles, the message at reading size,
  *            and Withdraw when it is ours
  *
- * The wapp builds the words and hands them to the core (hal_xprs_send),
- * which signs and airs them; it never learns which bearer carried anything
- * (docs/architecture.md). It is told of every warning and notice the core
+ * The wapp names the packet's fields (its JSON form, XPRS.md 4.10) and hands
+ * them to the core (hal_xprs_send), which writes the wire, signs and airs
+ * it and gives back its section 5 id; it never learns which bearer carried
+ * anything (docs/architecture.md). It is told of every warning and notice the core
  * accepts on xprs.warning and xprs.info, which are rare topics, and reads
  * the archive once when it starts so that a restart forgets nothing. No
  * clock: a row that ends is dropped the next time the list is drawn.
@@ -27,6 +28,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "util.h"
 #include "alert.h"
+#include "../sdk/wapp_xprs.h"
 
 #define AL_MAX     32             /* rows kept; a place has a handful */
 #define GONE_MAX   32             /* withdrawals heard, applied as rows come */
@@ -60,7 +62,7 @@ static char g_topic[64];
 static char g_buf[4096];
 static char g_out[8192];
 static char g_hist[24576];        /* one hal_xprs_history answer */
-static char g_obj[1024];          /* one row of it */
+static char g_obj[2048];          /* one row of it */
 
 static void say(const char *json) { hal_msg_send(json, al_len(json)); }
 
@@ -480,8 +482,8 @@ static void redraw(void)
 
 /* ── What this wapp keeps ──────────────────────────────────────────────
  *
- * Every warning, notice and withdrawal it has taken, as the wire and the id,
- * in a ring of kv slots. A start reads these instead of the archive: the
+ * Every warning, notice and withdrawal it has taken, as the id and the
+ * packet's JSON form (never a wire), in a ring of kv slots. A start reads these instead of the archive: the
  * archive has no index on the packet type, so asking it for the newest
  * warnings walks every row it holds, newest first, looking for rare ones,
  * on the UI isolate. On the C61 (156,000 packets) that was 2.2 s before the
@@ -501,29 +503,29 @@ static void keep_key(char *k, int i)
     k[3] = 0;
 }
 
-static void keep(const char *id, const char *wire)
+static void keep(const char *id, const char *pkt)
 {
     if (g_restoring || g_keep_w < 0) return;
-    char k[4], v[AL_WIRE_MAX + 16];
+    char k[4], v[AL_PKT_MAX + 16];
     keep_key(k, g_keep_w);
     al_cpy(v, id, sizeof v);
     al_cat(v, " ", sizeof v);
-    al_cat(v, wire, sizeof v);
+    al_cat(v, pkt, sizeof v);
     hal_kv_set(k, 3, v, al_len(v));
     g_keep_w = (g_keep_w + 1) % KEEP_MAX;
     char n[4] = { (char)('0' + g_keep_w / 10), (char)('0' + g_keep_w % 10), 0, 0 };
     hal_kv_set("wn", 2, n, 2);
 }
 
-static int take(const char *wire, const char *id, int may_announce);
+static int take(const char *pkt, const char *id, int may_announce);
 
 /* A withdrawal destroys the words of every version (7.8.2), and the ring holds
- * their wires: cut the m: off every kept wire of [root] and of its edits. */
+ * their packets: drop "m" from every kept packet of [root] and of its edits. */
 static void scrub(const char *root)
 {
     if (g_keep_w < 0) return;
     for (int i = 0; i < KEEP_MAX; i++) {
-        char k[4], v[AL_WIRE_MAX + 16];
+        char k[4], v[AL_PKT_MAX + 16];
         keep_key(k, i);
         uint32_t l = hal_kv_get(k, 3, v, sizeof v - 1);
         if (l < 8 || l >= sizeof v) continue;
@@ -534,15 +536,15 @@ static void scrub(const char *root)
         for (int j = 0; j < 6; j++) id[j] = v[j];
         id[6] = 0;
         if (!mine) continue;
-        al_field(v + 7, "edit", e, sizeof e);
+        pkt_get(v + 7, "edit", e, sizeof e);
         if (!al_eq(id, root) && !al_eq(e, root)) continue;
-        /* "m:" is last and preceded by a space: cut there. */
-        for (unsigned j = 7; v[j]; j++)
-            if (v[j - 1] == ' ' && v[j] == 'm' && v[j + 1] == ':') {
-                v[j - 1] = 0;
-                hal_kv_set(k, 3, v, al_len(v));
-                break;
-            }
+        char m[4];
+        if (!pkt_get(v + 7, "m", m, sizeof m)) continue;
+        char w[AL_PKT_MAX + 16];
+        al_cpy(w, id, sizeof w);
+        al_cat(w, " ", sizeof w);
+        if (!al_pkt_without(v + 7, "m", w + 7, sizeof w - 7)) continue;
+        hal_kv_set(k, 3, w, al_len(w));
     }
 }
 
@@ -558,12 +560,12 @@ static int restore(void)
     /* Oldest first, so a withdrawal kept after its alert finds it. */
     for (int j = 0; j < KEEP_MAX; j++) {
         int i = (g_keep_w + j) % KEEP_MAX;
-        char k[4], v[AL_WIRE_MAX + 16];
+        char k[4], v[AL_PKT_MAX + 16];
         keep_key(k, i);
         uint32_t l = hal_kv_get(k, 3, v, sizeof v - 1);
         if (l < 8 || l >= sizeof v) continue;
         v[l] = 0;
-        v[6] = 0;                         /* "<id> <wire>" */
+        v[6] = 0;                         /* "<id> <packet JSON>" */
         take(v + 7, v, 0);
     }
     g_restoring = 0;
@@ -674,10 +676,10 @@ static void announce(const al_alert_t *a, const char *tagid, int updated)
  * One warning or notice, from the air or the archive. [id] is the host's
  * section 5 identifier. Returns 1 when the list changed.
  */
-static int take(const char *wire, const char *id, int may_announce)
+static int take(const char *pkt, const char *id, int may_announce)
 {
     al_alert_t a;
-    const int kind = al_parse(wire, &a);
+    const int kind = al_parse(pkt, &a);
     if (!kind) return 0;
     if (kind == 2) {
         /* 25.2: only the author withdraws, on this phone. A station also
@@ -687,7 +689,7 @@ static int take(const char *wire, const char *id, int may_announce)
         al_cpy(g_gone[g_gone_w].id, a.id, sizeof g_gone[0].id);
         al_cpy(g_gone[g_gone_w].from, a.from, sizeof g_gone[0].from);
         g_gone_w = (g_gone_w + 1) % GONE_MAX;
-        keep("------", wire);
+        keep("------", pkt);
         ver_destroy(a.id, a.from);
         scrub(a.id);
         int i = find(a.id);
@@ -706,7 +708,7 @@ static int take(const char *wire, const char *id, int may_announce)
         for (int g = 0; g < GONE_MAX; g++)
             if (al_eq(g_gone[g].id, a.edit) && al_eq(g_gone[g].from, a.from)) a.m[0] = 0;
         ver_add(&a, id, a.edit);
-        keep(id, wire);
+        keep(id, pkt);
         int i = find(a.edit);
         int changed = i >= 0 && al_eq(g_al[i].from, a.from) && resolve(i);
         /* Somebody else's correction is news too, once per correction. */
@@ -740,7 +742,7 @@ static int take(const char *wire, const char *id, int may_announce)
     g_al[slot] = a;
     if (!ver_has(a.id)) ver_add(&a, a.id, a.id);
     resolve(slot);
-    keep(a.id, wire);
+    keep(a.id, pkt);
     if (!a.mine && !seen(a.id)) {
         if (may_announce && al_state(&a, now_s()) != AL_GONE) announce(&a, a.id, 0);
         seen_add(a.id);
@@ -751,16 +753,22 @@ static int take(const char *wire, const char *id, int may_announce)
 static int forged(const char *row)
 {
     char sig[16];
-    return al_json(row, "sig", sig, sizeof sig) && al_eq(sig, "forged");
+    return al_row_get(row, "sig", sig, sizeof sig) && al_eq(sig, "forged");
+}
+
+/* A row's packet (the core's parse, its "packet" object) and id. */
+static int row_packet(const char *row, char *pkt, unsigned cap, char *id, unsigned icap)
+{
+    if (forged(row) || !al_pkt_of(row, pkt, cap)) return 0;
+    al_row_get(row, "id", id, icap);
+    return 1;
 }
 
 static void on_packet(const char *row)
 {
-    char wire[AL_WIRE_MAX + 1], id[8];
-    if (forged(row)) return;
-    if (!al_json(row, "wire", wire, sizeof wire)) return;
-    al_json(row, "id", id, sizeof id);
-    if (take(wire, id, 1)) redraw();
+    char pkt[AL_PKT_MAX], id[8];
+    if (!row_packet(row, pkt, sizeof pkt, id, sizeof id)) return;
+    if (take(pkt, id, 1)) redraw();
     seen_flush();
 }
 
@@ -776,12 +784,10 @@ static void backfill(void)
     const char *p = g_hist;
     while (*p && *p != '[') p++;
     if (*p == '[') p++;
-    char wire[AL_WIRE_MAX + 1], id[8];
+    char pkt[AL_PKT_MAX], id[8];
     while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
-        if (forged(g_obj)) continue;
-        if (!al_json(g_obj, "wire", wire, sizeof wire)) continue;
-        al_json(g_obj, "id", id, sizeof id);
-        take(wire, id, 1);
+        if (!row_packet(g_obj, pkt, sizeof pkt, id, sizeof id)) continue;
+        take(pkt, id, 1);
     }
     seen_flush();
 }
@@ -873,8 +879,8 @@ static void open_step(const char *step)
     }
 }
 
-/* The wire for the draft, or a reason in [why]. */
-static int compose(char *wire, unsigned cap, char *why, unsigned wcap)
+/* The packet for the draft, in its JSON form, or a reason in [why]. */
+static int compose(char *pkt, unsigned cap, char *why, unsigned wcap)
 {
     if (!g_draft.type[0] || !g_draft.kind[0]) { al_cpy(why, "Pick what it is first.", wcap); return -2; }
     unsigned long long now = now_s();
@@ -914,9 +920,9 @@ static int compose(char *wire, unsigned cap, char *why, unsigned wcap)
     }
     const char *sev = g_draft.sev[0] ? g_draft.sev : "watch";
     int n = g_draft.edit[0]
-          ? al_build_edit(wire, cap, g_me, g_draft.type, g_draft.kind, sev, pos, rad,
+          ? al_build_edit(pkt, cap, g_me, g_draft.type, g_draft.kind, sev, pos, rad,
                           now, until, g_draft.text, g_draft.edit)
-          : al_build(wire, cap, g_me, g_draft.type, g_draft.kind, sev, pos, rad,
+          : al_build(pkt, cap, g_me, g_draft.type, g_draft.kind, sev, pos, rad,
                      now, until, g_draft.text);
     if (n == -1) al_cpy(why, "The message is too long to send with this alert. Shorten it.", wcap);
     else if (n < 0) al_cpy(why, "The message has a character that cannot be sent.", wcap);
@@ -966,8 +972,8 @@ static void open_review(void)
         }
     if (!shown && g_draft.edit[0]) tile("Place", "Position", "Unchanged", "", 0, 1);
     tiles_end();
-    char wire[AL_WIRE_MAX + 1], why[120] = "";
-    int n = compose(wire, sizeof wire, why, sizeof why);
+    char pkt[AL_PKT_MAX], why[120] = "";
+    int n = compose(pkt, sizeof pkt, why, sizeof why);
     if (n < 0) message_card("p_msg", "Not ready yet", why);
     else message_card("p_msg", "Message", g_draft.text[0] ? g_draft.text : "No message: the tiles below say it all.");
     flag_hidden("post", n < 0 || g_draft.edit[0]);
@@ -1016,21 +1022,20 @@ static void step_back(void)
 
 static void do_post(void)
 {
-    char wire[AL_WIRE_MAX + 1], why[120] = "";
+    char pkt[AL_PKT_MAX], why[120] = "", id[8] = "";
     who_am_i();
-    int n = compose(wire, sizeof wire, why, sizeof why);
+    int n = compose(pkt, sizeof pkt, why, sizeof why);
     if (n < 0) { message_card("p_msg", "Not ready yet", why); return; }
-    int rc = hal_xprs_send(wire, (uint32_t)n);
+    int rc = hal_xprs_send(pkt, (uint32_t)n, id, sizeof id);
     if (rc != 0) {
         message_card("p_msg", "Not posted", rc == -2 ? "This phone may not send that."
                                                      : "This phone could not send it.");
         return;
     }
-    /* Our own row at once, keyed on the id the copy that comes back will
-     * carry (docs/architecture.md, a wapp shows its own action at once). */
-    char id[7];
-    al_id(wire, (unsigned)n, id);
-    take(wire, id, 0);
+    /* Our own row at once, keyed on the section 5 id the core gave for it,
+     * the one the copy that comes back will carry (docs/architecture.md, a
+     * wapp shows its own action at once). */
+    take(pkt, id, 0);
     log_host("posted an alert");
     draft_reset();
     say("{\"type\":\"ui.field.set\",\"field\":\"a_text\",\"value\":\"\"}");
@@ -1058,18 +1063,16 @@ static void start_edit(void)
 
 static void do_save_edit(void)
 {
-    char wire[AL_WIRE_MAX + 1], why[120] = "";
+    char pkt[AL_PKT_MAX], why[120] = "", id[8] = "";
     who_am_i();
-    int n = compose(wire, sizeof wire, why, sizeof why);
+    int n = compose(pkt, sizeof pkt, why, sizeof why);
     if (n < 0) { message_card("p_msg", "Not ready yet", why); return; }
-    if (hal_xprs_send(wire, (uint32_t)n) != 0) {
+    if (hal_xprs_send(pkt, (uint32_t)n, id, sizeof id) != 0) {
         message_card("p_msg", "Not saved", "This phone could not send it. Try again.");
         return;
     }
-    char id[7];
-    al_id(wire, (unsigned)n, id);
     const int sel = find(g_draft.edit);
-    take(wire, id, 0);
+    take(pkt, id, 0);
     log_host("edited an alert");
     draft_reset();
     g_from_review = 0;
@@ -1140,13 +1143,13 @@ static void do_withdraw(void)
     if (g_sel < 0 || g_sel >= g_nal) return;
     al_alert_t *a = &g_al[g_sel];
     if (!a->mine || a->withdrawn) return;
-    char wire[AL_WIRE_MAX + 1];
-    int n = al_build_withdraw(wire, sizeof wire, g_me, a->type, a->id, now_s(), a->until);
-    if (n < 0 || hal_xprs_send(wire, (uint32_t)n) != 0) {
+    char pkt[AL_PKT_MAX];
+    int n = al_build_withdraw(pkt, sizeof pkt, g_me, a->type, a->id, now_s(), a->until);
+    if (n < 0 || hal_xprs_send(pkt, (uint32_t)n, 0, 0) != 0) {
         message_card("a_msg", "Not withdrawn", "This phone could not send it. Try again.");
         return;
     }
-    take(wire, "", 0);                    /* marks ours withdrawn */
+    take(pkt, "", 0);                     /* marks ours withdrawn */
     log_host("withdrew an alert");
     g_sel = -1;
     say("{\"type\":\"ui.screen.close\"}");

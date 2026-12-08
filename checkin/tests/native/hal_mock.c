@@ -61,13 +61,85 @@ void hal_msg_send(const char *j, uint32_t n)
 {
     if (g_said_n < 512) snprintf(g_said[g_said_n++], sizeof g_said[0], "%.*s", (int)n, j);
 }
-char g_aired[64][300];
+/* What the wapp hands hal_xprs_send: the packet's JSON form, as the host
+ * takes it. The mock plays the core's codec (mock_wire) only to give the
+ * section 5 identifier back and to keep its own copy in the archive, as the
+ * core does; a wire string is refused like the host refuses it. */
+char g_aired[64][1600];
+char g_aired_id[64][8];
 int  g_aired_n;
+int  g_aired_not_json;
+static char g_kept[64][1600], g_kept_id[64][8];
 int32_t g_send_rc;
-int32_t hal_xprs_send(const char *w, uint32_t n)
+void al_id(const char *wire, unsigned len, char out[7]);
+
+/* The value of the JSON string at p into out; p past it. */
+static const char *mock_str(const char *p, char *out, unsigned cap)
 {
+    unsigned o = 0;
+    if (*p != '"') return 0;
+    for (p++; *p && *p != '"'; p++) {
+        char c = *p;
+        if (c == '\\' && p[1]) {
+            p++;
+            c = *p == 'n' ? '\n' : *p == 't' ? '\t' : *p;
+        }
+        if (o + 1 < cap) out[o++] = c;
+    }
+    out[o] = 0;
+    return *p ? p + 1 : 0;
+}
+
+/* The core's encoding of a JSON-form packet: t: first, m: last. */
+int mock_wire(const char *json, char *out, unsigned cap)
+{
+    char keys[24][16], vals[24][1024];
+    int n = 0;
+    const char *p = json;
+    out[0] = 0;
+    while (*p == ' ') p++;
+    if (*p != '{') return 0;
+    p++;
+    while (*p && *p != '}' && n < 24) {
+        while (*p == ' ' || *p == ',') p++;
+        if (!(p = mock_str(p, keys[n], sizeof keys[n]))) return 0;
+        if (*p++ != ':') return 0;
+        if (!(p = mock_str(p, vals[n], sizeof vals[n]))) return 0;
+        n++;
+    }
+    for (int pass = 0; pass < 3; pass++)
+        for (int i = 0; i < n; i++) {
+            int t = !strcmp(keys[i], "t"), m = !strcmp(keys[i], "m");
+            if ((pass == 0) != t || (pass == 2) != m) continue;
+            if (!strcmp(keys[i], "sig") || !strcmp(keys[i], "via")) continue;
+            size_t l = strlen(out);
+            snprintf(out + l, cap - l, "%s%s:%s", l ? " " : "", keys[i], vals[i]);
+        }
+    return out[0] != 0;
+}
+void mock_id(const char *json, char out[7])
+{
+    char w[4096];
+    out[0] = 0;
+    if (mock_wire(json, w, sizeof w)) al_id(w, (unsigned)strlen(w), out);
+}
+
+int32_t hal_xprs_send(const char *w, uint32_t n, char *id_out, uint32_t id_cap)
+{
+    if (id_out && id_cap) id_out[0] = 0;
     if (g_send_rc) return g_send_rc;
-    if (g_aired_n < 64) snprintf(g_aired[g_aired_n++], sizeof g_aired[0], "%.*s", (int)n, w);
+    if (!n || w[0] != '{') { g_aired_not_json++; return -1; }
+    if (g_aired_n < 64) {
+        snprintf(g_aired[g_aired_n], sizeof g_aired[0], "%.*s", (int)n, w);
+        mock_id(g_aired[g_aired_n], g_aired_id[g_aired_n]);
+        if (id_out && id_cap >= 7) snprintf(id_out, id_cap, "%s", g_aired_id[g_aired_n]);
+        g_aired_n++;
+    }
+    /* The core's own copy, which outlives what a test clears. */
+    static int k;
+    snprintf(g_kept[k % 64], sizeof g_kept[0], "%.*s", (int)n, w);
+    mock_id(g_kept[k % 64], g_kept_id[k % 64]);
+    k++;
     return 0;
 }
 char g_msg_to[16], g_msg_text[200];
@@ -230,6 +302,16 @@ int g_id_queries;
 int32_t hal_xprs_history(const char *q, uint32_t ql, char *out, uint32_t cap)
 {
     const char *src = g_history;
+    /* One packet by its identifier: our own, kept when it was sent. */
+    static char own[2048];
+    const char *idq = memmem(q, ql, "\"id\":\"", 6);
+    if (idq) {
+        for (int i = 0; i < 64; i++)
+            if (g_kept_id[i][0] && !strncmp(idq + 6, g_kept_id[i], 6)) {
+                snprintf(own, sizeof own, "[{\"id\":\"%s\",\"mine\":true,\"packet\":%s}]", g_kept_id[i], g_kept[i]);
+                src = own;
+            }
+    }
     if (ql < sizeof g_id_query && memmem(q, ql, "identity", 8)) {
         memcpy(g_id_query, q, ql); g_id_query[ql] = 0;
         g_id_queries++;

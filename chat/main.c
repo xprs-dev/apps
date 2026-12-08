@@ -26,7 +26,7 @@
  *
  *     hal_xprs_post({to | scope, text, r, react, ...})   anything said, in
  *                                                        any room (say())
- *     hal_xprs_send(wire)                                a packet sent again
+ *     hal_xprs_send(packet JSON)                         a packet sent again
  *     hal_xprs_read(id)                                  a person read it
  *
  * and the core composes, seals (9.2), signs (9.1), splits (6.6), ranks the
@@ -684,38 +684,40 @@ static int xroom_backfill_one(const char *room, const char *scope, int *read) {
     static char slice[ROW_MAX];
     const char *c2 = at[k];
     if (!next_object(&c2, slice, sizeof(slice))) continue;
-    static char wire[WIRE_MAX]; wire[0] = 0; char from[24] = "", id[24] = "", bearer[12] = "", sig[16] = "";
-    jstr(slice, "wire", wire, sizeof(wire));
+    /* The row's packet is the core's parse of it ("packet", XPRS.md 4.10):
+     * pkt_get reads its fields; nothing here reads a wire. */
+    char t[16] = "", from[24] = "", id[24] = "", bearer[12] = "", sig[16] = "";
+    pkt_get(slice, "t", t, sizeof(t));
     jstr(slice, "from", from, sizeof(from));
     jstr(slice, "id", id, sizeof(id));
     jstr(slice, "bearer", bearer, sizeof(bearer));
     jstr(slice, "sig", sig, sizeof(sig));
-    if (!wire[0] || !from[0] || !id[0]) continue;
+    if (!t[0] || !from[0] || !id[0]) continue;
     /* The same tests the live path applies (on_core_packet). */
     char tmp[24];
-    if (wire_key(wire, "n", tmp, sizeof(tmp))) continue;   /* a part (6.6) */
-    if (wire_key(wire, "x", tmp, sizeof(tmp))) continue;   /* sealed (9.2) */
-    if (wire_key(wire, "d", tmp, sizeof(tmp))) continue;   /* addressed */
+    if (pkt_get(slice, "n", tmp, sizeof(tmp))) continue;   /* a part (6.6) */
+    if (pkt_get(slice, "x", tmp, sizeof(tmp))) continue;   /* sealed (9.2) */
+    if (pkt_get(slice, "d", tmp, sizeof(tmp))) continue;   /* addressed */
     /* The room its scope names, as the core read it; none when it was heard
      * out of range (9.11). */
     if (!jbool_def(slice, "inRange", 1)) continue;
     char scope[16] = ""; jstr(slice, "scope", scope, sizeof(scope));
     if (!scope[0]) {
-      /* A core older than the field: the wire says it. */
-      if (!wire_key(wire, "scope", scope, sizeof(scope))) s_cpy(scope, "global", sizeof(scope));
+      /* A core older than the field: the packet says it. */
+      if (!pkt_get(slice, "scope", scope, sizeof(scope))) s_cpy(scope, "global", sizeof(scope));
       else if (scope[0] >= 'A' && scope[0] <= 'Z') s_cpy(scope, "country", sizeof(scope));
     }
     const char *xroom = xroom_of(scope);
     if (!xroom) continue;
     int mine = jbool_def(slice, "own", 0) || is_self_call(from);
     static char body[BODY_MAX + 1];
-    if (!wire_body(wire, body, sizeof(body))) continue;
-    char parent[8] = ""; wire_key(wire, "r", parent, sizeof(parent));
+    if (!pkt_get(slice, "m", body, sizeof(body)) || !body[0]) continue;
+    char parent[8] = ""; pkt_get(slice, "r", parent, sizeof(parent));
     /* 9.2.1: an `xr:` field means part of this is behind a passphrase. The live
      * path is told so by the core (`obfuscated`); the archive hands over the
-     * wire, so read it from there or the bars stop being tappable after a
-     * restart. wire_key truncates into a small buffer and still answers 1. */
-    char xrv[8]; int obf = wire_key(wire, "xr", xrv, sizeof(xrv)) ? 1 : 0;
+     * packet, so read it from there or the bars stop being tappable after a
+     * restart. pkt_get truncates into a small buffer and still answers 1. */
+    char xrv[8]; int obf = pkt_get(slice, "xr", xrv, sizeof(xrv)) ? 1 : 0;
     if (admit(xroom, id, mine ? "out" : "in", mine ? g_call : from, body, parent,
               bearer, s_eq(sig, "verified") ? "verified" : "", 0,
               (uint64_t)jint(slice, "ts"), "", "", 1, obf, "") == 1)
@@ -1092,7 +1094,8 @@ static const char *room_for(const char *to, const char *scope, int in_range,
   return room_known(buf) ? buf : 0;
 }
 
-/* A packet delivered as HEARD: the wire's fields, its section 5 identifier
+/* A packet delivered as HEARD: the core's parse of it ("packet", its JSON
+ * form, XPRS.md 4.10; never the wire text), its section 5 identifier
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
  * `content`, after the core has reassembled and unsealed them. */
@@ -1103,7 +1106,7 @@ static void on_core_packet(const char *topic, const char *row) {
   jstr(row, "id", id, sizeof(id));
   jstr(row, "bearer", bearer, sizeof(bearer));
   jstr(row, "sig", sigv, sizeof(sigv));
-  /* The section 13 relay chain (`via:` on the wire, the row's `via` -- NOT the
+  /* The section 13 relay chain (`via:` of the packet, the row's `via` -- NOT the
    * bearer, which the core spells `bearer`): who carried this packet here. For
    * a bridged Meshtastic sender it names the bridge. Shown in the info dialog. */
   char path[96] = ""; jstr(row, "via", path, sizeof(path));
@@ -1114,7 +1117,7 @@ static void on_core_packet(const char *topic, const char *row) {
   if (!from[0] || is_self_call(from)) return;
   /* A part is not a message (6.6) and a sealed body is not readable: both
    * are the core's to finish, and it re-delivers the result. */
-  { char n[8]; if (jfield(row, "n", n, sizeof(n))) return; }
+  { char n[8]; if (pkt_get(row, "n", n, sizeof(n))) return; }
   if (jbool(row, "sealed")) return;
   if (!id[0]) return;   /* no identifier, no dedup, no bubble */
   const char *auth = s_eq(sigv, "verified") ? "verified" : "";
@@ -1126,9 +1129,9 @@ static void on_core_packet(const char *topic, const char *row) {
     /* A like (7.5), in whichever room it was said: `r:` names the bubble's
      * section 5 id. Who may react in a group is the core's door, like a post. */
     char r[16] = "", add[16] = "", rem[16] = "";
-    jfield(row, "r", r, sizeof(r));
-    jfield(row, "add", add, sizeof(add));
-    jfield(row, "remove", rem, sizeof(rem));
+    pkt_get(row, "r", r, sizeof(r));
+    pkt_get(row, "add", add, sizeof(add));
+    pkt_get(row, "remove", rem, sizeof(rem));
     if (!room || !r[0] || is_blocked(from)) return;
     if (!(s_eq(add, "like") || s_eq(rem, "like"))) return;
     room_react(room, r, from, rem[0] ? 1 : 0, 0);
@@ -1145,20 +1148,20 @@ static void on_core_packet(const char *topic, const char *row) {
    * drawn. */
   {
     char rm[12] = "", ed[12] = "", rr[12] = "";
-    jfield(row, "remove", rm, sizeof(rm));
-    jfield(row, "edit", ed, sizeof(ed));
-    jfield(row, "r", rr, sizeof(rr));
+    pkt_get(row, "remove", rm, sizeof(rm));
+    pkt_get(row, "edit", ed, sizeof(ed));
+    pkt_get(row, "r", rr, sizeof(rr));
     if (s_eq(rm, "message") || ed[0]) {
       if (!s_eq(sigv, "verified") || is_blocked(from)) return;
       const char *room2 = room;
       if (!room2) return;
       uint64_t ts2 = 0;
-      { char t[24]; if (jfield(row, "ts", t, sizeof(t))) ts2 = xprs_parse_stamp(t); }
+      { char t[24]; if (pkt_get(row, "ts", t, sizeof(t))) ts2 = xprs_parse_stamp(t); }
       if (s_eq(rm, "message")) {
         if (rr[0]) room_version_add(room2, rr, id, VER_WITHDRAW, from, ts2, "", 0, "", "", 0);
       } else {
         static char em[BODY_MAX + 1]; em[0] = 0;
-        if (!jfield(row, "m", em, sizeof(em)) || !em[0]) return;
+        if (!pkt_get(row, "m", em, sizeof(em)) || !em[0]) return;
         room_version_add(room2, ed, id, VER_EDIT, from, ts2, em, 0, "", "", 0);
       }
       return;
@@ -1166,10 +1169,10 @@ static void on_core_packet(const char *topic, const char *row) {
   }
   static char m[BODY_MAX + 1]; m[0] = 0;
   char fref[80] = "";
-  jfield(row, "file", fref, sizeof(fref));
+  pkt_get(row, "file", fref, sizeof(fref));
   /* A picture sent without a caption is a message. It has no `m:` at all
    * (7.6 splits only the caption), so requiring one dropped it silently. */
-  if (!jfield(row, "m", m, sizeof(m)) && !fref[0]) return;
+  if (!pkt_get(row, "m", m, sizeof(m)) && !fref[0]) return;
   if (!m[0] && !fref[0]) return;
   body_add_file(m, sizeof(m), fref);
   /* Undirected traffic goes to the room its scope names (9.11): heard out of
@@ -1178,9 +1181,9 @@ static void on_core_packet(const char *topic, const char *row) {
    * group's room while this station may read it (26.7); a 1:1 arrives in the
    * other shape (content). */
   if (!room) return;
-  char parent[8] = ""; jfield(row, "r", parent, sizeof(parent));
+  char parent[8] = ""; pkt_get(row, "r", parent, sizeof(parent));
   uint64_t ts = 0;
-  { char t[24]; if (jfield(row, "ts", t, sizeof(t))) ts = xprs_parse_stamp(t); }
+  { char t[24]; if (pkt_get(row, "ts", t, sizeof(t))) ts = xprs_parse_stamp(t); }
   /* Somebody outside a closed group asking to join (10.3): the core hands it
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
@@ -2507,9 +2510,9 @@ static void do_open(const char *buf) {
 /* A message's Info page (the host's full panel): what this wapp stored about
  * it -- the words as written, every version, who said it, how it was signed
  * and sealed, its tick -- and what the core's archive holds of the packet
- * itself, read by its section 5 identifier: the wire as it travelled, the
- * bearer it arrived on, the signal, when it was heard and how many copies
- * collapsed onto it. From the wire's own header: the stations that relayed
+ * itself, read by its section 5 identifier: the packet as the core parsed
+ * it, the bearer it arrived on, the signal, when it was heard and how many
+ * copies collapsed onto it. From the packet's own fields: the stations that relayed
  * it (`via:`, oldest first, 9), its reach (`scope:`), whether it came in
  * parts (`n:`) and whether it carried a signature. Nothing here asks the
  * network for anything. */
@@ -2536,27 +2539,23 @@ static void info_publish(const char *room, const char *mid) {
     const char *cur = g_hist; static char pk[ROW_MAX];
     if (next_object(&cur, pk, sizeof(pk))) {
       s_cat(out, ",\"packet\":", sizeof(out)); s_cat(out, pk, sizeof(out));
-      /* The header alone: everything before " m:", so words in the message
-       * can never read as a field. */
-      static char wire[WIRE_MAX], head[WIRE_MAX];
-      jstr(pk, "wire", wire, sizeof(wire));
-      s_cpy(head, wire, sizeof(head));
-      for (unsigned i = 0; head[i]; i++)
-        if (head[i] == ' ' && head[i + 1] == 'm' && head[i + 2] == ':') { head[i] = 0; break; }
+      /* The core parsed it ("packet"): each field by its key, the words
+       * apart, so words in the message can never read as a field. */
       char v[200], tmp[80];
-      if (wire_key(head, "via", v, sizeof(v)) && v[0]) {
+      if (pkt_get(pk, "via", v, sizeof(v)) && v[0]) {
         s_cat(out, ",\"relays\":\"", sizeof(out)); jesc(out, sizeof(out), v); s_cat(out, "\"", sizeof(out));
       }
-      if (wire_key(head, "scope", tmp, sizeof(tmp)) && tmp[0]) {
+      if (pkt_get(pk, "scope", tmp, sizeof(tmp)) && tmp[0]) {
         s_cat(out, ",\"scope\":\"", sizeof(out)); jesc(out, sizeof(out), tmp); s_cat(out, "\"", sizeof(out));
       }
-      if (wire_key(head, "n", tmp, sizeof(tmp)) && tmp[0]) {
+      if (pkt_get(pk, "n", tmp, sizeof(tmp)) && tmp[0]) {
         s_cat(out, ",\"parts\":\"", sizeof(out)); jesc(out, sizeof(out), tmp); s_cat(out, "\"", sizeof(out));
       }
-      if (wire_key(head, "sig", tmp, sizeof(tmp))) s_cat(out, ",\"signed\":true", sizeof(out));
-      if (wire_key(head, "x", tmp, sizeof(tmp))) s_cat(out, ",\"sealedWire\":true", sizeof(out));
-      { char nb[16]; u_itoa(s_len(wire), nb);
-        s_cat(out, ",\"bytes\":", sizeof(out)); s_cat(out, nb, sizeof(out)); }
+      if (pkt_get(pk, "sig", tmp, sizeof(tmp))) s_cat(out, ",\"signed\":true", sizeof(out));
+      if (pkt_get(pk, "x", tmp, sizeof(tmp))) s_cat(out, ",\"sealedWire\":true", sizeof(out));
+      { unsigned b = jpacket_size(pk);
+        if (b) { char nb[16]; u_itoa(b, nb);
+          s_cat(out, ",\"bytes\":", sizeof(out)); s_cat(out, nb, sizeof(out)); } }
     }
   }
   s_cat(out, "}", sizeof(out));
@@ -2682,10 +2681,12 @@ void module_handle_event(void) {
       int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
       if (n > 0 && n < (int)sizeof(g_hist)) {
         g_hist[n] = 0;
-        const char *cur = g_hist; static char pk[ROW_MAX]; static char wire[WIRE_MAX];
-        wire[0] = 0;
-        if (next_object(&cur, pk, sizeof(pk))) jstr(pk, "wire", wire, sizeof(wire));
-        if (wire[0] && hal_xprs_send(wire, s_len(wire)) == 0) sent = 1;
+        /* The packet object as the core parsed it, handed back as it is:
+         * the core writes the same wire from it, signature and all. */
+        const char *cur = g_hist; static char pk[ROW_MAX]; static char again[WIRE_MAX * 2];
+        unsigned an = 0;
+        if (next_object(&cur, pk, sizeof(pk))) an = jpacket(pk, again, sizeof(again));
+        if (an && hal_xprs_send(again, an, 0, 0) == 0) sent = 1;
       }
     }
     if (sent) notify("info", wtr("msg.repeated", "Sent again to the stations in reach"));

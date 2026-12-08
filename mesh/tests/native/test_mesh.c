@@ -338,31 +338,31 @@ int main(void) {
         char st[24], st2[24], st3[24], st4[24], w1[300], w2[300], w3[300], w4[300], w5[300], w6[300], w7[300], w8[300];
         const char *bar = "\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88\xe2\x96\x88";
         al_stamp(st, sizeof st, g_now - 3600);
-        snprintf(w1, sizeof w1, "t:identity f:X3ARCH ts:%s nick:Hill pos:38.7200,-9.1400 k:npub1arch sig:x", st);
-        snprintf(w2, sizeof w2, "t:service f:X3ARCH ts:%s serve:archive,relay source:solar sig:x", st);
-        snprintf(w3, sizeof w3, "t:identity f:X3SQR1 ts:%s pos:38%s,-9%s sig:x", st, bar, bar);
-        snprintf(w4, sizeof w4, "t:identity f:X3SQR2-1 ts:%s nick:Twin pos:38%s,-9%s sig:x", st, bar, bar);
-        snprintf(w5, sizeof w5, "t:identity f:X1KEYD ts:%s nick:Ana k:npub1keyd sig:x", st);
+        snprintf(w1, sizeof w1, "{\"t\":\"identity\",\"f\":\"X3ARCH\",\"ts\":\"%s\",\"nick\":\"Hill\",\"pos\":\"38.7200,-9.1400\",\"k\":\"npub1arch\",\"sig\":\"x\"}", st);
+        snprintf(w2, sizeof w2, "{\"t\":\"service\",\"f\":\"X3ARCH\",\"ts\":\"%s\",\"serve\":\"archive,relay\",\"source\":\"solar\",\"sig\":\"x\"}", st);
+        snprintf(w3, sizeof w3, "{\"t\":\"identity\",\"f\":\"X3SQR1\",\"ts\":\"%s\",\"pos\":\"38%s,-9%s\",\"sig\":\"x\"}", st, bar, bar);
+        snprintf(w4, sizeof w4, "{\"t\":\"identity\",\"f\":\"X3SQR2-1\",\"ts\":\"%s\",\"nick\":\"Twin\",\"pos\":\"38%s,-9%s\",\"sig\":\"x\"}", st, bar, bar);
+        snprintf(w5, sizeof w5, "{\"t\":\"identity\",\"f\":\"X1KEYD\",\"ts\":\"%s\",\"nick\":\"Ana\",\"k\":\"npub1keyd\",\"sig\":\"x\"}", st);
         /* Newer, and directed: the archiver's claim to the names keeper. It
          * says nothing of what it serves and must not wipe serve:archive. */
         al_stamp(st2, sizeof st2, g_now - 1800);
-        snprintf(w6, sizeof w6, "t:service f:X3ARCH d:X3KEEP ts:%s dial:1.2.3.4 sig:x", st2);
+        snprintf(w6, sizeof w6, "{\"t\":\"service\",\"f\":\"X3ARCH\",\"d\":\"X3KEEP\",\"ts\":\"%s\",\"dial\":\"1.2.3.4\",\"sig\":\"x\"}", st2);
         /* Heard of three days ago (a lab's test phone, say): history, which
          * is the archivers' to keep (a search asks them), not this copy's.
          * Seven months ago: the same. */
         al_stamp(st3, sizeof st3, g_now - 3 * 86400);
-        snprintf(w7, sizeof w7, "t:identity f:X1OLDY ts:%s nick:Oldie pos:38.7300,-9.1500 sig:x", st3);
+        snprintf(w7, sizeof w7, "{\"t\":\"identity\",\"f\":\"X1OLDY\",\"ts\":\"%s\",\"nick\":\"Oldie\",\"pos\":\"38.7300,-9.1500\",\"sig\":\"x\"}", st3);
         al_stamp(st4, sizeof st4, g_now - 210 * 86400);
-        snprintf(w8, sizeof w8, "t:identity f:X1GONE ts:%s nick:Gone pos:38.7400,-9.1600 sig:x", st4);
+        snprintf(w8, sizeof w8, "{\"t\":\"identity\",\"f\":\"X1GONE\",\"ts\":\"%s\",\"nick\":\"Gone\",\"pos\":\"38.7400,-9.1600\",\"sig\":\"x\"}", st4);
         snprintf(g_archive, sizeof g_archive,
-                 "[{\"id\":\"a7\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a8\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a1\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a2\",\"type\":\"service\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a3\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a4\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a5\",\"type\":\"identity\",\"sig\":\"verified\",\"wire\":\"%s\"},"
-                 "{\"id\":\"a6\",\"type\":\"service\",\"sig\":\"verified\",\"wire\":\"%s\"}]",
+                 "[{\"id\":\"a7\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a8\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a1\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a2\",\"type\":\"service\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a3\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a4\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a5\",\"type\":\"identity\",\"sig\":\"verified\",\"packet\":%s},"
+                 "{\"id\":\"a6\",\"type\":\"service\",\"sig\":\"verified\",\"packet\":%s}]",
                  w7, w8, w6, w1, w2, w3, w4, w5);
         check(strstr(g_followed_kind, "identity") && strstr(g_followed_kind, "service"),
               "identities and service announcements are followed, from anyone");
