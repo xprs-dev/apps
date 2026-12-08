@@ -2364,7 +2364,7 @@ static void on_request(const char *row)
      * callsign derives from that key (11.9): anything else is somebody
      * inviting this phone to hand a stranger its password. The core's
      * verdict first, because it is the cheapest test. */
-    if (!dv_json(row, "sig", sig, sizeof sig) || !dv_eq(sig, "verified")) return;
+    if (!row_get(row, "sig", sig, sizeof sig) || !dv_eq(sig, "verified")) return;
     if (!pkt_get(row, "q", q, sizeof q) || !dv_eq(q, "owner")) return;
     if (!pkt_get(row, "f", call, sizeof call)) return;
     if (!pkt_get(row, "k", k, sizeof k)) return;
@@ -2446,7 +2446,7 @@ static void rename_to(int i, const char *call)
 static void on_identity(const char *row)
 {
     char call[16], k[80], sig[16];
-    dv_json(row, "sig", sig, sizeof sig);
+    row_get(row, "sig", sig, sizeof sig);
     if (!dv_eq(sig, "verified")) return;
     if (!pkt_get(row, "f", call, sizeof call) || !pkt_get(row, "k", k, sizeof k)) return;
     /* A station taking an issued callsign: it derives from no key, so the
@@ -2545,7 +2545,7 @@ static void on_observation(const char *row)
 {
     char from[16], v[48], sub[12];
     if (!dv_json(row, "forUs", v, sizeof v) || !dv_eq(v, "true")) return;
-    if (!dv_json(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
+    if (!row_get(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
     if (!pkt_get(row, "f", from, sizeof from)) return;
     int i = find(from);
     if (i < 0) return;
@@ -2593,7 +2593,7 @@ static void on_result(const char *row)
     /* An answer is believed only when it is signed by the key the station
      * is known by (XPRS.md 9.1): the core says whether it is, and anything
      * else could be anybody claiming the station said yes. */
-    if (!dv_json(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
+    if (!row_get(row, "sig", v, sizeof v) || !dv_eq(v, "verified")) return;
     pkt_get(row, "f", from, sizeof from);
     if (!pkt_get(row, "r", r, sizeof r) || !pkt_get(row, "code", code, sizeof code)) return;
     pkt_get(row, "m", m, sizeof m);
