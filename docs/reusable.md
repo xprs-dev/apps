@@ -5,7 +5,8 @@
   finished `hal_http_request2`. All `static inline`. Lifted out of the AI
   add-on; include it instead of writing another JSON walker.
 - **`sdk/wapp_xprs.h`**: `wire_key` (a field of an XPRS wire), `wire_body`
-  (everything after `m:`) and `jesc` (append JSON-escaped). No libc, so a
+  (the words of `m:`, without the `sig:` and `via:` that follow them: XPRS.md 4,
+  a packet ends `m:`, `sig:`, `via:`) and `jesc` (append JSON-escaped). No libc, so a
   `-nostartfiles` wapp includes it as it is. Chat and Status share it
   (2026-12-06); a wapp reading wires uses it instead of its own copy.
 - **Saying a status: `hal_xprs_post` with `"kind":"status"`** (`text`, `r`,
@@ -323,3 +324,7 @@ pattern; the board a station does not announce is kept per station in kv
 - **wst_who(out, cap, nick, call)** (sdk/wapp_stations.c): a station as every list shows it, "Archiver (X3PTZM)", or the callsign alone when it has no name. Use it for any station title in any wapp instead of `nick[0] ? nick : call`; Check-in's place_name and About title go through it.
 - **near_spans / secs_near** (checkin/main.c): time near any station as merged clock spans (visits closed and open), so stations heard together are not counted twice. Reuse for any "time spent" total across several sources.
 - **Open the map where it was left** (mesh/browse.c `browse_viewport`, 2026-12-07): keep the host's `setViewport` ("lat,lon,zoom") in KV only when it changed, and say it back as `ui.map.viewport` the first time the map is drawn; fall back to the phone's position, then the screen's default. Reuse for any wapp map.
+- **Reading a raw wire's fields in a wapp** (`al_field` in `alerts/util.c`,
+  `dv_field` in `devices/wire.c`, `wire_body` in `sdk/wapp_xprs.h`): all three
+  take `sig:` and `via:` off the end of the message (XPRS.md 4). Never cut a
+  wire at ` m:` and keep the rest as the words: the signature follows them.

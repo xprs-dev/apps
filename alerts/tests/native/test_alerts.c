@@ -467,6 +467,26 @@ static void test_edit_announced_and_withdrawal_scrubs_ring(void)
     }
 }
 
+/* XPRS.md 4: m:, then sig:, then via:, read off the end; the old order still reads. */
+static void test_field_order(void)
+{
+    char v[200];
+    const char *sig = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz01234567";
+    char nw[300], ow[300];
+    snprintf(nw, sizeof nw, "t:warning f:X1QZ3N kind:flood m:road shut: use the bridge sig:%s via:X3AAAA,X3BBBB", sig);
+    snprintf(ow, sizeof ow, "t:warning f:X1QZ3N kind:flood sig:%s via:X3AAAA,X3BBBB m:road shut: use the bridge", sig);
+    const char *ws[2] = { nw, ow };
+    for (int i = 0; i < 2; i++) {
+        CHECK(al_field(ws[i], "m", v, sizeof v) && !strcmp(v, "road shut: use the bridge"), "[%d] m: '%s'", i, v);
+        CHECK(al_field(ws[i], "sig", v, sizeof v) && !strcmp(v, sig), "[%d] sig: '%s'", i, v);
+        CHECK(al_field(ws[i], "via", v, sizeof v) && !strcmp(v, "X3AAAA,X3BBBB"), "[%d] via: '%s'", i, v);
+        CHECK(al_field(ws[i], "kind", v, sizeof v) && !strcmp(v, "flood"), "[%d] kind: '%s'", i, v);
+    }
+    CHECK(al_field("t:warning f:A m:meet me via: the bridge", "m", v, sizeof v) &&
+          !strcmp(v, "meet me via: the bridge"), "a mention of via: is text: '%s'", v);
+    CHECK(!al_field("t:warning f:A m:meet me via: the bridge", "via", v, sizeof v), "and no via:");
+}
+
 int main(void)
 {
     printf("alerts native tests\n");
@@ -488,6 +508,7 @@ int main(void)
     test_edit_own_and_history();
     test_edit_announced_and_withdrawal_scrubs_ring();
     test_time_round_trip();
+    test_field_order();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

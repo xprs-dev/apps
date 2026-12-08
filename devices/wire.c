@@ -180,6 +180,31 @@ void dv_stamp(char *out, unsigned cap, unsigned long long epoch)
 }
 
 /* ── A wire's fields ──────────────────────────────────────────────────── */
+/* XPRS.md 4: a packet ends m:<text> sig:<sig> via:<calls>. The two after
+ * the message are read off its end, each only in its own shape (sig: 40 or
+ * more characters, via: callsigns and commas), so a message that mentions
+ * them stays whole. In a packet of the earlier order they stand before m:
+ * and the message runs to the end. Where " <key>:" starts in v[0..n), or -1. */
+static int dv_tail_at(const char *v, unsigned n, const char *key)
+{
+    for (unsigned j = n; j-- > 0; ) {
+        if (v[j] != ' ') continue;
+        if (j + 5 > n || v[j + 1] != key[0] || v[j + 2] != key[1] ||
+            v[j + 3] != key[2] || v[j + 4] != ':') return -1;
+        unsigned vl = n - j - 5;
+        if (key[0] == 's') return vl >= 40 ? (int)j : -1;
+        if (!vl) return -1;
+        for (unsigned i = j + 5; i < n; i++) {
+            char c = v[i];
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == ',' || c == '-' || c == '/'))
+                return -1;
+        }
+        return (int)j;
+    }
+    return -1;
+}
+
 int dv_field(const char *wire, const char *key, char *out, unsigned cap)
 {
     unsigned kl = dv_len(key);
@@ -187,17 +212,35 @@ int dv_field(const char *wire, const char *key, char *out, unsigned cap)
     for (const char *p = wire; p && *p; ) {
         while (*p == ' ') p++;
         if (!*p) break;
+        if (dv_starts(p, "m:")) {
+            /* The message, then sig:, then via: (section 4). */
+            const char *v = p + 2;
+            unsigned n = dv_len(v), vend = n, send;
+            int vi = dv_tail_at(v, n, "via");
+            if (vi >= 0) n = (unsigned)vi;
+            send = n;
+            int si = dv_tail_at(v, n, "sig");
+            if (si >= 0) n = (unsigned)si;
+            const char *r;
+            unsigned rl;
+            if (dv_eq(key, "m")) { r = v; rl = n; }
+            else if (dv_eq(key, "sig") && si >= 0) { r = v + si + 5; rl = send - (unsigned)si - 5; }
+            else if (dv_eq(key, "via") && vi >= 0) { r = v + vi + 5; rl = vend - (unsigned)vi - 5; }
+            else return 0;
+            unsigned c = rl < cap - 1 ? rl : cap - 1;
+            for (unsigned i = 0; i < c; i++) out[i] = r[i];
+            out[c] = 0;
+            return 1;
+        }
         if (dv_starts(p, key) && p[kl] == ':') {
             const char *v = p + kl + 1;
             unsigned n = 0;
-            int last = dv_eq(key, "m");
-            while (v[n] && (last || v[n] != ' ')) n++;
+            while (v[n] && v[n] != ' ') n++;
             unsigned c = n < cap - 1 ? n : cap - 1;
             for (unsigned i = 0; i < c; i++) out[i] = v[i];
             out[c] = 0;
             return 1;
         }
-        if (dv_starts(p, "m:")) return 0;          /* m: runs to the end */
         while (*p && *p != ' ') p++;
     }
     return 0;

@@ -8,7 +8,7 @@
  *   #include "../sdk/wapp_xprs.h"
  *
  *   wire_key(wire, "f", from, sizeof from);   // the value of f:
- *   wire_body(wire, words, sizeof words);     // everything after m:
+ *   wire_body(wire, words, sizeof words);     // the words of m: (no sig:/via:)
  *   jesc(json, sizeof json, words);           // append, JSON-escaped
  */
 #ifndef WAPP_XPRS_H
@@ -34,16 +34,45 @@ static inline int wire_key(const char *wire, const char *key, char *out, unsigne
   return 0;
 }
 
-/* Everything after `m:`: greedy, because m: is last (section 2), which is
- * what lets words hold spaces. Copied as it is (a body read out of JSON stays
- * JSON-escaped). 1 when there are words, 0 when none. */
+/* Where " <key>:" ends v[0..n) in its own shape (sig: 40 or more
+ * characters, via: callsigns and commas), or -1. For wire_body. */
+static inline int wire_tail_at(const char *v, unsigned n, const char *key) {
+  for (unsigned j = n; j-- > 0;) {
+    if (v[j] != ' ') continue;
+    if (j + 5 > n || v[j + 1] != key[0] || v[j + 2] != key[1] ||
+        v[j + 3] != key[2] || v[j + 4] != ':') return -1;
+    unsigned vl = n - j - 5;
+    if (key[0] == 's') return vl >= 40 ? (int)j : -1;
+    if (!vl) return -1;
+    for (unsigned i = j + 5; i < n; i++) {
+      char c = v[i];
+      if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == ',' || c == '-' || c == '/')) return -1;
+    }
+    return (int)j;
+  }
+  return -1;
+}
+
+/* The words: what follows `m:`, less the signature and `via:` that close a
+ * packet (XPRS.md 4: m:<text> sig:<sig> via:<calls>; in the earlier order
+ * they stood before m: and the words run to the end). Copied as it is (a
+ * body read out of JSON stays JSON-escaped). 1 when there are words, 0 when
+ * none. */
 static inline int wire_body(const char *wire, char *out, unsigned cap) {
   out[0] = 0;
   for (const char *p = wire; *p; p++) {
     if (p != wire && p[-1] != ' ') continue;
     if (p[0] == 'm' && p[1] == ':') {
+      const char *v = p + 2;
+      unsigned n = 0;
+      while (v[n]) n++;
+      int at = wire_tail_at(v, n, "via");
+      if (at >= 0) n = (unsigned)at;
+      at = wire_tail_at(v, n, "sig");
+      if (at >= 0) n = (unsigned)at;
       unsigned o = 0;
-      for (const char *s = p + 2; *s && o < cap - 1; s++) out[o++] = *s;
+      for (; o < n && o < cap - 1; o++) out[o] = v[o];
       out[o] = 0;
       return o != 0;
     }

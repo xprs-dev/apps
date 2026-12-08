@@ -1,6 +1,6 @@
 {
   "id":              "tools.xprs.alerts",
-  "version":         "0.2.9",
+  "version":         "0.2.10",
   "background": true,
   "kind":            "app",
   "title":           "Alerts",
