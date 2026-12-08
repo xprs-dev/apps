@@ -461,8 +461,9 @@ static void draw_list(void)
             any = 1;
         }
         for (const char *p = a_first(g_list); p; p = a_next(p), i++) {
-            char role[12], name[96], id[80], holder[16], v[12], files[12], news[12];
+            char role[12], name[96], id[80], holder[16], v[12], files[12], news[12], priv[8] = "";
             o_get(p, "role", role, sizeof role);
+            o_get(p, "private", priv, sizeof priv);
             if (!b_eq(role, roles[r])) continue;
             o_get(p, "name", name, sizeof name);
             o_get(p, "id", id, sizeof id);
@@ -503,6 +504,9 @@ static void draw_list(void)
                 b_cat(g_io, b_atoi(files) ? "  \u00b7  from " : "from ", sizeof g_io);
                 b_cat(g_io, holder, sizeof g_io);
             }
+            if (!working && b_eq(priv, "true")) {
+                b_cat(g_io, b_atoi(files) ? "  \u00b7  private" : "Private", sizeof g_io);
+            }
             b_cat(g_io, "\"", sizeof g_io);
             if (b_atoi(news)) {
                 b_cat(g_io, ",\"tags\":[\"", sizeof g_io);
@@ -526,9 +530,11 @@ static void coll_info(void)
         o_get(q, "id", id, sizeof id);
         if (b_eq(id, g_id)) { p = q; break; }
     }
-    char v[12] = "", files[12] = "", mode[12] = "", check[12] = "", news[12] = "", keeping[8] = "";
+    char v[12] = "", files[12] = "", mode[12] = "", check[12] = "", news[12] = "", keeping[8] = "",
+         priv[8] = "";
     if (p) {
         o_get(p, "keeping", keeping, sizeof keeping);
+        o_get(p, "private", priv, sizeof priv);
         o_get(p, "version", v, sizeof v);
         o_get(p, "files", files, sizeof files);
         o_get(p, "mode", mode, sizeof mode);
@@ -536,7 +542,10 @@ static void coll_info(void)
         o_get(p, "news", news, sizeof news);
     }
     about_begin();
+    int mine_private = b_eq(g_role, "own") && b_eq(priv, "true");
     about("Made here", b_eq(g_role, "own") ? "its own key is on this device, which adds files and serves it" : "");
+    about("Seen by", mine_private ? "only this phone: it is not announced, and its files go to nobody"
+                    : b_eq(g_role, "own") ? "everyone: it is announced, and anyone can follow it" : "");
     about("Held by", g_holder);
     about("Kept", b_eq(g_role, "kept") ? "a whole copy, served from here too"
                   : b_eq(keeping, "true") ? "a whole copy is asked for: it arrives as the holder sends it" : "");
@@ -558,6 +567,8 @@ static void coll_info(void)
     hidden("c_any", own);
     hidden("c_unfollow", own);
     hidden("c_forget", !own);
+    hidden("c_public", !mine_private);
+    hidden("c_share", mine_private);
     hidden("c_search", !local);
 }
 
@@ -787,7 +798,10 @@ static void ask_name(const char *suggest)
     b_jesc(g_io, g_dir, sizeof g_io);
     b_cat(g_io, "\",\"input\":{\"hint\":\"Name\",\"max\":90,\"value\":\"", sizeof g_io);
     b_jesc(g_io, suggest, sizeof g_io);
-    b_cat(g_io, "\"},\"confirm\":\"Create\"}", sizeof g_io);
+    /* Private unless switched on: a folder of one's own files is nobody
+     * else's business until its owner says so. */
+    b_cat(g_io, "\"},\"toggle\":{\"label\":\"Everyone can find it and get its files\","
+                "\"default\":false},\"confirm\":\"Create\"}", sizeof g_io);
     say(g_io);
 }
 
@@ -834,6 +848,12 @@ static void on_prompt(void)
 {
     char id[16], name[96];
     if (!m_get(g_msg, "prompt_id", id, sizeof id)) return;
+    if (b_eq(id, "c_public")) {
+        snack(act("share", 0, 0) == 0 ? "Shared: anyone can find it now" : "Could not share it");
+        load_list();
+        coll_info();
+        return;
+    }
     if (b_eq(id, "c_forget")) {
         char v[8] = "";
         m_get(g_msg, "prompt_value", v, sizeof v);
@@ -880,7 +900,10 @@ static void on_prompt(void)
         b_cpy(name, slash, sizeof name);
     }
     if (!g_dir[0]) return;
-    ask(g_wait_create, "create", "name", name, "folder", g_dir, 0, 0);
+    char pub[8] = "";
+    m_get(g_msg, "prompt_toggle", pub, sizeof pub);
+    ask(g_wait_create, "create", "name", name, "folder", g_dir, "public",
+        b_eq(pub, "true") ? "true" : "false");
     b_cpy(g_making, name, sizeof g_making);
     snack("Making it: each file is read once and stays where it is. The list shows how far it got.");
     if (g_screen == SC_LIST) draw_list();
@@ -1420,6 +1443,15 @@ static void on_command(void)
         if (b_eq(cmd, "c_notify")) { act("mode", "mode", "notify"); snack("New files: only told"); return; }
         if (b_eq(cmd, "c_wifi")) { act("mode", "mode", "wifi"); snack("New files: fetched on Wi-Fi"); return; }
         if (b_eq(cmd, "c_any")) { act("mode", "mode", "any"); snack("New files: fetched on any network"); return; }
+        if (b_eq(cmd, "c_public")) {
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_public\",\"title\":\"Share ", sizeof g_io);
+            b_jesc(g_io, coll_title_top(), sizeof g_io);
+            b_cat(g_io, " with everyone?\",\"body\":\"Its name, size and number of files are announced, "
+                        "and anyone can look through it and get its files from this phone. "
+                        "It cannot be made private again.\",\"confirm\":\"Share\"}", sizeof g_io);
+            say(g_io);
+            return;
+        }
         if (b_eq(cmd, "c_share")) {
             char who[16], t[200];
             b_cpy(who, g_holder, sizeof who);

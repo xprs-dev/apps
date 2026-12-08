@@ -101,6 +101,12 @@
               },
               {
                 "$": "action",
+                "name": "c_public",
+                "label": "Share with everyone",
+                "icon": "public"
+              },
+              {
+                "$": "action",
                 "name": "c_notify",
                 "label": "Only tell me what is new",
                 "icon": "notifications"
