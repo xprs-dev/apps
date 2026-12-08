@@ -543,7 +543,8 @@ static void coll_info(void)
     }
     about_begin();
     int mine_private = b_eq(g_role, "own") && b_eq(priv, "true");
-    about("Made here", b_eq(g_role, "own") ? "its own key is on this device, which adds files and serves it" : "");
+    about("Made here", mine_private ? "its own key is on this device, which adds files"
+                       : b_eq(g_role, "own") ? "its own key is on this device, which adds files and serves it" : "");
     about("Seen by", mine_private ? "only this phone: it is not announced, and its files go to nobody"
                     : b_eq(g_role, "own") ? "everyone: it is announced, and anyone can follow it" : "");
     about("Held by", g_holder);
