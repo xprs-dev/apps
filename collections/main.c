@@ -380,7 +380,21 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
     if (!j || *j != '{') return 0;
     char state[16] = "", phase[16] = "", kind[12] = "", done[16] = "", files[16] = "", pct[8] = "0",
          bytes[24] = "";
+    char waits[12] = "";
     o_get(j, "state", state, sizeof state);
+    o_get(j, "waits", waits, sizeof waits);
+    if (b_eq(state, "queued") && b_eq(waits, "charger")) {
+        /* Read its share on battery: goes on when the phone is plugged in. */
+        o_get(j, "percent", pct, sizeof pct);
+        b_cpy(sub, "Waits for the charger  \u00b7  ", sn);
+        b_cat(sub, pct, sn);
+        b_cat(sub, "% done", sn);
+        unsigned w = b_atoi(pct);
+        b_cpy(bar, "0.", bn);
+        if (w < 10) b_cat(bar, "0", bn);
+        b_num(bar, w > 99 ? 99 : w, bn);
+        return 1;
+    }
     if (b_eq(state, "queued")) {
         b_cpy(sub, "Waits for the collection before it", sn);
         b_cpy(bar, "0", bn);
