@@ -293,6 +293,7 @@ static char g_wait_meta[16];
 static char g_lvl_files[24][12], g_lvl_bytes[24][24];
 static unsigned g_depth;
 static char g_look_icon[32], g_look_tint[16];   /* the open torrent's look */
+static char g_left_text[3000];    /* names its folders hold that it does not accept */
 
 static void say(const char *json) { hal_msg_send(json, b_len(json)); }
 
@@ -847,6 +848,37 @@ static void coll_info(void)
                      : b_eq(check, "broken") ? "A version is NOT signed by its owner: nothing fetched" : "");
     about("lock", "Let in", b_eq(check, "closed") ? "Not yet: its owner has to share it with you" : "");
     about("hub", "Its name on the network", g_id);
+    /* Names in its folders a torrent does not accept (letters, digits,
+     * spaces and a few signs; collection_names.dart): left out. A row of
+     * its own: a tap shows which and why. */
+    char left[12] = "";
+    if (p && own) o_get(p, "left", left, sizeof left);
+    g_left_text[0] = 0;
+    if (b_atoi(left) && b_len(g_about) + 300 < sizeof g_about) {
+        for (const char *q = a_first(o_arr(p, "leftSome")); q; q = a_next(q)) {
+            if (*q != '"') continue;
+            /* The string element, read as the value of a one-key object. */
+            const char *e = q + 1;
+            while (*e && *e != '"') e += (*e == '\\' && e[1]) ? 2 : 1;
+            char wrap[700] = "{\"s\":", one[600];
+            unsigned n = (unsigned)(e - q) + 1;
+            if (n + 8 > sizeof wrap) continue;
+            unsigned w = b_len(wrap);
+            for (unsigned i = 0; i < n; i++) wrap[w + i] = q[i];
+            wrap[w + n] = '}';
+            wrap[w + n + 1] = 0;
+            if (o_get(wrap, "s", one, sizeof one) && b_len(g_left_text) + b_len(one) + 8 < sizeof g_left_text) {
+                b_cat(g_left_text, "\u2022 ", sizeof g_left_text);
+                b_cat(g_left_text, one, sizeof g_left_text);
+                b_cat(g_left_text, "\n", sizeof g_left_text);
+            }
+        }
+        if (g_about_n++) b_cat(g_about, ",", sizeof g_about);
+        b_cat(g_about, "{\"icon\":\"block\",\"tint\":\"orange\",\"id\":\"left\",\"title\":\"", sizeof g_about);
+        b_cat(g_about, left, sizeof g_about);
+        b_cat(g_about, b_atoi(left) == 1 ? " name left out" : " names left out", sizeof g_about);
+        b_cat(g_about, "\",\"subtitle\":\"Not accepted in a torrent: tap to see which\",\"chevron\":true}", sizeof g_about);
+    }
     hidden("c_add", !own);
     hidden("c_submit", own);
     hidden("c_mods", !own || g_private);
@@ -1064,6 +1096,7 @@ static void draw_items(void)
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             b_files(g_io, n, sizeof g_io);
             if (w[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_size(g_io, b_atoll(w), sizeof g_io); }
+            if (o_get(p, "refused", w, sizeof w)) b_cat(g_io, "  \u00b7  name not accepted here", sizeof g_io);
             b_cat(g_io, "\"}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
@@ -1096,6 +1129,10 @@ static void draw_items(void)
             b_cat(g_io, k.label, sizeof g_io);
             b_cat(g_io, "  \u00b7  ", sizeof g_io);
             b_size(g_io, (unsigned long long)b_atoi(size), sizeof g_io);
+            {
+                char why[8];
+                if (o_get(p, "refused", why, sizeof why)) b_cat(g_io, "  \u00b7  name not accepted here", sizeof g_io);
+            }
             if (title[0]) {   /* a title stands in for the name: the name beside it */
                 b_cat(g_io, "  \u00b7  ", sizeof g_io);
                 b_jesc(g_io, name, sizeof g_io);
@@ -2000,7 +2037,24 @@ static void drain_events(void)
                     if (!b_eq(state, "running") && !g_wait_browse[0]) browse();
                     else draw_items();
                 }
-                if (b_eq(state, "done")) snack("Done: every file is listed, and stays where it is");
+                if (b_eq(state, "done")) {
+                    /* What its folders held that a torrent does not accept. */
+                    char left[12] = "";
+                    for (const char *q = a_first(g_list); q; q = a_next(q)) {
+                        char qid[80];
+                        o_get(q, "id", qid, sizeof qid);
+                        if (b_eq(qid, pid)) { o_get(q, "left", left, sizeof left); break; }
+                    }
+                    if (b_atoi(left)) {
+                        char t[160] = "Done. ";
+                        b_cat(t, left, sizeof t);
+                        b_cat(t, b_atoi(left) == 1 ? " name was" : " names were", sizeof t);
+                        b_cat(t, " left out: a torrent does not accept them. See Details", sizeof t);
+                        snack(t);
+                    } else {
+                        snack("Done: every file is listed, and stays where it is");
+                    }
+                }
                 else if (b_eq(state, "failed")) snack("It stopped: try adding the folder again");
             } else if (b_starts(g_ev, "{\"stats\"")) {
                 /* Only the counters moved: nothing but them is drawn. */
@@ -2433,6 +2487,13 @@ static void on_command(void)
             if (!m_get(g_msg, "d_list_id", id, sizeof id)) return;
             if (b_eq(id, "lnk")) share_link(coll_title_top(), "");
             else if (b_eq(id, "look")) open_look();
+            else if (b_eq(id, "left")) {
+                char body[3400] = "A torrent takes names of letters (any alphabet), digits and spaces; "
+                                  "files also . - _ ( ), folders also - and _. Rename these and add the "
+                                  "folder again to have them in.\n\n";
+                b_cat(body, g_left_text, sizeof body);
+                show_text("Left out", body, g_left_text);
+            }
             else if (b_starts(id, "i:")) {
                 unsigned n = b_atoi(id + 2);
                 if (n < 1 || n > ABOUT_MAX || n > g_about_n) return;
