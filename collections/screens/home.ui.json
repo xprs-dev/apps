@@ -357,7 +357,6 @@
     "$": "field",
     "name": "lk_list",
     "$type": "people",
-    "layout": "headers",
     "empty_title": "",
     "empty": ""
    }
@@ -414,14 +413,6 @@
     "$": "field",
     "name": "st_tiles",
     "$type": "stats"
-   },
-   {
-    "$": "field",
-    "name": "st_list",
-    "$type": "people",
-    "layout": "headers",
-    "empty_title": "Nothing shared yet",
-    "empty": "Share a folder as a torrent with +: what it holds and what it sends show here."
    }
   ]
  }

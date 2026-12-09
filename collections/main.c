@@ -163,6 +163,13 @@ static const char *LOOK_ICONS[][2] = {
 static const char *LOOK_TINTS[][2] = {
     {"teal", "Teal"}, {"blue", "Blue"}, {"green", "Green"}, {"purple", "Purple"}, {"pink", "Pink"},
     {"red", "Red"}, {"orange", "Orange"}, {"amber", "Amber"}, {"grey", "Grey"}, {0, 0}};
+static const char *LOOK_HEX[] = {"#39C5CF", "#539BF5", "#57AB5A", "#B083F0", "#E275AD",
+                                 "#E5534B", "#F0883E", "#DAAA3F", "#909DAB"};
+static const char *tint_hex(const char *tint)
+{
+    for (int i = 0; LOOK_TINTS[i][0]; i++) if (b_eq(LOOK_TINTS[i][0], tint)) return LOOK_HEX[i];
+    return LOOK_HEX[0];
+}
 
 static void look_of(const char *id, const char *role, char *icon, unsigned ic, char *tint, unsigned tc)
 {
@@ -352,11 +359,17 @@ static void nav(const char *title)
  * is): its Details screen. */
 static char g_about[4096];
 static unsigned g_about_n;
+#define ABOUT_MAX 20
+static char g_about_val[ABOUT_MAX][200], g_about_lab[ABOUT_MAX][80];
 static void about_begin(void) { g_about[0] = 0; g_about_n = 0; }
 static void about(const char *icon, const char *label, const char *value)
 {
     if (!value[0]) return;
     if (b_len(g_about) + b_len(value) + 200 > sizeof g_about) return;
+    if (g_about_n < ABOUT_MAX) {
+        b_cpy(g_about_val[g_about_n], value, sizeof g_about_val[0]);
+        b_cpy(g_about_lab[g_about_n], label, sizeof g_about_lab[0]);
+    }
     if (g_about_n++) b_cat(g_about, ",", sizeof g_about);
     b_cat(g_about, "{\"icon\":\"", sizeof g_about);
     b_cat(g_about, icon, sizeof g_about);
@@ -367,6 +380,19 @@ static void about(const char *icon, const char *label, const char *value)
     b_cat(g_about, "\",\"subtitle\":\"", sizeof g_about);
     b_jesc(g_about, label, sizeof g_about);
     b_cat(g_about, "\"}", sizeof g_about);
+}
+
+/* A row cut to one line, read whole: [title] over [body], with Copy. */
+static void show_text(const char *title, const char *body, const char *copy)
+{
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title, sizeof g_io);
+    b_cat(g_io, "\",\"body\":\"", sizeof g_io);
+    b_jesc(g_io, body, sizeof g_io);
+    b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
+    b_jesc(g_io, copy, sizeof g_io);
+    b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
+    say(g_io);
 }
 
 /* ── Links ────────────────────────────────────────────────────────────── */
@@ -451,17 +477,17 @@ static void send_link(const char *who)
     b_jesc(j, g_link_what, sizeof j);
     b_cat(j, "\\n", sizeof j);
     b_jesc(j, g_link, sizeof j);
-    b_cat(j, "\"}", sizeof j);
+    /* Sealed for them (1), held until their key is here rather than sent
+     * plain (2): a private torrent's link is nobody else's business. */
+    b_cat(j, "\",\"want\":3}", sizeof j);
     char id[16];
     int32_t r = hal_xprs_post(j, b_len(j), id, sizeof id);
-    if (r >= 1 && r <= 4) {
-        char t[80] = "Sent to ";
-        b_cat(t, who, sizeof t);
-        snack(t);
-    } else {
-        snack(r == -1 ? "No key for them yet: they must have said something this device heard"
-                      : "Could not send it");
-    }
+    char t[120] = "";
+    if (r >= 1 && r <= 3) { b_cpy(t, "Sent to ", sizeof t); b_cat(t, who, sizeof t); }
+    else if (r == 4) { b_cpy(t, "Goes to ", sizeof t); b_cat(t, who, sizeof t); b_cat(t, " sealed, once their key is here", sizeof t); }
+    snack(t[0] ? t : r == -1 ? "No key for them yet: they must have said something this device heard"
+                    : r == -3 ? "Their network cannot take a sealed message: not sent"
+                              : "Could not send it");
 }
 
 /* ── The core ─────────────────────────────────────────────────────────── */
@@ -773,7 +799,7 @@ static void coll_info(void)
     char ver[24] = "";
     if (b_atoi(v)) { b_cpy(ver, "Version ", sizeof ver); b_cat(ver, v, sizeof ver); }
     about("history", "Each change is a new signed version", ver);
-    about("smartphone", "Made here", own ? "Its key is on this device: only it adds files, and it serves them" : "");
+    about("smartphone", "Only this device adds files to it, and it serves them", own ? "Made here" : "");
     about("cell_tower", "Held by", own ? "" : g_holder);
     char seen[160] = "";
     if (g_private && own) {
@@ -787,9 +813,10 @@ static void coll_info(void)
     } else if (g_private) {
         b_cpy(seen, "The people its owner shares it with", sizeof seen);
     } else {
-        b_cpy(seen, "Anybody: it can be found, followed and opened in a web browser", sizeof seen);
+        b_cpy(seen, "Anybody", sizeof seen);
     }
-    about(g_private ? "lock" : "public", "Seen by", seen);
+    about(g_private ? "lock" : "public",
+          g_private ? "Seen by" : "Seen by: it can be found, followed and opened in a web browser", seen);
     about("download", "Kept", b_eq(g_role, "kept") ? "A whole copy, served from here too"
                      : b_eq(keeping, "true") ? "A whole copy is asked for: it arrives as the holder sends it" : "");
     about("notifications", "New since you looked", b_atoi(news) ? news : "");
@@ -861,6 +888,7 @@ static void draw_look(void)
         b_cat(g_io, LOOK_ICONS[i][1], sizeof g_io);
         b_cat(g_io, b_eq(LOOK_ICONS[i][0], g_look_icon) ? "\",\"tags\":[\"chosen\"]}" : "\"}", sizeof g_io);
     }
+    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"As it was\"}", sizeof g_io);
     b_cat(g_io, "]},{\"title\":\"Colour\",\"items\":[", sizeof g_io);
     for (int i = 0; LOOK_TINTS[i][0]; i++) {
         if (i) b_cat(g_io, ",", sizeof g_io);
@@ -874,8 +902,7 @@ static void draw_look(void)
         b_cat(g_io, LOOK_TINTS[i][1], sizeof g_io);
         b_cat(g_io, b_eq(LOOK_TINTS[i][0], g_look_tint) ? "\",\"tags\":[\"chosen\"]}" : "\"}", sizeof g_io);
     }
-    b_cat(g_io, "]},{\"title\":\"\",\"items\":[{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\","
-                "\"title\":\"As it was\",\"subtitle\":\"The swarm, coloured by what it is to this device\"}]}]}", sizeof g_io);
+    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"As it was\"}]}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -1066,6 +1093,28 @@ static void draw_items(void)
             b_cat(g_io, "\"}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
+    }
+    /* Nothing under the summary: say why, not a blank screen. */
+    if (!a_first(folders) && !a_first(files)) {
+        int waiting = !g_found && !g_depth && !b_eq(g_role, "own") && !b_atoi(g_lvl_files[0]);
+        if (sec) b_cat(g_io, ",", sizeof g_io);
+        b_cat(g_io, "{\"title\":\"\",\"items\":[{\"id\":\"none\",\"icon\":\"", sizeof g_io);
+        b_cat(g_io, waiting ? "hourglass_empty\",\"tint\":\"purple\",\"title\":\"Waiting for its holder\",\"subtitle\":\""
+                    : g_found ? "search\",\"tint\":\"grey\",\"title\":\"Nothing found\",\"subtitle\":\""
+                              : "folder\",\"tint\":\"grey\",\"title\":\"Empty\",\"subtitle\":\"",
+              sizeof g_io);
+        if (waiting) {
+            b_cat(g_io, "Its files show here once ", sizeof g_io);
+            b_jesc(g_io, g_holder[0] ? g_holder : "its holder", sizeof g_io);
+            b_cat(g_io, " answers", sizeof g_io);
+        } else if (g_found) {
+            b_cat(g_io, "No name, title, description or tag has those words", sizeof g_io);
+        } else {
+            b_cat(g_io, "No files in this folder", sizeof g_io);
+        }
+        b_cat(g_io, waiting ? "\",\"buttons\":[{\"icon\":\"refresh\",\"action\":\"c_ask\",\"tip\":\"Check for news\"}]}]}"
+                            : "\"}]}", sizeof g_io);
+        sec++;
     }
     (void)sec;
     b_cat(g_io, "]}", sizeof g_io);
@@ -1482,7 +1531,7 @@ static void draw_file(void)
     file_row("title", "label", "Title", title);
     file_row("desc", "description", "Description", desc);
     file_row("tags", "tag", "Tags", tags);
-    file_row("ref", "key", "Its name on the network: the hash of its bytes, so any copy is checked", g_fref);
+    file_row("ref", "key", "Fingerprint: tap to copy", g_fref);
     if (own && !title[0] && !desc[0] && !tags[0]) {
         b_cat(g_io, ",{\"id\":\"edit\",\"icon\":\"edit\",\"tint\":\"blue\",\"title\":\"Say what it is\","
                     "\"subtitle\":\"A title, a description and tags: followers see them and search finds them\",\"chevron\":true}", sizeof g_io);
@@ -1638,12 +1687,9 @@ static void draw_stats(void)
     tile(&first, "members", "Shared with", members[0] ? members : "0", "", hint, "lock", "#E275AD", 0, 0);
     tile(&first, "refused", "Turned away", refused[0] ? refused : "0", "", "asks from people not let in",
          "block", "#909DAB", 0, 0);
-    b_cat(g_io, "]}", sizeof g_io);
-    say(g_io);
-    /* What each torrent made or kept here holds, by its share of the whole. */
+    /* What each torrent made or kept here holds, by its share of the whole:
+     * a wide card each, with a bar, that opens it. */
     unsigned long long total = b_atoll(bytes);
-    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"st_list\",\"sections\":[{\"title\":\"What you share\",\"items\":[", sizeof g_io);
-    int any = 0;
     unsigned i = 0;
     for (const char *p = a_first(g_list); p; p = a_next(p), i++) {
         char role[12], name[96], id[80], f[12], b[24] = "";
@@ -1654,34 +1700,32 @@ static void draw_stats(void)
         o_get(p, "id", id, sizeof id);
         o_get(p, "files", f, sizeof f);
         o_get(p, "bytes", b, sizeof b);
-        char icon[32], tint[16];
+        char icon[32], tint[16], tid[16] = "c:";
         look_of(id, role, icon, sizeof icon, tint, sizeof tint);
-        if (any++) b_cat(g_io, ",", sizeof g_io);
-        b_cat(g_io, "{\"id\":\"", sizeof g_io);
-        b_num(g_io, i, sizeof g_io);
-        b_cat(g_io, "\",\"icon\":\"", sizeof g_io);
-        b_cat(g_io, icon, sizeof g_io);
-        b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
-        b_cat(g_io, tint, sizeof g_io);
-        b_cat(g_io, "\",\"chevron\":true,\"title\":\"", sizeof g_io);
-        b_jesc(g_io, name[0] ? name : "A torrent", sizeof g_io);
-        b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-        b_files(g_io, f, sizeof g_io);
-        if (b[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_size(g_io, b_atoll(b), sizeof g_io); }
-        b_cat(g_io, b_eq(role, "kept") ? "  \u00b7  kept\"" : "\"", sizeof g_io);
+        b_num(tid, i, sizeof tid);
+        unsigned long long per = total && b[0] ? b_atoll(b) * 100 / total : 0;
+        hint[0] = 0;
+        b_files(hint, f, sizeof hint);
         if (total && b[0]) {
-            /* Its share, to a hundredth: a bar under it. */
-            unsigned long long per = b_atoll(b) * 100 / total;
-            b_cat(g_io, ",\"progress\":", sizeof g_io);
-            if (per >= 100) b_cat(g_io, "1", sizeof g_io);
-            else {
-                b_cat(g_io, per < 10 ? "0.0" : "0.", sizeof g_io);
-                b_num(g_io, (unsigned)per, sizeof g_io);
-            }
+            b_cat(hint, "  \u00b7  ", sizeof hint);
+            b_num(hint, (unsigned)(per > 100 ? 100 : per), sizeof hint);
+            b_cat(hint, "% of what you share", sizeof hint);
+        }
+        if (b_eq(role, "kept")) b_cat(hint, "  \u00b7  kept", sizeof hint);
+        size_parts(b_atoll(b), num, sizeof num, unit, sizeof unit);
+        tile(&first, tid, name[0] ? name : "A torrent", b[0] ? num : "\u2014", b[0] ? unit : "", hint,
+             icon, tint_hex(tint), 0, 0);
+        /* tile() closed it: reopen for the card's bar and its tap. */
+        g_io[b_len(g_io) - 1] = 0;
+        b_cat(g_io, ",\"wide\":true,\"tap\":true,\"progress\":", sizeof g_io);
+        if (per >= 100) b_cat(g_io, "1", sizeof g_io);
+        else {
+            b_cat(g_io, per < 10 ? "0.0" : "0.", sizeof g_io);
+            b_num(g_io, (unsigned)per, sizeof g_io);
         }
         b_cat(g_io, "}", sizeof g_io);
     }
-    b_cat(g_io, "]}]}", sizeof g_io);
+    b_cat(g_io, "]}", sizeof g_io);
     say(g_io);
 }
 
@@ -2076,9 +2120,9 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "stats_open")) { open_stats(); return; }
-    if (b_eq(cmd, "st_list_tap")) {
-        char id[12];
-        if (m_get(g_msg, "st_list_id", id, sizeof id)) open_coll(b_atoi(id));
+    if (b_eq(cmd, "st_tiles_tap")) {
+        char id[16];
+        if (m_get(g_msg, "st_tiles_id", id, sizeof id) && b_starts(id, "c:")) open_coll(b_atoi(id + 2));
         return;
     }
     if (b_eq(cmd, "follow_open")) {
@@ -2158,6 +2202,31 @@ static void on_command(void)
             if (!m_get(g_msg, "d_list_id", id, sizeof id)) return;
             if (b_eq(id, "lnk")) share_link(coll_title_top(), "");
             else if (b_eq(id, "look")) open_look();
+            else if (b_starts(id, "i:")) {
+                unsigned n = b_atoi(id + 2);
+                if (n < 1 || n > ABOUT_MAX || n > g_about_n) return;
+                /* "Seen by: it can be found…" reads as the title "Seen by"
+                 * over the value, then the rest of the label. */
+                char title[80], body[400];
+                b_cpy(title, g_about_lab[n - 1], sizeof title);
+                b_cpy(body, g_about_val[n - 1], sizeof body);
+                char *colon = 0;
+                for (char *c = title; *c; c++) if (*c == ':') { colon = c; break; }
+                if (colon) {
+                    *colon = 0;
+                    const char *rest = colon + 1;
+                    while (*rest == ' ') rest++;
+                    b_cat(body, "\n\n", sizeof body);
+                    char up[2] = {*rest >= 'a' && *rest <= 'z' ? (char)(*rest - 32) : *rest, 0};
+                    if (*rest) { b_cat(body, up, sizeof body); b_cat(body, rest + 1, sizeof body); }
+                } else if (b_len(title) > 40) {
+                    /* A long label is the explanation itself. */
+                    b_cat(body, "\n\n", sizeof body);
+                    b_cat(body, title, sizeof body);
+                    b_cpy(title, g_about_val[n - 1], sizeof title);
+                }
+                show_text(title, body, g_about_val[n - 1]);
+            }
             return;
         }
         if (b_eq(cmd, "lk_list_tap")) {
@@ -2297,9 +2366,19 @@ static void on_command(void)
             char id[16];
             if (!m_get(g_msg, "f_comp_id", id, sizeof id)) return;
             if (b_eq(id, "edit")) { if (b_eq(g_role, "own")) open_edit(); return; }
+            if (b_eq(id, "title") || b_eq(id, "desc") || b_eq(id, "tags")) {
+                const char *f = wapp_ai__get(g_file, g_file + b_len(g_file), "file");
+                char v[600] = "";
+                if (f && *f == '{') {
+                    if (b_eq(id, "tags")) file_tags(f, v, sizeof v);
+                    else o_get(f, b_eq(id, "title") ? "title" : "description", v, sizeof v);
+                }
+                if (v[0]) show_text(b_eq(id, "title") ? "Title" : b_eq(id, "desc") ? "Description" : "Tags", v, v);
+                return;
+            }
             if (b_eq(id, "ref") || b_eq(id, "where")) {
                 /* Its name on the network, to copy (or its place). */
-                b_cpy(g_io, b_eq(id, "ref") ? "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Its name on the network\","
+                b_cpy(g_io, b_eq(id, "ref") ? "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Fingerprint\","
                                               "\"body\":\"The hash of its bytes: any copy of it, from anybody, is checked against it.\\n\\n"
                                             : "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Where it is\",\"body\":\"",
                       sizeof g_io);
