@@ -2122,7 +2122,17 @@ static void on_ready(const char *tag)
             char whole[8] = "";
             o_get(g_file, "whole", whole, sizeof whole);
             g_go_partial = !b_eq(whole, "true");
-            if (f && *f == '{') {
+            char gen[16] = "";
+            o_get(g_file, "generation", gen, sizeof gen);
+            if (gen[0] && f && *f == '{') {
+                /* An earlier content, kept in the archive's history: opened
+                 * as that version had it. */
+                char path[512] = "";
+                o_get(f, "path", path, sizeof path);
+                g_go_active = 0;
+                ask(g_wait_open, "open", "id", g_id, "path", path, "generation", gen);
+                snack("Opening the earlier version it points to");
+            } else if (f && *f == '{') {
                 char path[512] = "", ref[96] = "", size[24] = "";
                 o_get(f, "path", path, sizeof path);
                 o_get(f, "ref", ref, sizeof ref);
@@ -2135,7 +2145,7 @@ static void on_ready(const char *tag)
             }
         } else {
             g_go_active = 0;
-            snack(version ? "That version is not in it any more: the file was changed or removed"
+            snack(version ? "That version is not in it any more: its owner changed or removed the file on disk"
                           : "Nothing in it by that name (any more)");
         }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
@@ -2346,18 +2356,7 @@ static void go_ref(const char *id, const char *rest, const char *holder)
         open_coll(i);
         return;
     }
-    if (!holder[0]) {
-        g_screen = SC_FOLLOW;
-        open_screen("Follow", "Follow a torrent");
-        char line[260] = "@";
-        b_cat(line, id, sizeof line);
-        b_cat(line, rest, sizeof line);
-        field_str("fo_id", line);
-        field_str("fo_holder", "");
-        field_str("fo_mode", "notify");
-        snack("Which station holds it? Its callsign, then Follow");
-        return;
-    }
+    /* No holder named: the core asks the archivers where the X6 is. */
     b_cpy(g_id, id, sizeof g_id);
     b_cpy(g_holder, holder, sizeof g_holder);
     g_name[0] = 0;
@@ -2367,7 +2366,8 @@ static void go_ref(const char *id, const char *rest, const char *holder)
     b_cpy(g_go_id, id, sizeof g_go_id);
     b_cpy(g_go_rest, rest, sizeof g_go_rest);
     g_go_pending = 1;
-    snack("Following it: its holder is asked now");
+    snack(holder[0] ? "Following it: its holder is asked now"
+                    : "Following it: the archivers are asked where it is");
 }
 
 /* The list changed: a torrent followed from a reference is on it now. */
@@ -2583,7 +2583,8 @@ static void on_command(void)
             snack("Paste its reference as it was shared with you (@X6...)");
             return;
         }
-        if (!holder[0]) { snack("Which station holds it?"); return; }
+        /* An X6 needs no holder: the archivers are asked where it is. */
+        if (!holder[0] && !(id[0] == 'X' && id[1] == '6')) { snack("Which station holds it?"); return; }
         for (const char *r = a_first(g_list); r; r = a_next(r)) {
             char rid[80], role[12];
             o_get(r, "id", rid, sizeof rid);

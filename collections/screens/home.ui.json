@@ -213,8 +213,8 @@
     "$": "field",
     "name": "fo_holder",
     "$type": "string",
-    "label": "Station that holds it",
-    "hint": "X3..."
+    "label": "Station that holds it (optional)",
+    "hint": "Left empty, the archivers are asked"
    },
    {
     "$": "field",
