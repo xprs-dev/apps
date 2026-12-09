@@ -111,6 +111,8 @@ const char *room_open_id(void);
 void room_marks_emit(const char *id);
 void room_seen(const char *id, const char *mids);
 void room_around(const char *id, const char *mid);
+/* The page before [mid] (TAIL rows), for a host scrolled up to it. */
+void room_older(const char *id, const char *mid);
 void room_jump_to(const char *mid);
 /* User action: make [id] exist, focus it on screen and paint it. */
 void room_start(const char *id, const char *title);

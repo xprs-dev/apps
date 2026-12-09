@@ -216,6 +216,38 @@ TEST(a_jump_to_late_words_draws_down_to_them) {
   module_handle_event();
 }
 
+TEST(scrolling_up_to_the_oldest_bubble_draws_the_page_before_it) {
+  fresh();
+  for (int i = 0; i < 80; i++) {
+    char id[16], ts[32], text[24];
+    snprintf(id, sizeof(id), "o%05d", i + 1);
+    snprintf(ts, sizeof(ts), "2026-09-05_%02d:%02d:00", 9 + i / 60, i % 60);
+    snprintf(text, sizeof(text), "older %d", i + 1);
+    said_at("X1PEER", id, text, ts);
+  }
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 50);                /* the tail */
+  CHECK(cap_contains("\"text\":\"older 31\""));
+  CHECK(!cap_contains("\"text\":\"older 30\""));
+  /* The host scrolled up to the oldest it holds: the page before it. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_older\",\"rooms_convo\":\"#LOCAL\",\"rooms_older\":\"o00031\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 30);
+  CHECK(cap_contains("\"text\":\"older 1\""));
+  CHECK(cap_contains("\"text\":\"older 30\""));
+  CHECK(!cap_contains("\"text\":\"older 31\""));
+  /* Nothing older than the first: nothing drawn. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_older\",\"rooms_convo\":\"#LOCAL\",\"rooms_older\":\"o00001\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 0);
+  inbox_set("{\"command\":\"nav_back\"}");
+  module_handle_event();
+}
+
 TEST(a_local_message_is_stored_and_shown_once) {
   fresh();
   local_packet("X1PEER", "aaa111", "hello room", "local");
@@ -3281,6 +3313,7 @@ int main(void) {
   run_a_local_message_is_stored_and_shown_once();
   run_late_words_are_news_and_the_room_marks_them();
   run_a_jump_to_late_words_draws_down_to_them();
+  run_scrolling_up_to_the_oldest_bubble_draws_the_page_before_it();
   run_undirected_traffic_goes_to_the_room_its_scope_names();
   run_each_room_sends_with_its_own_scope();
   run_the_local_room_sends_and_votes_with_scope_local();

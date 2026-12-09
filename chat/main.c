@@ -2749,6 +2749,13 @@ void module_handle_event(void) {
     cmd_field(buf, "around", mid, sizeof(mid));
     room_around(id, mid);
   }
+  /* Scrolled up to the oldest bubble drawn: the page before it. */
+  else if (s_eq(cmd, "rooms_older")) {
+    char id[48] = "", mid[40] = "";
+    cmd_field(buf, "convo", id, sizeof(id));
+    cmd_field(buf, "older", mid, sizeof(mid));
+    room_older(id, mid);
+  }
   /* The host names a thread it just deep-linked into: "open X1WATT, and by the
    * way that is what to call it". It has been sending this since the graph
    * grew a Message button and nothing here read it, so the name fell on the

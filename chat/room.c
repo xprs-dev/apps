@@ -1667,6 +1667,49 @@ void room_around(const char *id, const char *mid) {
   }
 }
 
+/* The page before [mid]: the TAIL rows said just before it, and their hearts.
+ * The host asks when the person scrolls up to the oldest bubble it holds
+ * (`rooms_older`), so a room opens on its newest TAIL and reads further back
+ * a page at a time. Keyset on (ts, seq), the order emit_tail draws in; rows
+ * the host already holds are dropped there by mid. */
+void room_older(const char *id, const char *mid) {
+  if (!room_renderable(id) || !mid || !mid[0]) return;
+  int h = room_handle(id);
+  if (h < 0) return;
+  static char row[400];
+  pj_t p; pj_init(&p); pj_str(&p, mid);
+  if (db_query(h, "SELECT ts,seq FROM messages WHERE mid=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return;
+  long long ts = 0, seq = 0;
+  { const char *cur = row; char o[120];
+    if (next_object(&cur, o, sizeof(o))) { ts = jint(o, "ts"); seq = jint(o, "seq"); } }
+  int limit = TAIL, n = -2;
+  while (limit >= 6) {
+    pj_init(&p); pj_int(&p, ts); pj_int(&p, ts); pj_int(&p, seq); pj_int(&p, limit);
+    n = db_query(h, "SELECT " ROW_COLS " FROM messages WHERE ts<? OR (ts=? AND seq<?) "
+                    "ORDER BY ts DESC, seq DESC LIMIT ?", pj_done(&p), g_q, sizeof(g_q));
+    if (n != -2) break;
+    limit /= 2;
+  }
+  if (n <= 0) return;
+  const char *cur = g_q;
+  static char r[ROW_MAX];
+  while (next_object(&cur, r, sizeof(r))) emit_stored(id, h, r);
+  /* Hearts on that page. */
+  pj_init(&p); pj_int(&p, ts); pj_int(&p, ts); pj_int(&p, seq); pj_int(&p, limit);
+  n = db_query(h, "SELECT mid,who FROM reactions WHERE mid IN "
+                  "(SELECT mid FROM messages WHERE ts<? OR (ts=? AND seq<?) "
+                  "ORDER BY ts DESC, seq DESC LIMIT ?) LIMIT 200",
+               pj_done(&p), g_q, sizeof(g_q));
+  if (n <= 0) return;
+  cur = g_q;
+  char rr[160];
+  while (next_object(&cur, rr, sizeof(rr))) {
+    char rmid[40], who[24];
+    jstr(rr, "mid", rmid, sizeof(rmid)); jstr(rr, "who", who, sizeof(who));
+    emit_react(id, rmid, who, 0, s_eq(who, g_self));
+  }
+}
+
 void room_left(void) { g_open[0] = 0; }
 const char *room_open_id(void) { return g_open; }
 
