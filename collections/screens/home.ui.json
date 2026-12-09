@@ -206,16 +206,14 @@
     "$": "field",
     "name": "fo_id",
     "$type": "string",
-    "label": "Link",
-    "hint": "paste the link or the line shared with you",
-    "multiline": true,
-    "lines": 2
+    "label": "Reference",
+    "hint": "@X6... as it was shared with you"
    },
    {
     "$": "field",
     "name": "fo_holder",
     "$type": "string",
-    "label": "Station that holds it (if not in the line)",
+    "label": "Station that holds it",
     "hint": "X3..."
    },
    {
@@ -327,7 +325,7 @@
     "$type": "people",
     "layout": "headers",
     "empty_title": "Only you see it",
-    "empty": "Share it with somebody: they get a private message with the line to follow it. Nobody else can see it, or that it exists."
+    "empty": "Share it with somebody: they get a private message with its reference. Nobody else can see it, or that it exists."
    }
   ]
  },

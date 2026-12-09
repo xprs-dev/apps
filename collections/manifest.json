@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.collections",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "kind": "app",
   "title": "Torrents",
   "description": "Torrents: folders of files that change over time, shared from here, followed or kept from other stations.",
@@ -34,7 +34,10 @@
     "functions": [],
     "events": [],
     "variables": [],
-    "functionalities": []
+    "functionalities": [],
+    "links": [
+      "/in/x6"
+    ]
   },
   "requires": {
     "hal": [

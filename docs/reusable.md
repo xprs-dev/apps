@@ -333,15 +333,25 @@ pattern; the board a station does not announce is kept per station in kv
   cut wires by hand and broke when m:, sig:, via: changed order; they are
   gone.
 
-## A link anybody can open: `link_of` / `url_cat` (collections/main.c, 2026-12-09)
+## A reference anybody can tap: `share_link` / `link_line` / `go_step` (collections/main.c, 2026-12-09)
 
-`https://xprs.dev/in/<callsign, lower case>#at=<a station that has it>&p=<a
-percent-encoded path in it>`: the portal opens it in a browser, the app reads
-it back (`link_line`). `url_cat` percent-encodes a path without libc;
-`share_link` offers it the one way every wapp should: the host prompt's
-`copy` and `qr`, and "Send in a message" (a second prompt for the callsign,
-then `hal_xprs_post {to, text}`). Copy these for any wapp that shares a
-thing by link instead of inventing another line format.
+Things are passed on as an @mention of their callsign (XPRS.md 7.5.2), never
+a website address (a domain is only a gateway, and it changes):
+`@X6M9Q8` a torrent, `@X6M9Q8-PHOTOS-SATURDAY` a folder,
+`@X6M9Q8/FIELD-DAY/PHOTOS` the same when dashes alone would lead elsewhere,
+`@X6M9Q8-1F3A9C04B2E7` a file (first 12 hex of its SHA-256). The wapp
+never writes or reads one itself: op `reference {id,path}` gives the
+reference (checked to lead back), op `resolve {id,ref}` where one leads (core
+`collection_ref.dart`, one set of rules for '-', '_', spaces and accents).
+Every chat draws it and makes it tappable; the host sends a tap on an
+`@X6…` to the wapp whose manifest claims `provides.links: ["/in/x6"]`, as
+`{"command":"apply_url","code":"xprs://in/x6…?at=<author>"}`. `link_line`
+splits any of those forms into X6, rest and holder; `go_step` asks the core
+to resolve, then walks the real folder names one browse answer at a time (no
+clock), following an unknown torrent from its author first.
+`share_link` offers it with `copy`, a `qr` of the app link, and "Send in a
+message" (`hal_xprs_post {to, text, want:3}`: sealed or held for the key).
+Copy this for any wapp that shares a thing in a chat.
 
 ## Statistics cards with a 14-day sparkline (collections/main.c `tile`)
 
