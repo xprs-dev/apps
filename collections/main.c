@@ -286,6 +286,8 @@ static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being s
 static char g_fetching[96];      /* a followed file being fetched to open */
 static char g_link[800];          /* the link being shared */
 static char g_link_what[200];     /* what it is a link to, by name */
+static char g_link_path[512];     /* its place in the torrent */
+static int g_link_version;        /* a file: this version only, not as it changes */
 static char g_wait_meta[16];
 /* What each level opened holds: [0] the torrent, then one per folder. */
 static char g_lvl_files[24][12], g_lvl_bytes[24][24];
@@ -398,11 +400,11 @@ static void show_text(const char *title, const char *body, const char *copy)
 /* ── References ───────────────────────────────────────────────────────── */
 /* A torrent is passed on as an @mention of its X6 (XPRS.md 7.5.2, 10.11),
  * which every chat draws and an XPRS app opens: @X6M9Q8 the torrent,
- * @X6M9Q8-PHOTOS-SATURDAY a folder, @X6M9Q8/FIELD-DAY/PHOTOS the same when
- * dashes alone would lead elsewhere, @X6M9Q8-1F3A9C04B2E7 a file. The core
- * writes and reads them (collection_ref.dart), by the same best match, so
- * the rules for '-', '_', spaces and accents live in one place. No website
- * address in the words: a domain is one way in, and it changes. */
+ * @X6M9Q8/FIELD-DAY/PHOTOS a folder, @X6M9Q8/PHOTOS/IMG-1-JPG a file as it
+ * changes, @X6M9Q8-1F3A9C04B2E7 one version of a file. The core writes and
+ * reads them (collection_ref.dart), so the rules for '-', '_', spaces and
+ * accents live in one place. No website address in the words: a domain is
+ * one way in, and it changes. */
 
 static char g_wait_ref[16];
 
@@ -438,9 +440,13 @@ static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
  * shown as a code to scan, or sent in a private message (l_share). */
 static void share_link(const char *what, const char *path)
 {
-    b_cpy(g_link_what, what, sizeof g_link_what);
-    const char *kv[] = {"id", g_id, "path", path};
-    ask_kv(g_wait_ref, "reference", kv, 2);
+    if (what != g_link_what) b_cpy(g_link_what, what, sizeof g_link_what);
+    if (path != g_link_path) {
+        b_cpy(g_link_path, path, sizeof g_link_path);
+        g_link_version = 0;
+    }
+    const char *kv[] = {"id", g_id, "path", g_link_path, "version", g_link_version ? "1" : "0"};
+    ask_kv(g_wait_ref, "reference", kv, 3);
 }
 
 /* The core's reference came: the prompt. [exact] 0: another folder side
@@ -456,15 +462,27 @@ static void share_prompt(const char *ref, int exact)
                             "Anybody else sees nothing.\\n\\n"
                           : "\",\"body\":\"Put it in any chat or post: people with XPRS tap it to open it.\\n\\n",
           sizeof g_io);
+    unsigned lp = b_len(g_link_path);
+    int file = lp && g_link_path[lp - 1] != '/';
+    if (file)
+        b_cat(g_io, g_link_version ? "It opens this version only: once the file changes, it opens nothing.\\n\\n"
+                                   : "It always opens the newest version of the file.\\n\\n",
+              sizeof g_io);
     if (!exact)
-        b_cat(g_io, "Another folder beside it has a name that reads the same, so this may open that one. "
+        b_cat(g_io, "Another name beside it reads the same, so this may open that one. "
                     "Renaming one of them tells them apart.\\n\\n", sizeof g_io);
     b_jesc(g_io, g_link, sizeof g_io);
     b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
     b_jesc(g_io, g_link, sizeof g_io);
     b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
     b_jesc(g_io, app, sizeof g_io);
-    b_cat(g_io, "\",\"confirm\":\"Send in a message\",\"cancel\":\"Close\"}", sizeof g_io);
+    if (file)
+        b_cat(g_io, g_link_version ? "\",\"chips\":[{\"label\":\"Follow its changes\",\"value\":\"live\"}]"
+                                   : "\",\"chips\":[{\"label\":\"This version only\",\"value\":\"pin\"}]",
+              sizeof g_io);
+    else
+        b_cat(g_io, "\"", sizeof g_io);
+    b_cat(g_io, ",\"confirm\":\"Send in a message\",\"cancel\":\"Close\"}", sizeof g_io);
     say(g_io);
 }
 
@@ -1258,6 +1276,14 @@ static void on_prompt(void)
         return;
     }
     if (b_eq(id, "l_share")) {
+        char v[8] = "";
+        m_get(g_msg, "prompt_value", v, sizeof v);
+        if (b_eq(v, "pin") || b_eq(v, "live")) {
+            /* The other kind of reference to the same file: asked again. */
+            g_link_version = b_eq(v, "pin");
+            share_link(g_link_what, g_link_path);
+            return;
+        }
         b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_to\",\"title\":\"Send it\","
                     "\"body\":\"In a private message, sealed for them. Their callsign:\","
                     "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Send\"}", sizeof g_io);
@@ -1918,6 +1944,7 @@ static void on_ready(const char *tag)
     } else if (g_go_wait[0] && b_eq(tag, g_go_wait)) {
         /* Where the reference leads, as the core reads it: a file, or a
          * folder walked to by its real names. */
+        int version = g_go_rest[0] == '-';
         g_go_wait[0] = 0;
         g_go_rest[0] = 0;
         if (take(tag, g_file, sizeof g_file) && !failed(g_file)) {
@@ -1938,7 +1965,8 @@ static void on_ready(const char *tag)
             }
         } else {
             g_go_active = 0;
-            snack("Nothing in it by that name (any more)");
+            snack(version ? "That version is not in it any more: the file was changed or removed"
+                          : "Nothing in it by that name (any more)");
         }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];

@@ -337,9 +337,10 @@ pattern; the board a station does not announce is kept per station in kv
 
 Things are passed on as an @mention of their callsign (XPRS.md 7.5.2), never
 a website address (a domain is only a gateway, and it changes):
-`@X6M9Q8` a torrent, `@X6M9Q8-PHOTOS-SATURDAY` a folder,
-`@X6M9Q8/FIELD-DAY/PHOTOS` the same when dashes alone would lead elsewhere,
-`@X6M9Q8-1F3A9C04B2E7` a file (first 12 hex of its SHA-256). The wapp
+`@X6M9Q8` a torrent, `@X6M9Q8/PHOTOS/SATURDAY` a folder,
+`@X6M9Q8/PHOTOS/IMG-1-JPG` a file as it changes,
+`@X6M9Q8-1F3A9C04B2E7` one version of a file (first 12 hex of its SHA-256;
+the share prompt's chip switches between the two). The wapp
 never writes or reads one itself: op `reference {id,path}` gives the
 reference (checked to lead back), op `resolve {id,ref}` where one leads (core
 `collection_ref.dart`, one set of rules for '-', '_', spaces and accents).
