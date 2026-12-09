@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- A torrent: the download arrow landing on its line, the swarm's three
+       peers around it (the files come from the people who hold them). -->
+  <g fill="#ffffff">
+    <path d="M27.6 6h-7.2v15.2h-8.6L24 35.6l12.2-14.4h-8.6V6z"/>
+    <rect x="9" y="38.4" width="30" height="4" rx="2"/>
+    <circle cx="7.5" cy="14" r="3.4"/>
+    <circle cx="40.5" cy="14" r="3.4"/>
+    <circle cx="40.5" cy="28" r="2.6"/>
+  </g>
+</svg>

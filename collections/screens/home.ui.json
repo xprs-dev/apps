@@ -1,301 +1,428 @@
 [
-  {
-    "$": "screen",
-    "name": "Collections",
-    "icon": "folder",
-    "tip": "Folders of files that change over time: made here, followed or kept from other stations.",
+ {
+  "$": "screen",
+  "name": "Torrents",
+  "icon": "hub",
+  "tip": "Folders of files shared as torrents: made here, followed or kept from other stations.",
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
     "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "new_coll",
-            "label": "New collection",
-            "icon": "add"
-          },
-          {
-            "$": "action",
-            "name": "follow_open",
-            "label": "Follow a collection",
-            "icon": "link"
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "colls",
-        "$type": "people",
-        "empty_title": "No collections yet",
-        "empty": "Tap + to make one from a folder. To follow one somebody shared with you, tap the link button and paste what they sent.",
-        "layout": "headers"
-      }
+     {
+      "$": "action",
+      "name": "stats_open",
+      "label": "Statistics",
+      "icon": "bar_chart"
+     },
+     {
+      "$": "action",
+      "name": "follow_open",
+      "label": "Follow a torrent",
+      "icon": "link"
+     },
+     {
+      "$": "action",
+      "name": "new_coll",
+      "label": "New torrent",
+      "icon": "add"
+     }
     ]
-  },
-  {
-    "$": "screen",
-    "name": "Collection",
-    "icon": "folder",
-    "hidden": true,
+   },
+   {
+    "$": "field",
+    "name": "colls",
+    "$type": "people",
+    "empty_title": "No torrents yet",
+    "empty": "Tap + to share a folder as a torrent. To follow one somebody shared with you, tap the link button and paste the link they sent.",
+    "layout": "headers"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Torrent",
+  "icon": "hub",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
     "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "c_search",
-            "label": "Search",
-            "icon": "search"
-          },
-          {
-            "$": "action",
-            "name": "c_add",
-            "label": "Add files",
-            "icon": "note_add"
-          },
-          {
-            "$": "action",
-            "name": "c_submit",
-            "label": "Send a file",
-            "icon": "upload"
-          },
-          {
-            "$": "group",
-            "$type": "menu",
-            "icon": "more_vert",
-            "tip": "More",
-            "children": [
-              {
-                "$": "action",
-                "name": "c_keep",
-                "label": "Keep a copy",
-                "icon": "download"
-              },
-              {
-                "$": "action",
-                "name": "c_ask",
-                "label": "Check for news",
-                "icon": "refresh"
-              },
-              {
-                "$": "action",
-                "name": "c_about",
-                "label": "About",
-                "icon": "info"
-              },
-              {
-                "$": "action",
-                "name": "c_people",
-                "label": "People",
-                "icon": "lock"
-              },
-              {
-                "$": "action",
-                "name": "c_mods",
-                "label": "Moderators",
-                "icon": "groups"
-              },
-              {
-                "$": "action",
-                "name": "c_share",
-                "label": "Share",
-                "icon": "share"
-              },
-              {
-                "$": "action",
-                "name": "c_notify",
-                "label": "Only tell me what is new",
-                "icon": "notifications"
-              },
-              {
-                "$": "action",
-                "name": "c_wifi",
-                "label": "Fetch new files on Wi-Fi",
-                "icon": "wifi"
-              },
-              {
-                "$": "action",
-                "name": "c_any",
-                "label": "Fetch new files on any network",
-                "icon": "download"
-              },
-              {
-                "$": "action",
-                "name": "c_unfollow",
-                "label": "Stop following",
-                "icon": "close"
-              },
-              {
-                "$": "action",
-                "name": "c_forget",
-                "label": "Remove from this list",
-                "icon": "delete"
-              }
-            ]
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "c_items",
-        "$type": "people",
-        "empty_title": "Nothing here yet",
-        "empty": "A followed collection fills as its holder answers. Check for news to ask now.",
-        "layout": "headers"
-      }
-    ]
-  },
-  {
-    "$": "screen",
-    "name": "File",
-    "icon": "description",
-    "hidden": true,
-    "children": [
-      {
-        "$": "field",
-        "name": "f_comp",
-        "$type": "people",
-        "empty_title": "No companions",
-        "empty": "Subtitles, a cover or stills beside this file show here.",
-        "layout": "headers"
-      }
-    ]
-  },
-  {
-    "$": "screen",
-    "name": "Follow",
-    "icon": "add",
-    "hidden": true,
-    "children": [
-      {
-        "$": "field",
-        "name": "fo_id",
-        "$type": "string",
-        "label": "Collection",
-        "hint": "paste it as it was shared with you"
-      },
-      {
-        "$": "field",
-        "name": "fo_holder",
-        "$type": "string",
-        "label": "Station that holds it (if not in the line)",
-        "hint": "X3..."
-      },
-      {
-        "$": "field",
-        "name": "fo_mode",
-        "$type": "enum",
-        "label": "New files",
-        "default": "notify",
-        "children": [
-          {
-            "$": "option",
-            "name": "notify",
-            "label": "Only tell me"
-          },
-          {
-            "$": "option",
-            "name": "wifi",
-            "label": "Fetch on Wi-Fi"
-          },
-          {
-            "$": "option",
-            "name": "any",
-            "label": "Fetch on any network"
-          }
-        ]
-      },
-      {
+     {
+      "$": "action",
+      "name": "c_search",
+      "label": "Search",
+      "icon": "search"
+     },
+     {
+      "$": "action",
+      "name": "c_add",
+      "label": "Add files",
+      "icon": "note_add"
+     },
+     {
+      "$": "action",
+      "name": "c_submit",
+      "label": "Send a file",
+      "icon": "upload"
+     },
+     {
+      "$": "group",
+      "$type": "menu",
+      "icon": "more_vert",
+      "tip": "More",
+      "children": [
+       {
         "$": "action",
-        "name": "fo_go",
-        "label": "Follow",
-        "icon": "check",
-        "style": "primary"
-      }
+        "name": "c_link",
+        "label": "Share a link",
+        "icon": "link"
+       },
+       {
+        "$": "action",
+        "name": "c_keep",
+        "label": "Keep a copy",
+        "icon": "download"
+       },
+       {
+        "$": "action",
+        "name": "c_ask",
+        "label": "Check for news",
+        "icon": "refresh"
+       },
+       {
+        "$": "action",
+        "name": "c_about",
+        "label": "Details",
+        "icon": "info"
+       },
+       {
+        "$": "action",
+        "name": "c_look",
+        "label": "Icon and colour",
+        "icon": "palette"
+       },
+       {
+        "$": "action",
+        "name": "c_people",
+        "label": "People",
+        "icon": "lock"
+       },
+       {
+        "$": "action",
+        "name": "c_mods",
+        "label": "Moderators",
+        "icon": "groups"
+       },
+       {
+        "$": "action",
+        "name": "c_notify",
+        "label": "Only tell me what is new",
+        "icon": "notifications"
+       },
+       {
+        "$": "action",
+        "name": "c_wifi",
+        "label": "Fetch new files on Wi-Fi",
+        "icon": "wifi"
+       },
+       {
+        "$": "action",
+        "name": "c_any",
+        "label": "Fetch new files on any network",
+        "icon": "download"
+       },
+       {
+        "$": "action",
+        "name": "c_unfollow",
+        "label": "Stop following",
+        "icon": "close"
+       },
+       {
+        "$": "action",
+        "name": "c_forget",
+        "label": "Remove from this list",
+        "icon": "delete"
+       }
+      ]
+     }
     ]
-  },
-  {
-    "$": "screen",
-    "name": "Search",
+   },
+   {
+    "$": "field",
+    "name": "c_items",
+    "$type": "people",
+    "empty_title": "Nothing here yet",
+    "empty": "A followed torrent fills as its holder answers. Check for news to ask now.",
+    "layout": "headers"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "File",
+  "icon": "description",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
+    "children": [
+     {
+      "$": "action",
+      "name": "f_link",
+      "label": "Share a link",
+      "icon": "link"
+     },
+     {
+      "$": "action",
+      "name": "f_edit",
+      "label": "Say what it is",
+      "icon": "edit"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "f_comp",
+    "$type": "people",
+    "empty_title": "No companions",
+    "empty": "Subtitles, a cover or stills beside this file show here.",
+    "layout": "headers"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Follow",
+  "icon": "add",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "fo_id",
+    "$type": "string",
+    "label": "Link",
+    "hint": "paste the link or the line shared with you",
+    "multiline": true,
+    "lines": 2
+   },
+   {
+    "$": "field",
+    "name": "fo_holder",
+    "$type": "string",
+    "label": "Station that holds it (if not in the line)",
+    "hint": "X3..."
+   },
+   {
+    "$": "field",
+    "name": "fo_mode",
+    "$type": "enum",
+    "label": "New files",
+    "default": "notify",
+    "children": [
+     {
+      "$": "option",
+      "name": "notify",
+      "label": "Only tell me"
+     },
+     {
+      "$": "option",
+      "name": "wifi",
+      "label": "Fetch on Wi-Fi"
+     },
+     {
+      "$": "option",
+      "name": "any",
+      "label": "Fetch on any network"
+     }
+    ]
+   },
+   {
+    "$": "action",
+    "name": "fo_go",
+    "label": "Follow",
+    "icon": "check",
+    "style": "primary"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Search",
+  "icon": "search",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "c_q",
+    "$type": "string",
+    "label": "Words",
+    "hint": "in a name, title, description or subtitles"
+   },
+   {
+    "$": "action",
+    "name": "c_find",
+    "label": "Search",
     "icon": "search",
-    "hidden": true,
+    "style": "primary"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Moderators",
+  "icon": "groups",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
     "children": [
-      {
-        "$": "field",
-        "name": "c_q",
-        "$type": "string",
-        "label": "Words",
-        "hint": "in a name, title, description or subtitles"
-      },
-      {
-        "$": "action",
-        "name": "c_find",
-        "label": "Search",
-        "icon": "search",
-        "style": "primary"
-      }
+     {
+      "$": "action",
+      "name": "m_add",
+      "label": "Add a moderator",
+      "icon": "person_add"
+     }
     ]
-  },
-  {
-    "$": "screen",
-    "name": "Moderators",
-    "icon": "groups",
-    "hidden": true,
+   },
+   {
+    "$": "field",
+    "name": "m_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Only you decide",
+    "empty": "Add moderators: they see what people send to this torrent, and add it or refuse it."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "People",
+  "icon": "lock",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
     "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "m_add",
-            "label": "Add a moderator",
-            "icon": "person_add"
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "m_list",
-        "$type": "people",
-        "layout": "headers",
-        "empty_title": "Only you decide",
-        "empty": "Add moderators: they see what people send to this collection, and add it or refuse it."
-      }
+     {
+      "$": "action",
+      "name": "p_add",
+      "label": "Share with somebody",
+      "icon": "person_add"
+     }
     ]
-  },
-  {
-    "$": "screen",
-    "name": "People",
-    "icon": "lock",
-    "hidden": true,
-    "children": [
-      {
-        "$": "group",
-        "$type": "header-actions",
-        "appbar": true,
-        "children": [
-          {
-            "$": "action",
-            "name": "p_add",
-            "label": "Share with somebody",
-            "icon": "person_add"
-          }
-        ]
-      },
-      {
-        "$": "field",
-        "name": "p_list",
-        "$type": "people",
-        "layout": "headers",
-        "empty_title": "Only you see it",
-        "empty": "Share it with somebody: they get a private message with the line to follow it. Nobody else can see it, or that it exists."
-      }
-    ]
-  }
+   },
+   {
+    "$": "field",
+    "name": "p_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Only you see it",
+    "empty": "Share it with somebody: they get a private message with the line to follow it. Nobody else can see it, or that it exists."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Details",
+  "icon": "info",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "d_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "",
+    "empty": ""
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Look",
+  "icon": "palette",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "lk_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "",
+    "empty": ""
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Edit",
+  "icon": "edit",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "e_title",
+    "$type": "string",
+    "label": "Title",
+    "max": 120,
+    "hint": "what it is called, in words"
+   },
+   {
+    "$": "field",
+    "name": "e_desc",
+    "$type": "string",
+    "label": "Description",
+    "max": 500,
+    "multiline": true,
+    "lines": 4,
+    "hint": "what is in it, who made it, when"
+   },
+   {
+    "$": "field",
+    "name": "e_tags",
+    "$type": "string",
+    "label": "Tags",
+    "max": 200,
+    "hint": "comma-separated: radio, field day, 2026"
+   },
+   {
+    "$": "action",
+    "name": "e_save",
+    "label": "Save",
+    "icon": "check",
+    "style": "primary"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Statistics",
+  "icon": "bar_chart",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "st_tiles",
+    "$type": "stats"
+   },
+   {
+    "$": "field",
+    "name": "st_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Nothing shared yet",
+    "empty": "Share a folder as a torrent with +: what it holds and what it sends show here."
+   }
+  ]
+ }
 ]

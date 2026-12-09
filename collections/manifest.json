@@ -1,15 +1,16 @@
 {
   "id": "tools.xprs.collections",
-  "version": "0.5.10",
+  "version": "0.6.0",
   "kind": "app",
-  "title": "Collections",
-  "description": "Collections: folders of files that change over time, made here, followed or kept from other stations.",
-  "summary": "A collection is a tree of files kept in one sealed archive that grows version by version. Make one from a folder and anybody can follow it: they see what is new and fetch what they want. Keep a whole copy and you serve it too. Every version is signed by its admin, so a copy cannot be changed on the way.",
-  "icon": "media/icons/collections.svg",
-  "color": "#5D4037",
+  "title": "Torrents",
+  "description": "Torrents: folders of files that change over time, shared from here, followed or kept from other stations.",
+  "summary": "A torrent is a tree of files kept in one sealed archive that grows version by version. Share a folder and anybody can follow it, or open its link in a web browser: they see what is new, how big each folder is, and fetch what they want. Keep a whole copy and you serve it too. Every version is signed by its owner, so a copy cannot be changed on the way. A private torrent is seen only by the people you share it with.",
+  "icon": "media/icons/torrents.svg",
+  "color": "#00796B",
   "tags": [
     "xprs",
     "files",
+    "torrents",
     "collections",
     "sharing"
   ],
@@ -42,7 +43,8 @@
       "file",
       "kv",
       "log",
-      "msg"
+      "msg",
+      "xprs"
     ],
     "events": [],
     "libraries": [],

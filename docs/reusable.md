@@ -332,3 +332,20 @@ pattern; the board a station does not announce is kept per station in kv
   `sdk/wapp_xprs.h`). The old readers (`al_field`, `dv_field`, `wire_body`)
   cut wires by hand and broke when m:, sig:, via: changed order; they are
   gone.
+
+## A link anybody can open: `link_of` / `url_cat` (collections/main.c, 2026-12-09)
+
+`https://xprs.dev/in/<callsign, lower case>#at=<a station that has it>&p=<a
+percent-encoded path in it>`: the portal opens it in a browser, the app reads
+it back (`link_line`). `url_cat` percent-encodes a path without libc;
+`share_link` offers it the one way every wapp should: the host prompt's
+`copy` and `qr`, and "Send in a message" (a second prompt for the callsign,
+then `hal_xprs_post {to, text}`). Copy these for any wapp that shares a
+thing by link instead of inventing another line format.
+
+## Statistics cards with a 14-day sparkline (collections/main.c `tile`)
+
+`ui.stats.set` tiles from a JSON of counters plus a `days` array: `tile()`
+writes one card, `size_parts()` splits "3.4 GB" into value and unit, a tile
+given the days array and a key gets `wide` and its `spark`. Same contract as
+bots' `card_s`; prefer moving both into the sdk if a third wapp needs them.
