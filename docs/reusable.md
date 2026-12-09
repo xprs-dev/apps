@@ -360,3 +360,11 @@ Copy this for any wapp that shares a thing in a chat.
 writes one card, `size_parts()` splits "3.4 GB" into value and unit, a tile
 given the days array and a key gets `wide` and its `spark`. Same contract as
 bots' `card_s`; prefer moving both into the sdk if a third wapp needs them.
+
+## Dates and folders as people read them (collections/main.c, 2026-12-09)
+
+`b_date(out, ms, cap)`: "9 Dec 2026" from milliseconds since 1970 (UTC, no
+libc time). `folder_text(out, "Photos/Saturday/", cap)`: "Photos / Saturday".
+`folder_toggle()` / `folder_chosen()`: a `ui.prompt` toggle "Only the folder
+…" and its answer, for any action that can be limited to the folder being
+looked at. Move `b_date` into the sdk when a second wapp needs a date.

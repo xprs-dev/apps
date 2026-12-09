@@ -316,6 +316,12 @@
       "name": "p_add",
       "label": "Share with somebody",
       "icon": "person_add"
+     },
+     {
+      "$": "action",
+      "name": "p_link",
+      "label": "Invitation link",
+      "icon": "link"
      }
     ]
    },
@@ -325,7 +331,7 @@
     "$type": "people",
     "layout": "headers",
     "empty_title": "Only you see it",
-    "empty": "Share it with somebody: they get a private message with its reference. Nobody else can see it, or that it exists."
+    "empty": "Share it with somebody, or make an invitation link that opens it in a browser. Nobody else can see it, or that it exists."
    }
   ]
  },

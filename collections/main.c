@@ -96,6 +96,33 @@ static void b_num64(char *d, unsigned long long v, unsigned cap)
     b_cat(d, r, cap);
 }
 
+/* A date people read, "9 Dec 2026", from milliseconds since 1970 (UTC). */
+static void b_date(char *out, long long ms, unsigned cap)
+{
+    static const char *mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    out[0] = 0;
+    if (ms <= 0) return;
+    long long z = ms / 86400000LL + 719468;
+    long long era = z / 146097;
+    long long doe = z - era * 146097;
+    long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long long mp = (5 * doy + 2) / 153;
+    int d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    int m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    long long y = yoe + era * 400 + (m <= 2);
+    char n[24] = "";
+    b_num64(n, d, sizeof n);
+    b_cpy(out, n, cap);
+    b_cat(out, " ", cap);
+    b_cat(out, mon[m - 1], cap);
+    b_cat(out, " ", cap);
+    n[0] = 0;
+    b_num64(n, y, sizeof n);
+    b_cat(out, n, cap);
+}
+
 /* A size people read: 12 B, 3.4 kB, 56 MB, 1.2 GB. */
 static void b_size(char *d, unsigned long long v, unsigned cap)
 {
@@ -278,7 +305,10 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16];
+static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_link[16];
+/* The folder People was opened in ("Photos/Saturday/"), "" at the top: what
+ * an invitation can be limited to. */
+static char g_share_under[512];
 static int g_private;              /* the open collection is private (plan-collections 2e) */
 static int g_moderating;          /* this profile moderates the open collection */
 static int g_asked;               /* its X6 asked this profile to moderate it */
@@ -790,7 +820,7 @@ static const char *open_row(void)
 static void coll_info(void)
 {
     const char *p = open_row();
-    char v[12] = "", files[12] = "", bytes[24] = "", mode[12] = "", check[12] = "", news[12] = "",
+    char v[24] = "", files[12] = "", bytes[24] = "", mode[12] = "", check[12] = "", news[12] = "",
          keeping[8] = "";
     char members[12] = "", priv[8] = "", asked_n[12] = "";
     if (p) {
@@ -798,7 +828,7 @@ static void coll_info(void)
         o_get(p, "members", members, sizeof members);
         o_get(p, "askedToSee", asked_n, sizeof asked_n);
         o_get(p, "keeping", keeping, sizeof keeping);
-        o_get(p, "version", v, sizeof v);
+        o_get(p, "changed", v, sizeof v);
         o_get(p, "files", files, sizeof files);
         o_get(p, "bytes", bytes, sizeof bytes);
         o_get(p, "mode", mode, sizeof mode);
@@ -818,9 +848,10 @@ static void coll_info(void)
     char size[40] = "";
     if (bytes[0]) b_size(size, b_atoll(bytes), sizeof size);
     about("inventory_2", "Size", size);
-    char ver[24] = "";
-    if (b_atoi(v)) { b_cpy(ver, "Version ", sizeof ver); b_cat(ver, v, sizeof ver); }
-    about("history", "Each change is a new signed version", ver);
+    char ver[40] = "", day[24];
+    b_date(day, b_atoll(v), sizeof day);
+    if (day[0]) { b_cpy(ver, "Last changed ", sizeof ver); b_cat(ver, day, sizeof ver); }
+    about("history", "Each file has its own versions, every change signed", ver);
     about("smartphone", "Only this device adds files to it, and it serves them", own ? "Made here" : "");
     about("cell_tower", "Held by", own ? "" : g_holder);
     char seen[160] = "";
@@ -1296,6 +1327,8 @@ static void on_picked(void)
 
 static void make_it(const char *who);
 static void draw_people(void);
+static const char *folder_chosen(void);
+static void folder_toggle(void);
 
 /* The answer of the name prompt. */
 static void on_prompt(void)
@@ -1345,7 +1378,11 @@ static void on_prompt(void)
         char who[40];
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
         upper(who);
-        ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
+        ask(g_wait_invite, "invite", "id", g_id, "who", who, "under", folder_chosen());
+        return;
+    }
+    if (b_eq(id, "p_link")) {
+        ask(g_wait_link, "link", "id", g_id, "under", folder_chosen(), 0, 0);
         return;
     }
     if (b_eq(id, "m_who")) {
@@ -1439,19 +1476,50 @@ static void draw_mods(void)
 }
 
 /* Who an own private collection is shared with, and who asked to see it. */
+/* The prompt's choice between all of it and the folder People was opened
+ * in, appended to g_io; nothing at the top. */
+/* A folder as people read it: "Photos/Saturday/" -> "Photos / Saturday". */
+static void folder_text(char *out, const char *under, unsigned cap)
+{
+    out[0] = 0;
+    for (const char *c = under; *c; c = c + 1) {
+        char one[2] = {*c, 0};
+        if (*c == '/') { if (c[1]) b_cat(out, " / ", cap); }
+        else b_cat(out, one, cap);
+    }
+}
+
+static void folder_toggle(void)
+{
+    if (!g_share_under[0]) return;
+    char f[520];
+    folder_text(f, g_share_under, sizeof f);
+    b_cat(g_io, ",\"toggle\":{\"label\":\"Only the folder ", sizeof g_io);
+    b_jesc(g_io, f, sizeof g_io);
+    b_cat(g_io, ", with what is in it\",\"default\":true}", sizeof g_io);
+}
+
+/* The folder an answered prompt limits the sharing to, "" for all of it. */
+static const char *folder_chosen(void)
+{
+    char on[8] = "";
+    m_get(g_msg, "prompt_toggle", on, sizeof on);
+    return g_share_under[0] && b_eq(on, "true") ? g_share_under : "";
+}
+
 static void draw_people(void)
 {
     char req[160] = "{\"op\":\"members\",\"id\":\"";
     b_cat(req, g_id, sizeof req);
     b_cat(req, "\"}", sizeof req);
-    char got[4096];
+    static char got[8192];
     int n = hal_collections(req, b_len(req), got, sizeof got - 1);
     got[n > 0 ? n : 0] = 0;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
     int sec = 0;
-    static const char *keys[] = {"asked", "members"};
-    static const char *titles[] = {"Asked to see it", "Shared with"};
-    for (int k = 0; k < 2; k = k + 1) {
+    static const char *keys[] = {"asked", "members", "links"};
+    static const char *titles[] = {"Asked to see it", "Shared with", "Invitation links"};
+    for (int k = 0; k < 3; k = k + 1) {
         const char *arr = o_arr(got, keys[k]);
         if (!a_first(arr)) continue;
         if (sec) b_cat(g_io, ",", sizeof g_io);
@@ -1461,7 +1529,32 @@ static void draw_people(void)
         b_cat(g_io, "\",\"items\":[", sizeof g_io);
         int first = 1;
         for (const char *p = a_first(arr); p; p = a_next(p)) {
-            char call[24];
+            char call[24] = "", under[512] = "";
+            o_get(p, "under", under, sizeof under);
+            if (k == 2) {
+                char id[16] = "", made[24] = "", uses[12] = "", day[24];
+                o_get(p, "link", id, sizeof id);
+                o_get(p, "made", made, sizeof made);
+                o_get(p, "uses", uses, sizeof uses);
+                if (!id[0]) continue;
+                if (!first) b_cat(g_io, ",", sizeof g_io);
+                first = 0;
+                b_date(day, b_atoll(made), sizeof day);
+                b_cat(g_io, "{\"id\":\"L", sizeof g_io);
+                b_cat(g_io, id, sizeof g_io);
+                b_cat(g_io, "\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"Made ", sizeof g_io);
+                b_cat(g_io, day, sizeof g_io);
+                char f[520];
+                folder_text(f, under, sizeof f);
+                b_cat(g_io, under[0] ? "  \u00b7  the folder " : "  \u00b7  all of it", sizeof g_io);
+                b_jesc(g_io, f, sizeof g_io);
+                b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+                b_cat(g_io, b_atoi(uses) == 1 ? "1 person came in by it" : uses[0] ? uses : "0", sizeof g_io);
+                if (b_atoi(uses) != 1) b_cat(g_io, " people came in by it", sizeof g_io);
+                b_cat(g_io, "\",\"buttons\":[{\"icon\":\"close\",\"action\":\"p_unlink\","
+                            "\"tip\":\"Cancel the link: nobody new comes in by it\"}]}", sizeof g_io);
+                continue;
+            }
             o_get(p, "call", call, sizeof call);
             if (!call[0]) continue;
             if (!first) b_cat(g_io, ",", sizeof g_io);
@@ -1475,9 +1568,25 @@ static void draw_people(void)
             b_cat(g_io, k == 0 ? "\",\"subtitle\":\"tried to open it; not let in\",\"buttons\":["
                                  "{\"icon\":\"check\",\"action\":\"p_letin\",\"tip\":\"Share it with them\"},"
                                  "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Forget the ask\"}]}"
-                               : "\",\"subtitle\":\"sees it and its files\",\"buttons\":["
-                                 "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"No longer shared with them\"}]}",
-                  sizeof g_io);
+                               : "", sizeof g_io);
+            if (k == 1) {
+                char by[8] = "";
+                o_get(p, "by", by, sizeof by);
+                b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+                if (under[0]) {
+                    char f[520];
+                    folder_text(f, under, sizeof f);
+                    b_cat(g_io, "sees the folder ", sizeof g_io);
+                    b_jesc(g_io, f, sizeof g_io);
+                    b_cat(g_io, " only", sizeof g_io);
+                } else {
+                    b_cat(g_io, "sees it and its files", sizeof g_io);
+                }
+                if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  came in by a link", sizeof g_io);
+                b_cat(g_io, "\",\"buttons\":["
+                            "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"No longer shared with them\"}]}",
+                      sizeof g_io);
+            }
         }
         b_cat(g_io, "]}", sizeof g_io);
     }
@@ -1595,6 +1704,13 @@ static void draw_file(void)
     b_cat(g_io, "\",\"subtitle\":\"Where it is\"}", sizeof g_io);
     file_row("size", "inventory_2", bytes[0] ? bytes : "Size", sz);
     file_row("kind", k.icon, "Kind", k.label);
+    {
+        char fv[12] = "", fvt[24] = "";
+        const char *f = wapp_ai__get(g_file, g_file + b_len(g_file), "file");
+        if (f && *f == '{') o_get(f, "version", fv, sizeof fv);
+        if (b_atoi(fv) > 1) { b_cpy(fvt, "Version ", sizeof fvt); b_cat(fvt, fv, sizeof fvt); }
+        file_row("version", "history", "Changed since it was first added", fvt);
+    }
     file_row("title", "label", "Title", title);
     file_row("desc", "description", "Description", desc);
     file_row("tags", "tag", "Tags", tags);
@@ -1954,6 +2070,23 @@ static void on_ready(const char *tag)
             snack("Asked: they moderate once they accept");
             if (g_screen == SC_MODS) draw_mods();
         }
+    } else if (g_wait_link[0] && b_eq(tag, g_wait_link)) {
+        char r[600], url[400] = "";
+        g_wait_link[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            o_get(r, "link", url, sizeof url);
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation link\","
+                        "\"body\":\"Send it to the people you invite, outside XPRS too (mail, another chat). "
+                        "Whoever has it can come in: cancel it in People when it has done its work.\\n\\n", sizeof g_io);
+            b_jesc(g_io, url, sizeof g_io);
+            b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
+            b_jesc(g_io, url, sizeof g_io);
+            b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
+            b_jesc(g_io, url, sizeof g_io);
+            b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
+            say(g_io);
+        }
+        if (g_screen == SC_PEOPLE) draw_people();
     } else if (g_wait_invite[0] && b_eq(tag, g_wait_invite)) {
         char r[400];
         g_wait_invite[0] = 0;
@@ -2317,15 +2450,36 @@ static void on_command(void)
     }
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Share with somebody\","
-                "\"body\":\"Their callsign. They get a private message with its reference, "
-                "and only they can open it with that line. You can take them out again at any time.\","
-                "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Share\"}");
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Share with somebody\","
+                        "\"body\":\"Their callsign. They get a private message with its reference, "
+                        "and only they can open it with that line. You can take them out again at any time.\","
+                        "\"input\":{\"hint\":\"X1...\",\"max\":20}", sizeof g_io);
+            folder_toggle();
+            b_cat(g_io, ",\"confirm\":\"Share\"}", sizeof g_io);
+            say(g_io);
+            return;
+        }
+        if (b_eq(cmd, "p_link")) {
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation link\","
+                        "\"body\":\"Whoever opens it in a browser can see it, and their files: no app needed. "
+                        "Many people can use the same link, until you cancel it here.\"", sizeof g_io);
+            folder_toggle();
+            b_cat(g_io, ",\"confirm\":\"Make the link\"}", sizeof g_io);
+            say(g_io);
+            return;
+        }
+        if (b_eq(cmd, "p_unlink")) {
+            char id[40];
+            if (m_get(g_msg, "p_list_id", id, sizeof id) && id[0] == 'L') {
+                act("unlink", "link", id + 1);
+                snack("Cancelled: nobody new comes in by it. Who came in stays");
+                draw_people();
+            }
             return;
         }
         if (b_eq(cmd, "p_letin") || b_eq(cmd, "p_remove")) {
             char who[40];
-            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0]) {
+            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0] && who[0] != 'L') {
                 if (b_eq(cmd, "p_letin")) {
                     ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
                 } else {
@@ -2584,6 +2738,7 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_people")) {
+            b_cpy(g_share_under, g_prefix, sizeof g_share_under);
             g_screen = SC_PEOPLE;
             open_screen("People", g_name[0] ? g_name : "People");
             nav("People");
