@@ -534,6 +534,7 @@
   {"file":"mesh/mesh-1.11.12.wapp","id":"tools.xprs.mesh","version":"1.11.12","size":76582,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.13.wapp","id":"tools.xprs.mesh","version":"1.11.13","size":77517,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.14.wapp","id":"tools.xprs.mesh","version":"1.11.14","size":77447,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
+  {"file":"mesh/mesh-1.11.15.wapp","id":"tools.xprs.mesh","version":"1.11.15","size":76996,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.2.wapp","id":"tools.xprs.mesh","version":"1.11.2","size":74644,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.3.wapp","id":"tools.xprs.mesh","version":"1.11.3","size":74219,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
   {"file":"mesh/mesh-1.11.4.wapp","id":"tools.xprs.mesh","version":"1.11.4","size":75827,"title":"Mesh","description":"Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached."},
@@ -699,5 +700,6 @@
   {"file":"xprs/xprs-0.4.4.wapp","id":"tools.xprs.xprs","version":"0.4.4","size":30421,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
   {"file":"xprs/xprs-0.4.5.wapp","id":"tools.xprs.xprs","version":"0.4.5","size":31208,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
   {"file":"xprs/xprs-0.4.7.wapp","id":"tools.xprs.xprs","version":"0.4.7","size":32588,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
-  {"file":"xprs/xprs-0.4.8.wapp","id":"tools.xprs.xprs","version":"0.4.8","size":33933,"title":"XPRS","description":"The stations heard over the air and the packets they sent."}
+  {"file":"xprs/xprs-0.4.8.wapp","id":"tools.xprs.xprs","version":"0.4.8","size":33933,"title":"XPRS","description":"The stations heard over the air and the packets they sent."},
+  {"file":"xprs/xprs-0.4.9.wapp","id":"tools.xprs.xprs","version":"0.4.9","size":33572,"title":"XPRS","description":"The stations heard over the air and the packets they sent."}
 ]

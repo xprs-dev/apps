@@ -304,8 +304,11 @@ void module_init(void) {
      * cost two full graph encodes a second to learn nothing had changed.
      * Coalescing matters here more than anywhere: a hub dumps its cached
      * announce table on connect, hundreds of announces in a second, and this
-     * is told once. */
-    {
+     * is told once.
+     *
+     * Both only with a screen: a headless engine would redraw into nothing at
+     * every station heard (the XPRS wapp did, 2026-12-09). */
+    if (hal_ui_attached()) {
         static const char *t = "core.rns.graph";
         hal_event_subscribe(t, str_len(t));
     }
@@ -315,7 +318,7 @@ void module_init(void) {
      * only the announce topic meant a station could arrive, be counted by the
      * core, and not appear here until some unrelated Reticulum announce
      * happened to shake the screen. */
-    {
+    if (hal_ui_attached()) {
         static const char *t2 = "core.monitor";
         hal_event_subscribe(t2, str_len(t2));
     }

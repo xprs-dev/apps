@@ -882,7 +882,14 @@ int32_t module_init(void) {
      * cheap: hal_xprs_traffic encodes the whole 200-sighting ring to JSON to
      * answer, so a quiet room cost that encode twenty times a minute to learn
      * nothing had changed. The event carries a revision, not the data -- we
-     * still read it the same way, just when there is a reason to. */
+     * still read it the same way, just when there is a reason to.
+     *
+     * Only with a screen to draw on. A headless engine of this wapp drew the
+     * whole ring into nothing at every change, up to four times a second:
+     * 45% of a phone's main isolate on TANK2, and every packet a Hotwav heard
+     * paid for a redraw nobody saw (2026-12-09). Without a screen this wapp
+     * has nothing to do. */
+    if (!hal_ui_attached()) return 0;
     {
         static const char *t = "core.monitor";
         hal_event_subscribe(t, str_len(t));

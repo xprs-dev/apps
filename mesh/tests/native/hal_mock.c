@@ -110,6 +110,9 @@ int  event_subscribed(const char* topic) {
     return 0;
 }
 
+/* The tests drive a page: a screen is attached. */
+int32_t hal_ui_attached(void) { return 1; }
+
 int32_t hal_event_subscribe(const char* topic, uint32_t len) {
     if (g_subn < 8) {
         int n = (int)len < 47 ? (int)len : 47;
