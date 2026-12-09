@@ -769,6 +769,7 @@ static void draw_list(void)
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             if (name[0]) b_jesc(g_io, name, sizeof g_io);
             else if (holder[0]) { b_cat(g_io, "A torrent from ", sizeof g_io); b_jesc(g_io, holder, sizeof g_io); }
+            else if (!b_eq(role, "own")) { b_cat(g_io, "@", sizeof g_io); b_jesc(g_io, id, sizeof g_io); }
             else b_cat(g_io, "A torrent being made", sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             /* Who holds it and who sees it, after what it holds. */
@@ -1194,9 +1195,13 @@ static void draw_items(void)
                               : "folder\",\"tint\":\"grey\",\"title\":\"Empty\",\"subtitle\":\"",
               sizeof g_io);
         if (waiting) {
-            b_cat(g_io, "Its files show here once ", sizeof g_io);
-            b_jesc(g_io, g_holder[0] ? g_holder : "its holder", sizeof g_io);
-            b_cat(g_io, " answers", sizeof g_io);
+            if (g_holder[0]) {
+                b_cat(g_io, "Its files show here once ", sizeof g_io);
+                b_jesc(g_io, g_holder, sizeof g_io);
+                b_cat(g_io, " answers", sizeof g_io);
+            } else {
+                b_cat(g_io, "Asking the archivers where it is", sizeof g_io);
+            }
         } else if (g_found) {
             b_cat(g_io, "No name, title, description or tag has those words", sizeof g_io);
         } else {
@@ -1223,14 +1228,23 @@ static void browse(void)
     ask(g_wait_browse, "browse", "id", g_id, "prefix", g_prefix, 0, 0);
 }
 
+/* Before its name is known: who holds it, or its X6 while the archivers
+ * are asked where it is (a link names only the X6); "here" is only for
+ * one of this device's own. */
+static const char *holderless_title(char *t, unsigned n)
+{
+    if (g_holder[0]) { b_cpy(t, "A torrent from ", n); b_cat(t, g_holder, n); }
+    else if (!b_eq(g_role, "own") && g_id[0]) { b_cpy(t, "@", n); b_cat(t, g_id, n); }
+    else b_cpy(t, "A torrent from here", n);
+    return t;
+}
+
 /* The torrent's name, or who holds it while its name is not known. */
 static const char *coll_title_top(void)
 {
     static char t[120];
     if (g_name[0]) return g_name;
-    b_cpy(t, "A torrent from ", sizeof t);
-    b_cat(t, g_holder[0] ? g_holder : "here", sizeof t);
-    return t;
+    return holderless_title(t, sizeof t);
 }
 
 static const char *coll_title(void)
@@ -1239,9 +1253,7 @@ static const char *coll_title(void)
     unsigned n = b_len(g_prefix);
     if (!n) {
         if (g_name[0]) return g_name;
-        b_cpy(t, "A torrent from ", sizeof t);
-        b_cat(t, g_holder[0] ? g_holder : "here", sizeof t);
-        return t;
+        return holderless_title(t, sizeof t);
     }
     b_cpy(t, g_prefix, sizeof t);
     n = b_len(t);
