@@ -191,7 +191,7 @@ static char g_res[65536];        /* the last browse or search answer */
 static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
-enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS };
+enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS, SC_PEOPLE };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
 
@@ -204,13 +204,29 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16];
+static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16];
+static int g_private;              /* the open collection is private (plan-collections 2e) */
 static int g_moderating;          /* this profile moderates the open collection */
 static int g_asked;               /* its X6 asked this profile to moderate it */
 static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
 static char g_fetching[96];      /* a followed file being fetched to open */
 
 static void say(const char *json) { hal_msg_send(json, b_len(json)); }
+
+/* Whether [w] appears in [s]. */
+static int has_word(const char *s, const char *w)
+{
+    unsigned n = b_len(w);
+    for (; *s; s = s + 1) if (b_starts(s, w)) return 1;
+    (void)n;
+    return 0;
+}
+
+/* [s] in capitals, in place. */
+static void upper(char *s)
+{
+    for (; *s; s = s + 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
+}
 
 static void snack(const char *text)
 {
@@ -306,7 +322,9 @@ static void ask(char *tag, const char *op, const char *k1, const char *v1,
 }
 
 /* A queued request about the open collection: op and maybe one more key. */
-static int act(const char *op, const char *k, const char *v)
+static int act2(const char *op, const char *k, const char *v, const char *k2, const char *v2);
+static int act(const char *op, const char *k, const char *v) { return act2(op, k, v, 0, 0); }
+static int act2(const char *op, const char *k, const char *v, const char *k2, const char *v2)
 {
     char req[600] = "{\"op\":\"";
     b_cat(req, op, sizeof req);
@@ -322,6 +340,13 @@ static int act(const char *op, const char *k, const char *v)
         b_cat(req, k, sizeof req);
         b_cat(req, "\":\"", sizeof req);
         b_jesc(req, v, sizeof req);
+        b_cat(req, "\"", sizeof req);
+    }
+    if (k2) {
+        b_cat(req, ",\"", sizeof req);
+        b_cat(req, k2, sizeof req);
+        b_cat(req, "\":\"", sizeof req);
+        b_jesc(req, v2, sizeof req);
         b_cat(req, "\"", sizeof req);
     }
     b_cat(req, "}", sizeof req);
@@ -461,8 +486,9 @@ static void draw_list(void)
             any = 1;
         }
         for (const char *p = a_first(g_list); p; p = a_next(p), i++) {
-            char role[12], name[96], id[80], holder[16], v[12], files[12], news[12];
+            char role[12], name[96], id[80], holder[16], v[12], files[12], news[12], priv[8] = "";
             o_get(p, "role", role, sizeof role);
+            o_get(p, "private", priv, sizeof priv);
             if (!b_eq(role, roles[r])) continue;
             o_get(p, "name", name, sizeof name);
             o_get(p, "id", id, sizeof id);
@@ -503,6 +529,8 @@ static void draw_list(void)
                 b_cat(g_io, b_atoi(files) ? "  \u00b7  from " : "from ", sizeof g_io);
                 b_cat(g_io, holder, sizeof g_io);
             }
+            if (b_eq(priv, "true"))
+                b_cat(g_io, (working || b_atoi(files) || holder[0]) ? "  \u00b7  private" : "private", sizeof g_io);
             b_cat(g_io, "\"", sizeof g_io);
             if (b_atoi(news)) {
                 b_cat(g_io, ",\"tags\":[\"", sizeof g_io);
@@ -527,7 +555,11 @@ static void coll_info(void)
         if (b_eq(id, g_id)) { p = q; break; }
     }
     char v[12] = "", files[12] = "", mode[12] = "", check[12] = "", news[12] = "", keeping[8] = "";
+    char members[12] = "", priv[8] = "", asked_n[12] = "";
     if (p) {
+        o_get(p, "private", priv, sizeof priv);
+        o_get(p, "members", members, sizeof members);
+        o_get(p, "askedToSee", asked_n, sizeof asked_n);
         o_get(p, "keeping", keeping, sizeof keeping);
         o_get(p, "version", v, sizeof v);
         o_get(p, "files", files, sizeof files);
@@ -538,6 +570,20 @@ static void coll_info(void)
     about_begin();
     about("Made here", b_eq(g_role, "own") ? "its own key is on this device, which adds files and serves it" : "");
     about("Held by", g_holder);
+    g_private = b_eq(priv, "true");
+    char seen[120] = "";
+    if (g_private && b_eq(g_role, "own")) {
+        b_cpy(seen, "you and the people you share it with (", sizeof seen);
+        b_cat(seen, members[0] ? members : "0", sizeof seen);
+        b_cat(seen, "); nobody else can find it", sizeof seen);
+        if (b_atoi(asked_n)) {
+            b_cat(seen, ". Asked to see it: ", sizeof seen);
+            b_cat(seen, asked_n, sizeof seen);
+        }
+    } else if (g_private) {
+        b_cpy(seen, "the people its owner shares it with", sizeof seen);
+    }
+    about("Seen by", g_private ? seen : "anybody who follows it");
     about("Kept", b_eq(g_role, "kept") ? "a whole copy, served from here too"
                   : b_eq(keeping, "true") ? "a whole copy is asked for: it arrives as the holder sends it" : "");
     if (b_atoi(files)) about("Files", files);
@@ -547,15 +593,17 @@ static void coll_info(void)
                      : mode[0] ? "only told" : "");
     about("Signatures", b_eq(check, "ok") ? "every version signed by its admin"
                      : b_eq(check, "broken") ? "a version is NOT signed by its admin: nothing fetched" : "");
+    about("Let in", b_eq(check, "closed") ? "not yet: its owner has to share it with you" : "");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     hidden("c_add", !own);
     hidden("c_submit", own);
-    hidden("c_mods", !own);
+    hidden("c_mods", !own || g_private);
+    hidden("c_people", !own || !g_private);
     hidden("c_keep", !b_eq(g_role, "followed") || b_eq(keeping, "true"));
     hidden("c_ask", own);
     hidden("c_notify", own);
-    hidden("c_wifi", own);
-    hidden("c_any", own);
+    hidden("c_wifi", own || g_private);
+    hidden("c_any", own || g_private);
     hidden("c_unfollow", own);
     hidden("c_forget", !own);
     hidden("c_search", !local);
@@ -829,6 +877,9 @@ static void on_picked(void)
     }
 }
 
+static void make_it(const char *who);
+static void draw_people(void);
+
 /* The answer of the name prompt. */
 static void on_prompt(void)
 {
@@ -842,6 +893,20 @@ static void on_prompt(void)
         g_screen = SC_LIST;
         load_list();
         draw_list();
+        return;
+    }
+    if (b_eq(id, "n_who")) {
+        char who[16] = "";
+        m_get(g_msg, "prompt_value", who, sizeof who);
+        if (who[0]) make_it(who);
+        else g_making[0] = 0;
+        return;
+    }
+    if (b_eq(id, "p_who")) {
+        char who[40];
+        if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
+        upper(who);
+        ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
         return;
     }
     if (b_eq(id, "m_who")) {
@@ -880,9 +945,26 @@ static void on_prompt(void)
         b_cpy(name, slash, sizeof name);
     }
     if (!g_dir[0]) return;
-    ask(g_wait_create, "create", "name", name, "folder", g_dir, 0, 0);
     b_cpy(g_making, name, sizeof g_making);
-    snack("Making it: each file is read once and stays where it is. The list shows how far it got.");
+    /* Who sees it, asked before anything is made: a private one is never
+     * announced, not even once. */
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_who\",\"title\":\"Who sees ", sizeof g_io);
+    b_jesc(g_io, name, sizeof g_io);
+    b_cat(g_io, "?\",\"body\":\"Private: only the people you share it with see it, or that it exists. "
+                "Everyone: anybody can find it and follow it. Either way only you change it.\","
+                "\"chips\":[{\"label\":\"Only people I share it with\",\"value\":\"private\"},"
+                "{\"label\":\"Everyone\",\"value\":\"public\"}]}", sizeof g_io);
+    say(g_io);
+}
+
+/* The answer of "who sees it": the collection is made now. */
+static void make_it(const char *who)
+{
+    if (!g_dir[0] || !g_making[0]) return;
+    ask(g_wait_create, "create", "name", g_making, "folder", g_dir, "private",
+        b_eq(who, "private") ? "true" : "false");
+    snack(b_eq(who, "private") ? "Making it, private: share it from its People. Each file stays where it is."
+                               : "Making it: each file is read once and stays where it is. The list shows how far it got.");
     if (g_screen == SC_LIST) draw_list();
 }
 
@@ -917,6 +999,53 @@ static void draw_mods(void)
     say(g_io);
 }
 
+/* Who an own private collection is shared with, and who asked to see it. */
+static void draw_people(void)
+{
+    char req[160] = "{\"op\":\"members\",\"id\":\"";
+    b_cat(req, g_id, sizeof req);
+    b_cat(req, "\"}", sizeof req);
+    char got[4096];
+    int n = hal_collections(req, b_len(req), got, sizeof got - 1);
+    got[n > 0 ? n : 0] = 0;
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
+    int sec = 0;
+    static const char *keys[] = {"asked", "members"};
+    static const char *titles[] = {"Asked to see it", "Shared with"};
+    for (int k = 0; k < 2; k = k + 1) {
+        const char *arr = o_arr(got, keys[k]);
+        if (!a_first(arr)) continue;
+        if (sec) b_cat(g_io, ",", sizeof g_io);
+        sec = 1;
+        b_cat(g_io, "{\"title\":\"", sizeof g_io);
+        b_cat(g_io, titles[k], sizeof g_io);
+        b_cat(g_io, "\",\"items\":[", sizeof g_io);
+        int first = 1;
+        for (const char *p = a_first(arr); p; p = a_next(p)) {
+            char call[24];
+            o_get(p, "call", call, sizeof call);
+            if (!call[0]) continue;
+            if (!first) b_cat(g_io, ",", sizeof g_io);
+            first = 0;
+            b_cat(g_io, "{\"id\":\"", sizeof g_io);
+            b_cat(g_io, call, sizeof g_io);
+            b_cat(g_io, "\",\"call\":\"", sizeof g_io);
+            b_cat(g_io, call, sizeof g_io);
+            b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+            b_cat(g_io, call, sizeof g_io);
+            b_cat(g_io, k == 0 ? "\",\"subtitle\":\"tried to open it; not let in\",\"buttons\":["
+                                 "{\"icon\":\"check\",\"action\":\"p_letin\",\"tip\":\"Share it with them\"},"
+                                 "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Forget the ask\"}]}"
+                               : "\",\"subtitle\":\"sees it and its files\",\"buttons\":["
+                                 "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"No longer shared with them\"}]}",
+                  sizeof g_io);
+        }
+        b_cat(g_io, "]}", sizeof g_io);
+    }
+    b_cat(g_io, "]}", sizeof g_io);
+    say(g_io);
+}
+
 static void open_coll(unsigned i)
 {
     const char *p = row_at(i);
@@ -931,6 +1060,9 @@ static void open_coll(unsigned i)
     char asked[8] = "";
     o_get(p, "asked", asked, sizeof asked);
     g_asked = b_eq(asked, "true");
+    char priv[8] = "";
+    o_get(p, "private", priv, sizeof priv);
+    g_private = b_eq(priv, "true");
     if (!g_id[0]) { snack("Not ready yet"); return; }
     g_prefix[0] = 0;
     g_screen = SC_COLL;
@@ -1055,6 +1187,12 @@ static void open_now(const char *path, const char *ref)
         snack("Opening");
         return;
     }
+    if (g_private) {
+        /* A private collection's files come through its door alone, and
+         * only into a kept copy (not on the open media lanes). */
+        snack("Keep a copy first (menu): its files open from there");
+        return;
+    }
     char tok[100] = "file:";
     b_cat(tok, ref, sizeof tok);
     hal_media_add_source(tok, b_len(tok), "callsign", 8, g_holder, b_len(g_holder));
@@ -1130,6 +1268,13 @@ static void on_ready(const char *tag)
             snack("Asked: they moderate once they accept");
             if (g_screen == SC_MODS) draw_mods();
         }
+    } else if (g_wait_invite[0] && b_eq(tag, g_wait_invite)) {
+        char r[400];
+        g_wait_invite[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r))
+            snack("Shared: a private message with the line to follow it is on its way to them");
+        load_list();
+        if (g_screen == SC_PEOPLE) draw_people();
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
         g_wait_open[0] = 0;
@@ -1245,8 +1390,34 @@ static void on_command(void)
             return;
         }
     }
+    if (g_screen == SC_PEOPLE) {
+        if (b_eq(cmd, "p_add")) {
+            say("{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Share with somebody\","
+                "\"body\":\"Their callsign. They get a private message with the line to follow it, "
+                "and only they can open it with that line. You can take them out again at any time.\","
+                "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Share\"}");
+            return;
+        }
+        if (b_eq(cmd, "p_letin") || b_eq(cmd, "p_remove")) {
+            char who[40];
+            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0]) {
+                if (b_eq(cmd, "p_letin")) {
+                    ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
+                } else {
+                    act("uninvite", "who", who);
+                    snack("No longer shared with them: they cannot open it any more");
+                    load_list();
+                    draw_people();
+                }
+            }
+            return;
+        }
+    }
     if (b_eq(cmd, "nav_back")) {
-        if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS) { reopen_coll(); return; }
+        if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS || g_screen == SC_PEOPLE) {
+            reopen_coll();
+            return;
+        }
         if (g_screen == SC_COLL && g_found) { g_found = 0; browse(); return; }
         if (g_screen == SC_COLL && g_prefix[0]) {
             unsigned n = b_len(g_prefix);
@@ -1322,8 +1493,11 @@ static void on_command(void)
         b_cpy(g_id, id, sizeof g_id);
         b_cpy(g_holder, holder, sizeof g_holder);
         b_cpy(g_name, name, sizeof g_name);
-        if (act("follow", "mode", mode[0] ? mode : "notify") != 0) { snack("Could not follow"); return; }
-        snack("Following. Its holder is asked now.");
+        int priv = has_word(line, "(private)");
+        if (act2("follow", "mode", priv ? "notify" : (mode[0] ? mode : "notify"),
+                 "private", priv ? "true" : "false") != 0) { snack("Could not follow"); return; }
+        snack(priv ? "Following. Its owner's device is asked now; it opens for you if they shared it with you."
+                   : "Following. Its holder is asked now.");
         say("{\"type\":\"ui.screen.close\"}");
         g_screen = SC_LIST;
         return;
@@ -1391,6 +1565,13 @@ static void on_command(void)
             draw_items();
             return;
         }
+        if (b_eq(cmd, "c_people")) {
+            g_screen = SC_PEOPLE;
+            open_screen("People", g_name[0] ? g_name : "People");
+            nav("People");
+            draw_people();
+            return;
+        }
         if (b_eq(cmd, "c_mods")) {
             g_screen = SC_MODS;
             open_screen("Moderators", g_name[0] ? g_name : "Moderators");
@@ -1432,9 +1613,13 @@ static void on_command(void)
             b_cat(t, g_id, sizeof t);
             b_cat(t, " at ", sizeof t);
             b_cat(t, who, sizeof t);
+            if (g_private) b_cat(t, " (private)", sizeof t);
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Share ", sizeof g_io);
             b_jesc(g_io, coll_title_top(), sizeof g_io);
-            b_cat(g_io, "\",\"body\":\"Whoever gets this line follows it with Follow a collection.\\n\\n", sizeof g_io);
+            b_cat(g_io, g_private ? "\",\"body\":\"Private: whoever gets this line can open it only once its owner "
+                                    "shares it with them (People).\\n\\n"
+                                  : "\",\"body\":\"Whoever gets this line follows it with Follow a collection.\\n\\n",
+                  sizeof g_io);
             b_jesc(g_io, t, sizeof g_io);
             b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
             b_jesc(g_io, t, sizeof g_io);
