@@ -260,6 +260,15 @@
    },
    {
     "$": "action",
+    "name": "tile_repair",
+    "label": "Repair its storage",
+    "icon": "build",
+    "confirm": true,
+    "confirm-label": "Repair its storage?",
+    "confirm-text": "It restarts and formats its memory. Mail it holds for people who are away stays; the rest of what it keeps goes."
+   },
+   {
+    "$": "action",
     "name": "tile_restart",
     "label": "Restart it",
     "icon": "restart_alt",

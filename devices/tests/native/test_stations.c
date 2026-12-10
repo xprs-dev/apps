@@ -1795,6 +1795,38 @@ static void test_the_owners_api(void)
     command("{\"command\":\"prompt\",\"fields\":{\"prompt_id\":\"zlimit\",\"prompt_input\":\"0\"}}");
     CHECK(g_aired_n == aired && cap_count("like 500 or 0.5") >= 1, "nothing is not a limit");
 
+    /* A phone's data folder is never called damaged; a board's flash nearly
+     * full of nothing it keeps is, and an owner may repair it when the
+     * station offers it (store=repair). The count is the station's own. */
+    CHECK(cap_last("\"field\":\"tile_repair__hidden\"") && strstr(cap_last("\"field\":\"tile_repair__hidden\""), "true"),
+          "no repair for a phone's disk");
+    dv_cpy(g_zcaps, "cmd=znet,cmd=zstore,cmd=zrestart,store=limit,store=clear,store=repair,api=1", sizeof g_zcaps);
+    g_zstore_ms = 0;   /* an old answer: opening the page asks again */
+    cap_clear();
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
+    CHECK(strstr(last_aired(), "\"cmd\":\"zstore\"") && !strstr(last_aired(), "zd:"), "asks its disk again: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "\"code\":\"200\",\"zd\":\"vol=flash/11534336/4096,limit=9227468,mine=4/1600,others=57/22800,mail=175/70000\"");
+    d = cap_last("\"field\":\"tile_info\"");
+    CHECK(d && strstr(d, "\"label\":\"Damaged\""), "a lost volume is said: %s", d ? d : "");
+    CHECK(cap_last("\"field\":\"tile_repair__hidden\"") && strstr(cap_last("\"field\":\"tile_repair__hidden\""), "false"),
+          "and repair offered");
+    CHECK(store_rows_kept(&g_st[i]) == 236, "the count is the station's own: %llu", store_rows_kept(&g_st[i]));
+    command("{\"command\":\"tile_repair\",\"fields\":{}}");
+    CHECK(strstr(last_aired(), "\"cmd\":\"zstore\",\"zd\":\"repair=1\""), "repair asked: %s", last_aired());
+    last_id(id);
+    result("X3HOME", id, "\"code\":\"202\",\"m\":\"restarting to repair its storage\"");
+    CHECK(cap_count("restarting to repair its storage. It will be back") >= 1, "and what it does said: %s", g_zmsg);
+    CHECK(!g_api_id[0], "and it is not asked again while it restarts");
+    g_zstore_ms = 0;   /* a minute later */
+    command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"room\"}}");
+    last_id(id);
+    result("X3HOME", id, "\"code\":\"200\",\"zd\":\"vol=flash/11534336/11000000,limit=9227468,mine=4/1600,others=0/0,mail=175/70000\"");
+    d = cap_last("\"field\":\"tile_info\"");
+    CHECK(d && !strstr(d, "Damaged"), "after the repair it is not: %s", d ? d : "");
+    CHECK(cap_last("\"field\":\"tile_repair__hidden\"") && strstr(cap_last("\"field\":\"tile_repair__hidden\""), "true"),
+          "nor offered repair");
+
     /* Up for: restart, refused by a phone; then a station that says nothing. */
     command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"up\"}}");
     CHECK(cap_count("\"field\":\"tile_restart__hidden\",\"value\":false") >= 1, "restart is offered");

@@ -676,6 +676,7 @@ static void det_end(void)
 
 static void stats_tiles(void);
 static void push_tile(const char *id);
+static unsigned long long store_rows_kept(const st_t *s);
 static int api_can(const char *name, const char *val);
 static void pos_draw(st_t *s);
 static char g_tile[12];             /* the tile whose details are open */
@@ -1351,6 +1352,8 @@ static void stats_tiles(void)
         char c[24] = "", m[24] = "";
         if (have) { dv_json(g_host, "count", c, sizeof c); dv_json(g_host, "mail", m, sizeof m); }
         if (!c[0]) dv_cpy(c, s->count, sizeof c);
+        unsigned long long own = store_rows_kept(s);
+        if (own) { c[0] = 0; dv_cat_u(c, (unsigned)own, sizeof c); }
         if (!m[0]) dv_cpy(m, s->mail, sizeof m);
         h[0] = 0;
         if (m[0]) { dv_cpy(h, dv_eq(m, "0") ? "no mail waiting" : m, sizeof h); if (!dv_eq(m, "0")) dv_cat(h, dv_eq(m, "1") ? " message waiting for its person" : " messages waiting for their people", sizeof h); }
@@ -1628,9 +1631,14 @@ static void api_result(const char *row, const char *code, const char *m)
         dv_cat(g_api_acc, zd, sizeof g_api_acc);
     }
     if (dv_eq(code, "206")) return;               /* a page: more to come */
-    if (dv_eq(code, "202") && dv_eq(g_api_what, "restart")) {
-        /* A restart's last word: nobody is left to say 200. */
-        dv_cpy(g_zmsg, "It is restarting. It will be back in a minute.", sizeof g_zmsg);
+    if (dv_eq(code, "202") && (dv_eq(g_api_what, "restart") || dv_eq(g_api_what, "repair"))) {
+        /* A restart's last word: nobody is left to say 200. A repair is a
+         * restart that formats its storage at boot. */
+        dv_cpy(g_zmsg, dv_eq(g_api_what, "repair") ? "It is restarting to repair its storage. It will be back in a minute."
+                                                   : "It is restarting. It will be back in a minute.", sizeof g_zmsg);
+        /* What it said of its disk is about to be untrue; asked again a
+         * minute from now, when it is back, not while it restarts. */
+        if (dv_eq(g_api_what, "repair")) { g_zstore[0] = 0; g_zstore_ms = hal_time_ms(); }
         api_done();
         goto redraw;
     }
@@ -1948,6 +1956,50 @@ static void net_rows(void)
     }
 }
 
+/* A board's flash that says it is nearly full while what it keeps accounts
+ * for little of it: the FAT lost clusters to a restart in the middle of a
+ * write (firmware idx_lost_space, the same test). Only its own flash; a
+ * card or a phone's disk holds other things too. */
+static int store_damaged(void)
+{
+    char n[12], v[96], part[3][24], b[24];
+    const char *p = g_zstore;
+    unsigned long long total = 0, freeb = 0, kept = 0;
+    int flash = 0;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
+        if (dv_eq(n, "vol") && !total) {
+            for (int k = 0; k < 3; k++) dv_zd_part(v, k, part[k], sizeof part[k]);
+            flash = dv_eq(part[0], "flash");
+            total = dv_ull(part[1]);
+            freeb = dv_ull(part[2]);
+        } else if (dv_eq(n, "mine") || dv_eq(n, "others") || dv_eq(n, "mail") || dv_eq(n, "followed")) {
+            dv_zd_part(v, 1, b, sizeof b);
+            kept += dv_ull(b);
+        }
+    }
+    if (!flash || !total || freeb >= total / 16) return 0;
+    return total - freeb > kept + total / 4;
+}
+
+/* The station's own count of what it keeps, from its cmd:zstore answer:
+ * the beacon's count is a running figure that survived a format (X3SEP2
+ * said 1,234 over an empty store, 2026-12-10). 0 when it has not answered. */
+static unsigned long long store_rows_kept(const st_t *s)
+{
+    if (!dv_eq(g_zfor, s->call) || !g_zstore[0]) return 0;
+    char n[12], v[96], r[24];
+    const char *p = g_zstore;
+    unsigned long long rows = 0;
+    int any = 0;
+    while (dv_zd_next(&p, n, sizeof n, v, sizeof v))
+        if (dv_eq(n, "mine") || dv_eq(n, "others") || dv_eq(n, "mail") || dv_eq(n, "followed")) {
+            dv_zd_part(v, 0, r, sizeof r);
+            rows += dv_ull(r);
+            any = 1;
+        }
+    return any ? rows : 0;
+}
+
 /* The disk, as one card (used of total, the bar), then where the space goes. */
 static void store_card(const st_t *s)
 {
@@ -1990,6 +2042,7 @@ static void store_card(const st_t *s)
     flag_hidden("tile_figs", !total);
     flag_hidden("tile_limit", !s->mine || !api_can("store", "limit"));
     flag_hidden("tile_clear", !s->mine || !api_can("store", "clear"));
+    flag_hidden("tile_repair", !s->mine || !api_can("store", "repair") || !store_damaged());
 }
 
 /* A board keeps one archive under one budget (flash or SD), not a
@@ -2014,6 +2067,7 @@ static void store_rows(void)
         else if (dv_eq(n, "limit")) limit = dv_ull(v);
     }
     det_section("Its disk");
+    if (store_damaged()) det_row("Damaged", "nearly full, but what it keeps fills little of it");
     api_age(g_zstore_ms, "store", age, sizeof age);
     det_row("Read", age);
     if (volname[0]) det_row("Kept on", dv_eq(volname, "phone") ? "the phone's own storage, shared with its other apps"
@@ -2068,6 +2122,7 @@ static void push_tile(const char *id)
         flag_hidden("tile_figs", 1);
         flag_hidden("tile_limit", 1);
         flag_hidden("tile_clear", 1);
+        flag_hidden("tile_repair", 1);
     }
     /* The room switch belongs to the room's page; every other figure's page
      * showed both its buttons, under a figure that had nothing to do with
@@ -4840,6 +4895,9 @@ void st_command(void)
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_clear")) {
         api_send(s, "zstore", "clear=others", "store");
+        push_tile(g_tile);
+    } else if (dv_eq(cmd, "tile_repair")) {
+        api_send(s, "zstore", "repair=1", "repair");
         push_tile(g_tile);
     } else if (dv_eq(cmd, "tile_restart")) {
         api_send(s, "zrestart", 0, "restart");
