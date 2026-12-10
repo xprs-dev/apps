@@ -61,6 +61,10 @@
   A row before any `det_section` opens an untitled one: the host draws
   nothing for rows outside a section.
   The shape every "what is known about X" screen wants; candidate for the SDK.
+- **`store_damaged` / `store_rows_kept` in `devices/stations.c`**: read a
+  station's `cmd:zstore` answer for "its flash is full of space nothing it
+  keeps accounts for" (the firmware's `idx_lost_space` test) and for its own
+  count of what it keeps. A station page that shows a disk reuses them.
 - **`ui.callsign.pick` {field, prefix, length}**: any wapp can ask the
   person to choose a callsign. The app opens its one picker
   (`CallsignPickerPage`) and answers with the command `<field>_picked`
