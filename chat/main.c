@@ -2284,21 +2284,34 @@ static void remove_member(const char *arg) {
   g_mp_roster_ok = 0;
   push_members_page(0, 1, 1);
 }
-/* A link to a group, for passing on: xprs.dev/in/<name>, the X5 callsign of
+/* A link to a group, for passing on: xprs.dev/<name>, the X5 callsign of
  * a closed group or the name of an open one, which is never named like a
- * callsign (XPRS.md 7.3), so it is not mistaken for a station's. The form the
- * web chat writes (portal chat_page.html groupLink). Opened where XPRS is
+ * callsign (XPRS.md 7.3), so it is not mistaken for a station's. A name a
+ * page of xprs.dev has or may have keeps the longer xprs.dev/in/<name>: the
+ * same list as the site's 404.html RESERVED, the core's
+ * kXprsWebLinkReserved and the portal's groupLink(). Opened where XPRS is
  * installed it opens this chat on the group; in a browser, the web chat of a
  * station that keeps the group. */
+static const char *const k_link_reserved[] = {
+  "in", "g", "docs", "tool", "updates", "wapps", "spec", "firmware", "app",
+  "apps", "downloads", "server", "api", "rns", "lib", "map", "help", "about",
+  "blog", "admin", "circle", "index", "well-known", 0,
+};
 static void group_link(const char *gid, char *out, unsigned osz) {
   const char *name = gid[0] == '#' ? gid + 1 : gid;
-  s_cpy(out, "https://xprs.dev/in/", osz);
-  unsigned n = s_len(out);
-  for (unsigned i = 0; name[i] && n + 1 < osz; i++) {
-    char c = name[i];
-    out[n++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+  char low[24];
+  unsigned k = 0;
+  for (; name[k] && k + 1 < sizeof(low); k++) {
+    char c = name[k];
+    low[k] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
   }
-  out[n] = 0;
+  low[k] = 0;
+  int reserved = 0;
+  for (unsigned r = 0; k_link_reserved[r]; r++) {
+    if (s_eq(low, k_link_reserved[r])) { reserved = 1; break; }
+  }
+  s_cpy(out, reserved ? "https://xprs.dev/in/" : "https://xprs.dev/", osz);
+  s_cat(out, low, osz);
 }
 /* Shown with a Copy button and as a code to scan: the host's prompt does
  * both, and a wapp has no clipboard of its own. */

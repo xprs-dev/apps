@@ -1011,7 +1011,7 @@ static const char *prompt_with(const char *idpre) {
     if (strstr(m, "ui.prompt") && strstr(m, idpre)) return m; }
   return 0;
 }
-TEST(a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name) {
+TEST(a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_name) {
   fresh();
   mock_og_reset(0);
   inbox_set("{\"command\":\"rooms_newgroup\"}");
@@ -1026,12 +1026,24 @@ TEST(a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name) {
   module_handle_event();
   CHECK(!room_known("#portugal"));
   CHECK(room_known("#PORTUGAL"));
-  /* Its link: xprs.dev/in/<name>, no /g/. */
+  /* Its link: the short xprs.dev/<name>, no /in/ and no /g/. */
   cap_clear();
   inbox_set("{\"command\":\"rooms_share\",\"rooms_convo\":\"#PORTUGAL\"}");
   module_handle_event();
   { const char *m = prompt_with("xgshare:");
-    CHECK(m && strstr(m, "https://xprs.dev/in/portugal") && !strstr(m, "/in/g/")); }
+    CHECK(m && strstr(m, "https://xprs.dev/portugal") && !strstr(m, "/in/")); }
+  /* A group named like a page of the site (xprs.dev/server) keeps /in/. */
+  inbox_set("{\"command\":\"rooms_newgroup\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgkind:\",\"prompt_value\":\"open\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"ognew:\",\"prompt_input\":\"Server\"}");
+  module_handle_event();
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_share\",\"rooms_convo\":\"#SERVER\"}");
+  module_handle_event();
+  { const char *m = prompt_with("xgshare:");
+    CHECK(m && strstr(m, "https://xprs.dev/in/server")); }
 }
 
 /* ONE DOOR, every room kind (hal_xprs_post). A like and a reply are asked
@@ -3341,7 +3353,7 @@ int main(void) {
   run_a_group_post_is_corrected_with_a_wire_the_core_signs();
   run_a_moderators_edit_replaces_the_text_and_says_who();
   run_a_public_rooms_moderator_removes_and_everybody_sees_it_go();
-  run_a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_in_name();
+  run_a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_name();
   run_a_like_and_a_reply_are_asked_for_one_way_in_every_room();
   run_a_like_in_an_open_group_counts_wherever_it_came_from();
   run_no_wapp_source_composes_a_message_or_a_reaction();
