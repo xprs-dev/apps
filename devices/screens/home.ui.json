@@ -933,7 +933,6 @@
   "name": "Callsign",
   "icon": "key",
   "hidden": true,
-  "tip": "A station's callsign comes from its key: X3 and the first letters of the key. A new key is a new callsign. A licensed callsign replaces it on the air and keeps the key.",
   "children": [
    {
     "$": "action",
@@ -1360,7 +1359,6 @@
   "name": "Administrators",
   "icon": "people",
   "hidden": true,
-  "tip": "The people who may change this station, by callsign. Each of them can do everything here, from the same room or from anywhere on the internet. A station has at most four.",
   "children": [
    {
     "$": "field",
@@ -1472,7 +1470,6 @@
   "name": "Position",
   "icon": "place",
   "hidden": true,
-  "tip": "The station keeps the point and announces only the square of the size chosen here, like a phone does.",
   "children": [
    {
     "$": "field",
@@ -1682,7 +1679,6 @@
   "name": "Radios",
   "icon": "cell_tower",
   "hidden": true,
-  "tip": "Which radios and networks it keeps on: its usage profile. LoRa's mode is under Settings.",
   "children": [
    {
     "$": "field",
@@ -1811,7 +1807,6 @@
   "name": "Power",
   "icon": "bolt",
   "hidden": true,
-  "tip": "What keeps it going and how it reaches the internet (XPRS 13.0.4), announced with its position and read by people choosing an archiver that will still be up after a storm.",
   "children": [
    {
     "$": "field",

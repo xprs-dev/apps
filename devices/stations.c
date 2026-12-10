@@ -924,7 +924,7 @@ static void push_settings(st_t *s, int have, int soft, int nrf)
             set_row("open_identity", "Callsign and key", v, "key", &first); rows++;
         }
         if (soft) { admins_row(s, &first); rows++; }
-        set_row("open_checkin", "Check-in", "whether people can check in here", "where_to_vote", &first); rows++;
+        set_row("open_checkin", "Check-in", "whether people can check in here", "how_to_reg", &first); rows++;
         dv_cat(g_out, "]}", sizeof g_out);
     }
     dv_cat(g_out, "]}", sizeof g_out);
@@ -1789,7 +1789,7 @@ static void pw_draw(st_t *s)
     int any = 0;
     for (int j = 0; j < 4; j++)
         if (f[j] && f[j][0] && !dv_eq(f[j], "-")) { det_row(lab[j], f[j]); any = 1; }
-    if (!any) det_row("Now", "Nothing stated from this phone yet.");
+    if (!any) det_row("Now", "not set");
     det_end();
 }
 
