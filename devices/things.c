@@ -637,6 +637,13 @@ static void load_pinned(void)
     for (const char *p = dv_json_top(g_big); p && g_npinned < TH_MAX; ) {
         p = dv_json_next_str(p, c, sizeof c);
         if (!c[0]) break;
+        /* The core's follow list holds stations too (X3N5K5 followed for
+         * its archive): equipment is only what the core calls a device. */
+        char kind[32];
+        int32_t k = hal_xprs_kind(c, dv_len(c), kind, sizeof kind - 1);
+        if (k <= 0) continue;
+        kind[k] = 0;
+        if (!dv_eq(kind, "device")) continue;
         dv_cpy(g_pinned[g_npinned++], c, CALL_MAX);
     }
 }

@@ -100,6 +100,17 @@ int32_t hal_xprs_follow(const char *c, uint32_t cl, int32_t on)
     if (on && g_followed_n < 8) snprintf(g_followed[g_followed_n++], 16, "%s", call);
     return 0;
 }
+/* The core's kind rule, as far as these tests need it: X4 a device,
+ * X3 a station, X1 a user. */
+int32_t hal_xprs_kind(const char *addr, uint32_t addr_len, char *out, uint32_t out_cap)
+{
+    const char *w = addr_len >= 2 && addr[0] == 'X' && addr[1] == '4' ? "device"
+                  : addr_len >= 2 && addr[0] == 'X' && addr[1] == '3' ? "station" : "user";
+    uint32_t n = strlen(w);
+    if (n > out_cap) return -(int32_t)n;
+    memcpy(out, w, n);
+    return (int32_t)n;
+}
 int32_t hal_xprs_followed(char *out, uint32_t cap)
 {
     char s[256] = "[";

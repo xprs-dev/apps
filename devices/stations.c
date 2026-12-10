@@ -825,6 +825,113 @@ static void fw_settled(st_t *s, int have)
  * where it is, what it does for other people, then the owner's buttons and
  * how it is set up. Opening it asked for everything (devices_tap), so there
  * is nothing to press to read it. */
+static unsigned long pos_metres(const char *acc);
+static int link_local(const char *a);
+static int has_char(const char *s, char c);
+static const char *range_words(unsigned long m);
+static int api_can(const char *name, const char *val);
+
+/* What an owner can change, as one list under the figures: each row says
+ * how it is set now and opens its page. It was a row of eight buttons with
+ * no values, and the values sat in a separate block further down. */
+static void set_row(const char *id, const char *title, const char *sub, const char *icon, int *first)
+{
+    item_full(id, title, sub, "", 0, icon, "", first);
+}
+
+/* Its WiFi in a line: the network and its address from its own answer
+ * (znet) when the page has it, else what its setup said. */
+static void wifi_words(const st_t *s, int have, char *out, unsigned cap)
+{
+    int on_lan = 0;
+    char lanes[64] = "";
+    if (have) dv_json_list(g_host, "bearers", lanes, sizeof lanes);
+    for (const char *p = lanes; *p; p++) if (dv_starts(p, "lan")) on_lan = 1;
+    out[0] = 0;
+    if (dv_eq(s->wifi, "joining")) dv_cpy(out, "joining...", cap);
+    else if (dv_eq(s->wifi, "failed")) dv_cpy(out, "could not join", cap);
+    else if (dv_eq(s->wifi, "off")) dv_cpy(out, "off", cap);
+    else if (s->wifi[0] || on_lan) dv_cpy(out, "connected", cap);
+    else dv_cpy(out, "not on a WiFi network", cap);
+    {
+        /* Which network and at what address, from its own answer
+         * (znet), when the page has it: "connected" alone said
+         * nothing an owner could use. */
+        char n[12], zv[160], wname[48] = "", ip4[48] = "";
+        const char *q = dv_eq(g_zfor, s->call) ? g_znet : "";
+        while (dv_zd_next(&q, n, sizeof n, zv, sizeof zv)) {
+            if (dv_eq(n, "wifi") && !wname[0]) dv_zd_part(zv, 0, wname, sizeof wname);
+            else if (dv_eq(n, "ip") && !ip4[0]) {
+                char a[48];
+                dv_zd_part(zv, 2, a, sizeof a);
+                if (a[0] && !has_char(a, ':') && !link_local(a)) dv_cpy(ip4, a, sizeof ip4);
+            }
+        }
+        if (wname[0]) { dv_cpy(out, wname, cap); }
+        if (ip4[0]) { dv_cat(out, ", ", cap); dv_cat(out, ip4, cap); }
+        else if (s->ip[0]) { dv_cat(out, ", ", cap); dv_cat(out, s->ip, cap); }
+    }
+}
+
+/* Its administrators by callsign, "X1WATT, X1EPZ2". */
+static void admins_row(const st_t *s, int *first)
+{
+    char v[96] = "";
+    const char *o = s->pol_owner[0] && !dv_eq(s->pol_owner, "none") ? s->pol_owner : "";
+    for (; *o; o++) {
+        if (*o == ',') dv_cat(v, ", ", sizeof v);
+        else { char c[2] = { *o, 0 }; dv_cat(v, c, sizeof v); }
+    }
+    set_row("open_admins", "Administrators", v[0] ? v : "you", "people", first);
+}
+
+static void push_settings(st_t *s, int have, int soft, int nrf)
+{
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"st_settings\",\"sections\":[", sizeof g_out);
+    int rows = 0;
+    if (s->mine && !nrf) {
+        dv_cat(g_out, "{\"title\":\"Settings\",\"items\":[", sizeof g_out);
+        int first = 1;
+        char v[160];
+        if (!soft) {
+            wifi_words(s, have, v, sizeof v);
+            set_row("open_wifi", "WiFi", v, "wifi", &first); rows++;
+
+            v[0] = 0;
+            dv_cat(v, s->nick[0] ? s->nick : "no name", sizeof v);
+            if (s->zone[0]) { dv_cat(v, " · ", sizeof v); dv_cat(v, s->zone, sizeof v); }
+            if (s->ap[0]) { dv_cat(v, " · hotspot ", sizeof v); dv_cat(v, s->ap, sizeof v); }
+            if (s->lora[0]) {
+                dv_cat(v, " · LoRa ", sizeof v);
+                dv_cat(v, dv_eq(s->lora, "meshtastic") ? "XPRS+Meshtastic" : dv_eq(s->lora, "meshcore") ? "XPRS+MeshCore" : "XPRS", sizeof v);
+                if (s->freq[0]) { dv_cat(v, " ", sizeof v); dv_cat(v, s->freq, sizeof v); }
+            }
+            set_row("open_name", "Name, time zone and LoRa", v, "settings", &first); rows++;
+            admins_row(s, &first); rows++;
+
+            if (api_can("cmd", "zbearers")) { set_row("open_radios", "Radios", "which of its radios it keeps on", "cell_tower", &first); rows++; }
+
+            v[0] = 0;
+            if (!s->pol_pos[0]) dv_cpy(v, "not known", sizeof v);
+            else if (dv_eq(s->pol_pos, "-")) dv_cpy(v, "does not say where it is", sizeof v);
+            else { dv_cpy(v, "says where it is, ", sizeof v); dv_cat(v, range_words(pos_metres(s->pol_acc)), sizeof v); }
+            set_row("open_position", "Position", v, "place", &first); rows++;
+
+            set_row("open_power", "Power and internet", "what keeps it going, as it announces it", "bolt", &first); rows++;
+
+            v[0] = 0;
+            dv_cpy(v, "transmits as ", sizeof v); dv_cat(v, s->call, sizeof v);
+            set_row("open_identity", "Callsign and key", v, "key", &first); rows++;
+        }
+        if (soft) { admins_row(s, &first); rows++; }
+        set_row("open_checkin", "Check-in", "whether people can check in here", "where_to_vote", &first); rows++;
+        dv_cat(g_out, "]}", sizeof g_out);
+    }
+    dv_cat(g_out, "]}", sizeof g_out);
+    say(g_out);
+    flag_hidden("st_settings", !rows);
+}
+
 static void push_hub(void)
 {
     if (g_sel < 0 || g_sel >= g_nst) return;
@@ -839,11 +946,10 @@ static void push_hub(void)
      * (those are set with the cable). */
     int nrf = !soft && st_nrf(s);
 
-    if (!s->now[0])
-        dv_cpy(s->now, self ? "This device. You administer it."
-                     : s->mine ? "Yours" : s->unowned ? "Waiting for an owner. Claim it to set it up."
-                     : s->theirs ? "Somebody else's station" : "Asking whose it is...", sizeof s->now);
+    if (!s->now[0] && s->unowned && !s->mine)
+        dv_cpy(s->now, "Waiting for an owner. Claim it to set it up.", sizeof s->now);
     one_line("now", "Now", s->now);
+    flag_hidden("now", !s->now[0]);
 
     stats_tiles();
     have = host_facts(s);               /* stats_tiles read it; read again */
@@ -858,41 +964,24 @@ static void push_hub(void)
     det_section("For other people");
     det_row("Keeps their messages", serve[0] ? (arch ? "yes, it is an archiver" : "no") : "");
     if (arch) det_row("New people", closed ? "not taken: full or closed" : "taken");
-    det_row("Relays", serve[0] ? (has_word(serve, "relay") ? "yes" : "no") : "");
+    if (has_word(serve, "relay")) det_row("Relays", "yes");
     det_row("May send through it",
             dv_eq(s->pol_use, "all") ? "anybody" : dv_eq(s->pol_use, "owners") ? "its owners"
           : dv_eq(s->pol_use, "listed") ? "its owners and listed people"
           : dv_eq(s->pol_use, "none") ? "nobody" : "");
-    det_row("Owner", s->mine ? "You" : s->unowned ? "Nobody yet" : s->theirs ? "Somebody else" : "");
+    /* Whose it is, by callsign: "Somebody else" named nobody. */
+    det_row("Owner", s->mine ? "You" : s->unowned ? "Nobody yet"
+                   : s->theirs ? (s->pol_owner[0] && !dv_eq(s->pol_owner, "none") ? s->pol_owner : "somebody else") : "");
     if (s->mine && s->pol_owner[0] && !dv_eq(s->pol_owner, "none"))
         det_row("Administrators", s->pol_owner);
     det_end();
 
     /* How it is set up: its owner's business. */
+    push_settings(s, have, soft, nrf);
     det_begin("info");
-    if (s->mine) {
+    if (s->mine && installed_words(s->call, v, sizeof v)) {
         det_section("Setup");
-        if (installed_words(s->call, v, sizeof v)) det_row("Installed", v);
-        if (!soft) {
-            int on_lan = 0;
-            char lanes[64] = "";
-            if (have) dv_json_list(g_host, "bearers", lanes, sizeof lanes);
-            for (const char *p = lanes; *p; p++) if (dv_starts(p, "lan")) on_lan = 1;
-            v[0] = 0;
-            if (dv_eq(s->wifi, "joining")) dv_cpy(v, "joining...", sizeof v);
-            else if (dv_eq(s->wifi, "failed")) dv_cpy(v, "could not join", sizeof v);
-            else if (dv_eq(s->wifi, "off")) dv_cpy(v, "off", sizeof v);
-            else if (s->wifi[0] || on_lan) dv_cpy(v, "connected", sizeof v);
-            if (v[0] && s->ip[0]) { dv_cat(v, ", ", sizeof v); dv_cat(v, s->ip, sizeof v); }
-            det_row("WiFi", v);
-        }
-        if (s->ap[0]) det_row("Own hotspot", dv_eq(s->ap, "on") ? "on" : dv_eq(s->ap, "off") ? "off" : s->ap);
-        det_row("Name", s->nick);
-        det_row("Time zone", s->zone);
-        if (s->lora[0])
-            det_row("LoRa", dv_eq(s->lora, "meshtastic") ? "XPRS + Meshtastic"
-                          : dv_eq(s->lora, "meshcore") ? "XPRS + MeshCore" : "XPRS");
-        det_row("Channel", s->freq);
+        det_row("Installed", v);
     }
     det_end();
 
@@ -913,17 +1002,16 @@ static void push_hub(void)
      * one, and the button names the change it makes. */
     flag_hidden("room_stop", !s->mine || !arch || closed);
     flag_hidden("room_take", !s->mine || !arch || !closed);
-    flag_hidden("open_checkin", !s->mine);
-    /* A phone or a computer: its WiFi, name and key are set on it. */
-    flag_hidden("open_wifi", !s->mine || soft || nrf);
-    flag_hidden("open_name", !s->mine || soft || nrf);
-    flag_hidden("open_admins", !s->mine || nrf);
-    flag_hidden("open_identity", !s->mine || soft || nrf);
-    /* A board's place, radios and power are set from here; a phone's or a
-     * computer's are its own Settings. */
-    flag_hidden("open_position", !s->mine || soft || nrf);
-    flag_hidden("open_radios", !s->mine || soft || nrf || !api_can("cmd", "zbearers"));
-    flag_hidden("open_power", !s->mine || soft || nrf);
+    /* Their pages open from the Settings list (push_settings). */
+    flag_hidden("open_checkin", 1);
+    flag_hidden("open_wifi", 1);
+    flag_hidden("open_name", 1);
+    flag_hidden("open_admins", 1);
+    flag_hidden("open_identity", 1);
+    flag_hidden("open_position", 1);
+    flag_hidden("open_radios", 1);
+    flag_hidden("open_power", 1);
+    flag_hidden("open_answers", 1);
     flag_hidden("crash", !s->mine || !s->crash[0]);
     flag_hidden("forget", self);
     /* A tile opened over this page follows the same answers. */
@@ -977,6 +1065,9 @@ int st_screen(void) { return g_screen[0] != 0; }
 /* Our share of the one list (devices.h): part 0 is the boards on the cable
  * and the stations that are ours or could be, part 1 other people's, part 2
  * how to add a board when nothing is on the cable. */
+static void health_words(const char *zh, char *out, unsigned cap);
+static void thousands(unsigned long long n, char *out, unsigned cap);
+
 const char *st_sections(int part)
 {
     g_out[0] = 0;
@@ -1036,7 +1127,13 @@ const char *st_sections(int part)
             }
             v[0] = 0; if (have) dv_json(g_host, "count", v, sizeof v);
             if (!v[0]) dv_cpy(v, s->count, sizeof v);
-            if (v[0]) { dv_cat(sub, " · ", sizeof sub); dv_cat(sub, v, sizeof sub); dv_cat(sub, " records", sizeof sub); }
+            if (v[0]) {
+                unsigned long long cnt = 0;
+                for (const char *q = v; *q >= '0' && *q <= '9'; q++) cnt = cnt * 10 + (unsigned)(*q - '0');
+                char big[24];
+                thousands(cnt, big, sizeof big);
+                dv_cat(sub, " · ", sizeof sub); dv_cat(sub, big, sizeof sub); dv_cat(sub, " messages", sizeof sub);
+            }
             v[0] = 0; if (have) dv_json(g_host, "mail", v, sizeof v);
             if (!v[0]) dv_cpy(v, s->mail, sizeof v);
             if (v[0] && !dv_eq(v, "0")) { dv_cat(sub, " · ", sizeof sub); dv_cat(sub, v, sizeof sub); dv_cat(sub, " mail", sizeof sub); }
@@ -1054,6 +1151,13 @@ const char *st_sections(int part)
             serve_of(s, have, serve, sizeof serve);
             if (on_cable(s->call)) tag(tags, sizeof tags, "", "on the cable");
             if (pass == 1 && behind(fw)) tag(tags, sizeof tags, "", "update available");
+            if (pass == 1 && s->health[0]) {
+                /* Its last answer said a part is down: worth seeing in the list. */
+                char hw[24];
+                health_words(s->health, hw, sizeof hw);
+                if (!dv_eq(hw, "all up")) tag(tags, sizeof tags, "", hw);
+            }
+            if (pass == 1 && s->crash[0]) tag(tags, sizeof tags, "", "crashed");
             if (has_word(serve, "archive")) tag(tags, sizeof tags, "", dv_eq(s->pol_room, "no") ? "archiver, full" : "archiver");
             tag(tags, sizeof tags, "XPRS ", fw);
             item_full(s->call, s->nick[0] ? s->nick : s->call, sub, tags,
@@ -1103,9 +1207,15 @@ static int slashes(const char *v, char out[4][16])
 /* One score card (the Bots wapp's look): its glyph in a tinted badge, the
  * card washed with its colour, the figure, and one line that says what the
  * figure means. Every card opens what is behind it (push_tile). */
+/* A sparkline for the next card (a JSON array), then forgotten. */
+static const char *g_spark;
+
 static void card(const char *id, const char *label, const char *value, const char *unit,
                  const char *hint, const char *icon, const char *color, int alert)
 {
+    /* No figure and nothing being asked: no card. A "?" tile told nobody
+     * anything and pushed the real ones down (2026-12-10). */
+    if ((!value || !value[0]) && g_empty[0] == '?') { g_spark = 0; return; }
     unsigned n = dv_len(g_out);
     if (g_out[n - 1] != '[') dv_cat(g_out, ",", sizeof g_out);
     dv_cat(g_out, "{\"id\":\"", sizeof g_out);
@@ -1121,7 +1231,54 @@ static void card(const char *id, const char *label, const char *value, const cha
     dv_cat(g_out, "\",\"color\":\"", sizeof g_out); dv_cat(g_out, color, sizeof g_out);
     dv_cat(g_out, "\"", sizeof g_out);
     if (alert) dv_cat(g_out, ",\"alert\":true", sizeof g_out);
+    if (g_spark && g_spark[0]) { dv_cat(g_out, ",\"spark\":", sizeof g_out); dv_cat(g_out, g_spark, sizeof g_out); }
+    g_spark = 0;
     dv_cat(g_out, ",\"tap\":true}", sizeof g_out);
+}
+
+/* A figure's last two days, one value an hour, kept in this wapp's own
+ * storage (KV "sth.<call>": "<minute of the last sample>|v,v,v"), so a
+ * station's page shows how it went and not only how it is. [out] gets the
+ * JSON array, empty with fewer than two values. */
+#define HIST_MAX 48
+static void hist_note(const char *call, unsigned long long v, char *out, unsigned cap)
+{
+    char k[24] = "sth.", h[HIST_MAX * 12 + 24];
+    dv_cat(k, call, sizeof k);
+    uint32_t n = hal_kv_get(k, dv_len(k), h, sizeof h - 1);
+    h[n] = 0;
+    unsigned long long now = hal_time_ms() / 60000ULL, last = 0;
+    unsigned long long vals[HIST_MAX + 1];
+    int nv = 0;
+    const char *p = h;
+    while (*p >= '0' && *p <= '9') last = last * 10 + (unsigned)(*p++ - '0');
+    if (*p == '|') {
+        p++;
+        while (*p && nv < HIST_MAX) {
+            unsigned long long x = 0;
+            while (*p >= '0' && *p <= '9') x = x * 10 + (unsigned)(*p++ - '0');
+            vals[nv++] = x;
+            if (*p == ',') p++; else break;
+        }
+    }
+    if (nv && last && now - last < 60) vals[nv - 1] = v;     /* this hour's */
+    else {
+        if (nv == HIST_MAX) { for (int i = 1; i < nv; i++) vals[i - 1] = vals[i]; nv--; }
+        vals[nv++] = v;
+        last = now;
+    }
+    h[0] = 0;
+    char t[24] = "";
+    dv_cat_u(t, (unsigned)(last % 4000000000ULL), sizeof t);
+    dv_cpy(h, t, sizeof h);
+    dv_cat(h, "|", sizeof h);
+    for (int i = 0; i < nv; i++) { if (i) dv_cat(h, ",", sizeof h); t[0] = 0; dv_cat_u(t, (unsigned)vals[i], sizeof t); dv_cat(h, t, sizeof h); }
+    kv_put(k, h);
+    out[0] = 0;
+    if (nv < 2) return;
+    dv_cpy(out, "[", cap);
+    for (int i = 0; i < nv; i++) { if (i) dv_cat(out, ",", cap); t[0] = 0; dv_cat_u(t, (unsigned)vals[i], sizeof t); dv_cat(out, t, cap); }
+    dv_cat(out, "]", cap);
 }
 
 /* A span as a station airs it ("26h", "38day", "5m") as a person reads
@@ -1198,8 +1355,15 @@ static void stats_tiles(void)
         h[0] = 0;
         if (m[0]) { dv_cpy(h, dv_eq(m, "0") ? "no mail waiting" : m, sizeof h); if (!dv_eq(m, "0")) dv_cat(h, dv_eq(m, "1") ? " message waiting for its person" : " messages waiting for their people", sizeof h); }
         char big[24] = "";
-        if (c[0]) { unsigned long long n = 0; for (const char *p = c; *p >= '0' && *p <= '9'; p++) n = n * 10 + (unsigned)(*p - '0'); thousands(n, big, sizeof big); }
-        card("count", "Keeps", big, "messages", h, "inventory_2", "#4FC3F7", 0);
+        static char spark[HIST_MAX * 12 + 4];
+        if (c[0]) {
+            unsigned long long n = 0;
+            for (const char *p = c; *p >= '0' && *p <= '9'; p++) n = n * 10 + (unsigned)(*p - '0');
+            thousands(n, big, sizeof big);
+            hist_note(s->call, n, spark, sizeof spark);
+            g_spark = spark;
+        }
+        card("count", "Messages kept", big, "", h, "inventory_2", "#4FC3F7", 0);
     }
     {   /* Room: how many more it can keep, from the free space it states
          * (size:). A station that keeps nobody's messages has no such card,
@@ -1215,11 +1379,11 @@ static void stats_tiles(void)
                 dv_cat_u(n, (unsigned)(more / 1000000ULL), sizeof n);
                 dv_cat(n, ".", sizeof n);
                 dv_cat_u(n, (unsigned)(more % 1000000ULL / 100000ULL), sizeof n);
-                dv_cat(n, " million", sizeof n);
+                dv_cat(n, "M", sizeof n);
             } else thousands(more, n, sizeof n);
             dv_cpy(h, s->room, sizeof h);
             dv_cat(h, closed ? " free; not taking new people" : " free", sizeof h);
-            card("room", "Room for", n, "more", h, "archive", "#FFB74D", closed);
+            card("room", "Room for more", n, "", h, "archive", "#FFB74D", closed);
         } else if (closed) {
             card("room", "Room", "full", "", "not taking new people", "archive", "#FFB74D", 1);
         }
@@ -1346,7 +1510,10 @@ static void row_num(const char *label, const char *key, const char *mine)
 {
     char v[48] = "";
     dv_json(g_host, key, v, sizeof v);
-    det_row(label, v[0] ? v : mine);
+    if (!v[0]) dv_cpy(v, mine, sizeof v);
+    /* "10m" as "10 min", as on its card. */
+    if (dv_eq(key, "uptime") || dv_eq(key, "lifetime")) span_words(v, sizeof v);
+    det_row(label, v);
 }
 
 /* ── The owner's station API (firmware docs/station-api.md) ──────────────
@@ -1381,6 +1548,9 @@ static void api_for(const st_t *s)
 {
     if (dv_eq(g_zfor, s->call)) return;
     dv_cpy(g_zfor, s->call, sizeof g_zfor);
+    /* Another station's page: what was asked of the last one no longer
+     * matters, and waiting for it held this one's asks back for minutes. */
+    g_api_id[0] = g_api_next[0] = 0;
     g_znet[0] = g_zstore[0] = g_zcaps[0] = g_zmsg[0] = g_zbear[0] = 0;
     g_rad_409 = 0;
     g_znet_ms = g_zstore_ms = g_zfail_ms = 0;
@@ -1451,6 +1621,7 @@ static void api_done(void)
 static void api_result(const char *row, const char *code, const char *m)
 {
     char zd[260] = "";
+    int net_done = dv_eq(code, "200") && dv_eq(g_api_what, "net");
     pkt_get(row, "zd", zd, sizeof zd);
     if (zd[0]) {
         if (g_api_acc[0]) dv_cat(g_api_acc, ",", sizeof g_api_acc);
@@ -1489,6 +1660,9 @@ static void api_result(const char *row, const char *code, const char *m)
 redraw:
     if (dv_eq(g_screen, "Detail") && g_sel >= 0 && dv_eq(g_st[g_sel].call, g_zfor))
         push_tile(g_tile);
+    /* Its addresses are on the Station page too (the WiFi row). */
+    if (net_done && dv_eq(g_screen, "Station") && g_sel >= 0 && dv_eq(g_st[g_sel].call, g_zfor))
+        push_hub();
     if (dv_eq(g_screen, "Radios")) rad_draw();
 }
 
@@ -1676,22 +1850,32 @@ static void net_list(const st_t *s)
         }
     dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"tile_list\",\"sections\":[", sizeof g_out);
     int first = 1, rows = 0, sec = 0;
+    /* What a person reaches it at, first: the WiFi it is on and its IPv4
+     * addresses, then IPv6, then the ways in from outside. Link-local
+     * addresses and Wi-Fi Direct (p2p) reach nobody from another device and
+     * buried the real address under four rows (2026-12-10). */
     for (int pass = 0; pass < 2; pass++) {
-        /* Addresses first, then the ways in from outside. */
+      for (int fam = 0; fam < (pass == 0 ? 3 : 1); fam++) {
         p = g_znet;
-        int opened = 0;
+        int opened = sec && fam;
         while (dv_zd_next(&p, n, sizeof n, v, sizeof v)) {
             char title[96] = "", sub[96] = "", tags[96] = "", url[96] = "", icon[24] = "";
-            if (pass == 0 && dv_eq(n, "ip")) {
+            if (pass == 0 && fam == 0 && dv_eq(n, "wifi")) {
+                dv_zd_part(v, 0, title, sizeof title);
+                if (!title[0]) continue;
+                dv_cpy(sub, "the WiFi network it is on", sizeof sub);
+                dv_cpy(icon, "wifi", sizeof icon);
+            } else if (pass == 0 && fam > 0 && dv_eq(n, "ip")) {
                 for (int k = 0; k < 3; k++) dv_zd_part(v, k + 1, a[k], sizeof a[k]);
                 char kind[12];
                 dv_zd_part(v, 0, kind, sizeof kind);
+                if (link_local(a[1]) || dv_starts(a[0], "p2p")) continue;
+                if ((fam == 1) == has_char(a[1], ':')) continue;
                 dv_cpy(title, a[1], sizeof title);
                 dv_cpy(sub, net_kind_words(kind), sizeof sub);
                 dv_cat(sub, " (", sizeof sub); dv_cat(sub, a[0], sizeof sub); dv_cat(sub, ")", sizeof sub);
                 if (a[2][0]) { dv_cat(sub, ", /", sizeof sub); dv_cat(sub, a[2], sizeof sub); }
                 tag(tags, sizeof tags, "", has_char(a[1], ':') ? "IPv6" : "IPv4");
-                if (link_local(a[1])) tag(tags, sizeof tags, "", "this network only");
                 if (web[0]) {
                     int six = has_char(a[1], ':');
                     dv_cpy(url, "http://", sizeof url);
@@ -1729,6 +1913,7 @@ static void net_list(const st_t *s)
             rows++;
             item_full(id, title, sub, tags, 0, icon, "", &first);
         }
+      }
     }
     if (sec) dv_cat(g_out, "]}", sizeof g_out);
     dv_cat(g_out, "]}", sizeof g_out);
@@ -1915,30 +2100,23 @@ static void push_tile(const char *id)
             thousands(size_bytes(s->room) / MSG_BYTES, est, sizeof est);
             dv_cat(est, " more messages", sizeof est);
             det_row("Room for about", est);
-            det_row("Counted as", "400 bytes a message: the message and its place in the index");
         }
         det_row("Free for other people", s->room[0] ? s->room
                 : s->mine ? (s->asking ? "asking..." : "not reported") : "only its owners are told");
         det_row("Takes new people", !arch ? "no: it keeps nobody's messages" : closed ? "no" : "yes");
-        if (arch) det_row("Who decided", closed ? "its owner, or its own limit on how many it keeps for"
-                                             : "nobody has closed it; it closes itself when full");
-        det_row("People it already keeps for", arch ? "stay, whatever this says: only newcomers go elsewhere" : "");
         det_section("What it does for others");
         det_row("Keeps their messages", serve[0] ? (arch ? "yes, it is an archiver" : "no") : "not said yet");
         det_row("Serves", serve[0] ? serve : "");
         row_num("Records it holds", "count", s->count);
         row_num("Mail waiting for people", "mail", s->mail);
-        det_section("Where this comes from");
-        det_row("Free space", s->mine ? "its answer to your diagnostics ask (size:)" : "not shared with others");
-        det_row("Room", "its own announcement and policy (room:, XPRS.md 13.0.2)");
         flag_hidden("tile_room_stop", !s->mine || !arch || closed);
         flag_hidden("tile_room_take", !s->mine || !arch || !closed);
     } else if (dv_eq(id, "count") || dv_eq(id, "mail")) {
-        det_section(dv_eq(id, "count") ? "Records" : "Mail held");
-        row_num("Records", "count", s->count);
-        det_row("What records are", "messages, posts and descriptions of files it keeps for the network (13.0.1)");
-        row_num("Mail waiting", "mail", s->mail);
-        det_row("What mail is", "messages for people who are away, handed over when they come in reach (9.12)");
+        /* Figures only: the explanations of what a record and mail are
+         * (with section numbers) were text nobody asked for (2026-12-10). */
+        det_section("Messages");
+        row_num("Kept", "count", s->count);
+        row_num("Waiting for their people", "mail", s->mail);
         det_row("Keeps for others", serve[0] ? (arch ? "yes" : "no") : "");
         det_row("Takes new people", arch ? (closed ? "no" : "yes") : "");
     } else if (dv_eq(id, "peers")) {
@@ -1947,7 +2125,6 @@ static void push_tile(const char *id)
         row_num("Stations it hears", "peers", s->peers);
         if (have) dv_json_list(g_host, "hears", list, sizeof list);
         det_row("By callsign", list[0] ? list : "it has not said");
-        det_row("Note", "a beacon names as many as fit in one packet; the count is all of them");
     } else if (dv_eq(id, "signal") || dv_eq(id, "bearers")) {
         char b[12] = "", lanes[64] = "", via[64] = "";
         det_section("How this device hears it");
@@ -1973,7 +2150,7 @@ static void push_tile(const char *id)
         det_section("Running");
         row_num("Since its last restart", "uptime", s->uptime);
         row_num("Across every restart", "lifetime", s->life);
-        det_row("Last reset", s->reset);
+        det_row("Last reset", dv_eq(s->reset, "unknown") ? "" : s->reset);
         det_section("Firmware");
         fw_of(s, have, v, sizeof v);
         det_row("Runs", v[0] ? v : (s->soft ? "the XPRS app or server" : ""));
@@ -1996,17 +2173,20 @@ static void push_tile(const char *id)
         det_section("Health");
         health_words(s->health, v, sizeof v);
         det_row("Parts", v);
-        det_row("Up / required (bits)", s->health);
-        det_row("Last reset", s->reset);
-        det_row("OTA slot", s->slot);
+        /* Its memory, not the bit masks and slot names it is worked out
+         * from: those are the firmware's words, not an owner's. */
+        {
+            int n = slashes(s->heap, w);
+            det_row("Memory free (KB)", n > 0 ? w[0] : "");
+            det_row("Lowest since start (KB)", n > 2 ? w[2] : "");
+        }
     } else if (dv_eq(id, "radio") || dv_eq(id, "sent")) {
         det_section("Radio (ESP-NOW)");
         det_row("Heard / sent / cancelled / dropped", s->radio);
     } else if (dv_eq(id, "crash") || dv_eq(id, "reset") || dv_eq(id, "slot")) {
         det_section("Restarts");
-        det_row("Last reset", s->reset);
+        det_row("Last reset", dv_eq(s->reset, "unknown") ? "" : s->reset);
         det_row("Crashed in", s->crash);
-        det_row("OTA slot", s->slot);
     }
     det_end();
 }
@@ -2229,10 +2409,14 @@ static void do_cmd(st_t *s, const char *cmd, const char *const *kv, const char *
     stamp_for(s, ts, sizeof ts);
     if (dv_cmd(w, sizeof w, g_me, s->call, ts, cmd, kv) >= 0 && send_cmd(s, w, what) == 0) {
         char line[200], via[16];
-        dv_cpy(line, dv_eq(what, "zdiag") ? "Asking for its stats..."
+        /* Asking how it is doing happens at every opening: the tiles say
+         * "..." while it is out, and the banner stays for what matters. */
+        int quiet = dv_eq(what, "zdiag");
+        dv_cpy(line, quiet ? ""
                    : dv_eq(what, "update") ? "Asking it to update..." : "Asking for its crash report...",
                sizeof line);
         if (only_relayed(s, via, sizeof via)) {
+            if (quiet) dv_cpy(line, "It may not answer:", sizeof line);
             /* Say why it may not answer, rather than wait five minutes. */
             dv_cat(line, " It is heard here only through ", sizeof line);
             dv_cat(line, via, sizeof line);
@@ -2573,8 +2757,9 @@ static void on_observation(const char *row)
         }
         if (s->mine) key_from_core(s, host_facts(s));
         if (!s->mine) s->asking = 0;          /* nothing more is coming */
-        set_now(s, s->mine ? "Yours" : s->unowned ? "Waiting for an owner. Claim it to set it up."
-                 : "Somebody else's station. You can see how it is doing; only its owner can change it.");
+        /* The page says who owns it (Owner row); the banner is only for
+         * what is happening or what the person has to do. */
+        set_now(s, s->unowned && !s->mine ? "Waiting for an owner. Claim it to set it up." : "");
         listen();
         save();
         push_list();
@@ -2714,8 +2899,8 @@ static void on_result(const char *row)
         } else if (dv_eq(what, "zdiag")) {
             s->asking = 0;
             save_stats(s);
-            log_line(s->call, "Stats read.");
-            set_now(s, "Stats read.");
+            /* The figures are the answer: no line to say they came. */
+            if (dv_starts(s->now, "It may not answer:")) set_now(s, "");
         } else if (dv_eq(what, "zcore")) {
             char line[160] = "Crash: ";
             dv_cat(line, s->crash, sizeof line);
@@ -3858,7 +4043,7 @@ static void on_claim(void)
     s->mine = 1; s->unowned = 0; s->theirs = 0;
     dv_cpy(s->pol_owner, g_fs.claim_owner, sizeof s->pol_owner);
     key_from_core(s, host_facts(s));
-    set_now(s, "Yours");
+    set_now(s, "");
     log_line(s->call, "Made yours over the USB cable");
     {
         /* When this device installed it, for "Installed 3 days ago". */
@@ -4130,6 +4315,9 @@ static void open_station(int i)
      * device in the person's hand too: nothing hears a station's own
      * beacons, so its figures are only ever its answer (the core hands
      * the ask to the device itself, XprsCommandCourier.toSelf). */
+    /* Its addresses are part of how it is doing: asked with the rest, not
+     * left as a "?" until somebody taps the card. */
+    if (st->mine) api_want(st, "net");
     if (st->mine && (!st->pend_id[0] || st->pend_final)) {
         if (st->pend_id[0]) done_pending(st);
         do_cmd(st, "zdiag", 0, "zdiag");
@@ -4143,6 +4331,12 @@ void st_command(void)
 {
     char cmd[40] = "";
     if (!dv_json(g_buf, "command", cmd, sizeof cmd)) return;
+    if (dv_eq(cmd, "st_settings_tap")) {
+        /* A row of the Settings list is the command that opens its page. */
+        char id[24];
+        if (!fields("st_settings_id", id, sizeof id) || !dv_starts(id, "open_")) return;
+        dv_cpy(cmd, id, sizeof cmd);
+    }
     if (dv_eq(cmd, "ready") || dv_eq(cmd, "refresh")) {
         who_am_i();
         this_device();
@@ -4237,7 +4431,9 @@ void st_command(void)
 
     /* Opening a task's screen sends nothing. */
     if (dv_eq(cmd, "open_wifi")) {
-        one_line("wifi_now", "Now", s->now);
+        char w[160];
+        wifi_words(s, host_facts(s), w, sizeof w);
+        one_line("wifi_now", "Now", w);
         screen_open("WiFi", s->call);
         return;
     }
@@ -4736,7 +4932,7 @@ void st_command(void)
         do_ask(s);
         s->asking = 1;
         if (s->mine) do_cmd(s, "zdiag", 0, "zdiag");
-        else set_now(s, "Asking what it does for others...");
+        else set_now(s, "");
         push_hub();
     } else if (dv_eq(cmd, "crash")) {
         if (!s->mine) log_line(s->call, "Only its owner may read that");

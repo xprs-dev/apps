@@ -57,21 +57,6 @@
    },
    {
     "$": "action",
-    "name": "room_stop",
-    "label": "Stop taking new people",
-    "icon": "block",
-    "confirm": true,
-    "confirm-label": "Stop taking new people?",
-    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archiver. Every station that hears it learns this from its next announcement."
-   },
-   {
-    "$": "action",
-    "name": "room_take",
-    "label": "Take new people again",
-    "icon": "person_add"
-   },
-   {
-    "$": "action",
     "name": "open_checkin",
     "label": "Check-in",
     "icon": "where_to_vote",
@@ -131,6 +116,28 @@
     "$": "field",
     "name": "st_diag",
     "$type": "stats"
+   },
+   {
+    "$": "field",
+    "name": "st_settings",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "action",
+    "name": "room_stop",
+    "label": "Stop taking new people",
+    "icon": "block",
+    "confirm": true,
+    "confirm-label": "Stop taking new people?",
+    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archiver. Every station that hears it learns this from its next announcement."
+   },
+   {
+    "$": "action",
+    "name": "room_take",
+    "label": "Take new people again",
+    "icon": "person_add"
    },
    {
     "$": "action",
@@ -624,8 +631,14 @@
   "name": "WiFi",
   "icon": "wifi",
   "hidden": true,
-  "tip": "The password is sealed to the station's key before it leaves this phone and kept nowhere on it. The station keeps a network only once it has joined it, remembers up to ten and joins whichever is in range; none can be removed from here, only on the station's own screen.",
+  "tip": "Sent sealed to the station's key. It remembers up to ten networks.",
   "children": [
+   {
+    "$": "field",
+    "name": "wifi_now",
+    "$type": "details",
+    "empty": ""
+   },
    {
     "$": "group",
     "name": "Network",
@@ -661,12 +674,6 @@
     "confirm": true,
     "confirm-label": "Leave the network?",
     "confirm-text": "The station drops its WiFi and stays reachable over Bluetooth and its own hotspot."
-   },
-   {
-    "$": "field",
-    "name": "wifi_now",
-    "$type": "details",
-    "empty": ""
    }
   ]
  },

@@ -206,6 +206,20 @@ static void test_pin_is_the_cores_follow(void)
     CHECK(g_followed_n == 0, "unpinned");
 }
 
+/* The core follows stations by callsign too (an archiver); the Hotwav
+ * listed X3N5K5 under "Your equipment" as "-" (2026-12-10). */
+static void test_a_followed_station_is_not_equipment(void)
+{
+    reset();
+    strcpy(g_stations_json, NEARBY);
+    snprintf(g_followed[g_followed_n++], 16, "%s", "X3N5K5");
+    snprintf(g_followed[g_followed_n++], 16, "%s", "X4PL3M");
+    module_init();
+    const char *l = cap_last("ui.people.set");
+    CHECK(l && strstr(l, "\"title\":\"Your equipment\""), "the device is listed: %s", l ? l : "");
+    CHECK(l && !strstr(l, "X3N5K5"), "the followed station is not equipment: %s", l ? l : "");
+}
+
 static void test_a_silent_pinned_device_shows_the_archive(void)
 {
     reset();
@@ -1339,6 +1353,7 @@ int main(void)
     test_no_page_no_subscriptions();
     test_nearby_is_what_the_core_calls_a_device();
     test_pin_is_the_cores_follow();
+    test_a_followed_station_is_not_equipment();
     test_a_silent_pinned_device_shows_the_archive();
     test_the_name_is_its_identity();
     test_energy_is_split_by_source();
