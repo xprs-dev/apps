@@ -364,6 +364,11 @@ Copy this for any wapp that shares a thing in a chat.
 writes one card, `size_parts()` splits "3.4 GB" into value and unit, a tile
 given the days array and a key gets `wide` and its `spark`. Same contract as
 bots' `card_s`; prefer moving both into the sdk if a third wapp needs them.
+Third user: homepage's `draw_sections` uses tiles as a pickable,
+ordered list (`tap`, `<field>_tap` with `<field>_id`, the chosen one
+coloured) with Show/Up/Down actions under it: copy it for any
+"choose, order and switch on" list; a `cards` group cannot do this (it
+takes the whole screen and only the store's rows).
 
 ## Dates and folders as people read them (collections/main.c, 2026-12-09)
 
