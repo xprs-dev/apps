@@ -309,41 +309,36 @@ static void draw_page(void) {
         s_cpy(st, "Published ", sizeof st);
         char w[24]; when(g_published, w, sizeof w);
         s_cat(st, w, sizeof st);
+        s_cat(st, " UTC", sizeof st);
     } else s_cpy(st, "Not published yet", sizeof st);
     d_item("Home text", st, 0, 0);
     d_end();
     field_bool("visitors", g_serving);
 }
 
+/* The sections as tiles in page order; the selected one is highlighted,
+ * and the buttons under them act on it. */
+static int g_sel;   /* index into k_sec */
 static void draw_sections(void) {
-    s_cpy(g_out, "{\"type\":\"ui.data\",\"target\":\"Sections\",\"items\":[", sizeof g_out);
+    s_cpy(g_out, "{\"type\":\"ui.stats.set\",\"field\":\"sections\",\"tiles\":[", sizeof g_out);
     for (int k = 0; k < NSEC; k++) {
         int i = g_order[k];
         if (k) s_cat(g_out, ",", sizeof g_out);
         s_cat(g_out, "{\"id\":\"", sizeof g_out);
         s_cat(g_out, k_sec[i], sizeof g_out);
-        s_cat(g_out, "\",\"title\":\"", sizeof g_out);
+        s_cat(g_out, "\",\"label\":\"", sizeof g_out);
+        num(g_out, (unsigned)k + 1, 1, sizeof g_out);
+        s_cat(g_out, ". ", sizeof g_out);
         s_cat(g_out, k_label[i], sizeof g_out);
-        s_cat(g_out, "\",\"subtitle\":\"", sizeof g_out);
+        s_cat(g_out, "\",\"value\":\"", sizeof g_out);
         s_cat(g_out, g_on[i] ? "Shown" : "Hidden", sizeof g_out);
-        s_cat(g_out, "\",\"description\":\"", sizeof g_out);
+        s_cat(g_out, "\",\"hint\":\"", sizeof g_out);
         s_cat(g_out, k_what[i], sizeof g_out);
-        s_cat(g_out, "\",\"actions\":[", sizeof g_out);
-        s_cat(g_out, "{\"name\":\"toggle:", sizeof g_out);
-        s_cat(g_out, k_sec[i], sizeof g_out);
-        s_cat(g_out, g_on[i] ? "\",\"label\":\"Hide\",\"icon\":\"toggle_on\"}"
-                             : "\",\"label\":\"Show\",\"icon\":\"toggle_off\"}", sizeof g_out);
-        if (k > 0) {
-            s_cat(g_out, ",{\"name\":\"up:", sizeof g_out);
-            s_cat(g_out, k_sec[i], sizeof g_out);
-            s_cat(g_out, "\",\"label\":\"Up\"}", sizeof g_out);
-        }
-        if (k + 1 < NSEC) {
-            s_cat(g_out, ",{\"name\":\"down:", sizeof g_out);
-            s_cat(g_out, k_sec[i], sizeof g_out);
-            s_cat(g_out, "\",\"label\":\"Down\"}", sizeof g_out);
-        }
-        s_cat(g_out, "]}", sizeof g_out);
+        s_cat(g_out, "\",\"tap\":true,\"icon\":\"", sizeof g_out);
+        s_cat(g_out, g_on[i] ? "visibility" : "toggle_off", sizeof g_out);
+        s_cat(g_out, "\"", sizeof g_out);
+        if (i == g_sel) s_cat(g_out, ",\"color\":\"#4F9CF9\"", sizeof g_out);
+        s_cat(g_out, "}", sizeof g_out);
     }
     s_cat(g_out, "]}", sizeof g_out);
     say(g_out);
@@ -547,23 +542,29 @@ static void on_command(const char *cmd) {
         snack(g_serving ? "Visitors are answered" : "Visitors are not answered");
         return;
     }
+    if (s_eq(cmd, "sections_tap")) {
+        const char *f = pkt__member(g_msg, "fields");
+        char id[24];
+        if (f && pkt__str(pkt__member(f, "sections_id"), id, sizeof id)) {
+            int i = sec_index(id);
+            if (i >= 0) g_sel = i;
+        }
+        draw_sections();
+        return;
+    }
+    if (s_eq(cmd, "sec_toggle") || s_eq(cmd, "sec_up") || s_eq(cmd, "sec_down")) {
+        if (s_eq(cmd, "sec_toggle")) g_on[g_sel] = !g_on[g_sel];
+        else move(k_sec[g_sel], s_eq(cmd, "sec_up") ? -1 : 1);
+        draft_save();
+        draw_sections();
+        draw_page();
+        return;
+    }
     if (s_eq(cmd, "recommend_apply")) { draft_save(); draw_recs(); draw_page(); return; }
     if (s_eq(cmd, "go_social")) { if (g_dirty) draft_save(); go("social"); return; }
     if (s_eq(cmd, "go_rooms")) { if (g_dirty) draft_save(); go("mesh"); return; }
     if (s_eq(cmd, "go_files")) { if (g_dirty) draft_save(); go("collections"); return; }
     if (g_dirty) draft_save();
-}
-
-static void on_action(const char *a) {
-    if (s_starts(a, "toggle:")) {
-        int i = sec_index(a + 7);
-        if (i >= 0) g_on[i] = !g_on[i];
-    } else if (s_starts(a, "up:")) move(a + 3, -1);
-    else if (s_starts(a, "down:")) move(a + 5, 1);
-    else return;
-    draft_save();
-    draw_sections();
-    draw_page();
 }
 
 /* ── Module ───────────────────────────────────────────────────────────── */
@@ -599,7 +600,6 @@ void module_handle_event(void) {
         if (n == 0) break;
         g_msg[n] = 0;
         char v[48];
-        if (pkt__str(pkt__member(g_msg, "command"), v, sizeof v)) { on_command(v); continue; }
-        if (pkt__str(pkt__member(g_msg, "action"), v, sizeof v)) on_action(v);
+        if (pkt__str(pkt__member(g_msg, "command"), v, sizeof v)) on_command(v);
     }
 }

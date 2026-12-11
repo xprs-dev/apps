@@ -61,8 +61,29 @@
       {
         "$": "group",
         "name": "Sections",
-        "$type": "cards",
-        "layout": "list"
+        "children": [
+          {
+            "$": "field",
+            "name": "sections",
+            "$type": "stats"
+          },
+          {
+            "$": "action",
+            "name": "sec_toggle",
+            "label": "Show or hide",
+            "icon": "visibility"
+          },
+          {
+            "$": "action",
+            "name": "sec_up",
+            "label": "Move up"
+          },
+          {
+            "$": "action",
+            "name": "sec_down",
+            "label": "Move down"
+          }
+        ]
       },
       {
         "$": "group",
@@ -109,7 +130,8 @@
           }
         ]
       }
-    ]
+    ],
+    "icon": "home"
   },
   {
     "$": "screen",
@@ -121,6 +143,8 @@
         "$type": "details",
         "empty": ""
       }
-    ]
+    ],
+    "hidden": true,
+    "icon": "visibility"
   }
 ]
