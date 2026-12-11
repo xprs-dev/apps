@@ -473,6 +473,7 @@
   {"file":"forum/forum-0.1.3.wapp","id":"tools.xprs.forum","version":"0.1.3","size":36788,"title":"Forum","description":"Read and post in forums."},
   {"file":"functionalities/functionalities-1.0.1.wapp","id":"tools.geogram.functionalities","version":"1.0.1","size":8633,"title":"Functionalities","description":"Browse registered functionalities and pick default providers."},
   {"file":"functionalities/functionalities-1.0.3.wapp","id":"tools.xprs.functionalities","version":"1.0.3","size":7657,"title":"Functionalities","description":"See what each wapp provides and pick the default."},
+  {"file":"homepage/homepage-1.0.0.wapp","id":"tools.xprs.homepage","version":"1.0.0","size":19888,"title":"Homepage","description":"Your page at xprs.dev/<callsign>: its text, sections and recommendations."},
   {"file":"indexer/indexer-0.1.0.wapp","id":"tools.geogram.indexer","version":"0.1.0","size":9857,"title":"Indexer","description":"Indexer - volunteer this device to answer 'where can I find npub X'. It hands out addresses, never other people's posts."},
   {"file":"indexer/indexer-0.1.1.wapp","id":"tools.geogram.indexer","version":"0.1.1","size":9858,"title":"Indexer","description":"Indexer - volunteer this device to answer 'where can I find npub X'. It hands out addresses, never other people's posts."},
   {"file":"indexer/indexer-0.2.0.wapp","id":"tools.geogram.indexer","version":"0.2.0","size":8558,"title":"Indexer","description":"Indexer - volunteer this device to answer 'where can I find npub X'. It hands out addresses, never other people's posts."},

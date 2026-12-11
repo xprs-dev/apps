@@ -1,0 +1,126 @@
+[
+  {
+    "$": "screen",
+    "name": "Homepage",
+    "children": [
+      {
+        "$": "group",
+        "name": "My page",
+        "children": [
+          {
+            "$": "field",
+            "name": "link",
+            "$type": "details",
+            "layout": "rows",
+            "empty": ""
+          },
+          {
+            "$": "field",
+            "name": "visitors",
+            "$type": "bool",
+            "apply": "visitors_apply",
+            "label": "Answer visitors",
+            "default": true,
+            "tip": "This device answers the people who open your page."
+          },
+          {
+            "$": "action",
+            "name": "open_page",
+            "label": "Open my page",
+            "icon": "link"
+          },
+          {
+            "$": "action",
+            "name": "preview",
+            "label": "Preview",
+            "icon": "visibility"
+          }
+        ]
+      },
+      {
+        "$": "group",
+        "name": "Home text",
+        "children": [
+          {
+            "$": "field",
+            "name": "home",
+            "$type": "string",
+            "multiline": true,
+            "lines": 8,
+            "label": "Home text",
+            "hint": "Markdown: **bold**, *italic*, [a link](https://…)"
+          },
+          {
+            "$": "action",
+            "name": "publish",
+            "label": "Publish",
+            "icon": "send"
+          }
+        ]
+      },
+      {
+        "$": "group",
+        "name": "Sections",
+        "$type": "cards",
+        "layout": "list"
+      },
+      {
+        "$": "group",
+        "name": "Recommends",
+        "children": [
+          {
+            "$": "field",
+            "name": "recommend",
+            "$type": "string",
+            "apply": "recommend_apply",
+            "label": "Callsigns",
+            "hint": "X1ABCD, X3PTZM, X5CLUB"
+          },
+          {
+            "$": "field",
+            "name": "rec_list",
+            "$type": "details",
+            "layout": "rows",
+            "empty": ""
+          }
+        ]
+      },
+      {
+        "$": "group",
+        "name": "Also on your page",
+        "children": [
+          {
+            "$": "action",
+            "name": "go_social",
+            "label": "Status and posts",
+            "icon": "people"
+          },
+          {
+            "$": "action",
+            "name": "go_rooms",
+            "label": "Rooms and administration",
+            "icon": "forum"
+          },
+          {
+            "$": "action",
+            "name": "go_files",
+            "label": "Files",
+            "icon": "folder_shared"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Preview",
+    "children": [
+      {
+        "$": "field",
+        "name": "preview",
+        "$type": "details",
+        "empty": ""
+      }
+    ]
+  }
+]

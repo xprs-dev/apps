@@ -372,3 +372,13 @@ libc time). `folder_text(out, "Photos/Saturday/", cap)`: "Photos / Saturday".
 `folder_toggle()` / `folder_chosen()`: a `ui.prompt` toggle "Only the folder
 …" and its answer, for any action that can be limited to the folder being
 looked at. Move `b_date` into the sdk when a second wapp needs a date.
+
+## A person's page settings as one signed post (homepage/main.c, 2026-12-11)
+
+`parse` / `compose` read and write the `t:blog title:home` words: leading
+`sections:` and `recommend:` lines, then Markdown, lines by U+2028 (the
+portal's `personHome` reads the same). `ts_now` turns `hal_time_epoch` into
+XPRS.md 4.8's `YYYY-MM-DD_hh:mm:ss` with no libc (civil from days); copy it
+before writing another. `history(types, limit)` + `row_next` walk
+`hal_xprs_history` rows newest first with the SDK's `pkt_get`. The page link
+with Copy, QR and Open is one `ui.prompt` (`open_page`).
