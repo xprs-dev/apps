@@ -317,7 +317,8 @@ static void draw_page(void) {
 }
 
 /* The sections as tiles in page order; the selected one is highlighted,
- * and the buttons under them act on it. */
+ * and the buttons under them act on it. Wide, one a row: a two-column stats
+ * grid inside a group drew a blank page on the desktop (2026-12-11). */
 static int g_sel;   /* index into k_sec */
 static void draw_sections(void) {
     s_cpy(g_out, "{\"type\":\"ui.stats.set\",\"field\":\"sections\",\"tiles\":[", sizeof g_out);
@@ -334,7 +335,7 @@ static void draw_sections(void) {
         s_cat(g_out, g_on[i] ? "Shown" : "Hidden", sizeof g_out);
         s_cat(g_out, "\",\"hint\":\"", sizeof g_out);
         s_cat(g_out, k_what[i], sizeof g_out);
-        s_cat(g_out, "\",\"tap\":true,\"icon\":\"", sizeof g_out);
+        s_cat(g_out, "\",\"wide\":true,\"tap\":true,\"icon\":\"", sizeof g_out);
         s_cat(g_out, g_on[i] ? "visibility" : "toggle_off", sizeof g_out);
         s_cat(g_out, "\"", sizeof g_out);
         if (i == g_sel) s_cat(g_out, ",\"color\":\"#4F9CF9\"", sizeof g_out);
@@ -560,6 +561,8 @@ static void on_command(const char *cmd) {
         draw_page();
         return;
     }
+    /* Typing stopped: what was written is kept until it is published. */
+    if (s_eq(cmd, "draft_save")) { if (g_dirty) { draft_save(); draw_page(); } return; }
     if (s_eq(cmd, "recommend_apply")) { draft_save(); draw_recs(); draw_page(); return; }
     if (s_eq(cmd, "go_social")) { if (g_dirty) draft_save(); go("social"); return; }
     if (s_eq(cmd, "go_rooms")) { if (g_dirty) draft_save(); go("mesh"); return; }

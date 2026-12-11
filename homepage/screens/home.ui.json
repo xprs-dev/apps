@@ -48,7 +48,8 @@
             "multiline": true,
             "lines": 8,
             "label": "Home text",
-            "hint": "Markdown: **bold**, *italic*, [a link](https://…)"
+            "hint": "Markdown: **bold**, *italic*, [a link](https://…)",
+            "apply": "draft_save"
           },
           {
             "$": "action",
