@@ -158,6 +158,9 @@
      }
     ]
    }
-  ]
+  ],
+  "menu": true,
+  "appbar": true,
+  "tip": "What your page shows"
  }
 ]
