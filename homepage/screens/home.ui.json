@@ -61,8 +61,8 @@
  },
  {
   "$": "screen",
-  "name": "Text",
-  "icon": "article",
+  "name": "Write",
+  "icon": "edit",
   "children": [
    {
     "$": "group",
@@ -88,7 +88,7 @@
    },
    {
     "$": "group",
-    "name": "Preview",
+    "name": "Home text, as visitors read it",
     "children": [
      {
       "$": "field",
@@ -97,14 +97,7 @@
       "empty": ""
      }
     ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "Status",
-  "icon": "campaign",
-  "children": [
+   },
    {
     "$": "group",
     "name": "New status",
@@ -137,17 +130,10 @@
       "empty": "No status yet"
      }
     ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "Blog",
-  "icon": "menu_book",
-  "children": [
+   },
    {
     "$": "group",
-    "name": "New post",
+    "name": "New blog post",
     "children": [
      {
       "$": "field",
@@ -174,7 +160,7 @@
    },
    {
     "$": "group",
-    "name": "Your posts",
+    "name": "Your blog posts",
     "children": [
      {
       "$": "field",
@@ -189,104 +175,12 @@
  },
  {
   "$": "screen",
-  "name": "Forum",
-  "icon": "forum",
-  "children": [
-   {
-    "$": "group",
-    "name": "Forum categories on your station",
-    "children": [
-     {
-      "$": "field",
-      "name": "forums",
-      "$type": "people",
-      "inline": true,
-      "empty": "No forum category yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New category",
-    "children": [
-     {
-      "$": "field",
-      "name": "forum_name",
-      "$type": "string",
-      "label": "Name",
-      "max": 32
-     },
-     {
-      "$": "field",
-      "name": "forum_about",
-      "$type": "string",
-      "label": "What it is about",
-      "max": 120
-     },
-     {
-      "$": "action",
-      "name": "forum_create",
-      "label": "Make the category",
-      "icon": "add"
-     }
-    ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "Chat",
-  "icon": "chat",
-  "children": [
-   {
-    "$": "group",
-    "name": "Chat rooms on your station",
-    "children": [
-     {
-      "$": "field",
-      "name": "chats",
-      "$type": "people",
-      "inline": true,
-      "empty": "No chat room yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New room",
-    "children": [
-     {
-      "$": "field",
-      "name": "chat_name",
-      "$type": "string",
-      "label": "Name",
-      "max": 32
-     },
-     {
-      "$": "field",
-      "name": "chat_about",
-      "$type": "string",
-      "label": "What it is about",
-      "max": 120
-     },
-     {
-      "$": "action",
-      "name": "chat_create",
-      "label": "Make the room",
-      "icon": "add"
-     }
-    ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "Files",
+  "name": "Shared",
   "icon": "folder_shared",
   "children": [
    {
     "$": "group",
-    "name": "Shared from your station",
+    "name": "Shared folders",
     "children": [
      {
       "$": "field",
@@ -326,13 +220,91 @@
       "icon": "grid_view"
      }
     ]
+   },
+   {
+    "$": "group",
+    "name": "Forum categories",
+    "children": [
+     {
+      "$": "field",
+      "name": "forums",
+      "$type": "people",
+      "inline": true,
+      "empty": "No forum category yet"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "New forum category",
+    "children": [
+     {
+      "$": "field",
+      "name": "forum_name",
+      "$type": "string",
+      "label": "Name",
+      "max": 32
+     },
+     {
+      "$": "field",
+      "name": "forum_about",
+      "$type": "string",
+      "label": "What it is about",
+      "max": 120
+     },
+     {
+      "$": "action",
+      "name": "forum_create",
+      "label": "Make the category",
+      "icon": "add"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "Chat rooms",
+    "children": [
+     {
+      "$": "field",
+      "name": "chats",
+      "$type": "people",
+      "inline": true,
+      "empty": "No chat room yet"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "New chat room",
+    "children": [
+     {
+      "$": "field",
+      "name": "chat_name",
+      "$type": "string",
+      "label": "Name",
+      "max": 32
+     },
+     {
+      "$": "field",
+      "name": "chat_about",
+      "$type": "string",
+      "label": "What it is about",
+      "max": 120
+     },
+     {
+      "$": "action",
+      "name": "chat_create",
+      "label": "Make the room",
+      "icon": "add"
+     }
+    ]
    }
   ]
  },
  {
   "$": "screen",
   "name": "People",
-  "icon": "follows",
+  "icon": "people",
   "children": [
    {
     "$": "group",

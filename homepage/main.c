@@ -86,11 +86,11 @@ static const char *const k_label[NSEC] = {
     "Home text", "Status", "Blog", "Forum", "Chat", "Files", "Following", "Recommends",
 };
 static const char *const k_icon[NSEC] = {
-    "article", "campaign", "menu_book", "forum", "chat", "folder_shared", "follows", "star",
+    "person", "campaign", "menu_book", "forum", "groups", "folder_shared", "people", "star",
 };
 /* The tab each section is managed on. */
 static const char *const k_tab[NSEC] = {
-    "Text", "Status", "Blog", "Forum", "Chat", "Files", "People", "People",
+    "Write", "Write", "Write", "Shared", "Shared", "Shared", "People", "People",
 };
 static int g_order[NSEC];   /* indices into k_sec, in page order */
 static int g_on[NSEC];      /* by index into k_sec */
@@ -722,11 +722,11 @@ static void draw_rooms(const char *field, const char *kinds, const char *icon) {
         pkt__str(pkt__member(r, "about"), about, sizeof about);
         int priv = room_private(r);
         s_cpy(sub, priv ? "Private, members only" : "Public, on your page", sizeof sub);
-        if (s_eq(k, "gallery")) s_cat(sub, " · photos", sizeof sub);
-        else if (s_eq(k, "music")) s_cat(sub, " · music", sizeof sub);
-        else if (s_eq(k, "library")) s_cat(sub, " · files", sizeof sub);
+        /* A shared folder wears its kind: photos, music or files. */
+        const char *ic = s_eq(k, "gallery") ? "photo_library" : s_eq(k, "music") ? "library_music"
+                       : s_eq(k, "library") ? "folder" : icon;
         if (about[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, about, sizeof sub); }
-        l_row(call, name[0] ? name : call, sub, icon, priv);
+        l_row(call, name[0] ? name : call, sub, ic, priv);
         if (!s_eq(field, "shares")) {
             s_cpy(act, field, sizeof act); s_cat(act, "_rename", sizeof act);
             l_btn("edit", act, "Rename");
@@ -774,7 +774,7 @@ static void draw_all(void) {
     field_text("home", g_text);
     draw_text_preview();
     draw_rooms("forums", "forum", "forum");
-    draw_rooms("chats", "chat", "chat");
+    draw_rooms("chats", "chat", "groups");
     draw_rooms("shares", "gallery music library", "folder_shared");
     draw_people();
 }
@@ -1286,7 +1286,7 @@ void module_handle_event(void) {
         read_host();
         read_rooms();
         draw_rooms("forums", "forum", "forum");
-        draw_rooms("chats", "chat", "chat");
+        draw_rooms("chats", "chat", "groups");
         draw_rooms("shares", "gallery music library", "folder_shared");
         draw_sections();
         draw_page();
