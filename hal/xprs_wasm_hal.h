@@ -1558,12 +1558,18 @@ int32_t hal_xprs_stations(char *out, uint32_t out_cap);
  * active in the last 24 h, decided once by the core (the launcher shows the
  * same two numbers): `{online, day, offset, rows:[{call,ts,online?}]}`, 200
  * rows a page, newest first. Online ones are in `day` too.
- * Returns the bytes written, 0 on a bad request, or the negated size needed.  * `{"get":"host"}` (no `call`): this device as a station:
- * `{call, serving, share:{busy, done, total, failed}}`. Its own callsign is
+ * `{"get":"host"}` (no `call`): this device as a station:
+ * `{call, station, serving, share:{busy, done, total, failed}}`. Its own callsign is
  * browsed like any other; `hal_xprs_set_pref("hostStation=1|0")` says
  * whether visitors are answered, and the host message
  * `{"type":"station.share","kind":"gallery"|"music"|"library"}` lets the
  * person pick a folder to share.
+ * `{"get":"visitors"}` (no `call`): who visited this device's page, and how
+ * often (its owners not counted): `{total, since, today, week, days:[14,
+ * oldest first], people, named, who:[{call, name?, visits, first, last}]}`,
+ * the 50 most recent visitors who said who they are; times are epoch s.
+ * The host publishes core.visitors when the figures move.
+ * Returns the bytes written, 0 on a bad request, or the negated size needed.
  */
 __attribute__((import_module("hal"), import_name("station_read")))
 int32_t hal_station_read(const char *req, uint32_t req_len,

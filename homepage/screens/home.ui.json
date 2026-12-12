@@ -2,372 +2,162 @@
  {
   "$": "screen",
   "name": "Page",
-  "icon": "home",
+  "icon": "insights",
   "children": [
    {
-    "$": "group",
-    "name": "My page",
-    "children": [
-     {
-      "$": "field",
-      "name": "link",
-      "$type": "details",
-      "layout": "rows",
-      "empty": ""
-     },
-     {
-      "$": "field",
-      "name": "visitors",
-      "$type": "bool",
-      "apply": "visitors_apply",
-      "label": "Answer visitors",
-      "default": true,
-      "tip": "This device's station shows your page to the people who open it."
-     },
-     {
-      "$": "action",
-      "name": "open_page",
-      "label": "Open my page",
-      "icon": "open_in_new"
-     },
-     {
-      "$": "action",
-      "name": "preview",
-      "label": "Preview",
-      "icon": "visibility"
-     },
-     {
-      "$": "action",
-      "name": "publish",
-      "label": "Publish",
-      "icon": "send"
-     }
-    ]
+    "$": "field",
+    "name": "stats",
+    "$type": "stats"
    },
    {
-    "$": "group",
-    "name": "On my page, in this order",
-    "children": [
-     {
-      "$": "field",
-      "name": "sections",
-      "$type": "people",
-      "inline": true,
-      "empty": ""
-     }
-    ]
+    "$": "field",
+    "name": "visitors",
+    "$type": "bool",
+    "apply": "visitors_apply",
+    "label": "Answer visitors",
+    "default": true,
+    "tip": "This phone shows your page to the people who open it."
+   },
+   {
+    "$": "field",
+    "name": "who",
+    "$type": "people",
+    "empty_title": "No visitors yet",
+    "empty": "People who open your page show up here, with how often they came. Tap “Your page” to share it."
    }
   ]
  },
  {
   "$": "screen",
-  "name": "Write",
+  "name": "Edit",
   "icon": "edit",
   "children": [
    {
     "$": "group",
-    "name": "Home text",
+    "name": "About you",
     "children": [
      {
       "$": "field",
       "name": "home",
       "$type": "string",
       "multiline": true,
-      "lines": 12,
-      "label": "Home text",
-      "hint": "Who you are, what you do. Markdown: **bold**, *italic*, [a link](https://…)",
-      "apply": "draft_save"
+      "lines": 8,
+      "label": "About you",
+      "hint": "Who you are, what you do. **bold**, *italic*, [a link](https://…)"
      },
      {
       "$": "action",
-      "name": "publish",
-      "label": "Publish",
-      "icon": "send"
+      "name": "save_text",
+      "label": "Save",
+      "icon": "check",
+      "style": "primary"
      }
     ]
    },
    {
     "$": "group",
-    "name": "Home text, as visitors read it",
+    "name": "Show on my page",
     "children": [
      {
       "$": "field",
-      "name": "home_md",
-      "$type": "details",
-      "empty": ""
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New status",
-    "children": [
-     {
-      "$": "field",
-      "name": "status_text",
-      "$type": "string",
-      "multiline": true,
-      "lines": 3,
-      "label": "What's new"
-     },
-     {
-      "$": "action",
-      "name": "status_post",
-      "label": "Post status",
-      "icon": "send"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Your statuses",
-    "children": [
-     {
-      "$": "field",
-      "name": "statuses",
-      "$type": "people",
-      "inline": true,
-      "empty": "No status yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New blog post",
-    "children": [
-     {
-      "$": "field",
-      "name": "post_title",
-      "$type": "string",
-      "label": "Title"
-     },
-     {
-      "$": "field",
-      "name": "post_text",
-      "$type": "string",
-      "multiline": true,
-      "lines": 10,
-      "label": "Text",
-      "hint": "Markdown"
-     },
-     {
-      "$": "action",
-      "name": "post_publish",
-      "label": "Publish post",
-      "icon": "send"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Your blog posts",
-    "children": [
-     {
-      "$": "field",
-      "name": "posts",
-      "$type": "people",
-      "inline": true,
-      "empty": "No posts yet"
-     }
-    ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "Shared",
-  "icon": "folder_shared",
-  "children": [
-   {
-    "$": "group",
-    "name": "Shared folders",
-    "children": [
-     {
-      "$": "field",
-      "name": "shares",
-      "$type": "people",
-      "inline": true,
-      "empty": "Nothing shared yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Share a folder",
-    "children": [
-     {
-      "$": "action",
-      "name": "share_photos",
-      "label": "Share photos",
-      "icon": "photo_library"
-     },
-     {
-      "$": "action",
-      "name": "share_music",
-      "label": "Share music",
-      "icon": "library_music"
-     },
-     {
-      "$": "action",
-      "name": "share_files",
-      "label": "Share files",
-      "icon": "folder"
-     },
-     {
-      "$": "action",
-      "name": "go_files",
-      "label": "Collections",
-      "icon": "grid_view"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Forum categories",
-    "children": [
-     {
-      "$": "field",
-      "name": "forums",
-      "$type": "people",
-      "inline": true,
-      "empty": "No forum category yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New forum category",
-    "children": [
-     {
-      "$": "field",
-      "name": "forum_name",
-      "$type": "string",
-      "label": "Name",
-      "max": 32
-     },
-     {
-      "$": "field",
-      "name": "forum_about",
-      "$type": "string",
-      "label": "What it is about",
-      "max": 120
-     },
-     {
-      "$": "action",
-      "name": "forum_create",
-      "label": "Make the category",
-      "icon": "add"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Chat rooms",
-    "children": [
-     {
-      "$": "field",
-      "name": "chats",
-      "$type": "people",
-      "inline": true,
-      "empty": "No chat room yet"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New chat room",
-    "children": [
-     {
-      "$": "field",
-      "name": "chat_name",
-      "$type": "string",
-      "label": "Name",
-      "max": 32
-     },
-     {
-      "$": "field",
-      "name": "chat_about",
-      "$type": "string",
-      "label": "What it is about",
-      "max": 120
-     },
-     {
-      "$": "action",
-      "name": "chat_create",
-      "label": "Make the room",
-      "icon": "add"
-     }
-    ]
-   }
-  ]
- },
- {
-  "$": "screen",
-  "name": "People",
-  "icon": "people",
-  "children": [
-   {
-    "$": "group",
-    "name": "Who you follow",
-    "children": [
-     {
-      "$": "field",
-      "name": "show_following",
+      "name": "on_home",
       "$type": "bool",
-      "apply": "show_following_apply",
-      "label": "Show who I follow on my page",
-      "default": true
+      "label": "About you",
+      "default": true,
+      "tip": "The text above",
+      "apply": "on_home_apply"
      },
      {
       "$": "field",
-      "name": "follows",
-      "$type": "people",
-      "inline": true,
-      "empty": "You follow nobody yet"
+      "name": "on_status",
+      "$type": "bool",
+      "label": "Updates",
+      "default": true,
+      "tip": "Your statuses, written in Status",
+      "apply": "on_status_apply"
      },
      {
-      "$": "action",
-      "name": "go_social",
-      "label": "Find people to follow",
-      "icon": "person_add"
+      "$": "field",
+      "name": "on_blog",
+      "$type": "bool",
+      "label": "Writing",
+      "default": true,
+      "tip": "Your posts, written in Blog",
+      "apply": "on_blog_apply"
+     },
+     {
+      "$": "field",
+      "name": "on_forum",
+      "$type": "bool",
+      "label": "Forum",
+      "default": true,
+      "tip": "The forum your phone hosts, from Forum",
+      "apply": "on_forum_apply"
+     },
+     {
+      "$": "field",
+      "name": "on_chat",
+      "$type": "bool",
+      "label": "Chat",
+      "default": true,
+      "tip": "The chat rooms your phone hosts, from Chat",
+      "apply": "on_chat_apply"
+     },
+     {
+      "$": "field",
+      "name": "on_files",
+      "$type": "bool",
+      "label": "Files",
+      "default": true,
+      "tip": "The folders you share, from Collections",
+      "apply": "on_files_apply"
+     },
+     {
+      "$": "field",
+      "name": "on_following",
+      "$type": "bool",
+      "label": "Following",
+      "default": true,
+      "tip": "Who you follow in Status",
+      "apply": "on_following_apply"
+     },
+     {
+      "$": "field",
+      "name": "on_recommends",
+      "$type": "bool",
+      "label": "Recommended",
+      "default": true,
+      "tip": "The people below",
+      "apply": "on_recommends_apply"
      }
     ]
    },
    {
     "$": "group",
-    "name": "Recommends",
+    "name": "People you recommend",
     "children": [
      {
       "$": "field",
       "name": "rec_new",
       "$type": "string",
-      "label": "Add a person, station or group",
-      "hint": "X1ABCD",
-      "submit": "rec_add"
+      "label": "Callsign",
+      "hint": "X1ABCD"
+     },
+     {
+      "$": "action",
+      "name": "rec_add",
+      "label": "Add",
+      "icon": "person_add"
      },
      {
       "$": "field",
       "name": "recs",
       "$type": "people",
       "inline": true,
-      "empty": "Nobody recommended yet"
+      "empty": ""
      }
     ]
    }
   ]
- },
- {
-  "$": "screen",
-  "name": "Preview",
-  "icon": "visibility",
-  "children": [
-   {
-    "$": "field",
-    "name": "preview",
-    "$type": "details",
-    "empty": ""
-   }
-  ],
-  "hidden": true
  }
 ]

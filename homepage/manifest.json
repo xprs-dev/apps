@@ -1,22 +1,32 @@
 {
-  "id":              "tools.xprs.homepage",
-  "version": "1.2.1",
-  "title":           "Homepage",
-  "description":     "Your page at xprs.dev/<callsign>: its text, sections and recommendations.",
-  "summary":         "Write the home text of your page, choose which sections it shows and in what order, name the people and places you recommend, and open it. Your devices answer the people who visit it.",
-  "icon":            "media/icons/homepage.svg",
-  "tags":            ["social"],
-  "entry_ui":        "screens/home.ui.json",
+  "id": "tools.xprs.homepage",
+  "version": "1.3.0",
+  "title": "Homepage",
+  "description": "Your page at xprs.dev/<callsign>: who visits it, and what it shows.",
+  "summary": "See who visits your page and how often, share its address, write the About text and choose what it shows. Your phone answers the people who open it.",
+  "icon": "media/icons/homepage.svg",
+  "tags": [
+    "social"
+  ],
+  "entry_ui": "screens/home.ui.json",
   "tick_interval_ms": 0,
-  "permissions":     ["archive.read"],
+  "permissions": [
+    "archive.read"
+  ],
   "provides": {
     "functions": [],
-    "events":    [],
+    "events": [],
     "variables": []
   },
   "requires": {
-    "hal":       ["log", "kv", "msg", "xprs", "time"],
-    "events":    [],
+    "hal": [
+      "log",
+      "kv",
+      "msg",
+      "xprs",
+      "time"
+    ],
+    "events": [],
     "libraries": [],
     "variables": []
   }
