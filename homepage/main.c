@@ -83,7 +83,7 @@ static const char *const k_sec[NSEC] = {
     "home", "status", "blog", "forum", "chat", "files", "following", "recommends",
 };
 static const char *const k_label[NSEC] = {
-    "Home text", "Status", "Blog", "Forum", "Chat", "Files", "Following", "Recommends",
+    "About", "Updates", "Writing", "Forum", "Chat", "Files", "Following", "Recommended",
 };
 static const char *const k_icon[NSEC] = {
     "person", "campaign", "menu_book", "forum", "groups", "folder_shared", "people", "star",
@@ -606,9 +606,7 @@ static void draw_sections(void) {
     for (int k = 0; k < NSEC; k++) {
         int i = g_order[k];
         char title[48] = "", sub[96], has[64];
-        num(title, (unsigned)k + 1, 1, sizeof title);
-        s_cat(title, ". ", sizeof title);
-        s_cat(title, k_label[i], sizeof title);
+        s_cpy(title, k_label[i], sizeof title);
         s_cpy(sub, g_on[i] ? "Shown · " : "Hidden · ", sizeof sub);
         section_has(i, has, sizeof has);
         s_cat(sub, has, sizeof sub);
