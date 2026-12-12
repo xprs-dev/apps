@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.social",
-  "version": "0.5.18",
+  "version": "0.5.19",
   "background": true,
   "kind": "app",
   "title": "Status",
@@ -35,7 +35,13 @@
     "functions": [],
     "events": [],
     "variables": [],
-    "functionalities": [],
+    "functionalities": [
+      {
+        "id": "people.following",
+        "description": "The callsigns this person follows: result {\"calls\":[\"X1ABCD\",...]}",
+        "timeout_ms": 10000
+      }
+    ],
     "intents": [
       "social"
     ]

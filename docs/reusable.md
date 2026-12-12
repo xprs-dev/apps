@@ -387,3 +387,28 @@ XPRS.md 4.8's `YYYY-MM-DD_hh:mm:ss` with no libc (civil from days); copy it
 before writing another. `history(types, limit)` + `row_next` walk
 `hal_xprs_history` rows newest first with the SDK's `pkt_get`. The page link
 with Copy, QR and Open is one `ui.prompt` (`open_page`).
+
+## A split post read whole: `sdk/wapp_parts.h` (2026-12-12)
+
+`hal_xprs_history` returns a long post (XPRS.md 6.6/7.6) as one row per part.
+`wparts_whole(rows, head, text, cap, id)` joins the parts of the post whose
+head is `head` and names it by its rebuilt packet (the 7-char id a
+withdrawal `r:` uses); it returns 0 for a later part or a post with a hole,
+so a list loop just `continue`s. `wparts_id` and `wparts_index` are there for
+a wapp that needs the pieces. Header-only; Homepage is the first user, and
+Blog and Social lists of long posts should use it instead of showing parts.
+
+## An empty list still says so: `l_end_or` (homepage/main.c)
+
+An inline list with no rows draws nothing, which reads as broken. End the
+list with `l_end_or("No rooms yet", icon)`: a dim row only when it is empty.
+
+## One wapp asking another, without starting it on every open (homepage + social, 2026-12-12)
+
+Social provides `people.following` (manifest `provides.functionalities`),
+answering `widget.request` with `{"calls":[...]}` before its own command
+parse. Each ask starts the provider's engine (a whole wasm instance on the
+UI isolate, performance.md 8.40), so the asker keeps the answer in its own
+kv and asks only when it is about to be used (Homepage: at Publish with the
+section shown, or when it is switched on), never on open. Errors leave the
+kept answer standing.

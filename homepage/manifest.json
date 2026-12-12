@@ -1,6 +1,6 @@
 {
   "id":              "tools.xprs.homepage",
-  "version":         "1.0.3",
+  "version": "1.1.5",
   "title":           "Homepage",
   "description":     "Your page at xprs.dev/<callsign>: its text, sections and recommendations.",
   "summary":         "Write the home text of your page, choose which sections it shows and in what order, name the people and places you recommend, and open it. Your devices answer the people who visit it.",

@@ -1467,6 +1467,35 @@ int32_t module_handle_event(void) {
     if (n >= sizeof(buf) - 1) hal_log(4, "[social] event truncated", 25);
     buf[n] = '\0';
 
+    /* Another wapp asks who this person follows (people.following,
+     * apps/wapp-interfaces.md 5): the list is this wapp's (XPRS.md 16.2),
+     * so it answers from it and nothing else holds a copy. */
+    {
+        char ty[32] = "";
+        if (json_raw(buf, "type", ty, sizeof(ty)) && str_eq(ty, "widget.request")) {
+            char w[48] = "", rid[64] = "";
+            json_raw(buf, "widget", w, sizeof(w));
+            json_raw(buf, "req_id", rid, sizeof(rid));
+            str_copy(g_msg, "{\"type\":\"widget.response\",\"req_id\":\"", sizeof(g_msg));
+            str_cat(g_msg, rid, sizeof(g_msg));
+            if (str_eq(w, "people.following")) {
+                follows_load();
+                str_cat(g_msg, "\",\"result\":{\"calls\":[", sizeof(g_msg));
+                for (int i = 0; i < g_nfollow; i++) {
+                    if (i) str_cat(g_msg, ",", sizeof(g_msg));
+                    str_cat(g_msg, "\"", sizeof(g_msg));
+                    str_cat(g_msg, g_follow[i], sizeof(g_msg));
+                    str_cat(g_msg, "\"", sizeof(g_msg));
+                }
+                str_cat(g_msg, "]}}", sizeof(g_msg));
+            } else {
+                str_cat(g_msg, "\",\"error\":\"unknown: not provided here\"}", sizeof(g_msg));
+            }
+            send_msg(g_msg);
+            return 0;
+        }
+    }
+
     char cmd[64] = "";
     if (!json_raw(buf, "command", cmd, sizeof(cmd))) return 0;
 
