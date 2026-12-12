@@ -482,6 +482,17 @@ static void draw_visitors(void) {
         l_row(call, name[0] ? name : call, sub, "person");
         l_row_end();
     }
+    /* Visits by people who did not sign in: one row, so the list never
+     * says "no visitors" under a count that has some. */
+    unsigned named = num_at(v, "named");
+    if (total > named) {
+        char sub[96] = "";
+        num(sub, total - named, 1, sizeof sub);
+        s_cat(sub, total - named == 1 ? " visit by somebody who did not sign in"
+                                      : " visits by people who did not sign in", sizeof sub);
+        l_row("", "Without a name", sub, "visibility_off");
+        l_row_end();
+    }
     /* Nobody yet: no section, so the list says what will be here. */
     if (!g_rows) { say("{\"type\":\"ui.people.set\",\"field\":\"who\",\"sections\":[]}"); return; }
     l_end();
