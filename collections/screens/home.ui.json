@@ -3,7 +3,7 @@
   "$": "screen",
   "name": "Torrents",
   "icon": "hub",
-  "tip": "Folders of files shared as torrents: made here, followed or kept from other stations.",
+  "tip": "Share folders as torrents, and follow torrents from other stations.",
   "children": [
    {
     "$": "group",
@@ -66,7 +66,7 @@
      {
       "$": "action",
       "name": "c_rescan",
-      "label": "Look for new files",
+      "label": "Refresh",
       "icon": "refresh"
      },
      {
@@ -84,7 +84,7 @@
        {
         "$": "action",
         "name": "c_link",
-        "label": "Share a link",
+        "label": "Share link",
         "icon": "link"
        },
        {
@@ -96,7 +96,7 @@
        {
         "$": "action",
         "name": "c_ask",
-        "label": "Check for news",
+        "label": "Check for updates",
         "icon": "refresh"
        },
        {
@@ -114,7 +114,7 @@
        {
         "$": "action",
         "name": "c_who",
-        "label": "Who sees it",
+        "label": "Visibility",
         "icon": "visibility"
        },
        {
@@ -132,19 +132,19 @@
        {
         "$": "action",
         "name": "c_notify",
-        "label": "Only tell me what is new",
+        "label": "Downloads: notify only",
         "icon": "notifications"
        },
        {
         "$": "action",
         "name": "c_wifi",
-        "label": "Fetch new files on Wi-Fi",
+        "label": "Downloads: Wi-Fi only",
         "icon": "wifi"
        },
        {
         "$": "action",
         "name": "c_any",
-        "label": "Fetch new files on any network",
+        "label": "Downloads: any network",
         "icon": "download"
        },
        {
@@ -156,7 +156,7 @@
        {
         "$": "action",
         "name": "c_forget",
-        "label": "Remove from this list",
+        "label": "Remove",
         "icon": "delete"
        }
       ]
@@ -187,13 +187,13 @@
      {
       "$": "action",
       "name": "f_link",
-      "label": "Share a link",
+      "label": "Share link",
       "icon": "link"
      },
      {
       "$": "action",
       "name": "f_edit",
-      "label": "Say what it is",
+      "label": "Edit details",
       "icon": "edit"
      }
     ]
@@ -219,36 +219,36 @@
     "name": "fo_id",
     "$type": "string",
     "label": "Reference",
-    "hint": "@X6... as it was shared with you"
+    "hint": "@X6..."
    },
    {
     "$": "field",
     "name": "fo_holder",
     "$type": "string",
-    "label": "Station that holds it (optional)",
-    "hint": "Left empty, the archivers are asked"
+    "label": "Holding station (optional)",
+    "hint": "Optional"
    },
    {
     "$": "field",
     "name": "fo_mode",
     "$type": "enum",
-    "label": "New files",
+    "label": "Downloads",
     "default": "notify",
     "children": [
      {
       "$": "option",
       "name": "notify",
-      "label": "Only tell me"
+      "label": "Notify only"
      },
      {
       "$": "option",
       "name": "wifi",
-      "label": "Fetch on Wi-Fi"
+      "label": "Wi-Fi only"
      },
      {
       "$": "option",
       "name": "any",
-      "label": "Fetch on any network"
+      "label": "Any network"
      }
     ]
    },
@@ -272,7 +272,7 @@
     "name": "c_q",
     "$type": "string",
     "label": "Words",
-    "hint": "in a name, title, description or subtitles"
+    "hint": "Name, title, description or tags"
    },
    {
     "$": "action",
@@ -326,7 +326,7 @@
      {
       "$": "action",
       "name": "p_add",
-      "label": "Share with somebody",
+      "label": "Add people",
       "icon": "person_add"
      },
      {
@@ -390,7 +390,7 @@
     "$type": "string",
     "label": "Title",
     "max": 120,
-    "hint": "what it is called, in words"
+    "hint": ""
    },
    {
     "$": "field",
@@ -400,7 +400,7 @@
     "max": 500,
     "multiline": true,
     "lines": 4,
-    "hint": "what is in it, who made it, when"
+    "hint": ""
    },
    {
     "$": "field",
@@ -408,7 +408,7 @@
     "$type": "string",
     "label": "Tags",
     "max": 200,
-    "hint": "comma-separated: radio, field day, 2026"
+    "hint": "Separated by commas"
    },
    {
     "$": "action",

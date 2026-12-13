@@ -283,6 +283,7 @@ static const char *o_arr(const char *obj, const char *key)
 
 /* ── State ────────────────────────────────────────────────────────────── */
 static char g_io[65536];         /* outgoing messages (a folder of 200 rows is ~20 KB) */
+static char g_done_msg[64];   /* what a finished job says (a refresh: its counts) */
 static char g_msg[16384];        /* one message from the page */
 static char g_ev[1024];          /* one event's data */
 static char g_topic[48];
@@ -507,31 +508,29 @@ static void share_prompt(const char *ref, int exact)
     app_link_of(app, sizeof app, g_link);
     b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_share\",\"title\":\"Share ", sizeof g_io);
     b_jesc(g_io, g_link_what, sizeof g_io);
-    b_cat(g_io, g_private ? "\",\"body\":\"Only the people this torrent is shared with can open it. "
-                            "Anybody else sees nothing.\\n\\n"
-                          : "\",\"body\":\"Put it in any chat or post: people with XPRS tap it to open it.\\n\\n",
+    b_cat(g_io, g_private ? "\",\"body\":\"Only people with access can open it.\\n\\n"
+                          : "\",\"body\":\"Paste it in a chat or post to share it.\\n\\n",
           sizeof g_io);
     unsigned lp = b_len(g_link_path);
     int file = lp && g_link_path[lp - 1] != '/';
     if (file)
-        b_cat(g_io, g_link_version ? "It opens this version only: once the file changes, it opens nothing.\\n\\n"
-                                   : "It always opens the newest version of the file.\\n\\n",
+        b_cat(g_io, g_link_version ? "Opens this version only.\\n\\n"
+                                   : "Opens the latest version.\\n\\n",
               sizeof g_io);
     if (!exact)
-        b_cat(g_io, "Another name beside it reads the same, so this may open that one. "
-                    "Renaming one of them tells them apart.\\n\\n", sizeof g_io);
+        b_cat(g_io, "Another file has the same content and may open instead.\\n\\n", sizeof g_io);
     b_jesc(g_io, g_link, sizeof g_io);
     b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
     b_jesc(g_io, g_link, sizeof g_io);
     b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
     b_jesc(g_io, app, sizeof g_io);
     if (file)
-        b_cat(g_io, g_link_version ? "\",\"chips\":[{\"label\":\"Follow its changes\",\"value\":\"live\"}]"
+        b_cat(g_io, g_link_version ? "\",\"chips\":[{\"label\":\"Latest version\",\"value\":\"live\"}]"
                                    : "\",\"chips\":[{\"label\":\"This version only\",\"value\":\"pin\"}]",
               sizeof g_io);
     else
         b_cat(g_io, "\"", sizeof g_io);
-    b_cat(g_io, ",\"confirm\":\"Send in a message\",\"cancel\":\"Close\"}", sizeof g_io);
+    b_cat(g_io, ",\"confirm\":\"Send\",\"cancel\":\"Close\"}", sizeof g_io);
     say(g_io);
 }
 
@@ -554,10 +553,10 @@ static void send_link(const char *who)
     int32_t r = hal_xprs_post(j, b_len(j), id, sizeof id);
     char t[120] = "";
     if (r >= 1 && r <= 3) { b_cpy(t, "Sent to ", sizeof t); b_cat(t, who, sizeof t); }
-    else if (r == 4) { b_cpy(t, "Goes to ", sizeof t); b_cat(t, who, sizeof t); b_cat(t, " sealed, once their key is here", sizeof t); }
-    snack(t[0] ? t : r == -1 ? "No key for them yet: they must have said something this device heard"
-                    : r == -3 ? "Their network cannot take a sealed message: not sent"
-                              : "Could not send it");
+    else if (r == 4) { b_cpy(t, "Goes to ", sizeof t); b_cat(t, who, sizeof t); b_cat(t, " when their key is available", sizeof t); }
+    snack(t[0] ? t : r == -1 ? "Not sent: no key for this person yet"
+                    : r == -3 ? "Not sent: their network does not accept encrypted messages"
+                              : "Send failed");
 }
 
 /* ── The core ─────────────────────────────────────────────────────────── */
@@ -580,7 +579,7 @@ static void ask_kv(char *tag, const char *op, const char *const *kv, int n)
         b_jesc(req, kv[2 * i + 1], sizeof req);
     }
     b_cat(req, "\"}", sizeof req);
-    if (hal_collections(req, b_len(req), 0, 0) != 0) { tag[0] = 0; snack("Could not ask"); }
+    if (hal_collections(req, b_len(req), 0, 0) != 0) { tag[0] = 0; snack("Request failed"); }
 }
 
 static void ask(char *tag, const char *op, const char *k1, const char *v1,
@@ -681,7 +680,7 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
     if (b_eq(state, "queued") && b_eq(waits, "charger")) {
         /* Read its share on battery: goes on when the phone is plugged in. */
         o_get(j, "percent", pct, sizeof pct);
-        b_cpy(sub, "Waits for the charger  \u00b7  ", sn);
+        b_cpy(sub, "Paused until charging  \u00b7  ", sn);
         b_cat(sub, pct, sn);
         b_cat(sub, "% done", sn);
         unsigned w = b_atoi(pct);
@@ -691,7 +690,7 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
         return 1;
     }
     if (b_eq(state, "queued")) {
-        b_cpy(sub, "Waits for the torrent before it", sn);
+        b_cpy(sub, "Queued", sn);
         b_cpy(bar, "0", bn);
         return 1;
     }
@@ -706,7 +705,7 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
         o_get(j, "bytes", bytes, sizeof bytes);
         unsigned long long b = 0;
         for (const char *q = bytes; *q >= '0' && *q <= '9'; q++) b = b * 10 + (unsigned)(*q - '0');
-        b_cpy(sub, "Looking at the folder  \u00b7  ", sn);
+        b_cpy(sub, "Scanning folder  \u00b7  ", sn);
         b_cat(sub, files[0] ? files : "0", sn);
         b_cat(sub, " files", sn);
         if (b) {
@@ -716,13 +715,21 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
         b_cpy(bar, "-1", bn);
         return 1;
     }
+    if (b_eq(phase, "previews")) {
+        char th[16] = "";
+        o_get(j, "thumbs", th, sizeof th);
+        b_cpy(sub, "Creating thumbnails  \u00b7  ", sn);
+        b_cat(sub, th[0] ? th : "0", sn);
+        b_cpy(bar, "-1", bn);
+        return 1;
+    }
     /* Short enough for a phone in portrait: the percentage must show. */
     b_cpy(sub, pct, sn);
     b_cat(sub, "%  \u00b7  ", sn);
     b_cat(sub, done, sn);
     b_cat(sub, " of ", sn);
     b_cat(sub, files, sn);
-    b_cat(sub, b_eq(kind, "create") ? " files read" : " added", sn);
+    b_cat(sub, b_eq(kind, "create") ? " files indexed" : " added", sn);
     unsigned v = b_atoi(pct);
     b_cpy(bar, v >= 100 ? "1" : "0.", bn);
     if (v < 100) {
@@ -739,7 +746,7 @@ static void draw_list(void)
      * a phone can share too (it asks for the access it needs). */
     hidden("new_coll", 0);
     static const char *roles[] = {"own", "kept", "followed"};
-    static const char *titles[] = {"Shared from here", "Kept here", "Followed"};
+    static const char *titles[] = {"My torrents", "Kept copies", "Following"};
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"colls\",\"sections\":[", sizeof g_io);
     int sec = 0;
     for (int r = 0; r < 3; r++) {
@@ -748,10 +755,10 @@ static void draw_list(void)
         if (r == 0 && g_wait_create[0]) {
             /* Asked to make one, not made yet: on the list at once, so
              * nobody thinks nothing happened. */
-            b_cat(g_io, "{\"title\":\"Shared from here\",\"items\":[{\"icon\":\"hub\",\"tint\":\"teal\","
+            b_cat(g_io, "{\"title\":\"My torrents\",\"items\":[{\"icon\":\"hub\",\"tint\":\"teal\","
                         "\"id\":\"making\",\"title\":\"", sizeof g_io);
             b_jesc(g_io, g_making, sizeof g_io);
-            b_cat(g_io, "\",\"subtitle\":\"Getting ready\",\"progress\":-1}", sizeof g_io);
+            b_cat(g_io, "\",\"subtitle\":\"Preparing\",\"progress\":-1}", sizeof g_io);
             sec++;
             any = 1;
         }
@@ -788,7 +795,7 @@ static void draw_list(void)
             if (name[0]) b_jesc(g_io, name, sizeof g_io);
             else if (holder[0]) { b_cat(g_io, "A torrent from ", sizeof g_io); b_jesc(g_io, holder, sizeof g_io); }
             else if (!b_eq(role, "own")) { b_cat(g_io, "@", sizeof g_io); b_jesc(g_io, id, sizeof g_io); }
-            else b_cat(g_io, "A torrent being made", sizeof g_io);
+            else b_cat(g_io, "Being created", sizeof g_io);
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             /* Who holds it and who sees it, after what it holds. */
             char tail[80] = "";
@@ -869,35 +876,35 @@ static void coll_info(void)
     about("inventory_2", "Size", size);
     char ver[40] = "", day[24];
     b_date(day, b_atoll(v), sizeof day);
-    if (day[0]) { b_cpy(ver, "Last changed ", sizeof ver); b_cat(ver, day, sizeof ver); }
-    about("history", "Each file has its own versions, every change signed", ver);
-    about("smartphone", "Only this device adds files to it, and it serves them", own ? "Made here" : "");
+    if (day[0]) { b_cpy(ver, "Updated ", sizeof ver); b_cat(ver, day, sizeof ver); }
+    about("history", "Version", ver);
+    about("smartphone", "Owner", own ? "This device" : "");
     about("cell_tower", "Held by", own ? "" : g_holder);
     char seen[160] = "";
     if (g_private && own) {
-        b_cpy(seen, "You and the people you share it with (", sizeof seen);
+        b_cpy(seen, "Private  \u00b7  you and ", sizeof seen);
         b_cat(seen, members[0] ? members : "0", sizeof seen);
-        b_cat(seen, "). Nobody else can find it", sizeof seen);
+        b_cat(seen, " people with access", sizeof seen);
         if (b_atoi(asked_n)) {
-            b_cat(seen, ". Asked to see it: ", sizeof seen);
+            b_cat(seen, "  \u00b7  pending requests: ", sizeof seen);
             b_cat(seen, asked_n, sizeof seen);
         }
     } else if (g_private) {
-        b_cpy(seen, "The people its owner shares it with", sizeof seen);
+        b_cpy(seen, "Private", sizeof seen);
     } else {
-        b_cpy(seen, "Anybody", sizeof seen);
+        b_cpy(seen, "Public", sizeof seen);
     }
     about(g_private ? "lock" : "public",
-          g_private ? "Seen by" : "Seen by: it can be found, followed and opened in a web browser", seen);
-    about("download", "Kept", b_eq(g_role, "kept") ? "A whole copy, served from here too"
-                     : b_eq(keeping, "true") ? "A whole copy is asked for: it arrives as the holder sends it" : "");
-    about("notifications", "New since you looked", b_atoi(news) ? news : "");
-    about("tune", "New files", b_eq(mode, "wifi") ? "Fetched on Wi-Fi" : b_eq(mode, "any") ? "Fetched on any network"
-                     : mode[0] ? "Only told" : "");
-    about("check_circle", "Signatures", b_eq(check, "ok") ? "Every version signed by its owner"
-                     : b_eq(check, "broken") ? "A version is NOT signed by its owner: nothing fetched" : "");
-    about("lock", "Let in", b_eq(check, "closed") ? "Not yet: its owner has to share it with you" : "");
-    about("hub", "Its name on the network", g_id);
+          "Visibility", seen);
+    about("download", "Kept", b_eq(g_role, "kept") ? "Full copy on this device"
+                     : b_eq(keeping, "true") ? "Full copy downloading" : "");
+    about("notifications", "New files", b_atoi(news) ? news : "");
+    about("tune", "Downloads", b_eq(mode, "wifi") ? "Wi-Fi only" : b_eq(mode, "any") ? "Any network"
+                     : mode[0] ? "Notify only" : "");
+    about("check_circle", "Signatures", b_eq(check, "ok") ? "Verified"
+                     : b_eq(check, "broken") ? "Invalid signature: downloads stopped" : "");
+    about("lock", "Access", b_eq(check, "closed") ? "Waiting for the owner to grant access" : "");
+    about("hub", "Torrent ID", g_id);
     /* Names in its folders a torrent does not accept (letters, digits,
      * spaces and a few signs; collection_names.dart): left out. A row of
      * its own: a tap shows which and why. */
@@ -926,8 +933,8 @@ static void coll_info(void)
         if (g_about_n++) b_cat(g_about, ",", sizeof g_about);
         b_cat(g_about, "{\"icon\":\"block\",\"tint\":\"orange\",\"id\":\"left\",\"title\":\"", sizeof g_about);
         b_cat(g_about, left, sizeof g_about);
-        b_cat(g_about, b_atoi(left) == 1 ? " name left out" : " names left out", sizeof g_about);
-        b_cat(g_about, "\",\"subtitle\":\"Not accepted in a torrent: tap to see which\",\"chevron\":true}", sizeof g_about);
+        b_cat(g_about, b_atoi(left) == 1 ? " file skipped" : " files skipped", sizeof g_about);
+        b_cat(g_about, "\",\"subtitle\":\"Unsupported names. Tap for the list\",\"chevron\":true}", sizeof g_about);
     }
     hidden("c_add", !own);
     hidden("c_rescan", !own);
@@ -962,18 +969,18 @@ static void draw_details(void)
     b_cat(g_io, "\",\"title\":\"", sizeof g_io);
     b_jesc(g_io, g_name[0] ? g_name : "A torrent", sizeof g_io);
     b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-    b_cat(g_io, b_eq(g_role, "own") ? "Shared from here" : b_eq(g_role, "kept") ? "Kept here" : "Followed", sizeof g_io);
+    b_cat(g_io, b_eq(g_role, "own") ? "My torrent" : b_eq(g_role, "kept") ? "Kept copy" : "Following", sizeof g_io);
     if (g_private) b_cat(g_io, "  \u00b7  private", sizeof g_io);
     b_cat(g_io, "\"}]},{\"title\":\"About\",\"items\":[", sizeof g_io);
     b_cat(g_io, g_about, sizeof g_io);
     if (b_eq(g_role, "own")) {
-        b_cat(g_io, "]},{\"title\":\"Who sees it\",\"items\":[{\"id\":\"who\",\"icon\":\"", sizeof g_io);
+        b_cat(g_io, "]},{\"title\":\"Visibility\",\"items\":[{\"id\":\"who\",\"icon\":\"", sizeof g_io);
         b_cat(g_io, g_private ? "lock" : "public", sizeof g_io);
         b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
         b_cat(g_io, g_private ? "orange" : "green", sizeof g_io);
-        b_cat(g_io, g_private ? "\",\"title\":\"Only the people and groups you share it with\""
-                              : "\",\"title\":\"Everyone\"", sizeof g_io);
-        b_cat(g_io, ",\"subtitle\":\"Tap to change\",\"chevron\":true}", sizeof g_io);
+        b_cat(g_io, g_private ? "\",\"title\":\"Private\",\"subtitle\":\"Only people and groups with access\""
+                              : "\",\"title\":\"Public\",\"subtitle\":\"Anyone can find and open it\"", sizeof g_io);
+        b_cat(g_io, ",\"chevron\":true}", sizeof g_io);
         /* Where its files come from on this device: what Add files and a
          * new torrent named, and what Refresh looks at again. */
         char req[160] = "{\"op\":\"sources\",\"id\":\"";
@@ -984,7 +991,7 @@ static void draw_details(void)
         src[n > 0 ? n : 0] = 0;
         const char *q = a_first(src);
         if (q) {
-            b_cat(g_io, "]},{\"title\":\"Its folders on this device\",\"items\":[", sizeof g_io);
+            b_cat(g_io, "]},{\"title\":\"Source folders\",\"items\":[", sizeof g_io);
             unsigned i = 0;
             for (; q && b_len(g_io) + 1400 < sizeof g_io; q = a_next(q), i = i + 1) {
                 char disk[600] = "", at[512] = "", f[520];
@@ -998,10 +1005,10 @@ static void draw_details(void)
                 b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
                 if (at[0]) {
                     folder_text(f, at, sizeof f);
-                    b_cat(g_io, "Its files are in ", sizeof g_io);
+                    b_cat(g_io, "Added to ", sizeof g_io);
                     b_jesc(g_io, f, sizeof g_io);
                 } else {
-                    b_cat(g_io, "Its files are at the top of the torrent", sizeof g_io);
+                    b_cat(g_io, "Added to the top level", sizeof g_io);
                 }
                 b_cat(g_io, "\"}", sizeof g_io);
                 if (i < SRC_MAX) b_cpy(g_src[i], disk, sizeof g_src[0]);
@@ -1015,13 +1022,13 @@ static void draw_details(void)
     b_cat(g_io, "]},{\"title\":\"Reference\",\"items\":[{\"id\":\"lnk\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"", sizeof g_io);
     b_jesc(g_io, link, sizeof g_io);
     b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-    b_cat(g_io, g_private ? "Opens it for the people it is shared with" : "Put it in a chat: a tap opens it", sizeof g_io);
-    b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share it\"}]}]},"
+    b_cat(g_io, g_private ? "For people with access" : "Anyone with the link can open it", sizeof g_io);
+    b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share\"}]}]},"
                 "{\"title\":\"On this device\",\"items\":[{\"id\":\"look\",\"icon\":\"", sizeof g_io);
     b_cat(g_io, g_look_icon, sizeof g_io);
     b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
     b_cat(g_io, g_look_tint, sizeof g_io);
-    b_cat(g_io, "\",\"title\":\"Icon and colour\",\"subtitle\":\"How it shows in your list\",\"chevron\":true}]}]}", sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"Icon and colour\",\"subtitle\":\"Shown in your list\",\"chevron\":true}]}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -1042,7 +1049,7 @@ static void draw_look(void)
         b_cat(g_io, LOOK_ICONS[i][1], sizeof g_io);
         b_cat(g_io, b_eq(LOOK_ICONS[i][0], g_look_icon) ? "\",\"tags\":[\"chosen\"]}" : "\"}", sizeof g_io);
     }
-    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"As it was\"}", sizeof g_io);
+    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"Reset\"}", sizeof g_io);
     b_cat(g_io, "]},{\"title\":\"Colour\",\"items\":[", sizeof g_io);
     for (int i = 0; LOOK_TINTS[i][0]; i++) {
         if (i) b_cat(g_io, ",", sizeof g_io);
@@ -1056,7 +1063,7 @@ static void draw_look(void)
         b_cat(g_io, LOOK_TINTS[i][1], sizeof g_io);
         b_cat(g_io, b_eq(LOOK_TINTS[i][0], g_look_tint) ? "\",\"tags\":[\"chosen\"]}" : "\"}", sizeof g_io);
     }
-    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"As it was\"}]}]}", sizeof g_io);
+    b_cat(g_io, ",{\"id\":\"reset\",\"icon\":\"restart_alt\",\"tint\":\"grey\",\"title\":\"Reset\"}]}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -1098,8 +1105,8 @@ static void draw_items(void)
         }
         char jsub[120], jbar[8];
         if (me && !g_prefix[0] && !g_found && job_of(me, jsub, sizeof jsub, jbar, sizeof jbar)) {
-            b_cat(g_io, "{\"title\":\"Working on it\",\"items\":[{\"icon\":\"hourglass_empty\",\"tint\":\"teal\",\"id\":\"job\","
-                        "\"title\":\"The files stay where they are\",\"subtitle\":\"", sizeof g_io);
+            b_cat(g_io, "{\"title\":\"In progress\",\"items\":[{\"icon\":\"hourglass_empty\",\"tint\":\"teal\",\"id\":\"job\","
+                        "\"title\":\"Indexing\",\"subtitle\":\"", sizeof g_io);
             b_jesc(g_io, jsub, sizeof g_io);
             b_cat(g_io, "\",\"progress\":", sizeof g_io);
             b_cat(g_io, jbar, sizeof g_io);
@@ -1109,15 +1116,15 @@ static void draw_items(void)
     }
     if (g_asked && !g_prefix[0] && !g_found) {
         if (sec) b_cat(g_io, ",", sizeof g_io);
-        b_cat(g_io, "{\"title\":\"Asked of you\",\"items\":[{\"icon\":\"groups\",\"tint\":\"teal\",\"id\":\"ask\","
-                    "\"title\":\"Moderate this torrent\",\"subtitle\":\"See what people send to it, and add it or refuse it\","
+        b_cat(g_io, "{\"title\":\"Invitations\",\"items\":[{\"icon\":\"groups\",\"tint\":\"teal\",\"id\":\"ask\","
+                    "\"title\":\"Moderate this torrent\",\"subtitle\":\"Review and approve submitted files\","
                     "\"buttons\":[{\"icon\":\"check\",\"action\":\"o_yes\",\"tip\":\"Accept\"},"
                     "{\"icon\":\"close\",\"action\":\"o_no\",\"tip\":\"Decline\"}]}]}", sizeof g_io);
         sec++;
     }
     if (a_first(g_subs)) {
         if (sec) b_cat(g_io, ",", sizeof g_io);
-        b_cat(g_io, "{\"title\":\"Sent to you\",\"items\":[", sizeof g_io);
+        b_cat(g_io, "{\"title\":\"Submissions\",\"items\":[", sizeof g_io);
         int first = 1;
         for (const char *p = a_first(g_subs); p; p = a_next(p)) {
             char sub[24], from[24], nm[160], m[300];
@@ -1141,7 +1148,7 @@ static void draw_items(void)
             b_cat(g_io, "\",\"subtitle\":\"from ", sizeof g_io);
             b_jesc(g_io, from, sizeof g_io);
             if (m[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_jesc(g_io, m, sizeof g_io); }
-            b_cat(g_io, "\",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Add it\"},"
+            b_cat(g_io, "\",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Accept\"},"
                         "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Refuse\"}]}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
@@ -1169,7 +1176,7 @@ static void draw_items(void)
         b_jesc(g_io, coll_title(), sizeof g_io);
         b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
         b_jesc(g_io, sub, sizeof g_io);
-        b_cat(g_io, "\",\"buttons\":[{\"icon\":\"link\",\"action\":\"c_link\",\"tip\":\"Share a link\"}", sizeof g_io);
+        b_cat(g_io, "\",\"buttons\":[{\"icon\":\"link\",\"action\":\"c_link\",\"tip\":\"Copy link\"}", sizeof g_io);
         if (!g_depth) b_cat(g_io, ",{\"icon\":\"info\",\"action\":\"c_about\",\"tip\":\"Details\"}", sizeof g_io);
         b_cat(g_io, "]}]}", sizeof g_io);
         sec++;
@@ -1196,7 +1203,7 @@ static void draw_items(void)
             b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
             b_files(g_io, n, sizeof g_io);
             if (w[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_size(g_io, b_atoll(w), sizeof g_io); }
-            if (o_get(p, "refused", w, sizeof w)) b_cat(g_io, "  \u00b7  name not accepted here", sizeof g_io);
+            if (o_get(p, "refused", w, sizeof w)) b_cat(g_io, "  \u00b7  unsupported name", sizeof g_io);
             b_cat(g_io, "\"}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
@@ -1209,7 +1216,8 @@ static void draw_items(void)
         sec++;
         unsigned i = 0;
         for (const char *p = a_first(files); p; p = a_next(p), i++) {
-            char name[200], title[200], size[24], path[512];
+            char name[200], title[200], size[24], path[512], thumb[600] = "";
+            o_get(p, "thumb", thumb, sizeof thumb);
             o_get(p, "name", name, sizeof name);
             o_get(p, "title", title, sizeof title);
             o_get(p, "size", size, sizeof size);
@@ -1221,6 +1229,10 @@ static void draw_items(void)
             b_cat(g_io, k.icon, sizeof g_io);
             b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
             b_cat(g_io, k.tint, sizeof g_io);
+            if (thumb[0]) {   /* the picture's thumbnail, from the torrent's catalog */
+                b_cat(g_io, "\",\"picture\":\"", sizeof g_io);
+                b_jesc(g_io, thumb, sizeof g_io);
+            }
             b_cat(g_io, "\",\"id\":\"f:", sizeof g_io);
             b_num(g_io, i, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
@@ -1231,7 +1243,7 @@ static void draw_items(void)
             b_size(g_io, (unsigned long long)b_atoi(size), sizeof g_io);
             {
                 char why[8];
-                if (o_get(p, "refused", why, sizeof why)) b_cat(g_io, "  \u00b7  name not accepted here", sizeof g_io);
+                if (o_get(p, "refused", why, sizeof why)) b_cat(g_io, "  \u00b7  unsupported name", sizeof g_io);
             }
             if (title[0]) {   /* a title stands in for the name: the name beside it */
                 b_cat(g_io, "  \u00b7  ", sizeof g_io);
@@ -1258,24 +1270,24 @@ static void draw_items(void)
         int waiting = !g_found && !g_depth && !b_eq(g_role, "own") && !b_atoi(g_lvl_files[0]);
         if (sec) b_cat(g_io, ",", sizeof g_io);
         b_cat(g_io, "{\"title\":\"\",\"items\":[{\"id\":\"none\",\"icon\":\"", sizeof g_io);
-        b_cat(g_io, waiting ? "hourglass_empty\",\"tint\":\"purple\",\"title\":\"Waiting for its holder\",\"subtitle\":\""
+        b_cat(g_io, waiting ? "hourglass_empty\",\"tint\":\"purple\",\"title\":\"Waiting for the holder\",\"subtitle\":\""
                     : g_found ? "search\",\"tint\":\"grey\",\"title\":\"Nothing found\",\"subtitle\":\""
                               : "folder\",\"tint\":\"grey\",\"title\":\"Empty\",\"subtitle\":\"",
               sizeof g_io);
         if (waiting) {
             if (g_holder[0]) {
-                b_cat(g_io, "Its files show here once ", sizeof g_io);
+                b_cat(g_io, "Files appear when ", sizeof g_io);
                 b_jesc(g_io, g_holder, sizeof g_io);
                 b_cat(g_io, " answers", sizeof g_io);
             } else {
-                b_cat(g_io, "Asking the archivers where it is", sizeof g_io);
+                b_cat(g_io, "Locating", sizeof g_io);
             }
         } else if (g_found) {
-            b_cat(g_io, "No name, title, description or tag has those words", sizeof g_io);
+            b_cat(g_io, "No results", sizeof g_io);
         } else {
-            b_cat(g_io, "No files in this folder", sizeof g_io);
+            b_cat(g_io, "Empty folder", sizeof g_io);
         }
-        b_cat(g_io, waiting ? "\",\"buttons\":[{\"icon\":\"refresh\",\"action\":\"c_ask\",\"tip\":\"Check for news\"}]}]}"
+        b_cat(g_io, waiting ? "\",\"buttons\":[{\"icon\":\"refresh\",\"action\":\"c_ask\",\"tip\":\"Check for updates\"}]}]}"
                             : "\"}]}", sizeof g_io);
         sec++;
     }
@@ -1303,7 +1315,7 @@ static const char *holderless_title(char *t, unsigned n)
 {
     if (g_holder[0]) { b_cpy(t, "A torrent from ", n); b_cat(t, g_holder, n); }
     else if (!b_eq(g_role, "own") && g_id[0]) { b_cpy(t, "@", n); b_cat(t, g_id, n); }
-    else b_cpy(t, "A torrent from here", n);
+    else b_cpy(t, "My torrent", n);
     return t;
 }
 
@@ -1358,7 +1370,7 @@ static void pick(int why, const char *mode, const char *title)
  * name already written in, and one button. */
 static void ask_name(const char *suggest)
 {
-    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_name\",\"title\":\"Name the torrent\","
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_name\",\"title\":\"New torrent\","
                 "\"body\":\"Made from ", sizeof g_io);
     b_jesc(g_io, g_dir, sizeof g_io);
     b_cat(g_io, "\",\"input\":{\"hint\":\"Name\",\"max\":90,\"value\":\"", sizeof g_io);
@@ -1397,9 +1409,9 @@ static void on_picked(void)
     if (!m_get(g_msg, "path", path, sizeof path) || !path[0]) return;
     if (why == PICK_NEW) {
         m_get(g_msg, "dir", dir, sizeof dir);
-        if (!b_eq(dir, "true")) { snack("Choose a folder: its files make the torrent"); return; }
+        if (!b_eq(dir, "true")) { snack("Choose a folder"); return; }
         if (whole_storage(path)) {
-            snack("That is the whole of this device's storage: open the folder with what you want to share");
+            snack("Choose a folder, not the whole storage");
             return;
         }
         b_cpy(g_dir, path, sizeof g_dir);
@@ -1407,7 +1419,7 @@ static void on_picked(void)
         ask_name(name);
     } else if (why == PICK_SEND && g_screen == SC_COLL) {
         uint32_t n = hal_media_put_file(path, b_len(path), g_send_ref, sizeof g_send_ref - 1);
-        if (!n) { snack("Could not read that file"); return; }
+        if (!n) { snack("Cannot read the file"); return; }
         g_send_ref[n] = 0;
         char meta[600];
         uint32_t mn = hal_media_meta(g_send_ref, b_len(g_send_ref), meta, sizeof meta - 1);
@@ -1418,12 +1430,12 @@ static void on_picked(void)
         b_jesc(g_io, g_name[0] ? g_name : "this torrent", sizeof g_io);
         b_cat(g_io, "\",\"body\":\"", sizeof g_io);
         b_jesc(g_io, g_send_name, sizeof g_io);
-        b_cat(g_io, " goes to whoever looks after it, who adds it or not. It is sent from this device: keep it on until then.\","
-                    "\"input\":{\"hint\":\"What it is, and where it goes\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
+        b_cat(g_io, " is sent to the moderators for approval.\","
+                    "\"input\":{\"hint\":\"Note (optional)\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
     } else if (why == PICK_ADD && g_screen == SC_COLL) {
         if (whole_storage(path)) {
-            snack("That is the whole of this device's storage: open the folder with what you want to add");
+            snack("Choose a folder, not the whole storage");
             return;
         }
         char at[512];
@@ -1431,7 +1443,7 @@ static void on_picked(void)
         unsigned n = b_len(at);
         if (n && at[n - 1] == '/') at[n - 1] = 0;
         ask(g_wait_add, "add", "id", g_id, "from", path, "at", at);
-        snack("Adding: the files stay where they are. The torrent shows how far it got.");
+        snack("Adding files");
     }
 }
 
@@ -1464,8 +1476,8 @@ static void on_prompt(void)
             share_link(g_link_what, g_link_path);
             return;
         }
-        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_to\",\"title\":\"Send it\","
-                    "\"body\":\"In a private message, sealed for them. Their callsign:\","
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_to\",\"title\":\"Send link\","
+                    "\"body\":\"Sent as an encrypted private message. Recipient callsign:\","
                     "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
         return;
@@ -1530,8 +1542,8 @@ static void on_prompt(void)
         b_cat(g_io, "\",\"note\":\"", sizeof g_io);
         b_jesc(g_io, note, sizeof g_io);
         b_cat(g_io, "\"}", sizeof g_io);
-        snack(hal_collections(g_io, b_len(g_io), 0, 0) == 0 ? "Sent. Whoever looks after it decides."
-                                                            : "Could not send it");
+        snack(hal_collections(g_io, b_len(g_io), 0, 0) == 0 ? "Submitted for approval"
+                                                            : "Send failed");
         return;
     }
     if (!b_eq(id, "n_name")) return;
@@ -1545,12 +1557,11 @@ static void on_prompt(void)
     b_cpy(g_making, name, sizeof g_making);
     /* Who sees it, asked before anything is made: a private one is never
      * announced, not even once. */
-    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_who\",\"title\":\"Who sees ", sizeof g_io);
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"n_who\",\"title\":\"Visibility of ", sizeof g_io);
     b_jesc(g_io, name, sizeof g_io);
-    b_cat(g_io, "?\",\"body\":\"Private: only the people you share it with see it, or that it exists. "
-                "Everyone: anybody can find it, follow it and open it in a web browser. Either way only you change it.\","
-                "\"chips\":[{\"label\":\"Only people I share it with\",\"value\":\"private\"},"
-                "{\"label\":\"Everyone\",\"value\":\"public\"}]}", sizeof g_io);
+    b_cat(g_io, "\",\"body\":\"Private: only people and groups you add can find and open it. Public: anyone can find and open it.\","
+                "\"chips\":[{\"label\":\"Private\",\"value\":\"private\"},"
+                "{\"label\":\"Public\",\"value\":\"public\"}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -1560,8 +1571,8 @@ static void make_it(const char *who)
     if (!g_dir[0] || !g_making[0]) return;
     ask(g_wait_create, "create", "name", g_making, "folder", g_dir, "private",
         b_eq(who, "private") ? "true" : "false");
-    snack(b_eq(who, "private") ? "Making it, private: share it from its People. Each file stays where it is."
-                               : "Making it: each file is read once and stays where it is. The list shows how far it got.");
+    snack(b_eq(who, "private") ? "Creating private torrent"
+                               : "Creating torrent");
     if (g_screen == SC_LIST) draw_list();
 }
 
@@ -1588,9 +1599,9 @@ static void draw_mods(void)
         b_cat(g_io, call, sizeof g_io);
         b_cat(g_io, "\",\"title\":\"", sizeof g_io);
         b_cat(g_io, call, sizeof g_io);
-        b_cat(g_io, b_eq(asked, "true") ? "\",\"subtitle\":\"asked, not answered yet\",\"dim\":true,"
-                                         : "\",\"subtitle\":\"adds or refuses what people send\",", sizeof g_io);
-        b_cat(g_io, "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"No longer a moderator\"}]}", sizeof g_io);
+        b_cat(g_io, b_eq(asked, "true") ? "\",\"subtitle\":\"Invitation pending\",\"dim\":true,"
+                                         : "\",\"subtitle\":\"Moderator\",", sizeof g_io);
+        b_cat(g_io, "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"Remove\"}]}", sizeof g_io);
     }
     b_cat(g_io, "]}]}", sizeof g_io);
     say(g_io);
@@ -1639,7 +1650,7 @@ static void draw_people(void)
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
     int sec = 0;
     static const char *keys[] = {"asked", "members", "links"};
-    static const char *titles[] = {"Asked to see it", "Shared with", "Invitation links"};
+    static const char *titles[] = {"Access requests", "People with access", "Invitation links"};
     for (int k = 0; k < 3; k = k + 1) {
         const char *arr = o_arr(got, keys[k]);
         if (!a_first(arr)) continue;
@@ -1667,13 +1678,13 @@ static void draw_people(void)
                 b_cat(g_io, day, sizeof g_io);
                 char f[520];
                 folder_text(f, under, sizeof f);
-                b_cat(g_io, under[0] ? "  \u00b7  the folder " : "  \u00b7  all of it", sizeof g_io);
+                b_cat(g_io, under[0] ? "  \u00b7  folder " : "  \u00b7  whole torrent", sizeof g_io);
                 b_jesc(g_io, f, sizeof g_io);
                 b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-                b_cat(g_io, b_atoi(uses) == 1 ? "1 person came in by it" : uses[0] ? uses : "0", sizeof g_io);
-                if (b_atoi(uses) != 1) b_cat(g_io, " people came in by it", sizeof g_io);
+                b_cat(g_io, b_atoi(uses) == 1 ? "1 use" : uses[0] ? uses : "0", sizeof g_io);
+                if (b_atoi(uses) != 1) b_cat(g_io, " uses", sizeof g_io);
                 b_cat(g_io, "\",\"buttons\":[{\"icon\":\"close\",\"action\":\"p_unlink\","
-                            "\"tip\":\"Cancel the link: nobody new comes in by it\"}]}", sizeof g_io);
+                            "\"tip\":\"Revoke link\"}]}", sizeof g_io);
                 continue;
             }
             o_get(p, "call", call, sizeof call);
@@ -1686,9 +1697,9 @@ static void draw_people(void)
             b_cat(g_io, call, sizeof g_io);
             b_cat(g_io, "\",\"title\":\"", sizeof g_io);
             b_cat(g_io, call, sizeof g_io);
-            b_cat(g_io, k == 0 ? "\",\"subtitle\":\"tried to open it; not let in\",\"buttons\":["
-                                 "{\"icon\":\"check\",\"action\":\"p_letin\",\"tip\":\"Share it with them\"},"
-                                 "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Forget the ask\"}]}"
+            b_cat(g_io, k == 0 ? "\",\"subtitle\":\"Requested access\",\"buttons\":["
+                                 "{\"icon\":\"check\",\"action\":\"p_letin\",\"tip\":\"Grant access\"},"
+                                 "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Dismiss\"}]}"
                                : "", sizeof g_io);
             if (k == 1) {
                 char by[8] = "";
@@ -1697,16 +1708,16 @@ static void draw_people(void)
                 if (under[0]) {
                     char f[520];
                     folder_text(f, under, sizeof f);
-                    b_cat(g_io, "sees the folder ", sizeof g_io);
+                    b_cat(g_io, "Folder ", sizeof g_io);
                     b_jesc(g_io, f, sizeof g_io);
                     b_cat(g_io, " only", sizeof g_io);
                 } else {
-                    b_cat(g_io, b_starts(call, "X5") ? "everybody in this group sees it and its files"
-                                                     : "sees it and its files", sizeof g_io);
+                    b_cat(g_io, b_starts(call, "X5") ? "Group  \u00b7  all members have access"
+                                                     : "Full access", sizeof g_io);
                 }
-                if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  came in by a link", sizeof g_io);
+                if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  via link", sizeof g_io);
                 b_cat(g_io, "\",\"buttons\":["
-                            "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"No longer shared with them\"}]}",
+                            "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Remove access\"}]}",
                       sizeof g_io);
             }
         }
@@ -1733,7 +1744,7 @@ static void open_coll(unsigned i)
     char priv[8] = "";
     o_get(p, "private", priv, sizeof priv);
     g_private = b_eq(priv, "true");
-    if (!g_id[0]) { snack("Not ready yet"); return; }
+    if (!g_id[0]) { snack("Not ready"); return; }
     g_prefix[0] = 0;
     g_depth = 0;
     g_lvl_files[0][0] = g_lvl_bytes[0][0] = 0;
@@ -1826,7 +1837,7 @@ static void draw_file(void)
     if (size[0]) { b_num64(bytes, b_atoll(size), sizeof bytes); b_cat(bytes, " bytes", sizeof bytes); }
     b_cat(g_io, ",{\"title\":\"Details\",\"items\":[{\"id\":\"where\",\"icon\":\"folder\",\"tint\":\"amber\",\"title\":\"", sizeof g_io);
     b_jesc(g_io, where, sizeof g_io);
-    b_cat(g_io, "\",\"subtitle\":\"Where it is\"}", sizeof g_io);
+    b_cat(g_io, "\",\"subtitle\":\"Location\"}", sizeof g_io);
     file_row("size", "inventory_2", bytes[0] ? bytes : "Size", sz);
     file_row("kind", k.icon, "Kind", k.label);
     {
@@ -1834,20 +1845,20 @@ static void draw_file(void)
         const char *f = wapp_ai__get(g_file, g_file + b_len(g_file), "file");
         if (f && *f == '{') o_get(f, "version", fv, sizeof fv);
         if (b_atoi(fv) > 1) { b_cpy(fvt, "Version ", sizeof fvt); b_cat(fvt, fv, sizeof fvt); }
-        file_row("version", "history", "Changed since it was first added", fvt);
+        file_row("version", "history", "Modified", fvt);
     }
     file_row("title", "label", "Title", title);
     file_row("desc", "description", "Description", desc);
     file_row("tags", "tag", "Tags", tags);
-    file_row("ref", "key", "Fingerprint: tap to copy", g_fref);
+    file_row("ref", "key", "SHA-256 (tap to copy)", g_fref);
     if (own && !title[0] && !desc[0] && !tags[0]) {
-        b_cat(g_io, ",{\"id\":\"edit\",\"icon\":\"edit\",\"tint\":\"blue\",\"title\":\"Say what it is\","
-                    "\"subtitle\":\"A title, a description and tags: followers see them and search finds them\",\"chevron\":true}", sizeof g_io);
+        b_cat(g_io, ",{\"id\":\"edit\",\"icon\":\"edit\",\"tint\":\"blue\",\"title\":\"Edit details\","
+                    "\"subtitle\":\"Title, description and tags\",\"chevron\":true}", sizeof g_io);
     }
     b_cat(g_io, "]}", sizeof g_io);
     const char *cs = o_arr(g_file, "companions");
     if (a_first(cs)) {
-        b_cat(g_io, ",{\"title\":\"Goes with it\",\"items\":[", sizeof g_io);
+        b_cat(g_io, ",{\"title\":\"Related files\",\"items\":[", sizeof g_io);
         unsigned i = 0;
         for (const char *p = a_first(cs); p; p = a_next(p), i++) {
             char n[200], s[24], s2[24] = "";
@@ -1887,8 +1898,8 @@ static void open_edit(void)
         file_tags(f, tags, sizeof tags);
     }
     g_screen = SC_EDIT;
-    open_screen("Edit", "Say what it is");
-    nav("Say what it is");
+    open_screen("Edit", "Edit details");
+    nav("Edit details");
     field_str("e_title", title);
     field_str("e_desc", desc);
     field_str("e_tags", tags);
@@ -1976,24 +1987,24 @@ static void draw_stats(void)
     b_cat(hint, shared == 1 ? " torrent made or kept here" : " torrents made or kept here", sizeof hint);
     tile(&first, "files", "Files shared", files[0] ? files : "0", "", hint, "hub", "#39C5CF", 0, 0);
     size_parts(b_atoll(bytes), num, sizeof num, unit, sizeof unit);
-    tile(&first, "size", "Size shared", num, unit, b_eq(partial, "true") ? "some still being weighed" : "what they hold together",
+    tile(&first, "size", "Size shared", num, unit, b_eq(partial, "true") ? "calculating" : "total",
          "inventory_2", "#539BF5", 0, 0);
     size_parts(b_atoll(sent), num, sizeof num, unit, sizeof unit);
-    b_cpy(hint, "to the people reading them  \u00b7  ", sizeof hint);
+    b_cpy(hint, "served  \u00b7  ", sizeof hint);
     b_cat(hint, reads[0] ? reads : "0", sizeof hint);
     b_cat(hint, b_eq(reads, "1") ? " read answered  \u00b7  last 14 days" : " reads answered  \u00b7  last 14 days", sizeof hint);
     tile(&first, "sent", "Sent", num, unit, hint, "upload", "#57AB5A", days, "sent");
     size_parts(b_atoll(recv), num, sizeof num, unit, sizeof unit);
-    tile(&first, "received", "Received", num, unit, "for the torrents followed and kept  \u00b7  last 14 days",
+    tile(&first, "received", "Received", num, unit, "last 14 days",
          "download", "#B083F0", days, "received");
-    b_cpy(hint, b_atoi(news) ? "" : "nothing new waiting", sizeof hint);
-    if (b_atoi(news)) { b_cat(hint, news, sizeof hint); b_cat(hint, " new files waiting", sizeof hint); }
+    b_cpy(hint, b_atoi(news) ? "" : "up to date", sizeof hint);
+    if (b_atoi(news)) { b_cat(hint, news, sizeof hint); b_cat(hint, " new files", sizeof hint); }
     tile(&first, "followed", "Followed", followed[0] ? followed : "0", "", hint, "follows", "#F0883E", 0, 0);
     b_cpy(hint, "people, in ", sizeof hint);
     b_cat(hint, priv[0] ? priv : "0", sizeof hint);
     b_cat(hint, b_eq(priv, "1") ? " private torrent" : " private torrents", sizeof hint);
     tile(&first, "members", "Shared with", members[0] ? members : "0", "", hint, "lock", "#E275AD", 0, 0);
-    tile(&first, "refused", "Turned away", refused[0] ? refused : "0", "", "asks from people not let in",
+    tile(&first, "refused", "Turned away", refused[0] ? refused : "0", "", "access requests refused",
          "block", "#909DAB", 0, 0);
     /* What each torrent made or kept here holds, by its share of the whole:
      * a wide card each, with a bar, that opens it. */
@@ -2017,7 +2028,7 @@ static void draw_stats(void)
         if (total && b[0]) {
             b_cat(hint, "  \u00b7  ", sizeof hint);
             b_num(hint, (unsigned)(per > 100 ? 100 : per), sizeof hint);
-            b_cat(hint, "% of what you share", sizeof hint);
+            b_cat(hint, "% of shared data", sizeof hint);
         }
         if (b_eq(role, "kept")) b_cat(hint, "  \u00b7  kept", sizeof hint);
         size_parts(b_atoll(b), num, sizeof num, unit, sizeof unit);
@@ -2107,7 +2118,7 @@ static void open_now(const char *path, const char *ref)
     if (g_private) {
         /* A private collection's files come through its door alone, and
          * only into a kept copy (not on the open media lanes). */
-        snack("Keep a copy first (menu): its files open from there");
+        snack("Keep a copy first (menu) to open files");
         return;
     }
     char tok[100] = "file:";
@@ -2115,7 +2126,7 @@ static void open_now(const char *path, const char *ref)
     hal_media_add_source(tok, b_len(tok), "callsign", 8, g_holder, b_len(g_holder));
     b_cpy(g_fetching, tok, sizeof g_fetching);
     hal_media_fetch(tok, b_len(tok));
-    snack("Fetching it from the holder");
+    snack("Downloading");
 }
 
 static void media_moved(void)
@@ -2130,7 +2141,7 @@ static void media_moved(void)
         hal_media_open(g_fetching, b_len(g_fetching));
         g_fetching[0] = 0;
     } else if (b_eq(state, "failed")) {
-        snack("The holder did not send it. Try again when it is in reach.");
+        snack("Download failed. Try again later.");
         g_fetching[0] = 0;
     }
 }
@@ -2161,7 +2172,7 @@ static void on_ready(const char *tag)
             char card[8] = "";
             o_get(r, "card", card, sizeof card);
             (void)card;
-            snack("Made. Its files are being listed: the list shows how far it got.");
+            snack("Torrent created. Indexing files");
             load_list();
         }
         if (g_screen == SC_LIST) draw_list();
@@ -2171,8 +2182,8 @@ static void on_ready(const char *tag)
         if (take(tag, r, sizeof r) && !failed(r)) {
             char q[8] = "";
             o_get(r, "queued", q, sizeof q);
-            snack(b_eq(q, "true") ? "Waits for the torrent before it: the list shows when it starts"
-                                  : "Adding: its files are listed as they are read");
+            snack(b_eq(q, "true") ? "Queued"
+                                  : "Adding files");
             load_list();
             if (g_screen == SC_COLL) draw_items();
         }
@@ -2183,7 +2194,7 @@ static void on_ready(const char *tag)
             o_get(r, "path", at, sizeof at);
             char sent[8] = "";
             o_get(r, "sent", sent, sizeof sent);
-            b_cpy(g_io, b_eq(sent, "true") ? "Accepted; the torrent adds it: " : "Added: ", sizeof g_io);
+            b_cpy(g_io, b_eq(sent, "true") ? "Accepted: " : "Added: ", sizeof g_io);
             b_cat(g_io, at, sizeof g_io);
             snack(g_io);
             if (g_screen == SC_COLL) browse();
@@ -2192,7 +2203,7 @@ static void on_ready(const char *tag)
         char r[400];
         g_wait_appoint[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("Asked: they moderate once they accept");
+            snack("Invitation sent");
             if (g_screen == SC_MODS) draw_mods();
         }
     } else if (g_wait_link[0] && b_eq(tag, g_wait_link)) {
@@ -2201,8 +2212,7 @@ static void on_ready(const char *tag)
         if (take(tag, r, sizeof r) && !failed(r)) {
             o_get(r, "link", url, sizeof url);
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation link\","
-                        "\"body\":\"Send it to the people you invite, outside XPRS too (mail, another chat). "
-                        "Whoever has it can come in: cancel it in People when it has done its work.\\n\\n", sizeof g_io);
+                        "\"body\":\"Anyone with this link can open the torrent. Revoke it in People when no longer needed.\\n\\n", sizeof g_io);
             b_jesc(g_io, url, sizeof g_io);
             b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
             b_jesc(g_io, url, sizeof g_io);
@@ -2216,8 +2226,8 @@ static void on_ready(const char *tag)
         char r[400];
         g_wait_invite[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r))
-            snack(b_starts(g_invite_who, "X5") ? "Shared with the group: everybody in it can open it"
-                                               : "Shared: a private message with its reference is on its way to them");
+            snack(b_starts(g_invite_who, "X5") ? "Access granted to the group"
+                                               : "Access granted. A link was sent to them");
         load_list();
         if (g_screen == SC_PEOPLE) draw_people();
     } else if (g_wait_priv[0] && b_eq(tag, g_wait_priv)) {
@@ -2226,15 +2236,15 @@ static void on_ready(const char *tag)
         if (take(tag, r, sizeof r) && !failed(r)) {
             load_list();
             coll_info();
-            snack(g_private ? "Private now: only the people and groups you share it with see it. Share it from People"
-                            : "Everyone sees it now: anybody can find it, follow it and open it in a web browser");
+            snack(g_private ? "Visibility: private"
+                            : "Visibility: public");
             if (g_screen == SC_DETAILS) draw_details();
         }
     } else if (g_wait_meta[0] && b_eq(tag, g_wait_meta)) {
         char r[2048];
         g_wait_meta[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("Saved in a new signed version: followers see it too");
+            snack("Saved");
             reopen_file();
             ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
         }
@@ -2246,7 +2256,7 @@ static void on_ready(const char *tag)
             o_get(r, "exact", ex, sizeof ex);
             share_prompt(ref, !b_eq(ex, "false"));
         }
-        else snack("Could not make its reference");
+        else snack("Could not create the link");
     } else if (g_go_wait[0] && b_eq(tag, g_go_wait)) {
         /* Where the reference leads, as the core reads it: a file, or a
          * folder walked to by its real names. */
@@ -2267,7 +2277,7 @@ static void on_ready(const char *tag)
                 o_get(f, "path", path, sizeof path);
                 g_go_active = 0;
                 ask(g_wait_open, "open", "id", g_id, "path", path, "generation", gen);
-                snack("Opening the earlier version it points to");
+                snack("Opening the linked version");
             } else if (f && *f == '{') {
                 char path[512] = "", ref[96] = "", size[24] = "";
                 o_get(f, "path", path, sizeof path);
@@ -2281,14 +2291,14 @@ static void on_ready(const char *tag)
             }
         } else {
             g_go_active = 0;
-            snack(version ? "That version is not in it any more: its owner changed or removed the file on disk"
-                          : "Nothing in it by that name (any more)");
+            snack(version ? "This version is no longer available"
+                          : "File not found");
         }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
         g_wait_open[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r) && !b_starts(r, "{\"opened\":true"))
-            snack("Nothing on this device opens that kind of file");
+            snack("No app to open this file type");
     }
 }
 
@@ -2317,6 +2327,19 @@ static void drain_events(void)
                     else draw_items();
                 }
                 if (b_eq(state, "done")) {
+                    /* A refresh says what it changed. */
+                    char kind[12] = "", add[16] = "", rem[16] = "";
+                    o_get(g_ev, "kind", kind, sizeof kind);
+                    o_get(g_ev, "added", add, sizeof add);
+                    o_get(g_ev, "removed", rem, sizeof rem);
+                    g_done_msg[0] = 0;
+                    if (b_eq(kind, "rescan")) {
+                        b_cpy(g_done_msg, "Refreshed: ", sizeof g_done_msg);
+                        b_cat(g_done_msg, add[0] ? add : "0", sizeof g_done_msg);
+                        b_cat(g_done_msg, " new, ", sizeof g_done_msg);
+                        b_cat(g_done_msg, rem[0] ? rem : "0", sizeof g_done_msg);
+                        b_cat(g_done_msg, " removed", sizeof g_done_msg);
+                    }
                     /* What its folders held that a torrent does not accept. */
                     char left[12] = "";
                     for (const char *q = a_first(g_list); q; q = a_next(q)) {
@@ -2327,14 +2350,14 @@ static void drain_events(void)
                     if (b_atoi(left)) {
                         char t[160] = "Done. ";
                         b_cat(t, left, sizeof t);
-                        b_cat(t, b_atoi(left) == 1 ? " name was" : " names were", sizeof t);
-                        b_cat(t, " left out: a torrent does not accept them. See Details", sizeof t);
+                        b_cat(t, b_atoi(left) == 1 ? " file was" : " files were", sizeof t);
+                        b_cat(t, " skipped (unsupported names). See Details", sizeof t);
                         snack(t);
                     } else {
-                        snack("Done: every file is listed, and stays where it is");
+                        snack(g_done_msg[0] ? g_done_msg : "Done");
                     }
                 }
-                else if (b_eq(state, "failed")) snack("It stopped: try adding the folder again");
+                else if (b_eq(state, "failed")) snack("Stopped. Try again");
             } else if (b_starts(g_ev, "{\"stats\"")) {
                 /* Only the counters moved: nothing but them is drawn. */
                 if (g_screen == SC_STATS) draw_stats();
@@ -2464,7 +2487,7 @@ static void go_step(void)
     unsigned lp = b_len(g_prefix);
     if (!b_starts(g_go_path, g_prefix) || b_len(g_go_path) <= lp) {
         g_go_active = 0;
-        if (g_go_partial) snack("Not all of it is here: this is as near as it gets");
+        if (g_go_partial) snack("Partially available");
         return;
     }
     char name[200];
@@ -2498,12 +2521,12 @@ static void go_ref(const char *id, const char *rest, const char *holder)
     g_name[0] = 0;
     /* A reference does not say whether it is private: the holder's door
      * settles it (the core asks there first). */
-    if (act2("follow", "mode", "notify", "private", "unsure") != 0) { snack("Could not follow it"); return; }
+    if (act2("follow", "mode", "notify", "private", "unsure") != 0) { snack("Could not follow"); return; }
     b_cpy(g_go_id, id, sizeof g_go_id);
     b_cpy(g_go_rest, rest, sizeof g_go_rest);
     g_go_pending = 1;
-    snack(holder[0] ? "Following it: its holder is asked now"
-                    : "Following it: the archivers are asked where it is");
+    snack(holder[0] ? "Following"
+                    : "Following. Locating the torrent");
 }
 
 /* The list changed: a torrent followed from a reference is on it now. */
@@ -2550,18 +2573,15 @@ static void enter_folder(const char *name)
  * when it was made, the present one first. */
 static void ask_who(void)
 {
-    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_who\",\"title\":\"Who sees ", sizeof g_io);
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_who\",\"title\":\"Visibility of ", sizeof g_io);
     b_jesc(g_io, coll_title_top(), sizeof g_io);
     b_cat(g_io, g_private
-                    ? "?\",\"body\":\"Now: only the people and groups you share it with. "
-                      "Everyone: anybody can find it, follow it and open it in a web browser; "
-                      "who it is shared with and its invitation links are dropped.\","
-                      "\"chips\":[{\"label\":\"Only people I share it with\",\"value\":\"private\"},"
-                      "{\"label\":\"Everyone\",\"value\":\"public\"}]}"
-                    : "?\",\"body\":\"Now: everyone. Private: from now on only the people and groups you "
-                      "share it with see it, or that it exists. Whoever fetched files before keeps them.\","
-                      "\"chips\":[{\"label\":\"Everyone\",\"value\":\"public\"},"
-                      "{\"label\":\"Only people I share it with\",\"value\":\"private\"}]}",
+                    ? "\",\"body\":\"Currently private. Public: anyone can find and open it. The access list is kept and applies again if you make it private.\","
+                      "\"chips\":[{\"label\":\"Private\",\"value\":\"private\"},"
+                      "{\"label\":\"Public\",\"value\":\"public\"}]}"
+                    : "\",\"body\":\"Currently public. Private: only people and groups with access can find and open it. Files already downloaded by others stay with them.\","
+                      "\"chips\":[{\"label\":\"Public\",\"value\":\"public\"},"
+                      "{\"label\":\"Private\",\"value\":\"private\"}]}",
           sizeof g_io);
     say(g_io);
 }
@@ -2589,8 +2609,7 @@ static void on_command(void)
     if (g_screen == SC_MODS) {
         if (b_eq(cmd, "m_add")) {
             say("{\"type\":\"ui.prompt\",\"id\":\"m_who\",\"title\":\"Add a moderator\","
-                "\"body\":\"They see what people send to this torrent, and add it or refuse it. "
-                "Their callsign; they must have said something this device heard.\","
+                "\"body\":\"Moderators review and approve submitted files. Enter their callsign.\","
                 "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Add\"}");
             return;
         }
@@ -2598,7 +2617,7 @@ static void on_command(void)
             char who[40];
             if (m_get(g_msg, "m_list_id", who, sizeof who) && who[0]) {
                 act("dismiss", "who", who);
-                snack("No longer a moderator");
+                snack("Moderator removed");
                 draw_mods();
             }
             return;
@@ -2606,10 +2625,8 @@ static void on_command(void)
     }
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Share with somebody\","
-                        "\"body\":\"A person by their callsign or npub: they get a private message with its "
-                        "reference, and only they can open it. Or a group by its X5 callsign: everybody in it "
-                        "can open it. You can take them out again at any time.\","
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Add people\","
+                        "\"body\":\"Enter a callsign, npub or group (X5). They receive a link by private message.\","
                         "\"input\":{\"hint\":\"X1..., npub1... or X5...\",\"max\":70}", sizeof g_io);
             folder_toggle();
             b_cat(g_io, ",\"confirm\":\"Share\"}", sizeof g_io);
@@ -2618,10 +2635,9 @@ static void on_command(void)
         }
         if (b_eq(cmd, "p_link")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation link\","
-                        "\"body\":\"Whoever opens it in a browser can see it, and their files: no app needed. "
-                        "Many people can use the same link, until you cancel it here.\"", sizeof g_io);
+                        "\"body\":\"Anyone with the link can open it in a browser. It works until revoked.\"", sizeof g_io);
             folder_toggle();
-            b_cat(g_io, ",\"confirm\":\"Make the link\"}", sizeof g_io);
+            b_cat(g_io, ",\"confirm\":\"Create link\"}", sizeof g_io);
             say(g_io);
             return;
         }
@@ -2629,7 +2645,7 @@ static void on_command(void)
             char id[40];
             if (m_get(g_msg, "p_list_id", id, sizeof id) && id[0] == 'L') {
                 act("unlink", "link", id + 1);
-                snack("Cancelled: nobody new comes in by it. Who came in stays");
+                snack("Link revoked");
                 draw_people();
             }
             return;
@@ -2641,7 +2657,7 @@ static void on_command(void)
                     ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
                 } else {
                     act("uninvite", "who", who);
-                    snack("No longer shared with them: they cannot open it any more");
+                    snack("Access removed");
                     load_list();
                     draw_people();
                 }
@@ -2693,7 +2709,7 @@ static void on_command(void)
         b_jesc(g_io, cid, sizeof g_io);
         b_cat(g_io, "\"}", sizeof g_io);
         hal_collections(g_io, b_len(g_io), 0, 0);
-        snack("Stopping: what is listed stays listed");
+        snack("Stopping");
         return;
     }
     if (b_eq(cmd, "colls_tap")) {
@@ -2702,7 +2718,7 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "new_coll")) {
-        pick(PICK_NEW, "folder", "Choose the folder to share");
+        pick(PICK_NEW, "folder", "Choose a folder");
         return;
     }
     if (b_eq(cmd, "stats_open")) { open_stats(); return; }
@@ -2737,17 +2753,17 @@ static void on_command(void)
         }
         if (
             !shared_line(line, id, sizeof id, name, sizeof name, holder[0] ? 0 : holder, sizeof holder)) {
-            snack("Paste its reference as it was shared with you (@X6...)");
+            snack("Paste the torrent link (@X6...)");
             return;
         }
         /* An X6 needs no holder: the archivers are asked where it is. */
-        if (!holder[0] && !(id[0] == 'X' && id[1] == '6')) { snack("Which station holds it?"); return; }
+        if (!holder[0] && !(id[0] == 'X' && id[1] == '6')) { snack("Enter the holding station"); return; }
         for (const char *r = a_first(g_list); r; r = a_next(r)) {
             char rid[80], role[12];
             o_get(r, "id", rid, sizeof rid);
             o_get(r, "role", role, sizeof role);
             if (b_eq(rid, id) && !b_eq(role, "followed")) {
-                snack(b_eq(role, "own") ? "That one is yours: it is under Made here" : "A copy of it is kept here already");
+                snack(b_eq(role, "own") ? "This is your torrent" : "Already kept on this device");
                 return;
             }
         }
@@ -2757,8 +2773,8 @@ static void on_command(void)
         int priv = has_word(line, "(private)");
         if (act2("follow", "mode", priv ? "notify" : (mode[0] ? mode : "notify"),
                  "private", priv ? "true" : "false") != 0) { snack("Could not follow"); return; }
-        snack(priv ? "Following. Its owner's device is asked now; it opens for you if they shared it with you."
-                   : "Following. Its holder is asked now.");
+        snack(priv ? "Following. Access depends on the owner"
+                   : "Following");
         say("{\"type\":\"ui.screen.close\"}");
         g_screen = SC_LIST;
         return;
@@ -2807,11 +2823,10 @@ static void on_command(void)
                               g_src[n], g_src[n]);
             }
             else if (b_eq(id, "left")) {
-                char body[3400] = "A torrent takes names of letters (any alphabet), digits and spaces; "
-                                  "files also . - _ ( ), folders also - and _. Rename these and add the "
-                                  "folder again to have them in.\n\n";
+                char body[3400] = "Names may contain letters, digits and spaces; files also . - _ ( ), folders also - and _. "
+                                  "Rename these items and refresh to include them.\n\n";
                 b_cat(body, g_left_text, sizeof body);
-                show_text("Left out", body, g_left_text);
+                show_text("Skipped files", body, g_left_text);
             }
             else if (b_starts(id, "i:")) {
                 unsigned n = b_atoi(id + 2);
@@ -2885,7 +2900,7 @@ static void on_command(void)
         if (b_eq(cmd, "c_rescan")) {
             if (!b_eq(g_role, "own")) return;
             if (act2("rescan", "asked", "true", 0, 0) == 0)
-                snack("Looking at its folders again: what is new or changed is added. The list shows how far it got.");
+                snack("Refreshing");
             return;
         }
         if (b_eq(cmd, "c_search")) {
@@ -2897,7 +2912,7 @@ static void on_command(void)
         if (b_eq(cmd, "c_add")) { pick(PICK_ADD, "both", "Add a file or a folder"); return; }
         if (b_eq(cmd, "c_cancel")) {
             act("cancel", 0, 0);
-            snack("Stopping: what is listed stays listed");
+            snack("Stopping");
             return;
         }
         if (b_eq(cmd, "o_yes") || b_eq(cmd, "o_no")) {
@@ -2905,7 +2920,7 @@ static void on_command(void)
             act("answer", "yes", yes ? "true" : "false");
             g_asked = 0;
             g_moderating = yes;
-            snack(yes ? "You moderate it now: what people send shows here" : "Declined");
+            snack(yes ? "You are now a moderator" : "Declined");
             draw_items();
             return;
         }
@@ -2924,13 +2939,13 @@ static void on_command(void)
             draw_mods();
             return;
         }
-        if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "file", "Choose the file to send"); return; }
+        if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "file", "Choose a file"); return; }
         if (b_eq(cmd, "s_accept") || b_eq(cmd, "s_refuse")) {
             char id[40];
             if (!m_get(g_msg, "c_items_id", id, sizeof id) || !b_starts(id, "s:")) return;
             if (b_eq(cmd, "s_accept")) {
                 ask(g_wait_accept, "accept", "id", g_id, "sub", id + 2, 0, 0);
-                snack("Fetching it from whoever sent it");
+                snack("Downloading");
             } else {
                 act("refuse", "sub", id + 2);
                 snack("Refused");
@@ -2939,18 +2954,17 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_keep")) {
-            if (act("keep", 0, 0) == 0) snack("Keeping a whole copy: each new version is fetched and checked");
+            if (act("keep", 0, 0) == 0) snack("Keeping a full copy");
             return;
         }
-        if (b_eq(cmd, "c_ask")) { act("ask", 0, 0); snack("Asked its holder"); return; }
-        if (b_eq(cmd, "c_notify")) { act("mode", "mode", "notify"); snack("New files: only told"); return; }
-        if (b_eq(cmd, "c_wifi")) { act("mode", "mode", "wifi"); snack("New files: fetched on Wi-Fi"); return; }
-        if (b_eq(cmd, "c_any")) { act("mode", "mode", "any"); snack("New files: fetched on any network"); return; }
+        if (b_eq(cmd, "c_ask")) { act("ask", 0, 0); snack("Checking for updates"); return; }
+        if (b_eq(cmd, "c_notify")) { act("mode", "mode", "notify"); snack("Downloads: notify only"); return; }
+        if (b_eq(cmd, "c_wifi")) { act("mode", "mode", "wifi"); snack("Downloads: Wi-Fi only"); return; }
+        if (b_eq(cmd, "c_any")) { act("mode", "mode", "any"); snack("Downloads: any network"); return; }
         if (b_eq(cmd, "c_forget")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_forget\",\"title\":\"Remove ", sizeof g_io);
             b_jesc(g_io, coll_title_top(), sizeof g_io);
-            b_cat(g_io, "?\",\"body\":\"It leaves this list and is no longer served from here, so people "
-                        "following it stop getting news. Its file stays on this device.\","
+            b_cat(g_io, "?\",\"body\":\"It will no longer be shared from this device. Your files are not deleted.\","
                         "\"confirm\":\"Remove\"}", sizeof g_io);
             say(g_io);
             return;
@@ -2981,7 +2995,7 @@ static void on_command(void)
             if (b_eq(id, "ref") || b_eq(id, "where")) {
                 /* Its name on the network, to copy (or its place). */
                 b_cpy(g_io, b_eq(id, "ref") ? "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Fingerprint\","
-                                              "\"body\":\"The hash of its bytes: any copy of it, from anybody, is checked against it.\\n\\n"
+                                              "\"body\":\"SHA-256 of the file content.\\n\\n"
                                             : "{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Where it is\",\"body\":\"",
                       sizeof g_io);
                 b_jesc(g_io, b_eq(id, "ref") ? g_fref : g_fpath, sizeof g_io);
