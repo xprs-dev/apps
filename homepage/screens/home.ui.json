@@ -29,7 +29,7 @@
  },
  {
   "$": "screen",
-  "name": "Writing",
+  "name": "Posts",
   "icon": "article",
   "children": [
    {
@@ -74,11 +74,13 @@
      }
     ]
    }
-  ]
+  ],
+  "menu": true,
+  "tip": "Write and manage the posts on your page"
  },
  {
   "$": "screen",
-  "name": "Rooms",
+  "name": "Chat rooms and forum",
   "icon": "forum",
   "children": [
    {
@@ -161,11 +163,13 @@
      }
     ]
    }
-  ]
+  ],
+  "menu": true,
+  "tip": "Create and manage the rooms visitors can join"
  },
  {
   "$": "screen",
-  "name": "Files",
+  "name": "Photos and files",
   "icon": "photo_library",
   "children": [
    {
@@ -206,7 +210,9 @@
      }
     ]
    }
-  ]
+  ],
+  "menu": true,
+  "tip": "Share albums, music and documents"
  },
  {
   "$": "screen",
@@ -263,7 +269,7 @@
       "$type": "bool",
       "label": "Writing",
       "default": true,
-      "tip": "Your posts, from the Writing tab",
+      "tip": "Your posts, written in Posts (menu)",
       "apply": "on_blog_apply"
      },
      {
@@ -272,7 +278,7 @@
       "$type": "bool",
       "label": "Forum",
       "default": true,
-      "tip": "Your forum categories, from the Rooms tab",
+      "tip": "Your forum categories, from Chat rooms and forum (menu)",
       "apply": "on_forum_apply"
      },
      {
@@ -281,7 +287,7 @@
       "$type": "bool",
       "label": "Chat",
       "default": true,
-      "tip": "Your chat rooms, from the Rooms tab",
+      "tip": "Your chat rooms, from Chat rooms and forum (menu)",
       "apply": "on_chat_apply"
      },
      {
@@ -290,7 +296,7 @@
       "$type": "bool",
       "label": "Files",
       "default": true,
-      "tip": "Your photos, music and documents, from the Files tab",
+      "tip": "Your albums, music and documents, from Photos and files (menu)",
       "apply": "on_files_apply"
      },
      {

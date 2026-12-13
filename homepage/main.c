@@ -1,16 +1,21 @@
 /*
  * tools.xprs.homepage — the person's own page, xprs.dev/<callsign>.
  *
+ * One panel on the main screen; everything else is a full panel opened from
+ * the menu at the top right (never more tabs):
+ *
  *   Page     who visits the page and how often (the station's own figures,
  *            hal_station_read "visitors", told on core.visitors), its
  *            address to open or share, and whether this device answers
  *            visitors (`hostStation`)
- *   Writing  the posts on the page (t:blog with a title, 18.1): write one,
+ *   Posts    the posts on the page (t:blog with a title, 18.1): write one,
  *            withdraw one (r:<id> remove:blog)
- *   Rooms    the chat rooms and forum categories this device's station
+ *   Chat rooms and forum
+ *            the chat rooms and forum categories this device's station
  *            hosts: made and renamed with `station.room`, made public or
  *            private and removed with `station.manage`
- *   Files    the photos, music and documents it shares (`station.share`:
+ *   Photos and files
+ *            the photos, music and documents it shares (`station.share`:
  *            the person picks the files, the core files them in an album)
  *   Edit     (its own panel) the About text, which sections the page
  *            shows, and the people recommended on it
@@ -534,7 +539,7 @@ static void draw_edit(void) {
     for (int i = 0; i < NSEC; i++) field_bool(k_field[i], g_on[i]);
     draw_recs();
 }
-/* ── The Writing tab ──────────────────────────────────────────────────── */
+/* ── The Posts panel ──────────────────────────────────────────────────── */
 static int history(const char *types, int limit) {
     char q[160] = "{\"from\":\"";
     s_cat(q, g_me, sizeof q);
@@ -724,7 +729,7 @@ static void draw_posts(void) {
     l_end();
 }
 
-/* ── The Rooms and Files tabs: this device's station's rooms ──────────── */
+/* ── The rooms and files panels: this device's station's rooms ──────────── */
 static void read_rooms(void) {
     g_rooms[0] = 0;
     if (!g_x3[0]) return;
