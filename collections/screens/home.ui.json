@@ -65,6 +65,12 @@
      },
      {
       "$": "action",
+      "name": "c_rescan",
+      "label": "Look for new files",
+      "icon": "refresh"
+     },
+     {
+      "$": "action",
       "name": "c_submit",
       "label": "Send a file",
       "icon": "upload"
@@ -104,6 +110,12 @@
         "name": "c_look",
         "label": "Icon and colour",
         "icon": "palette"
+       },
+       {
+        "$": "action",
+        "name": "c_who",
+        "label": "Who sees it",
+        "icon": "visibility"
        },
        {
         "$": "action",

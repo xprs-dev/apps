@@ -305,7 +305,8 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_link[16];
+static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_link[16], g_wait_priv[16];
+static char g_invite_who[80];     /* who the last Share with somebody named */
 /* The folder People was opened in ("Photos/Saturday/"), "" at the top: what
  * an invitation can be limited to. */
 static char g_share_under[512];
@@ -337,6 +338,23 @@ static int has_word(const char *s, const char *w)
 }
 
 /* [s] in capitals, in place. */
+static void lower(char *s)
+{
+    for (; *s; s = s + 1) if (*s >= 'A' && *s <= 'Z') *s = (char)(*s + 32);
+}
+
+/* Written as an npub, in any case. */
+static int is_npub(const char *s)
+{
+    const char *w = "npub1";
+    for (int i = 0; w[i]; i = i + 1) {
+        char c = s[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != w[i]) return 0;
+    }
+    return 1;
+}
+
 static void upper(char *s)
 {
     for (; *s; s = s + 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
@@ -912,6 +930,8 @@ static void coll_info(void)
         b_cat(g_about, "\",\"subtitle\":\"Not accepted in a torrent: tap to see which\",\"chevron\":true}", sizeof g_about);
     }
     hidden("c_add", !own);
+    hidden("c_rescan", !own);
+    hidden("c_who", !own);
     hidden("c_submit", own);
     hidden("c_mods", !own || g_private);
     hidden("c_people", !own || !g_private);
@@ -924,6 +944,11 @@ static void coll_info(void)
     hidden("c_forget", !own);
     hidden("c_search", !local);
 }
+
+#define SRC_MAX 12
+static char g_src[SRC_MAX][600];    /* the folders the Details list, by row */
+static unsigned g_src_n;
+static void folder_text(char *out, const char *under, unsigned cap);
 
 /* The open torrent's Details: what it is, then its link and its look. */
 static void draw_details(void)
@@ -941,6 +966,49 @@ static void draw_details(void)
     if (g_private) b_cat(g_io, "  \u00b7  private", sizeof g_io);
     b_cat(g_io, "\"}]},{\"title\":\"About\",\"items\":[", sizeof g_io);
     b_cat(g_io, g_about, sizeof g_io);
+    if (b_eq(g_role, "own")) {
+        b_cat(g_io, "]},{\"title\":\"Who sees it\",\"items\":[{\"id\":\"who\",\"icon\":\"", sizeof g_io);
+        b_cat(g_io, g_private ? "lock" : "public", sizeof g_io);
+        b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+        b_cat(g_io, g_private ? "orange" : "green", sizeof g_io);
+        b_cat(g_io, g_private ? "\",\"title\":\"Only the people and groups you share it with\""
+                              : "\",\"title\":\"Everyone\"", sizeof g_io);
+        b_cat(g_io, ",\"subtitle\":\"Tap to change\",\"chevron\":true}", sizeof g_io);
+        /* Where its files come from on this device: what Add files and a
+         * new torrent named, and what Refresh looks at again. */
+        char req[160] = "{\"op\":\"sources\",\"id\":\"";
+        b_jesc(req, g_id, sizeof req);
+        b_cat(req, "\"}", sizeof req);
+        static char src[4096];
+        int n = hal_collections(req, b_len(req), src, sizeof src - 1);
+        src[n > 0 ? n : 0] = 0;
+        const char *q = a_first(src);
+        if (q) {
+            b_cat(g_io, "]},{\"title\":\"Its folders on this device\",\"items\":[", sizeof g_io);
+            unsigned i = 0;
+            for (; q && b_len(g_io) + 1400 < sizeof g_io; q = a_next(q), i = i + 1) {
+                char disk[600] = "", at[512] = "", f[520];
+                o_get(q, "disk", disk, sizeof disk);
+                o_get(q, "at", at, sizeof at);
+                if (i) b_cat(g_io, ",", sizeof g_io);
+                b_cat(g_io, "{\"id\":\"src:", sizeof g_io);
+                b_num(g_io, i, sizeof g_io);
+                b_cat(g_io, "\",\"icon\":\"folder\",\"tint\":\"grey\",\"title\":\"", sizeof g_io);
+                b_jesc(g_io, disk, sizeof g_io);
+                b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+                if (at[0]) {
+                    folder_text(f, at, sizeof f);
+                    b_cat(g_io, "Its files are in ", sizeof g_io);
+                    b_jesc(g_io, f, sizeof g_io);
+                } else {
+                    b_cat(g_io, "Its files are at the top of the torrent", sizeof g_io);
+                }
+                b_cat(g_io, "\"}", sizeof g_io);
+                if (i < SRC_MAX) b_cpy(g_src[i], disk, sizeof g_src[0]);
+            }
+            g_src_n = i;
+        }
+    }
     char link[40] = "@";
     b_cat(link, g_id, sizeof link);
     upper(link);
@@ -1299,6 +1367,28 @@ static void ask_name(const char *suggest)
     say(g_io);
 }
 
+/* A picked folder that is a whole storage: the file system's top, a
+ * phone's own storage, or a person's home. Never shared by one tap: what
+ * is in it is everything, private files too. (A memory card is not this:
+ * a card of photos is a fair torrent.) */
+static int whole_storage(const char *path)
+{
+    char p[1024];
+    b_cpy(p, path, sizeof p);
+    unsigned n = b_len(p);
+    while (n > 1 && p[n - 1] == '/') p[--n] = 0;
+    static const char *const tops[] = {"/", "/storage/emulated/0", "/storage/emulated", "/sdcard",
+                                       "/storage/self/primary", "/data", "/home", "/root", "/Users", 0};
+    for (int i = 0; tops[i]; i = i + 1) if (b_eq(p, tops[i])) return 1;
+    /* /home/<name> and /Users/<name>: a person's whole home. */
+    if (b_starts(p, "/home/") || b_starts(p, "/Users/")) {
+        const char *q = p + (p[1] == 'h' ? 6 : 7);
+        while (*q && *q != '/') q = q + 1;
+        if (!*q) return 1;
+    }
+    return 0;
+}
+
 static void on_picked(void)
 {
     char path[1024], name[96], dir[8];
@@ -1308,6 +1398,10 @@ static void on_picked(void)
     if (why == PICK_NEW) {
         m_get(g_msg, "dir", dir, sizeof dir);
         if (!b_eq(dir, "true")) { snack("Choose a folder: its files make the torrent"); return; }
+        if (whole_storage(path)) {
+            snack("That is the whole of this device's storage: open the folder with what you want to share");
+            return;
+        }
         b_cpy(g_dir, path, sizeof g_dir);
         if (!m_get(g_msg, "name", name, sizeof name)) name[0] = 0;
         ask_name(name);
@@ -1328,6 +1422,10 @@ static void on_picked(void)
                     "\"input\":{\"hint\":\"What it is, and where it goes\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
     } else if (why == PICK_ADD && g_screen == SC_COLL) {
+        if (whole_storage(path)) {
+            snack("That is the whole of this device's storage: open the folder with what you want to add");
+            return;
+        }
         char at[512];
         b_cpy(at, g_prefix, sizeof at);
         unsigned n = b_len(at);
@@ -1387,10 +1485,21 @@ static void on_prompt(void)
         return;
     }
     if (b_eq(id, "p_who")) {
-        char who[40];
+        char who[80];
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
-        upper(who);
+        /* An npub stays as bech32 writes it (lower case); a callsign is
+         * upper case. The core checks either and says what is wrong. */
+        if (is_npub(who)) lower(who);
+        else upper(who);
+        b_cpy(g_invite_who, who, sizeof g_invite_who);
         ask(g_wait_invite, "invite", "id", g_id, "who", who, "under", folder_chosen());
+        return;
+    }
+    if (b_eq(id, "c_who")) {
+        char v[12] = "";
+        m_get(g_msg, "prompt_value", v, sizeof v);
+        if (!v[0] || b_eq(v, g_private ? "private" : "public")) return;
+        ask(g_wait_priv, "privacy", "id", g_id, "private", b_eq(v, "private") ? "true" : "false", 0, 0);
         return;
     }
     if (b_eq(id, "p_link")) {
@@ -1592,7 +1701,8 @@ static void draw_people(void)
                     b_jesc(g_io, f, sizeof g_io);
                     b_cat(g_io, " only", sizeof g_io);
                 } else {
-                    b_cat(g_io, "sees it and its files", sizeof g_io);
+                    b_cat(g_io, b_starts(call, "X5") ? "everybody in this group sees it and its files"
+                                                     : "sees it and its files", sizeof g_io);
                 }
                 if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  came in by a link", sizeof g_io);
                 b_cat(g_io, "\",\"buttons\":["
@@ -1633,8 +1743,11 @@ static void open_coll(unsigned i)
     field_str("c_q", "");
     coll_info();
     browse();
-    /* Looking at a followed collection is a reason to ask its holder. */
+    /* Looking at a followed collection is a reason to ask its holder; at an
+     * own one, to look at its folders again (the core decides whether it is
+     * due: not within minutes of the last look, not a whole card by itself). */
     if (!b_eq(g_role, "own")) act("ask", 0, 0);
+    else act("rescan", 0, 0);
 }
 
 /* ── File ─────────────────────────────────────────────────────────────── */
@@ -2103,9 +2216,20 @@ static void on_ready(const char *tag)
         char r[400];
         g_wait_invite[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r))
-            snack("Shared: a private message with its reference is on its way to them");
+            snack(b_starts(g_invite_who, "X5") ? "Shared with the group: everybody in it can open it"
+                                               : "Shared: a private message with its reference is on its way to them");
         load_list();
         if (g_screen == SC_PEOPLE) draw_people();
+    } else if (g_wait_priv[0] && b_eq(tag, g_wait_priv)) {
+        char r[400];
+        g_wait_priv[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            load_list();
+            coll_info();
+            snack(g_private ? "Private now: only the people and groups you share it with see it. Share it from People"
+                            : "Everyone sees it now: anybody can find it, follow it and open it in a web browser");
+            if (g_screen == SC_DETAILS) draw_details();
+        }
     } else if (g_wait_meta[0] && b_eq(tag, g_wait_meta)) {
         char r[2048];
         g_wait_meta[0] = 0;
@@ -2422,6 +2546,26 @@ static void enter_folder(const char *name)
     browse();
 }
 
+/* Who sees the open torrent, asked of its owner: the same two answers as
+ * when it was made, the present one first. */
+static void ask_who(void)
+{
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_who\",\"title\":\"Who sees ", sizeof g_io);
+    b_jesc(g_io, coll_title_top(), sizeof g_io);
+    b_cat(g_io, g_private
+                    ? "?\",\"body\":\"Now: only the people and groups you share it with. "
+                      "Everyone: anybody can find it, follow it and open it in a web browser; "
+                      "who it is shared with and its invitation links are dropped.\","
+                      "\"chips\":[{\"label\":\"Only people I share it with\",\"value\":\"private\"},"
+                      "{\"label\":\"Everyone\",\"value\":\"public\"}]}"
+                    : "?\",\"body\":\"Now: everyone. Private: from now on only the people and groups you "
+                      "share it with see it, or that it exists. Whoever fetched files before keeps them.\","
+                      "\"chips\":[{\"label\":\"Everyone\",\"value\":\"public\"},"
+                      "{\"label\":\"Only people I share it with\",\"value\":\"private\"}]}",
+          sizeof g_io);
+    say(g_io);
+}
+
 /* ── Commands from the page ───────────────────────────────────────────── */
 static void on_command(void)
 {
@@ -2463,9 +2607,10 @@ static void on_command(void)
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Share with somebody\","
-                        "\"body\":\"Their callsign. They get a private message with its reference, "
-                        "and only they can open it with that line. You can take them out again at any time.\","
-                        "\"input\":{\"hint\":\"X1...\",\"max\":20}", sizeof g_io);
+                        "\"body\":\"A person by their callsign or npub: they get a private message with its "
+                        "reference, and only they can open it. Or a group by its X5 callsign: everybody in it "
+                        "can open it. You can take them out again at any time.\","
+                        "\"input\":{\"hint\":\"X1..., npub1... or X5...\",\"max\":70}", sizeof g_io);
             folder_toggle();
             b_cat(g_io, ",\"confirm\":\"Share\"}", sizeof g_io);
             say(g_io);
@@ -2654,6 +2799,13 @@ static void on_command(void)
             if (!m_get(g_msg, "d_list_id", id, sizeof id)) return;
             if (b_eq(id, "lnk")) share_link(coll_title_top(), "");
             else if (b_eq(id, "look")) open_look();
+            else if (b_eq(id, "who")) ask_who();
+            else if (b_starts(id, "src:")) {
+                unsigned n = b_atoi(id + 4);
+                if (n < g_src_n && n < SRC_MAX)
+                    show_text("A folder on this device",
+                              g_src[n], g_src[n]);
+            }
             else if (b_eq(id, "left")) {
                 char body[3400] = "A torrent takes names of letters (any alphabet), digits and spaces; "
                                   "files also . - _ ( ), folders also - and _. Rename these and add the "
@@ -2729,6 +2881,13 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "c_about")) { open_details(); return; }
+        if (b_eq(cmd, "c_who")) { if (b_eq(g_role, "own")) ask_who(); return; }
+        if (b_eq(cmd, "c_rescan")) {
+            if (!b_eq(g_role, "own")) return;
+            if (act2("rescan", "asked", "true", 0, 0) == 0)
+                snack("Looking at its folders again: what is new or changed is added. The list shows how far it got.");
+            return;
+        }
         if (b_eq(cmd, "c_search")) {
             g_screen = SC_SEARCH;
             open_screen("Search", "Search");

@@ -412,3 +412,12 @@ UI isolate, performance.md 8.40), so the asker keeps the answer in its own
 kv and asks only when it is about to be used (Homepage: at Publish with the
 section shown, or when it is switched on), never on open. Errors leave the
 kept answer standing.
+
+## Never the whole storage by one tap: `whole_storage` (collections/main.c, 2026-12-13)
+
+A folder picked to share or add is refused when it is the file system's
+top, a phone's own storage (`/storage/emulated/0`, `/sdcard`) or a person's
+home: everything is in it, private files too. A memory card is allowed.
+Any wapp that shares what a picker returns should check with it (copy the
+function; it is twenty lines of plain C).
+
