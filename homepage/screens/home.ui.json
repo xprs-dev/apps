@@ -210,8 +210,9 @@
     "$": "field",
     "name": "photos",
     "$type": "people",
-    "empty_title": "No photos yet",
-    "empty": "Add a folder of photos or videos. Each folder becomes an album on your page."
+    "empty_title": "No photos on your page",
+    "empty": "Add a folder of photos or videos. It is shared as a torrent, its subfolders as they are on your phone, and visitors browse it the same way.",
+    "layout": "headers"
    }
   ]
  },
@@ -233,8 +234,9 @@
     "$": "field",
     "name": "music",
     "$type": "people",
-    "empty_title": "No music yet",
-    "empty": "Add a folder of music. Each folder becomes an album on your page."
+    "empty_title": "No music on your page",
+    "empty": "Add a folder of music. It is shared as a torrent, its subfolders as they are on your phone, and visitors browse it the same way.",
+    "layout": "headers"
    }
   ]
  },
@@ -256,8 +258,9 @@
     "$": "field",
     "name": "files",
     "$type": "people",
-    "empty_title": "No files yet",
-    "empty": "Add a folder of documents to share them on your page."
+    "empty_title": "No files on your page",
+    "empty": "Add a folder of documents. It is shared as a torrent, its subfolders as they are on your phone, and visitors browse it the same way.",
+    "layout": "headers"
    }
   ]
  },

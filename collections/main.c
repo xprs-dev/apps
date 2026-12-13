@@ -29,6 +29,7 @@
  */
 
 #include "../hal/xprs_wasm_hal.h"
+#include "../sdk/wapp_paths.h"
 #include "../sdk/wapp_ai.h"
 
 /* ── Strings (no libc) ────────────────────────────────────────────────── */
@@ -1383,24 +1384,6 @@ static void ask_name(const char *suggest)
  * phone's own storage, or a person's home. Never shared by one tap: what
  * is in it is everything, private files too. (A memory card is not this:
  * a card of photos is a fair torrent.) */
-static int whole_storage(const char *path)
-{
-    char p[1024];
-    b_cpy(p, path, sizeof p);
-    unsigned n = b_len(p);
-    while (n > 1 && p[n - 1] == '/') p[--n] = 0;
-    static const char *const tops[] = {"/", "/storage/emulated/0", "/storage/emulated", "/sdcard",
-                                       "/storage/self/primary", "/data", "/home", "/root", "/Users", 0};
-    for (int i = 0; tops[i]; i = i + 1) if (b_eq(p, tops[i])) return 1;
-    /* /home/<name> and /Users/<name>: a person's whole home. */
-    if (b_starts(p, "/home/") || b_starts(p, "/Users/")) {
-        const char *q = p + (p[1] == 'h' ? 6 : 7);
-        while (*q && *q != '/') q = q + 1;
-        if (!*q) return 1;
-    }
-    return 0;
-}
-
 static void on_picked(void)
 {
     char path[1024], name[96], dir[8];
@@ -1410,7 +1393,7 @@ static void on_picked(void)
     if (why == PICK_NEW) {
         m_get(g_msg, "dir", dir, sizeof dir);
         if (!b_eq(dir, "true")) { snack("Choose a folder"); return; }
-        if (whole_storage(path)) {
+        if (wpath_whole_storage(path)) {
             snack("Choose a folder, not the whole storage");
             return;
         }
@@ -1434,7 +1417,7 @@ static void on_picked(void)
                     "\"input\":{\"hint\":\"Note (optional)\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
     } else if (why == PICK_ADD && g_screen == SC_COLL) {
-        if (whole_storage(path)) {
+        if (wpath_whole_storage(path)) {
             snack("Choose a folder, not the whole storage");
             return;
         }
@@ -3018,6 +3001,21 @@ static void on_command(void)
     }
 }
 
+/* Sent here by another wapp on one of its own torrents (Homepage's Photos,
+ * Music and Files): `view.open` with the torrent's id opens it. */
+static void open_view(void)
+{
+    char v[80];
+    if (!m_get(g_msg, "view", v, sizeof v) || !v[0]) return;
+    load_list();
+    unsigned i = 0;
+    for (const char *p = a_first(g_list); p; p = a_next(p), i++) {
+        char id[80];
+        if (o_get(p, "id", id, sizeof id) && b_eq(id, v)) { open_coll(i); return; }
+    }
+    draw_list();
+}
+
 /* ── Entry points ─────────────────────────────────────────────────────── */
 int32_t module_init(void)
 {
@@ -3044,8 +3042,9 @@ int32_t module_handle_event(void)
         if (n == 0) break;
         if (n >= sizeof g_msg) n = sizeof g_msg - 1;
         g_msg[n] = 0;
-        char type[24];
+        char type[24] = "";
         if (m_get(g_msg, "type", type, sizeof type) && b_eq(type, "fs.picked")) { on_picked(); continue; }
+        if (b_eq(type, "view.open")) { open_view(); continue; }
         char cmd[16];
         if (m_get(g_msg, "command", cmd, sizeof cmd) && b_eq(cmd, "prompt")) { on_prompt(); continue; }
         on_command();

@@ -14,9 +14,12 @@
  *            the chat rooms and forum categories this device's station
  *            hosts: made and renamed with `station.room`, made public or
  *            private and removed with `station.manage`
- *   Photos and files
- *            the photos, music and documents it shares (`station.share`:
- *            the person picks the files, the core files them in an album)
+ *   Photos, Music, Files
+ *            the person's torrents shown in each (Torrents, hal_collections):
+ *            Add folder makes one from a folder, its subfolders as they are
+ *            on disk; a tap opens it in Torrents, which manages it. The page
+ *            names them in the home post's "photos:", "music:" and
+ *            "documents:" lines and browses each as its real tree
  *   Edit     (its own panel) the About text, which sections the page
  *            shows, and the people recommended on it
  *
@@ -29,6 +32,7 @@
  *   t:blog title:home m:sections: home, status, blog, forum, ...
  *                       recommend: X1ABCD, X3PTZM
  *                       following: X1EFGH, X4PL3M
+ *                       photos: X6ABCD   music: X6EFGH   documents: X6IJKL
  *                       <the About text, Markdown>
  *
  * lines ending at U+2028 (XPRS.md 4.11). No new wire word. Every change is
@@ -42,6 +46,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_xprs.h"
 #include "../sdk/wapp_parts.h"
+#include "../sdk/wapp_paths.h"
 
 /* ── Strings (no libc) ────────────────────────────────────────────────── */
 static unsigned s_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -106,6 +111,16 @@ static int  g_serving = 1;
 static char g_x3[24];        /* how this device's station is browsed (our callsign) */
 static char g_rooms[32768];  /* the station's offers, as read */
 static char g_mods[2048];    /* its moderators, as the host read says them */
+/* The torrents (X6) each space of the page shows, ", " between: Photos,
+ * Music, Documents (the page's spaces; the Files panel is Documents). */
+#define NTOR 3
+static const char *const k_tor[NTOR] = { "photos", "music", "documents" };
+static const char *const k_tor_field[NTOR] = { "photos", "music", "files" };
+static char g_tor[NTOR][480];
+static char g_cols[32768];   /* hal_collections list, as read */
+static int  g_pick_space = -1;   /* the space a folder is being picked for */
+static int  g_make_space = -1;   /* ... and being made into a torrent for */
+static char g_make_tag[16];
 /* Our own posts drawn at once (architecture.md, "A wapp shows its own
  * action at once"): one line per post just published, "id\tts\ttitle\tline",
  * until the archive lists it; and the ids just deleted, "id,id,". Kept in
@@ -131,6 +146,7 @@ static void defaults(void) {
     for (int i = 0; i < NSEC; i++) { g_order[i] = i; g_on[i] = 1; }
     g_text[0] = 0;
     g_rec[0] = 0;
+    for (int i = 0; i < NTOR; i++) g_tor[i][0] = 0;
 }
 
 /* Words of a "key: a, b c" line into the sections, in order. */
@@ -175,6 +191,9 @@ static void parse(const char *m) {
         if (s_starts(q, "sections:") || s_starts(q, "Sections:")) key = 's';
         else if (s_starts(q, "recommend:") || s_starts(q, "Recommend:")) key = 'r';
         else if (s_starts(q, "following:") || s_starts(q, "Following:")) key = 'f';
+        else if (s_starts(q, "photos:")) key = '0';
+        else if (s_starts(q, "music:")) key = '1';
+        else if (s_starts(q, "documents:")) key = '2';
         if (!key) break;
         while (*q != ':') q++;
         q++;
@@ -182,6 +201,7 @@ static void parse(const char *m) {
         while (*e && *e != '\n' && !is_ls(e)) e++;
         if (key == 's') take_sections(q, e);
         else if (key == 'r') take_calls(q, e, g_rec, sizeof g_rec);
+        else if (key >= '0' && key <= '2') take_calls(q, e, g_tor[key - '0'], sizeof g_tor[0]);
         p = *e == '\n' ? e + 1 : *e ? e + 3 : e;
     }
     unsigned o = 0;
@@ -274,6 +294,13 @@ static void compose(char *out, unsigned cap) {
         s_cat(out, "following: ", cap);
         s_cat(out, g_follow, cap);
     }
+    for (int i = 0; i < NTOR; i++) {
+        if (!g_tor[i][0]) continue;
+        s_cat(out, LS, cap);
+        s_cat(out, k_tor[i], cap);
+        s_cat(out, ": ", cap);
+        s_cat(out, g_tor[i], cap);
+    }
     if (g_text[0]) {
         s_cat(out, LS, cap);
         unsigned o = s_len(out);
@@ -345,7 +372,6 @@ static void snack(const char *t) {
 /* A list of rows ($type "people"): begin, rows, end. g_chev: the rows open
  * something (a chevron at their end). */
 static int g_rows, g_btns, g_chev;
-static const char *g_cover;   /* the next row's cover (a media token), or 0 */
 static void l_begin(const char *field, const char *title) {
     s_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
     s_cat(g_out, field, sizeof g_out);
@@ -364,11 +390,6 @@ static void l_row(const char *id, const char *title, const char *sub, const char
     jesc(g_out, sizeof g_out, sub);
     s_cat(g_out, "\",\"icon\":\"", sizeof g_out);
     s_cat(g_out, icon, sizeof g_out);
-    if (g_cover && g_cover[0]) {
-        s_cat(g_out, "\",\"cover\":\"", sizeof g_out);
-        jesc(g_out, sizeof g_out, g_cover);
-    }
-    g_cover = 0;
     s_cat(g_out, g_chev ? "\",\"tint\":\"blue\",\"chevron\":true,\"buttons\":["
                         : "\",\"tint\":\"blue\",\"buttons\":[", sizeof g_out);
     g_btns = 0;
@@ -965,49 +986,120 @@ static void draw_mods(void) {
     }
     l_end();
 }
-/* Photos, Music, Files: the albums of that kind, newest room first. */
-static void draw_albums(const char *field, const char *kind, const char *noun, const char *icon) {
-    l_begin(field, "");
-    const char *a = pkt__member(g_rooms, "rooms");
-    if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
-        char k[16], call[24];
-        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !s_eq(k, kind)) continue;
-        if (!pkt__str(pkt__member(r, "call"), call, sizeof call)) continue;
-        int priv = room_private(r);
-        static char fb[8192];
-        char q[96] = "{\"get\":\"folders\",\"call\":\"";
-        s_cat(q, g_x3, sizeof q);
-        s_cat(q, "\",\"room\":\"", sizeof q);
-        s_cat(q, call, sizeof q);
-        s_cat(q, "\"}", sizeof q);
-        int n = hal_station_read(q, s_len(q), fb, sizeof fb - 1);
-        const char *fa = n > 0 ? (fb[n] = 0, pkt__member(fb, "folders")) : 0;
-        if (fa) for (const char *x = row_next(fa); x; x = row_next(json_skip(x))) {
-            char t[48], tw[64], c[12] = "", sub[96], id[80];
-            if (!pkt__str(pkt__member(x, "title"), t, sizeof t) || !t[0]) continue;
-            slug_words(t, tw, sizeof tw);
-            num(c, num_at(x, "count"), 1, sizeof c);
-            s_cpy(sub, c, sizeof sub);
-            s_cat(sub, " ", sizeof sub);
-            s_cat(sub, noun, sizeof sub);
-            s_cat(sub, priv ? " · Members only" : " · Everyone", sizeof sub);
-            /* The row names its room: the menu acts on the room. */
-            s_cpy(id, call, sizeof id);
-            char cov[96] = "";
-            pkt__str(pkt__member(x, "cover"), cov, sizeof cov);
-            g_cover = cov;
-            l_row(id, tw, sub, icon);
-            char act[24];
-            s_cpy(act, field, sizeof act);
-            s_cat(act, priv ? "_public" : "_private", sizeof act);
-            l_menu(priv ? "Show to everyone" : "Members only", act);
-            s_cpy(act, field, sizeof act);
-            s_cat(act, "_remove", sizeof act);
-            l_menu("Stop sharing all", act);
-            l_row_end();
-        }
+/* ── Photos, Music, Files: torrents (apps/collections, hal_collections) ── */
+static void cols_load(void) {
+    static const char req[] = "{\"op\":\"list\"}";
+    int n = hal_collections(req, sizeof req - 1, g_cols, sizeof g_cols - 1);
+    g_cols[n > 0 ? n : 0] = 0;
+}
+/* The list row of torrent [x6], or 0. */
+static const char *col_of(const char *x6) {
+    for (const char *r = row_next(g_cols); r; r = row_next(json_skip(r))) {
+        char id[24];
+        if (pkt__str(pkt__member(r, "id"), id, sizeof id) && s_eq(id, x6)) return r;
     }
-    l_end();
+    return 0;
+}
+/* "34 files · Members only", as Torrents says them. */
+static void col_sub(const char *r, char *sub, unsigned cap) {
+    char c[12] = "";
+    unsigned n = num_at(r, "files");
+    num(c, n, 1, sizeof c);
+    s_cpy(sub, c, cap);
+    s_cat(sub, n == 1 ? " file" : " files", cap);
+    const char *p = pkt__member(r, "private");
+    s_cat(sub, p && *p == 't' ? " · Members only" : " · Everyone", cap);
+    const char *j = pkt__member(r, "job");
+    if (j && *j == '{') s_cat(sub, " · Preparing", cap);
+}
+/* ", "-list helpers for the X6s of a space. */
+static int in_list(const char *list, const char *w) {
+    const char *p = list;
+    unsigned n = s_len(w);
+    while (*p) {
+        while (*p == ',' || *p == ' ') p++;
+        unsigned k = 0;
+        while (p[k] && p[k] != ',' && p[k] != ' ') k++;
+        if (k == n) { unsigned i = 0; while (i < n && p[i] == w[i]) i++; if (i == n) return 1; }
+        p += k;
+    }
+    return 0;
+}
+static void list_add(char *list, unsigned cap, const char *w) {
+    if (in_list(list, w)) return;
+    if (list[0]) s_cat(list, ", ", cap);
+    s_cat(list, w, cap);
+}
+static void list_drop(char *list, unsigned cap, const char *w) {
+    static char out[480];
+    out[0] = 0;
+    const char *p = list;
+    while (*p) {
+        while (*p == ',' || *p == ' ') p++;
+        char t[24]; unsigned k = 0;
+        while (*p && *p != ',' && *p != ' ') { if (k + 1 < sizeof t) t[k++] = *p; p++; }
+        t[k] = 0;
+        if (k && !s_eq(t, w)) { if (out[0]) s_cat(out, ", ", sizeof out); s_cat(out, t, sizeof out); }
+    }
+    s_cpy(list, out, cap);
+}
+/* Space [i] as one list (a people screen shows one list): "On your page",
+ * its torrents; "Your other torrents", the person's own ones not in it. */
+static void draw_tors(int i, const char *icon) {
+    const char *f = k_tor_field[i];
+    s_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
+    s_cat(g_out, f, sizeof g_out);
+    s_cat(g_out, "\",\"sections\":[", sizeof g_out);
+    int secs = 0;
+    char act[24];
+    g_rows = 0;
+    const char *p = g_tor[i];
+    while (*p) {
+        while (*p == ',' || *p == ' ') p++;
+        char x6[24]; unsigned k = 0;
+        while (*p && *p != ',' && *p != ' ') { if (k + 1 < sizeof x6) x6[k++] = *p; p++; }
+        x6[k] = 0;
+        if (!k) continue;
+        if (!g_rows) { s_cat(g_out, "{\"title\":\"On your page\",\"items\":[", sizeof g_out); secs++; }
+        const char *r = col_of(x6);
+        char name[96] = "", sub[96];
+        if (r) { pkt__str(pkt__member(r, "name"), name, sizeof name); col_sub(r, sub, sizeof sub); }
+        else s_cpy(sub, "Not on this device", sizeof sub);
+        g_chev = r != 0;
+        l_row(x6, name[0] ? name : x6, sub, icon);
+        if (r) { s_cpy(act, f, sizeof act); s_cat(act, "_open", sizeof act); l_menu("Open in Torrents", act); }
+        s_cpy(act, f, sizeof act); s_cat(act, "_drop", sizeof act);
+        l_menu("Remove from page", act);
+        l_row_end();
+    }
+    g_chev = 0;
+    if (g_rows) s_cat(g_out, "]}", sizeof g_out);
+    g_rows = 0;
+    for (const char *r = row_next(g_cols); r; r = row_next(json_skip(r))) {
+        char role[12], id[24], name[96], sub[96];
+        if (!pkt__str(pkt__member(r, "role"), role, sizeof role) || !s_eq(role, "own")) continue;
+        if (!pkt__str(pkt__member(r, "id"), id, sizeof id) || !id[0] || in_list(g_tor[i], id)) continue;
+        if (!g_rows) {
+            if (secs++) s_cat(g_out, ",", sizeof g_out);
+            s_cat(g_out, "{\"title\":\"Your other torrents\",\"items\":[", sizeof g_out);
+        }
+        name[0] = 0;
+        pkt__str(pkt__member(r, "name"), name, sizeof name);
+        col_sub(r, sub, sizeof sub);
+        l_row(id, name[0] ? name : id, sub, "hub");
+        s_cpy(act, f, sizeof act); s_cat(act, "_show", sizeof act);
+        l_menu("Show on page", act);
+        l_row_end();
+    }
+    if (g_rows) s_cat(g_out, "]}", sizeof g_out);
+    s_cat(g_out, "]}", sizeof g_out);
+    say(g_out);
+}
+static void draw_all_tors(void) {
+    cols_load();
+    draw_tors(0, "photo_library");
+    draw_tors(1, "library_music");
+    draw_tors(2, "folder");
 }
 static void draw_station(void) {
     read_host();
@@ -1015,9 +1107,6 @@ static void draw_station(void) {
     draw_chat();
     draw_forums();
     draw_mods();
-    draw_albums("photos", "gallery", "items", "photo_library");
-    draw_albums("music", "music", "tracks", "library_music");
-    draw_albums("files", "library", "files", "folder");
 }
 
 static void draw_all(void) {
@@ -1026,6 +1115,7 @@ static void draw_all(void) {
     draw_visitors();
     draw_posts();
     draw_station();
+    draw_all_tors();
     draw_edit();
 }
 
@@ -1533,20 +1623,110 @@ static void ask(const char *id, const char *title, const char *body, const char 
     s_cat(g_out, "}", sizeof g_out);
     say(g_out);
 }
-static void share(const char *kind) {
-    s_cpy(g_out, "{\"type\":\"station.share\",\"pick\":\"folder\",\"kind\":\"", sizeof g_out);
-    s_cat(g_out, kind, sizeof g_out);
+/* Add folder in space [i]: the host's picker (fs.pick, real paths on
+ * Android too), then the folder becomes a torrent (op create). */
+static void tor_pick(int i) {
+    g_pick_space = i;
+    say("{\"type\":\"fs.pick\",\"mode\":\"folder\",\"title\":\"Choose a folder\"}");
+}
+static void tor_picked(void) {
+    char path[1024], name[96];
+    int i = g_pick_space;
+    g_pick_space = -1;
+    if (i < 0 || !pkt__str(pkt__member(g_msg, "path"), path, sizeof path) || !path[0]) return;
+    /* "dir" is a JSON true or false. */
+    const char *dir = pkt__member(g_msg, "dir");
+    if (!dir || *pkt__ws(dir) != 't') { snack("Choose a folder"); return; }
+    if (wpath_whole_storage(path)) { snack("Choose a folder, not the whole storage"); return; }
+    name[0] = 0;
+    pkt__str(pkt__member(g_msg, "name"), name, sizeof name);
+    if (!name[0]) {
+        unsigned n = s_len(path), a = n;
+        while (a && path[a - 1] != '/') a--;
+        s_cpy(name, path + a, sizeof name);
+    }
+    static unsigned seq;
+    s_cpy(g_make_tag, "h", sizeof g_make_tag);
+    num(g_make_tag, ++seq, 1, sizeof g_make_tag);
+    s_cpy(g_out, "{\"op\":\"create\",\"req\":\"", sizeof g_out);
+    s_cat(g_out, g_make_tag, sizeof g_out);
+    s_cat(g_out, "\",\"name\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, name);
+    s_cat(g_out, "\",\"folder\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, path);
+    s_cat(g_out, "\"}", sizeof g_out);
+    if (hal_collections(g_out, s_len(g_out), 0, 0) != 0) { snack("Could not share the folder"); return; }
+    g_make_space = i;
+    snack("Sharing the folder");
+}
+/* The torrent was made: on the page at once, in its space. */
+static void tor_made(void) {
+    static char res[512];
+    char req[64] = "{\"op\":\"result\",\"req\":\"";
+    s_cat(req, g_make_tag, sizeof req);
+    s_cat(req, "\"}", sizeof req);
+    int n = hal_collections(req, s_len(req), res, sizeof res - 1);
+    int i = g_make_space;
+    g_make_space = -1;
+    g_make_tag[0] = 0;
+    if (n <= 0 || i < 0) return;
+    res[n] = 0;
+    char id[24] = "", err[160] = "";
+    if (pkt__str(pkt__member(res, "error"), err, sizeof err) && err[0]) { snack(err); return; }
+    if (!pkt__str(pkt__member(res, "id"), id, sizeof id) || !id[0]) return;
+    list_add(g_tor[i], sizeof g_tor[0], id);
+    g_on[S_FILES] = 1;
+    field_bool(k_field[S_FILES], 1);
+    if (save_page()) snack("On your page");
+}
+static void tor_open(const char *x6) {
+    s_cpy(g_out, "{\"type\":\"wapp.open\",\"wapp\":\"collections\",\"view\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, x6);
     s_cat(g_out, "\"}", sizeof g_out);
     say(g_out);
 }
+/* photos_add, photos_tap, photos_open, photos_drop, photos_show, ...: 1 when taken. */
+static int tor_command(const char *cmd) {
+    for (int i = 0; i < NTOR; i++) {
+        const char *f = k_tor_field[i];
+        unsigned n = s_len(f);
+        if (!s_starts(cmd, f) || cmd[n] != '_') continue;
+        const char *act = cmd + n + 1;
+        char idf[24], x6[24];
+        if (s_eq(act, "add")) { tor_pick(i); return 1; }
+        s_cpy(idf, f, sizeof idf);
+        s_cat(idf, "_id", sizeof idf);
+        fld(idf, x6, sizeof x6);
+        if (!x6[0]) return 1;
+        /* A tap on a row on the page opens it; on one of the others, it
+         * puts it on the page. */
+        if (s_eq(act, "tap") && !in_list(g_tor[i], x6)) act = "show";
+        if (s_eq(act, "tap") || s_eq(act, "open")) {
+            cols_load();
+            if (col_of(x6)) tor_open(x6); else snack("This torrent is not on this device");
+        } else if (s_eq(act, "drop")) {
+            list_drop(g_tor[i], sizeof g_tor[0], x6);
+            if (save_page()) snack("Removed from your page. The torrent and its files stay");
+            draw_all_tors();
+        } else if (s_eq(act, "show")) {
+            list_add(g_tor[i], sizeof g_tor[0], x6);
+            g_on[S_FILES] = 1;
+            field_bool(k_field[S_FILES], 1);
+            if (save_page()) snack("On your page");
+            draw_all_tors();
+        }
+        return 1;
+    }
+    return 0;
+}
 /* A row button of a rooms list: chats_rename, forums_private, shares_remove … */
 static int room_button(const char *cmd) {
-    static const char *const lists[5] = { "forums", "photos", "music", "files", "mods" };
-    for (int l = 0; l < 5; l++) {
+    static const char *const lists[2] = { "forums", "mods" };
+    for (int l = 0; l < 2; l++) {
         unsigned n = s_len(lists[l]);
         if (!s_starts(cmd, lists[l]) || cmd[n] != '_') continue;
         const char *act = cmd + n + 1;
-        if (l == 4) {
+        if (l == 1) {
             char who[24];
             fld("mods_id", who, sizeof who);
             if (who[0] && s_eq(act, "remove")) { moderator("dismiss", who); snack("No longer a moderator"); }
@@ -1565,17 +1745,10 @@ static int room_button(const char *cmd) {
             snack(s_eq(act, "public") ? "Public: shown on your page" : "Private: members only");
         } else if (s_eq(act, "remove")) {
             s_cpy(id, "remove:", sizeof id); s_cat(id, room, sizeof id);
-            if (l == 0) {
-                s_cpy(body, "The category ", sizeof body);
-                s_cat(body, name, sizeof body);
-                s_cat(body, " and its topics leave your page.", sizeof body);
-                ask(id, "Remove the category?", body, "Remove", 0);
-            } else {
-                s_cpy(body, "Every album in ", sizeof body);
-                s_cat(body, name, sizeof body);
-                s_cat(body, " leaves your page. The files on this phone are not deleted.", sizeof body);
-                ask(id, "Stop sharing all of them?", body, "Stop sharing", 0);
-            }
+            s_cpy(body, "The category ", sizeof body);
+            s_cat(body, name, sizeof body);
+            s_cat(body, " and its topics leave your page.", sizeof body);
+            ask(id, "Remove the category?", body, "Remove", 0);
         }
         return 1;
     }
@@ -1649,9 +1822,7 @@ static void on_command(const char *cmd) {
     }
     if (s_eq(cmd, "forum_create")) { forum_add(); return; }
     if (s_eq(cmd, "mod_add")) { mod_add(); return; }
-    if (s_eq(cmd, "photos_add")) { share("gallery"); return; }
-    if (s_eq(cmd, "music_add")) { share("music"); return; }
-    if (s_eq(cmd, "files_add")) { share("library"); return; }
+    if (tor_command(cmd)) return;
     if (room_button(cmd)) return;
     if (s_eq(cmd, "prompt")) { on_prompt(); return; }
     if (s_eq(cmd, "stats_tap")) {
@@ -1729,8 +1900,10 @@ void module_init(void) {
     g_fill_pending = hal_ui_attached();
     if (g_fill_pending) {
         static const char k_station[] = "core.station";
+        static const char k_cols[] = "core.collections";
         hal_event_subscribe(k_visits, sizeof k_visits - 1);
         hal_event_subscribe(k_station, sizeof k_station - 1);
+        hal_event_subscribe(k_cols, sizeof k_cols - 1);
     }
 }
 
@@ -1744,15 +1917,16 @@ void module_handle_event(void) {
         uint32_t n = hal_msg_recv(g_msg, sizeof g_msg - 1);
         if (n == 0) break;
         g_msg[n] = 0;
-        char v[48];
+        char v[48] = "";
         if (pkt__str(pkt__member(g_msg, "type"), v, sizeof v) && s_eq(v, "widget.response")) {
             /* A different follow list: the page shows the new one. */
             if (follows_got(g_msg) && g_on[S_FOLLOWING]) save_page();
             continue;
         }
+        if (s_eq(v, "fs.picked")) { tor_picked(); continue; }
         if (pkt__str(pkt__member(g_msg, "command"), v, sizeof v)) on_command(v);
     }
-    int visited = 0, rooms = 0, filed = 0;
+    int visited = 0, rooms = 0, filed = 0, cols = 0, made = 0;
     for (int guard = 0; guard < 32 && hal_event_available() != 0; guard++) {
         static char topic[48], data[256];
         for (unsigned i = 0; i < sizeof topic; i++) topic[i] = 0;
@@ -1760,8 +1934,15 @@ void module_handle_event(void) {
         if (s_eq(topic, k_visits)) visited = 1;
         if (s_eq(topic, "core.station")) rooms = 1;
         if (s_eq(topic, k_filed)) filed = 1;
+        if (s_eq(topic, "core.collections")) {
+            char tag[16];
+            cols = 1;
+            if (g_make_tag[0] && pkt__str(pkt__member(data, "ready"), tag, sizeof tag) && s_eq(tag, g_make_tag)) made = 1;
+        }
     }
     if (visited) draw_visitors();
     if (rooms) draw_station();
+    if (made) tor_made();
+    if (cols || made) draw_all_tors();
     if (filed && g_await_filed) { filed_done(); draw_posts(); }
 }

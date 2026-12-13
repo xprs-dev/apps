@@ -413,13 +413,13 @@ kv and asks only when it is about to be used (Homepage: at Publish with the
 section shown, or when it is switched on), never on open. Errors leave the
 kept answer standing.
 
-## Never the whole storage by one tap: `whole_storage` (collections/main.c, 2026-12-13)
+## Never the whole storage by one tap: `wpath_whole_storage` (sdk/wapp_paths.h, 2026-12-13)
 
 A folder picked to share or add is refused when it is the file system's
 top, a phone's own storage (`/storage/emulated/0`, `/sdcard`) or a person's
 home: everything is in it, private files too. A memory card is allowed.
-Any wapp that shares what a picker returns should check with it (copy the
-function; it is twenty lines of plain C).
+Any wapp that shares what a picker returns includes `sdk/wapp_paths.h` and
+asks `wpath_whole_storage(path)` (Torrents and Homepage do).
 
 
 ## The device's own rooms from any wapp: `station.room` / `station.manage` / `station.share` (homepage/main.c, 2026-12-13)
@@ -429,21 +429,35 @@ any new verb: `{"type":"station.room","action":"create","kind":"chat"|"forum",
 "name","visibility"}` (and `rename` with `room`), `{"type":"station.manage",
 "room","action":"public"|"private"|"close"}`, moderators with
 `{"type":"station.manage","action":"appoint"|"dismiss","member":<call>}`, and
-`{"type":"station.share","kind":"gallery"|"music"|"library","pick":"folder"}`
-(the app's own folder picker, so Android gives a real path; the album takes
-the folder's name; without `pick` the system file picker and a name dialog).
+`{"type":"station.share","kind":"gallery"|"music"|"library"}` (the system
+file picker and a name dialog; Mesh's station files).
 It reads them back with `hal_station_read {"get":"host"}` (its `call` and
 `moderators`: `[{call, state: mod|invited}]`) then `{"get":"offers","call"}`
 and `{"get":"folders","call","room"}`, and redraws on `core.station`,
 subscribed only while on screen.
 
-Homepage 1.6.0's panels are the pattern: Chat is one room called "Chat",
+Homepage's panels are the pattern: Chat is one room called "Chat",
 behind one switch (`room_of` finds it, `room_create` makes it); Forum lists
-categories (`draw_forums`) with an inline name field, and `draw_mods`;
-Photos / Music / Files list albums (`draw_albums(field, kind, noun, icon)`)
-with one Add folder button. Row actions go in the row's "⋯" menu (`l_menu`
-after `l_row`: labelled entries, never a strip of bare icons); `room_button`
-+ `on_prompt` handle them.
+categories (`draw_forums`) with an inline name field, and `draw_mods`.
+Row actions go in the row's "⋯" menu (`l_menu` after `l_row`: labelled
+entries, never a strip of bare icons); `room_button` + `on_prompt` handle
+them.
+
+## Folders on a page are torrents (homepage/main.c, 2026-12-13)
+
+Photos, music and documents are folders with subfolders, kept in the order
+the person keeps them on disk. A wapp never files them itself: a folder is
+shared as a torrent (`hal_collections` op `create {req, name, folder}`,
+answered on `core.collections` `{"ready":req}`, then op `result`), whose
+`id` in op `list` is its X6. Homepage keeps which X6s each space shows
+(`g_tor`, the home post's `photos:` / `music:` / `documents:` lines),
+lists them with what `list` says (`col_of`, `col_sub`) in one people list
+of two sections ("On your page", then the person's other own torrents to
+add: a people screen shows one list), and opens one in Torrents with
+`{"type":"wapp.open","wapp":"collections","view":<X6>}` (Torrents'
+`open_view`). The page browses each as its real tree (`torDraw`, back to
+the person's page through `tor.back`), files sorted by path as on disk. Copy this for any wapp that puts a
+person's folders somewhere.
 
 ## A blog in a wapp: list, post, writing panels (homepage/main.c, 2026-12-13)
 

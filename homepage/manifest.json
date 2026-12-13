@@ -1,9 +1,9 @@
 {
   "id": "tools.xprs.homepage",
-  "version": "1.6.2",
+  "version": "1.7.2",
   "title": "Homepage",
   "description": "Your page at xprs.dev/<callsign>: who visits it, and what it shows.",
-  "summary": "See who visits your page, write blog posts with formatting and pictures, create chat rooms and forum categories, share photo albums, music and documents, and choose what the page shows. Your phone answers the people who open it.",
+  "summary": "See who visits your page, write blog posts with formatting and pictures, create chat rooms and forum categories, share folders of photos, music and documents as torrents, and choose what the page shows. Your phone answers the people who open it.",
   "icon": "media/icons/homepage.svg",
   "tags": [
     "social"
@@ -11,7 +11,8 @@
   "entry_ui": "screens/home.ui.json",
   "tick_interval_ms": 0,
   "permissions": [
-    "archive.read"
+    "archive.read",
+    "collections.share"
   ],
   "provides": {
     "functions": [],
@@ -24,7 +25,8 @@
       "kv",
       "msg",
       "xprs",
-      "time"
+      "time",
+      "collections"
     ],
     "events": [],
     "libraries": [],
