@@ -345,6 +345,7 @@ static void snack(const char *t) {
 /* A list of rows ($type "people"): begin, rows, end. g_chev: the rows open
  * something (a chevron at their end). */
 static int g_rows, g_btns, g_chev;
+static const char *g_cover;   /* the next row's cover (a media token), or 0 */
 static void l_begin(const char *field, const char *title) {
     s_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
     s_cat(g_out, field, sizeof g_out);
@@ -363,6 +364,11 @@ static void l_row(const char *id, const char *title, const char *sub, const char
     jesc(g_out, sizeof g_out, sub);
     s_cat(g_out, "\",\"icon\":\"", sizeof g_out);
     s_cat(g_out, icon, sizeof g_out);
+    if (g_cover && g_cover[0]) {
+        s_cat(g_out, "\",\"cover\":\"", sizeof g_out);
+        jesc(g_out, sizeof g_out, g_cover);
+    }
+    g_cover = 0;
     s_cat(g_out, g_chev ? "\",\"tint\":\"blue\",\"chevron\":true,\"buttons\":["
                         : "\",\"tint\":\"blue\",\"buttons\":[", sizeof g_out);
     g_btns = 0;
@@ -987,11 +993,17 @@ static void draw_albums(const char *field, const char *kind, const char *noun, c
             s_cat(sub, priv ? " · Members only" : " · Everyone", sizeof sub);
             /* The row names its room: the menu acts on the room. */
             s_cpy(id, call, sizeof id);
+            char cov[96] = "";
+            pkt__str(pkt__member(x, "cover"), cov, sizeof cov);
+            g_cover = cov;
             l_row(id, tw, sub, icon);
             char act[24];
             s_cpy(act, field, sizeof act);
             s_cat(act, priv ? "_public" : "_private", sizeof act);
             l_menu(priv ? "Show to everyone" : "Members only", act);
+            s_cpy(act, field, sizeof act);
+            s_cat(act, "_remove", sizeof act);
+            l_menu("Stop sharing all", act);
             l_row_end();
         }
     }
@@ -1553,10 +1565,17 @@ static int room_button(const char *cmd) {
             snack(s_eq(act, "public") ? "Public: shown on your page" : "Private: members only");
         } else if (s_eq(act, "remove")) {
             s_cpy(id, "remove:", sizeof id); s_cat(id, room, sizeof id);
-            s_cpy(body, "The category ", sizeof body);
-            s_cat(body, name, sizeof body);
-            s_cat(body, " and its topics leave your page.", sizeof body);
-            ask(id, "Remove the category?", body, "Remove", 0);
+            if (l == 0) {
+                s_cpy(body, "The category ", sizeof body);
+                s_cat(body, name, sizeof body);
+                s_cat(body, " and its topics leave your page.", sizeof body);
+                ask(id, "Remove the category?", body, "Remove", 0);
+            } else {
+                s_cpy(body, "Every album in ", sizeof body);
+                s_cat(body, name, sizeof body);
+                s_cat(body, " leaves your page. The files on this phone are not deleted.", sizeof body);
+                ask(id, "Stop sharing all of them?", body, "Stop sharing", 0);
+            }
         }
         return 1;
     }
