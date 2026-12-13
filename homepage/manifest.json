@@ -1,9 +1,9 @@
 {
   "id": "tools.xprs.homepage",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "title": "Homepage",
   "description": "Your page at xprs.dev/<callsign>: who visits it, and what it shows.",
-  "summary": "See who visits your page and how often, share its address, write the About text and choose what it shows. Your phone answers the people who open it.",
+  "summary": "See who visits your page, write posts, create chat rooms and forum categories, share photo albums, music and documents, and choose what the page shows. Your phone answers the people who open it.",
   "icon": "media/icons/homepage.svg",
   "tags": [
     "social"

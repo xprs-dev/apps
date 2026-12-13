@@ -1,18 +1,22 @@
 /*
  * tools.xprs.homepage — the person's own page, xprs.dev/<callsign>.
  *
- * Two tabs, and nothing another wapp already does:
+ *   Page     who visits the page and how often (the station's own figures,
+ *            hal_station_read "visitors", told on core.visitors), its
+ *            address to open or share, and whether this device answers
+ *            visitors (`hostStation`)
+ *   Writing  the posts on the page (t:blog with a title, 18.1): write one,
+ *            withdraw one (r:<id> remove:blog)
+ *   Rooms    the chat rooms and forum categories this device's station
+ *            hosts: made and renamed with `station.room`, made public or
+ *            private and removed with `station.manage`
+ *   Files    the photos, music and documents it shares (`station.share`:
+ *            the person picks the files, the core files them in an album)
+ *   Edit     (its own panel) the About text, which sections the page
+ *            shows, and the people recommended on it
  *
- *   Page   who visits the page and how often (the station's own figures,
- *          hal_station_read "visitors", told on core.visitors), its
- *          address to open or share, and whether this device answers
- *          visitors (`hostStation`)
- *   Edit   the About text, which sections the page shows, and the people
- *          recommended on it
- *
- * Statuses are written in Status, posts in Blog, rooms in Chat and Forum,
- * shared folders in Collections: the page shows what those made, and here
- * the owner only switches each section on or off.
+ * Statuses are written in Status. The rooms and files are read back with
+ * hal_station_read {"get":"offers"}; `core.station` says they changed.
  *
  * What the page shows is ONE signed post, read by every archiver like any
  * other (XPRS.md 18.1: the next post of the same title replaces it):
@@ -94,6 +98,14 @@ static char g_text[6000];    /* the About text, lines by '\n' */
 static char g_rec[400];      /* "X1ABCD, X3PTZM" */
 static char g_follow[600];   /* "X1EFGH, X4PL3M": who is followed */
 static int  g_serving = 1;
+static char g_x3[24];        /* how this device's station is browsed (our callsign) */
+static char g_rooms[32768];  /* the station's offers, as read */
+/* Our own posts drawn at once (architecture.md, "A wapp shows its own
+ * action at once"): one line per post just published, "id\tts\ttitle\tline",
+ * until the archive lists it; and the ids just deleted, "id,id,". Kept in
+ * kv, so a post published with no bearer up still shows after a restart. */
+static char g_fresh[2048];
+static char g_gone[256];
 
 static char g_msg[16384];
 static char g_buf[65536];
@@ -388,6 +400,7 @@ static void read_host(void) {
     g_buf[n] = 0;
     const char *s = pkt__member(g_buf, "serving");
     if (s) g_serving = *s == 't';
+    pkt__str(pkt__member(g_buf, "call"), g_x3, sizeof g_x3);
 }
 static unsigned num_at(const char *json, const char *key) {
     const char *v = pkt__member(json, key);
@@ -521,10 +534,300 @@ static void draw_edit(void) {
     for (int i = 0; i < NSEC; i++) field_bool(k_field[i], g_on[i]);
     draw_recs();
 }
+/* ── The Writing tab ──────────────────────────────────────────────────── */
+static int history(const char *types, int limit) {
+    char q[160] = "{\"from\":\"";
+    s_cat(q, g_me, sizeof q);
+    s_cat(q, "\",\"types\":[\"", sizeof q);
+    s_cat(q, types, sizeof q);
+    s_cat(q, "\"],\"limit\":", sizeof q);
+    num(q, (unsigned)limit, 1, sizeof q);
+    s_cat(q, "}", sizeof q);
+    int n = hal_xprs_history(q, s_len(q), g_buf, sizeof g_buf - 1);
+    if (n <= 0) { g_buf[0] = 0; return 0; }
+    g_buf[n] = 0;
+    return n;
+}
+/* Whether a row of g_buf withdrew the packet [id] (r:<id> remove:<type>). */
+static int withdrawn(const char *id, const char *type) {
+    for (const char *r = row_next(g_buf); r; r = row_next(json_skip(r))) {
+        char rid[16], rem[16];
+        if (pkt_get(r, "r", rid, sizeof rid) && s_eq(rid, id) &&
+            pkt_get(r, "remove", rem, sizeof rem) && s_eq(rem, type)) return 1;
+    }
+    return 0;
+}
+/* "2026-12-11_15:20:00" as "11 Dec 2026, 15:20 UTC". */
+static void when(const char *ts, char *out, unsigned cap) {
+    static const char *const mon[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    out[0] = 0;
+    if (s_len(ts) < 16) { s_cpy(out, ts, cap); return; }
+    int m = (ts[5] - '0') * 10 + (ts[6] - '0');
+    char d[3] = { ts[8] == '0' ? ts[9] : ts[8], ts[8] == '0' ? 0 : ts[9], 0 };
+    s_cat(out, d, cap); s_cat(out, " ", cap);
+    s_cat(out, (m >= 1 && m <= 12) ? mon[m - 1] : "?", cap); s_cat(out, " ", cap);
+    char y[5] = { ts[0], ts[1], ts[2], ts[3], 0 };
+    s_cat(out, y, cap); s_cat(out, ", ", cap);
+    char t[6] = { ts[11], ts[12], ':', ts[14], ts[15], 0 };
+    s_cat(out, t, cap); s_cat(out, " UTC", cap);
+}
+/* The first line of a text, at most [max] bytes, for a list row. */
+static void first_line(const char *in, char *out, unsigned cap, unsigned max) {
+    unsigned o = 0;
+    for (const char *p = in; *p && !is_ls(p) && *p != '\n' && o + 4 < cap && o < max; p++)
+        out[o++] = *p;
+    out[o] = 0;
+    if (o == max) s_cat(out, "…", cap);
+}
+/* A title as the wire's one word: lower case, letters and digits, dashes. */
+static void slug_of(const char *t, char *out, unsigned cap) {
+    unsigned o = 0; int dash = 0;
+    for (; *t && o + 1 < cap && o < 40; t++) {
+        char ch = lower(*t);
+        if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
+            if (dash && o) out[o++] = '-';
+            if (o + 1 < cap) out[o++] = ch;
+            dash = 0;
+        } else dash = 1;
+    }
+    out[o] = 0;
+}
+/* A title read as words: dashes as spaces, the first letter capital. */
+static void slug_words(const char *s, char *out, unsigned cap) {
+    unsigned o = 0;
+    for (; *s && o + 1 < cap; s++) out[o++] = *s == '-' ? ' ' : *s;
+    out[o] = 0;
+    if (out[0] >= 'a' && out[0] <= 'z') out[0] = (char)(out[0] - 32);
+}
+/* Whether [id] is in a "a,b," list. */
+static int in_ids(const char *list, const char *id) {
+    unsigned n = s_len(id);
+    for (const char *p = list; *p; ) {
+        unsigned k = 0;
+        while (p[k] && p[k] != ',') k++;
+        if (k == n && n) {
+            unsigned i = 0;
+            while (i < n && p[i] == id[i]) i++;
+            if (i == n) return 1;
+        }
+        p += k;
+        if (*p) p++;
+    }
+    return 0;
+}
+/* Field [k] (0-3) of a fresh line into out. */
+static void fresh_field(const char *line, int k, char *out, unsigned cap) {
+    while (k-- > 0) {
+        while (*line && *line != '\t' && *line != '\n') line++;
+        if (*line == '\t') line++;
+    }
+    unsigned o = 0;
+    while (*line && *line != '\t' && *line != '\n' && o + 1 < cap) out[o++] = *line++;
+    out[o] = 0;
+}
+static void fresh_save(void) {
+    hal_kv_set("fresh", 5, g_fresh, s_len(g_fresh));
+    hal_kv_set("gone", 4, g_gone, s_len(g_gone));
+}
+/* Drop the fresh line of [id] (listed by the archive now, or deleted). */
+static void fresh_drop(const char *id) {
+    static char keep[sizeof g_fresh];
+    keep[0] = 0;
+    for (const char *p = g_fresh; *p; ) {
+        const char *e = p;
+        while (*e && *e != '\n') e++;
+        char fid[16];
+        fresh_field(p, 0, fid, sizeof fid);
+        if (!s_eq(fid, id)) {
+            unsigned n = s_len(keep), k = (unsigned)(e - p);
+            if (n + k + 2 < sizeof keep) {
+                for (unsigned i = 0; i < k; i++) keep[n + i] = p[i];
+                keep[n + k] = '\n';
+                keep[n + k + 1] = 0;
+            }
+        }
+        p = *e ? e + 1 : e;
+    }
+    s_cpy(g_fresh, keep, sizeof g_fresh);
+}
+/* Whether the history just read (g_buf) lists the packet [id]. */
+static int listed_id(int listed, const char *id) {
+    if (!listed) return 0;
+    for (const char *r = row_next(g_buf); r; r = row_next(json_skip(r))) {
+        char rid[16];
+        if (pkt__str(pkt__member(r, "id"), rid, sizeof rid) && s_eq(rid, id)) return 1;
+    }
+    return 0;
+}
+static void draw_posts(void) {
+    l_begin("posts", "");
+    int listed = history("blog", 80);
+    /* What was just published and the archive does not list yet, first;
+     * a line the archive lists now, or that was deleted, is let go. */
+    static char ids[512];
+    ids[0] = 0;
+    for (const char *p = g_fresh; *p; ) {
+        const char *e = p;
+        while (*e && *e != '\n') e++;
+        char id[16], ts[24], t[64], line[140], w[40], sub[200];
+        fresh_field(p, 0, id, sizeof id);
+        fresh_field(p, 1, ts, sizeof ts);
+        fresh_field(p, 2, t, sizeof t);
+        fresh_field(p, 3, line, sizeof line);
+        if (listed_id(listed, id) || in_ids(g_gone, id)) {
+            s_cat(ids, id, sizeof ids);
+            s_cat(ids, ",", sizeof ids);
+        } else if (id[0]) {
+            when(ts, w, sizeof w);
+            s_cpy(sub, w, sizeof sub);
+            if (line[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, line, sizeof sub); }
+            l_row(id, t, sub, "article");
+            l_btn("delete", "posts_remove", "Delete");
+            l_row_end();
+        }
+        p = *e ? e + 1 : e;
+    }
+    if (ids[0]) {
+        for (const char *p = ids; *p; ) {
+            char id[16];
+            unsigned k = 0;
+            while (*p && *p != ',' && k + 1 < sizeof id) id[k++] = *p++;
+            id[k] = 0;
+            if (*p) p++;
+            fresh_drop(id);
+        }
+        fresh_save();
+    }
+    if (listed) {
+        int n = 0;
+        for (const char *r = row_next(g_buf); r && n < 40; r = row_next(json_skip(r))) {
+            char rem[12], id[7], ts[24], w[40], t[120], line[140], sub[200], words_t[128];
+            static char m[2400];
+            if (pkt_get(r, "remove", rem, sizeof rem) || pkt_get(r, "d", rem, sizeof rem)) continue;
+            if (!pkt_get(r, "title", t, sizeof t) || !t[0] || title_is(r, "home")) continue;
+            /* A long post is its parts joined, named by the whole (7.6). */
+            if (!wparts_whole(g_buf, r, m, sizeof m, id)) continue;
+            if (withdrawn(id, "blog") || in_ids(g_gone, id)) continue;
+            ts[0] = 0; pkt_get(r, "ts", ts, sizeof ts);
+            when(ts, w, sizeof w);
+            first_line(m, line, sizeof line, 90);
+            s_cpy(sub, w, sizeof sub);
+            if (line[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, line, sizeof sub); }
+            slug_words(t, words_t, sizeof words_t);
+            l_row(id, words_t, sub, "article");
+            l_btn("delete", "posts_remove", "Delete");
+            l_row_end();
+            n++;
+        }
+    }
+    l_end();
+}
+
+/* ── The Rooms and Files tabs: this device's station's rooms ──────────── */
+static void read_rooms(void) {
+    g_rooms[0] = 0;
+    if (!g_x3[0]) return;
+    char q[80] = "{\"get\":\"offers\",\"call\":\"";
+    s_cat(q, g_x3, sizeof q);
+    s_cat(q, "\"}", sizeof q);
+    int n = hal_station_read(q, s_len(q), g_rooms, sizeof g_rooms - 1);
+    if (n <= 0) { g_rooms[0] = 0; return; }
+    g_rooms[n] = 0;
+}
+/* Whether kind [k] is one of the space-separated [kinds]. */
+static int kind_in(const char *k, const char *kinds) {
+    const char *p = kinds;
+    while (*p) {
+        unsigned i = 0;
+        while (p[i] && p[i] != ' ' && k[i] == p[i]) i++;
+        if ((!p[i] || p[i] == ' ') && !k[i]) return 1;
+        while (*p && *p != ' ') p++;
+        while (*p == ' ') p++;
+    }
+    return 0;
+}
+static int room_private(const char *r) {
+    const char *p = pkt__member(r, "private");
+    return p && *p == 't';
+}
+static void draw_rooms(const char *field, const char *kinds, const char *icon) {
+    l_begin(field, "");
+    const char *a = pkt__member(g_rooms, "rooms");
+    if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
+        char k[16], call[24], name[64], about[160], sub[220], act[40];
+        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !kind_in(k, kinds)) continue;
+        if (!pkt__str(pkt__member(r, "call"), call, sizeof call)) continue;
+        name[0] = about[0] = 0;
+        pkt__str(pkt__member(r, "name"), name, sizeof name);
+        pkt__str(pkt__member(r, "about"), about, sizeof about);
+        int priv = room_private(r);
+        s_cpy(sub, priv ? "Private: members only" : "Public: on your page", sizeof sub);
+        /* A shared album wears its kind: photos, music or documents. */
+        const char *ic = s_eq(k, "gallery") ? "photo_library" : s_eq(k, "music") ? "library_music"
+                       : s_eq(k, "library") ? "folder" : icon;
+        if (about[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, about, sizeof sub); }
+        /* A shared room says its albums: "Hill walk · 3, Club trip · 12". */
+        if (s_eq(field, "shares")) {
+            static char fb[8192];
+            char q[96] = "{\"get\":\"folders\",\"call\":\"";
+            s_cat(q, g_x3, sizeof q);
+            s_cat(q, "\",\"room\":\"", sizeof q);
+            s_cat(q, call, sizeof q);
+            s_cat(q, "\"}", sizeof q);
+            int n = hal_station_read(q, s_len(q), fb, sizeof fb - 1);
+            const char *fa = n > 0 ? (fb[n] = 0, pkt__member(fb, "folders")) : 0;
+            int k = 0;
+            char alb[200] = "";
+            if (fa) for (const char *x = row_next(fa); x && k < 4; x = row_next(json_skip(x))) {
+                char t[48], c[12] = "";
+                if (!pkt__str(pkt__member(x, "title"), t, sizeof t) || !t[0]) continue;
+                num(c, num_at(x, "count"), 1, sizeof c);
+                if (k) s_cat(alb, ", ", sizeof alb);
+                char tw[48];
+                slug_words(t, tw, sizeof tw);
+                s_cat(alb, tw, sizeof alb);
+                s_cat(alb, " (", sizeof alb);
+                s_cat(alb, c, sizeof alb);
+                s_cat(alb, ")", sizeof alb);
+                k++;
+            }
+            /* The albums first, so a narrow row still shows them. */
+            if (alb[0]) {
+                s_cpy(sub, alb, sizeof sub);
+                s_cat(sub, priv ? " · Private" : " · Public", sizeof sub);
+            }
+        }
+        l_row(call, name[0] ? name : call, sub, ic);
+        if (s_eq(field, "shares")) {
+            /* More of the same kind, into this room. */
+            s_cpy(act, "add_", sizeof act); s_cat(act, k, sizeof act);
+            l_btn("add", act, "Add files");
+        } else {
+            s_cpy(act, field, sizeof act); s_cat(act, "_rename", sizeof act);
+            l_btn("edit", act, "Rename");
+        }
+        s_cpy(act, field, sizeof act); s_cat(act, priv ? "_public" : "_private", sizeof act);
+        l_btn(priv ? "public" : "lock", act, priv ? "Make public" : "Make private");
+        s_cpy(act, field, sizeof act); s_cat(act, "_remove", sizeof act);
+        l_btn("delete", act, "Remove");
+        l_row_end();
+    }
+    l_end();
+}
+static void draw_station(void) {
+    read_rooms();
+    draw_rooms("chats", "chat", "chat");
+    draw_rooms("forums", "forum", "topic");
+    draw_rooms("shares", "gallery music library", "folder_shared");
+}
+
 static void draw_all(void) {
     read_host();
     field_bool("visitors", g_serving);
     draw_visitors();
+    draw_posts();
+    draw_station();
     draw_edit();
 }
 
@@ -649,8 +952,239 @@ static void rec_remove(const char *call) {
     if (save_page()) snack("Removed from your page");
 }
 
+/* ── Writing ──────────────────────────────────────────────────────────── */
+static int send_post(const char *fail, char *id, unsigned cap) {
+    unsigned n = pkt_end(g_post, sizeof g_post);
+    char tmp[16];
+    if (!id) { id = tmp; cap = sizeof tmp; }
+    id[0] = 0;
+    if (!n || hal_xprs_send(g_post, n, id, cap) != 0) { snack(fail); return 0; }
+    return 1;
+}
+/* A post's text with its line ends as U+2028, for the wire. */
+static void wire_lines(const char *in, char *out, unsigned cap) {
+    unsigned o = 0;
+    for (const char *p = in; *p && o + 4 < cap; p++) {
+        if (*p == '\r') continue;
+        if (*p == '\n') { out[o++] = '\xE2'; out[o++] = '\x80'; out[o++] = '\xA8'; }
+        else out[o++] = *p;
+    }
+    out[o] = 0;
+}
+static void post_blog(void) {
+    static char title[120], text[6000], words[8192];
+    fld("post_title", title, sizeof title);
+    fld("post_text", text, sizeof text);
+    trim(title); trim(text);
+    char slug[48];
+    slug_of(title, slug, sizeof slug);
+    if (!slug[0]) { snack("Give the post a title"); return; }
+    if (s_eq(slug, "home")) { snack("That title is taken by your About text"); return; }
+    if (!text[0]) { snack("Write the post first"); return; }
+    wire_lines(text, words, sizeof words);
+    char ts[24]; ts_now(ts, sizeof ts);
+    g_post[0] = 0;
+    pkt_put(g_post, sizeof g_post, "t", "blog");
+    pkt_put(g_post, sizeof g_post, "f", g_me);
+    pkt_put(g_post, sizeof g_post, "ts", ts);
+    pkt_put(g_post, sizeof g_post, "title", slug);
+    pkt_put(g_post, sizeof g_post, "m", words);
+    char id[16];
+    if (!send_post("Could not publish: the post is too long", id, sizeof id)) return;
+    if (id[0]) {
+        /* Drawn now, newest first, until the archive lists it (the oldest
+         * line goes when the list is full). */
+        char line[400], words_t[64], first[100];
+        slug_words(slug, words_t, sizeof words_t);
+        first_line(text, first, sizeof first, 90);
+        for (char *c = first; *c; c++) if (*c == '\t') *c = ' ';
+        s_cpy(line, id, sizeof line); s_cat(line, "\t", sizeof line);
+        s_cat(line, ts, sizeof line); s_cat(line, "\t", sizeof line);
+        s_cat(line, words_t, sizeof line); s_cat(line, "\t", sizeof line);
+        s_cat(line, first, sizeof line); s_cat(line, "\n", sizeof line);
+        while (g_fresh[0] && s_len(g_fresh) + s_len(line) + 1 > sizeof g_fresh) {
+            char *e = g_fresh + s_len(g_fresh) - 1;
+            *e = 0;
+            while (e > g_fresh && e[-1] != '\n') *--e = 0;
+        }
+        static char was[sizeof g_fresh];
+        s_cpy(was, g_fresh, sizeof was);
+        s_cpy(g_fresh, line, sizeof g_fresh);
+        s_cat(g_fresh, was, sizeof g_fresh);
+        fresh_save();
+    }
+    field_text("post_title", "");
+    field_text("post_text", "");
+    snack("Published on your page");
+}
+static void withdraw_post(const char *id) {
+    char ts[24]; ts_now(ts, sizeof ts);
+    g_post[0] = 0;
+    pkt_put(g_post, sizeof g_post, "t", "blog");
+    pkt_put(g_post, sizeof g_post, "f", g_me);
+    pkt_put(g_post, sizeof g_post, "ts", ts);
+    pkt_put(g_post, sizeof g_post, "r", id);
+    pkt_put(g_post, sizeof g_post, "remove", "blog");
+    if (!send_post("Could not delete it", 0, 0)) return;
+    /* Gone from the list now, whatever the archive says yet. */
+    if (!in_ids(g_gone, id)) {
+        if (s_len(g_gone) + s_len(id) + 2 > sizeof g_gone) g_gone[0] = 0;
+        s_cat(g_gone, id, sizeof g_gone);
+        s_cat(g_gone, ",", sizeof g_gone);
+    }
+    fresh_drop(id);
+    fresh_save();
+    snack("Post deleted");
+}
+
+/* Our own post is listed once the archive has filed it: core.archive is
+ * listened to only from publishing until that copy is filed (a
+ * subscription is a cost the whole phone pays while it is held). */
+static const char k_filed[] = "core.archive";
+static int g_await_filed;
+static void await_filed(void) {
+    if (!g_await_filed) hal_event_subscribe(k_filed, sizeof k_filed - 1);
+    g_await_filed = 1;
+}
+static void filed_done(void) {
+    if (g_await_filed) hal_event_unsubscribe(k_filed, sizeof k_filed - 1);
+    g_await_filed = 0;
+}
+
+/* ── Rooms and files ──────────────────────────────────────────────────── */
+static void room_create(const char *kind) {
+    char nf[24], af[24], name[64], about[160];
+    s_cpy(nf, kind, sizeof nf); s_cat(nf, "_name", sizeof nf);
+    s_cpy(af, kind, sizeof af); s_cat(af, "_about", sizeof af);
+    fld(nf, name, sizeof name); fld(af, about, sizeof about);
+    trim(name); trim(about);
+    if (!name[0]) { snack("Give it a name first"); return; }
+    s_cpy(g_out, "{\"type\":\"station.room\",\"action\":\"create\",\"kind\":\"", sizeof g_out);
+    s_cat(g_out, kind, sizeof g_out);
+    s_cat(g_out, "\",\"name\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, name);
+    s_cat(g_out, "\",\"about\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, about);
+    s_cat(g_out, "\",\"visibility\":\"public\"}", sizeof g_out);
+    say(g_out);
+    field_text(nf, "");
+    field_text(af, "");
+    snack(s_eq(kind, "forum") ? "Creating the category…" : "Creating the room…");
+}
+static void room_manage(const char *room, const char *action) {
+    s_cpy(g_out, "{\"type\":\"station.manage\",\"room\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, room);
+    s_cat(g_out, "\",\"action\":\"", sizeof g_out);
+    s_cat(g_out, action, sizeof g_out);
+    s_cat(g_out, "\"}", sizeof g_out);
+    say(g_out);
+}
+static void room_name_of(const char *call, char *name, unsigned cap) {
+    s_cpy(name, call, cap);
+    const char *a = pkt__member(g_rooms, "rooms");
+    if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
+        char c[24];
+        if (pkt__str(pkt__member(r, "call"), c, sizeof c) && s_eq(c, call)) {
+            pkt__str(pkt__member(r, "name"), name, cap);
+            return;
+        }
+    }
+}
+static void ask(const char *id, const char *title, const char *body, const char *confirm, const char *value) {
+    s_cpy(g_out, "{\"type\":\"ui.prompt\",\"id\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, id);
+    s_cat(g_out, "\",\"title\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, title);
+    s_cat(g_out, "\",\"body\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, body);
+    s_cat(g_out, "\",\"confirm\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, confirm);
+    s_cat(g_out, "\",\"cancel\":\"Cancel\"", sizeof g_out);
+    if (value) {
+        s_cat(g_out, ",\"input\":{\"value\":\"", sizeof g_out);
+        jesc(g_out, sizeof g_out, value);
+        s_cat(g_out, "\"}", sizeof g_out);
+    }
+    s_cat(g_out, "}", sizeof g_out);
+    say(g_out);
+}
+static void share(const char *kind) {
+    s_cpy(g_out, "{\"type\":\"station.share\",\"kind\":\"", sizeof g_out);
+    s_cat(g_out, kind, sizeof g_out);
+    s_cat(g_out, "\"}", sizeof g_out);
+    say(g_out);
+}
+/* A row button of a rooms list: chats_rename, forums_private, shares_remove … */
+static int room_button(const char *cmd) {
+    static const char *const lists[3] = { "forums", "chats", "shares" };
+    for (int l = 0; l < 3; l++) {
+        unsigned n = s_len(lists[l]);
+        if (!s_starts(cmd, lists[l]) || cmd[n] != '_') continue;
+        const char *act = cmd + n + 1;
+        char idf[24], room[24], name[64], id[48], body[200];
+        s_cpy(idf, lists[l], sizeof idf); s_cat(idf, "_id", sizeof idf);
+        fld(idf, room, sizeof room);
+        if (!room[0]) return 1;
+        room_name_of(room, name, sizeof name);
+        if (s_eq(act, "rename")) {
+            s_cpy(id, "rename:", sizeof id); s_cat(id, room, sizeof id);
+            ask(id, "Rename", "The new name", "Rename", name);
+        } else if (s_eq(act, "public") || s_eq(act, "private")) {
+            room_manage(room, act);
+            snack(s_eq(act, "public") ? "Public: shown on your page" : "Private: members only");
+        } else if (s_eq(act, "remove")) {
+            s_cpy(id, "remove:", sizeof id); s_cat(id, room, sizeof id);
+            s_cpy(body, name, sizeof body);
+            s_cat(body, " is closed and leaves your page.", sizeof body);
+            ask(id, "Remove?", body, "Remove", 0);
+        }
+        return 1;
+    }
+    return 0;
+}
+static void on_prompt(void) {
+    char id[48], input[64];
+    fld("prompt_id", id, sizeof id);
+    fld("prompt_input", input, sizeof input);
+    trim(input);
+    if (s_starts(id, "rename:")) {
+        if (!input[0]) return;
+        s_cpy(g_out, "{\"type\":\"station.room\",\"action\":\"rename\",\"room\":\"", sizeof g_out);
+        jesc(g_out, sizeof g_out, id + 7);
+        s_cat(g_out, "\",\"name\":\"", sizeof g_out);
+        jesc(g_out, sizeof g_out, input);
+        s_cat(g_out, "\"}", sizeof g_out);
+        say(g_out);
+        snack("Renamed");
+    } else if (s_starts(id, "remove:")) {
+        room_manage(id + 7, "close");
+        snack("Removed");
+    } else if (s_starts(id, "post:")) {
+        await_filed();
+        withdraw_post(id + 5);
+        draw_posts();
+    }
+}
+
 static void on_command(const char *cmd) {
     char id[48];
+    if (s_eq(cmd, "post_publish")) { await_filed(); post_blog(); draw_posts(); return; }
+    if (s_eq(cmd, "posts_remove")) {
+        fld("posts_id", id, sizeof id);
+        if (id[0]) {
+            char pid[48] = "post:";
+            s_cat(pid, id, sizeof pid);
+            ask(pid, "Delete this post?", "Visitors of your page no longer see it.", "Delete", 0);
+        }
+        return;
+    }
+    if (s_eq(cmd, "chat_create")) { room_create("chat"); return; }
+    if (s_eq(cmd, "forum_create")) { room_create("forum"); return; }
+    if (room_button(cmd)) return;
+    if (s_eq(cmd, "prompt")) { on_prompt(); return; }
+    if (s_eq(cmd, "share_photos") || s_eq(cmd, "add_gallery")) { share("gallery"); return; }
+    if (s_eq(cmd, "share_music") || s_eq(cmd, "add_music")) { share("music"); return; }
+    if (s_eq(cmd, "share_files") || s_eq(cmd, "add_library")) { share("library"); return; }
     if (s_eq(cmd, "stats_tap")) {
         fld("stats_id", id, sizeof id);
         if (s_eq(id, "page")) open_link("Your page", g_link);
@@ -715,12 +1249,20 @@ void module_init(void) {
     g_base[k] = 0;
     link_of(g_base, g_link, sizeof g_link);
     defaults();
+    int k1 = (int)hal_kv_get("fresh", 5, g_fresh, sizeof g_fresh - 1);
+    g_fresh[k1 > 0 ? k1 : 0] = 0;
+    int k2 = (int)hal_kv_get("gone", 4, g_gone, sizeof g_gone - 1);
+    g_gone[k2 > 0 ? k2 : 0] = 0;
     load_published();
     follows_load();
     if (g_on[S_FOLLOWING] && !follows_known()) ask_follows();
     /* A screen only: a headless engine never draws (performance.md 8.34). */
     g_fill_pending = hal_ui_attached();
-    if (g_fill_pending) hal_event_subscribe(k_visits, sizeof k_visits - 1);
+    if (g_fill_pending) {
+        static const char k_station[] = "core.station";
+        hal_event_subscribe(k_visits, sizeof k_visits - 1);
+        hal_event_subscribe(k_station, sizeof k_station - 1);
+    }
 }
 
 void module_tick(void) {}
@@ -741,12 +1283,16 @@ void module_handle_event(void) {
         }
         if (pkt__str(pkt__member(g_msg, "command"), v, sizeof v)) on_command(v);
     }
-    int visited = 0;
+    int visited = 0, rooms = 0, filed = 0;
     for (int guard = 0; guard < 32 && hal_event_available() != 0; guard++) {
         static char topic[48], data[256];
         for (unsigned i = 0; i < sizeof topic; i++) topic[i] = 0;
         if (hal_event_recv(topic, sizeof topic - 1, data, sizeof data - 1) == 0) break;
         if (s_eq(topic, k_visits)) visited = 1;
+        if (s_eq(topic, "core.station")) rooms = 1;
+        if (s_eq(topic, k_filed)) filed = 1;
     }
     if (visited) draw_visitors();
+    if (rooms) draw_station();
+    if (filed && g_await_filed) { filed_done(); draw_posts(); }
 }

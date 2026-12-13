@@ -421,3 +421,18 @@ home: everything is in it, private files too. A memory card is allowed.
 Any wapp that shares what a picker returns should check with it (copy the
 function; it is twenty lines of plain C).
 
+
+## The device's own rooms from any wapp: `station.room` / `station.manage` / `station.share` (homepage/main.c, 2026-12-13)
+
+A wapp makes and changes the rooms of the station on its own device without
+any new verb: `{"type":"station.room","action":"create","kind":"chat"|"forum",
+"name","about","visibility"}` (and `rename` with `room`), `{"type":
+"station.manage","room","action":"public"|"private"|"close"}`, and
+`{"type":"station.share","kind":"gallery"|"music"|"library"}` (the host opens
+the file picker and asks for an album name). It reads them back with
+`hal_station_read {"get":"host"}` (its `call`) then `{"get":"offers","call"}`,
+and redraws on `core.station`, subscribed only while on screen. Homepage's
+`draw_rooms(field, kinds, icon)` lists one kind or several (space-separated,
+`kind_in`) with Rename / Make public or private / Remove buttons, and
+`room_button` + `on_prompt` handle them; copy those for any other screen that
+manages the station's rooms.

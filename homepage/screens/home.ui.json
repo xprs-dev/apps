@@ -29,6 +29,187 @@
  },
  {
   "$": "screen",
+  "name": "Writing",
+  "icon": "article",
+  "children": [
+   {
+    "$": "group",
+    "name": "New post",
+    "children": [
+     {
+      "$": "field",
+      "name": "post_title",
+      "$type": "string",
+      "label": "Title",
+      "hint": "A short title"
+     },
+     {
+      "$": "field",
+      "name": "post_text",
+      "$type": "string",
+      "label": "Text",
+      "multiline": true,
+      "lines": 10,
+      "hint": "**bold**, *italic*, [a link](https://…)"
+     },
+     {
+      "$": "action",
+      "name": "post_publish",
+      "label": "Publish",
+      "icon": "send",
+      "style": "primary"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "Your posts",
+    "children": [
+     {
+      "$": "field",
+      "name": "posts",
+      "$type": "people",
+      "empty_title": "No posts yet",
+      "empty": "Write your first post above. It appears on your page under Writing."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Rooms",
+  "icon": "forum",
+  "children": [
+   {
+    "$": "group",
+    "name": "New chat room",
+    "children": [
+     {
+      "$": "field",
+      "name": "chat_name",
+      "$type": "string",
+      "label": "Name",
+      "hint": "Friends, Club, Questions"
+     },
+     {
+      "$": "field",
+      "name": "chat_about",
+      "$type": "string",
+      "label": "Description",
+      "hint": "Optional"
+     },
+     {
+      "$": "action",
+      "name": "chat_create",
+      "label": "Create room",
+      "icon": "add",
+      "style": "primary"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "Chat rooms",
+    "children": [
+     {
+      "$": "field",
+      "name": "chats",
+      "$type": "people",
+      "empty_title": "No chat rooms yet",
+      "empty": "Create a room above. Visitors of your page can open it and talk."
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "New forum category",
+    "children": [
+     {
+      "$": "field",
+      "name": "forum_name",
+      "$type": "string",
+      "label": "Name",
+      "hint": "News, Help, Ideas"
+     },
+     {
+      "$": "field",
+      "name": "forum_about",
+      "$type": "string",
+      "label": "Description",
+      "hint": "Optional"
+     },
+     {
+      "$": "action",
+      "name": "forum_create",
+      "label": "Create category",
+      "icon": "add",
+      "style": "primary"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "Forum categories",
+    "children": [
+     {
+      "$": "field",
+      "name": "forums",
+      "$type": "people",
+      "empty_title": "No categories yet",
+      "empty": "Create a category above. Visitors can start topics in it."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Files",
+  "icon": "photo_library",
+  "children": [
+   {
+    "$": "group",
+    "name": "Add",
+    "children": [
+     {
+      "$": "action",
+      "name": "share_photos",
+      "label": "Add photos",
+      "icon": "add_photo_alternate",
+      "style": "primary"
+     },
+     {
+      "$": "action",
+      "name": "share_music",
+      "label": "Add music",
+      "icon": "library_music"
+     },
+     {
+      "$": "action",
+      "name": "share_files",
+      "label": "Add documents",
+      "icon": "upload_file"
+     }
+    ]
+   },
+   {
+    "$": "group",
+    "name": "Shared on your page",
+    "children": [
+     {
+      "$": "field",
+      "name": "shares",
+      "$type": "people",
+      "empty_title": "Nothing shared yet",
+      "empty": "Add photos, music or documents above. Each album appears on your page."
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "$": "screen",
   "name": "Edit",
   "icon": "edit",
   "children": [
@@ -82,7 +263,7 @@
       "$type": "bool",
       "label": "Writing",
       "default": true,
-      "tip": "Your posts, written in Blog",
+      "tip": "Your posts, from the Writing tab",
       "apply": "on_blog_apply"
      },
      {
@@ -91,7 +272,7 @@
       "$type": "bool",
       "label": "Forum",
       "default": true,
-      "tip": "The forum your phone hosts, from Forum",
+      "tip": "Your forum categories, from the Rooms tab",
       "apply": "on_forum_apply"
      },
      {
@@ -100,7 +281,7 @@
       "$type": "bool",
       "label": "Chat",
       "default": true,
-      "tip": "The chat rooms your phone hosts, from Chat",
+      "tip": "Your chat rooms, from the Rooms tab",
       "apply": "on_chat_apply"
      },
      {
@@ -109,7 +290,7 @@
       "$type": "bool",
       "label": "Files",
       "default": true,
-      "tip": "The folders you share, from Collections",
+      "tip": "Your photos, music and documents, from the Files tab",
       "apply": "on_files_apply"
      },
      {
