@@ -341,8 +341,9 @@ static void snack(const char *t) {
     say(g_out);
 }
 
-/* A list of rows ($type "people"): begin, rows, end. */
-static int g_rows, g_btns;
+/* A list of rows ($type "people"): begin, rows, end. g_chev: the rows open
+ * something (a chevron at their end). */
+static int g_rows, g_btns, g_chev;
 static void l_begin(const char *field, const char *title) {
     s_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
     s_cat(g_out, field, sizeof g_out);
@@ -361,7 +362,8 @@ static void l_row(const char *id, const char *title, const char *sub, const char
     jesc(g_out, sizeof g_out, sub);
     s_cat(g_out, "\",\"icon\":\"", sizeof g_out);
     s_cat(g_out, icon, sizeof g_out);
-    s_cat(g_out, "\",\"tint\":\"blue\",\"buttons\":[", sizeof g_out);
+    s_cat(g_out, g_chev ? "\",\"tint\":\"blue\",\"chevron\":true,\"buttons\":["
+                        : "\",\"tint\":\"blue\",\"buttons\":[", sizeof g_out);
     g_btns = 0;
 }
 static void l_btn(const char *icon, const char *action, const char *tip) {
@@ -577,14 +579,6 @@ static void when(const char *ts, char *out, unsigned cap) {
     char t[6] = { ts[11], ts[12], ':', ts[14], ts[15], 0 };
     s_cat(out, t, cap); s_cat(out, " UTC", cap);
 }
-/* The first line of a text, at most [max] bytes, for a list row. */
-static void first_line(const char *in, char *out, unsigned cap, unsigned max) {
-    unsigned o = 0;
-    for (const char *p = in; *p && !is_ls(p) && *p != '\n' && o + 4 < cap && o < max; p++)
-        out[o++] = *p;
-    out[o] = 0;
-    if (o == max) s_cat(out, "…", cap);
-}
 /* A title as the wire's one word: lower case, letters and digits, dashes. */
 static void slug_of(const char *t, char *out, unsigned cap) {
     unsigned o = 0; int dash = 0;
@@ -665,30 +659,176 @@ static int listed_id(int listed, const char *id) {
     }
     return 0;
 }
+/* ── The blog: the list, a post, writing ─────────────────────────────── */
+/* What is open: 0 the list, 1 a post, 2 writing. */
+static int g_view;
+static char g_read_id[16], g_read_slug[48];
+/* The post being edited ("" a new one): its id and its name on the wire. */
+static char g_edit_id[16], g_edit_slug[48];
+/* The post just published, whole, until the archive lists it. */
+static char g_last_id[16], g_last_slug[48], g_last_ts[24];
+static char g_last_m[6144];
+
+/* The wire's separators back to newlines (4.11 "Lines"): U+2029 an empty
+ * line, U+2028 a line break. What the editor and the reader take. */
+static void wire_unlines(const char *in, char *out, unsigned cap) {
+    unsigned o = 0;
+    for (const char *p = in; *p && o + 3 < cap; ) {
+        if (is_ls(p)) {
+            int para = (unsigned char)p[2] == 0xA9;
+            out[o++] = '\n';
+            if (para) out[o++] = '\n';
+            p += 3;
+            continue;
+        }
+        out[o++] = *p++;
+    }
+    out[o] = 0;
+}
+/* A post's own title, its first line `# Title` (18.1: a title in other
+ * words than the slug is a heading on the first line); the text after it. */
+static const char *split_title(const char *md, char *title, unsigned cap) {
+    title[0] = 0;
+    if (md[0] != '#' || md[1] != ' ') return md;
+    const char *p = md + 2;
+    unsigned o = 0;
+    while (*p && *p != '\n' && o + 1 < cap) title[o++] = *p++;
+    title[o] = 0;
+    while (*p && *p != '\n') p++;
+    while (*p == '\n') p++;
+    return p;
+}
+/* The words of a text without its marks, at most [max] bytes, for a row. */
+static void excerpt(const char *md, char *out, unsigned cap, unsigned max) {
+    unsigned o = 0;
+    int sp = 0;
+    const char *p = md;
+    while (*p && o + 4 < cap && (o < max || ((unsigned char)*p & 0xC0) == 0x80)) {
+        if (p == md || p[-1] == '\n') {          /* a line's block marks */
+            while (*p == '#') p++;
+            if (*p == '>') p++;
+            if ((*p == '-' || *p == '*' || *p == '+') && p[1] == ' ') p++;
+            const char *d = p;
+            while (*d >= '0' && *d <= '9') d++;
+            if (d > p && *d == '.' && d[1] == ' ') p = d + 1;
+            if (p[0] == '-' && p[1] == '-' && p[2] == '-') { while (*p && *p != '\n') p++; continue; }
+        }
+        if (*p == '!' && p[1] == '[') {           /* a picture */
+            const char *e = p;
+            while (*e && *e != ')' && *e != '\n') e++;
+            p = *e == ')' ? e + 1 : e;
+            continue;
+        }
+        if (*p == ']' && p[1] == '(') {           /* a link's address */
+            while (*p && *p != ')' && *p != '\n') p++;
+            if (*p == ')') p++;
+            continue;
+        }
+        if (*p == '*' || *p == '_' || *p == '`' || *p == '~' || *p == '[') { p++; continue; }
+        if (*p == '\n' || *p == ' ' || *p == '\t') {
+            if (o && !sp) { out[o++] = ' '; sp = 1; }
+            p++;
+            continue;
+        }
+        out[o++] = *p++;
+        sp = 0;
+    }
+    while (o && out[o - 1] == ' ') o--;
+    out[o] = 0;
+    if (*p && o >= max) s_cat(out, "…", cap);
+}
+static unsigned count_words(const char *t) {
+    unsigned n = 0;
+    int in = 0;
+    for (; *t; t++) {
+        int w = !(*t == ' ' || *t == '\n' || *t == '\t' || *t == '#' || *t == '-' || *t == '>');
+        if (w && !in) n++;
+        in = w;
+    }
+    return n;
+}
+/* Our own copy of what we published, kept until the post is withdrawn or
+ * replaced: a post the archive does not list (yet) still opens and edits.
+ * kv "p:<id>" = name, tab, time, tab, text. */
+static void own_key(const char *id, char *k) { s_cpy(k, "p:", 16); s_cat(k, id, 16); }
+static void own_keep(const char *id, const char *slug, const char *ts, const char *md) {
+    static char v[6400];
+    char k[16];
+    own_key(id, k);
+    s_cpy(v, slug, sizeof v); s_cat(v, "\t", sizeof v);
+    s_cat(v, ts, sizeof v); s_cat(v, "\t", sizeof v);
+    s_cat(v, md, sizeof v);
+    hal_kv_set(k, s_len(k), v, s_len(v));
+}
+static void own_drop(const char *id) {
+    char k[16];
+    own_key(id, k);
+    hal_kv_delete(k, s_len(k));
+}
+static int own_get(const char *id, char *md, unsigned cap, char *slug, char *ts) {
+    static char v[6400];
+    char k[16];
+    own_key(id, k);
+    int n = (int)hal_kv_get(k, s_len(k), v, sizeof v - 1);
+    if (n <= 0) return 0;
+    v[n] = 0;
+    fresh_field(v, 0, slug, 48);
+    fresh_field(v, 1, ts, 24);
+    const char *p = v;
+    for (int t = 0; t < 2 && *p; p++) if (*p == '\t') t++;
+    s_cpy(md, p, cap);
+    return 1;
+}
+/* A published post by its id: its text with newlines, its name, its time. */
+static int find_post(const char *id, char *md, unsigned cap, char *slug, char *ts) {
+    static char m[6144];
+    if (g_last_id[0] && s_eq(g_last_id, id)) {
+        s_cpy(md, g_last_m, cap);
+        s_cpy(slug, g_last_slug, 48);
+        s_cpy(ts, g_last_ts, 24);
+        return 1;
+    }
+    if (history("blog", 80)) {
+        for (const char *r = row_next(g_buf); r; r = row_next(json_skip(r))) {
+            char rid[7];
+            if (!wparts_whole(g_buf, r, m, sizeof m, rid) || !s_eq(rid, id)) continue;
+            slug[0] = 0; pkt_get(r, "title", slug, 48);
+            ts[0] = 0; pkt_get(r, "ts", ts, 24);
+            wire_unlines(m, md, cap);
+            return 1;
+        }
+    }
+    return own_get(id, md, cap, slug, ts);
+}
 static void draw_posts(void) {
+    g_chev = 1;
     l_begin("posts", "");
     int listed = history("blog", 80);
     /* What was just published and the archive does not list yet, first;
-     * a line the archive lists now, or that was deleted, is let go. */
-    static char ids[512];
+     * a line the archive lists now, or that was deleted, is let go. A post
+     * edited under the same name is listed once, newest (18.1). */
+    static char ids[512], seen[2048];
     ids[0] = 0;
+    seen[0] = 0;
     for (const char *p = g_fresh; *p; ) {
         const char *e = p;
         while (*e && *e != '\n') e++;
-        char id[16], ts[24], t[64], line[140], w[40], sub[200];
+        char id[16], ts[24], t[160], line[160], w[40], sub[220], slug[48];
         fresh_field(p, 0, id, sizeof id);
         fresh_field(p, 1, ts, sizeof ts);
         fresh_field(p, 2, t, sizeof t);
         fresh_field(p, 3, line, sizeof line);
+        slug_of(t, slug, sizeof slug);
         if (listed_id(listed, id) || in_ids(g_gone, id)) {
             s_cat(ids, id, sizeof ids);
             s_cat(ids, ",", sizeof ids);
-        } else if (id[0]) {
+        } else if (id[0] && !in_ids(seen, slug)) {
+            s_cat(seen, slug, sizeof seen);
+            s_cat(seen, ",", sizeof seen);
             when(ts, w, sizeof w);
             s_cpy(sub, w, sizeof sub);
             if (line[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, line, sizeof sub); }
             l_row(id, t, sub, "article");
-            l_btn("delete", "posts_remove", "Delete");
             l_row_end();
         }
         p = *e ? e + 1 : e;
@@ -707,26 +847,30 @@ static void draw_posts(void) {
     if (listed) {
         int n = 0;
         for (const char *r = row_next(g_buf); r && n < 40; r = row_next(json_skip(r))) {
-            char rem[12], id[7], ts[24], w[40], t[120], line[140], sub[200], words_t[128];
-            static char m[2400];
+            char rem[12], id[7], ts[24], w[40], t[48], line[160], sub[220], title[160];
+            static char m[6144], md[6144];
             if (pkt_get(r, "remove", rem, sizeof rem) || pkt_get(r, "d", rem, sizeof rem)) continue;
             if (!pkt_get(r, "title", t, sizeof t) || !t[0] || title_is(r, "home")) continue;
             /* A long post is its parts joined, named by the whole (7.6). */
             if (!wparts_whole(g_buf, r, m, sizeof m, id)) continue;
-            if (withdrawn(id, "blog") || in_ids(g_gone, id)) continue;
+            if (withdrawn(id, "blog") || in_ids(g_gone, id) || in_ids(seen, t)) continue;
+            s_cat(seen, t, sizeof seen);
+            s_cat(seen, ",", sizeof seen);
             ts[0] = 0; pkt_get(r, "ts", ts, sizeof ts);
             when(ts, w, sizeof w);
-            first_line(m, line, sizeof line, 90);
+            wire_unlines(m, md, sizeof md);
+            const char *body = split_title(md, title, sizeof title);
+            if (!title[0]) slug_words(t, title, sizeof title);
+            excerpt(body, line, sizeof line, 110);
             s_cpy(sub, w, sizeof sub);
             if (line[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, line, sizeof sub); }
-            slug_words(t, words_t, sizeof words_t);
-            l_row(id, words_t, sub, "article");
-            l_btn("delete", "posts_remove", "Delete");
+            l_row(id, title, sub, "article");
             l_row_end();
             n++;
         }
     }
     l_end();
+    g_chev = 0;
 }
 
 /* ── The rooms and files panels: this device's station's rooms ──────────── */
@@ -966,18 +1110,196 @@ static int send_post(const char *fail, char *id, unsigned cap) {
     if (!n || hal_xprs_send(g_post, n, id, cap) != 0) { snack(fail); return 0; }
     return 1;
 }
-/* A post's text with its line ends as U+2028, for the wire. */
+/* A post's text for the wire (4.11 "Lines"): an empty line is U+2029, a
+ * line break U+2028, and the spaces around either are dropped. */
 static void wire_lines(const char *in, char *out, unsigned cap) {
     unsigned o = 0;
-    for (const char *p = in; *p && o + 4 < cap; p++) {
-        if (*p == '\r') continue;
-        if (*p == '\n') { out[o++] = '\xE2'; out[o++] = '\x80'; out[o++] = '\xA8'; }
-        else out[o++] = *p;
+    const char *p = in;
+    while (*p && o + 4 < cap) {
+        if (*p == '\r') { p++; continue; }
+        if (*p == '\n') {
+            int n = 0;
+            while (*p == '\n' || *p == '\r' || *p == ' ' || *p == '\t') { if (*p == '\n') n++; p++; }
+            while (o && (out[o - 1] == ' ' || out[o - 1] == '\t')) o--;
+            if (!*p) break;
+            out[o++] = '\xE2'; out[o++] = '\x80'; out[o++] = n > 1 ? '\xA9' : '\xA8';
+            continue;
+        }
+        out[o++] = *p++;
     }
     out[o] = 0;
 }
-static void post_blog(void) {
-    static char title[120], text[6000], words[8192];
+/* Takes a post off the page (r:<id> remove:blog), and off our list now. */
+static int withdraw(const char *id) {
+    char ts[24]; ts_now(ts, sizeof ts);
+    g_post[0] = 0;
+    pkt_put(g_post, sizeof g_post, "t", "blog");
+    pkt_put(g_post, sizeof g_post, "f", g_me);
+    pkt_put(g_post, sizeof g_post, "ts", ts);
+    pkt_put(g_post, sizeof g_post, "r", id);
+    pkt_put(g_post, sizeof g_post, "remove", "blog");
+    if (!send_post("Could not delete it", 0, 0)) return 0;
+    if (!in_ids(g_gone, id)) {
+        if (s_len(g_gone) + s_len(id) + 2 > sizeof g_gone) g_gone[0] = 0;
+        s_cat(g_gone, id, sizeof g_gone);
+        s_cat(g_gone, ",", sizeof g_gone);
+    }
+    fresh_drop(id);
+    fresh_save();
+    own_drop(id);
+    return 1;
+}
+/* Hidden from our list (an edit replaced it), with nothing sent. */
+static void hide_post(const char *id) {
+    if (!id[0] || in_ids(g_gone, id)) return;
+    if (s_len(g_gone) + s_len(id) + 2 > sizeof g_gone) g_gone[0] = 0;
+    s_cat(g_gone, id, sizeof g_gone);
+    s_cat(g_gone, ",", sizeof g_gone);
+    fresh_drop(id);
+    fresh_save();
+    own_drop(id);
+}
+
+/* Every version of a post goes when it is deleted: an edit under the same
+ * name replaced the older text (18.1), and withdrawing only the newest
+ * would let the older one stand again for whoever still holds it. */
+static void withdraw_versions(const char *slug, const char *id) {
+    static char ids[256];
+    ids[0] = 0;
+    if (history("blog", 80)) {
+        for (const char *r = row_next(g_buf); r; r = row_next(json_skip(r))) {
+            char t[48], rem[12], rid[7];
+            static char m[6144];
+            if (pkt_get(r, "remove", rem, sizeof rem)) continue;
+            if (!pkt_get(r, "title", t, sizeof t) || !s_eq(t, slug)) continue;
+            if (!wparts_whole(g_buf, r, m, sizeof m, rid) || s_eq(rid, id)) continue;
+            /* Only hidden from our list (an edit replaced it) is still on the
+             * page for others; already withdrawn is not. */
+            if (in_ids(ids, rid) || withdrawn(rid, "blog") || s_len(ids) + 8 > sizeof ids) continue;
+            s_cat(ids, rid, sizeof ids);
+            s_cat(ids, ",", sizeof ids);
+        }
+    }
+    /* history() refills g_buf, so the ids are gathered first. */
+    for (const char *p = ids; *p; ) {
+        char one[8];
+        unsigned k = 0;
+        while (*p && *p != ',' && k + 1 < sizeof one) one[k++] = *p++;
+        one[k] = 0;
+        if (*p) p++;
+        withdraw(one);
+    }
+}
+
+static void screen_open(const char *name, const char *title) {
+    s_cpy(g_out, "{\"type\":\"ui.screen.open\",\"name\":\"", sizeof g_out);
+    s_cat(g_out, name, sizeof g_out);
+    s_cat(g_out, "\",\"title\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, title);
+    s_cat(g_out, "\"}", sizeof g_out);
+    say(g_out);
+}
+/* The panel's back arrow comes to us as nav_back instead of closing it. */
+static void nav_back_here(const char *title) {
+    s_cpy(g_out, "{\"type\":\"ui.nav\",\"back\":true,\"title\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, title);
+    s_cat(g_out, "\"}", sizeof g_out);
+    say(g_out);
+}
+static void to_list(void) {
+    g_view = 0;
+    draw_posts();
+    screen_open("Posts", "Posts");
+}
+static void open_read(const char *id) {
+    static char md[6144];
+    char slug[48], ts[24], title[160], w[40], meta[96];
+    if (!find_post(id, md, sizeof md, slug, ts)) { snack("That post is not here any more"); return; }
+    const char *body = split_title(md, title, sizeof title);
+    if (!title[0]) slug_words(slug, title, sizeof title);
+    when(ts, w, sizeof w);
+    unsigned words = count_words(body);
+    s_cpy(meta, w, sizeof meta);
+    s_cat(meta, " · ", sizeof meta);
+    num(meta, words, 1, sizeof meta);
+    s_cat(meta, words == 1 ? " word" : " words", sizeof meta);
+    field_text("read_title", title);
+    field_text("read_meta", meta);
+    field_text("read_body", body);
+    s_cpy(g_read_id, id, sizeof g_read_id);
+    s_cpy(g_read_slug, slug, sizeof g_read_slug);
+    g_view = 1;
+    screen_open("Post", "Post");
+    nav_back_here("Post");
+}
+
+/* The draft, kept as typing pauses: edit id, name, title, text (tabs
+ * between; the text last, it holds newlines). One draft, for whichever post
+ * was being written. */
+static char g_draft[8192];
+static void draft_save(void) {
+    static char title[200], text[6000];
+    fld("post_title", title, sizeof title);
+    fld("post_text", text, sizeof text);
+    for (char *c = title; *c; c++) if (*c == '\t' || *c == '\n') *c = ' ';
+    s_cpy(g_draft, g_edit_id, sizeof g_draft);
+    s_cat(g_draft, "\t", sizeof g_draft);
+    s_cat(g_draft, g_edit_slug, sizeof g_draft);
+    s_cat(g_draft, "\t", sizeof g_draft);
+    s_cat(g_draft, title, sizeof g_draft);
+    s_cat(g_draft, "\t", sizeof g_draft);
+    s_cat(g_draft, text, sizeof g_draft);
+    hal_kv_set("draft", 5, g_draft, s_len(g_draft));
+}
+static void draft_clear(void) {
+    g_draft[0] = 0;
+    hal_kv_set("draft", 5, g_draft, 0);
+}
+/* The draft kept for the post [edit_id] ("" a new one); 1 when there is one. */
+static int draft_for(const char *edit_id, char *title, unsigned tcap, char *text, unsigned xcap) {
+    int n = (int)hal_kv_get("draft", 5, g_draft, sizeof g_draft - 1);
+    g_draft[n > 0 ? n : 0] = 0;
+    if (!g_draft[0]) return 0;
+    char id[16];
+    fresh_field(g_draft, 0, id, sizeof id);
+    if (!s_eq(id, edit_id)) return 0;
+    fresh_field(g_draft, 2, title, tcap);
+    const char *p = g_draft;
+    for (int k = 0; k < 3 && *p; p++) if (*p == '\t') k++;
+    s_cpy(text, p, xcap);
+    return title[0] || text[0];
+}
+static void open_write(const char *title, const char *text, const char *nav) {
+    field_text("post_title", title);
+    field_text("post_text", text);
+    g_view = 2;
+    screen_open("Write", nav);
+    nav_back_here(nav);
+}
+static void new_post(void) {
+    static char title[200], text[6000];
+    g_edit_id[0] = 0;
+    g_edit_slug[0] = 0;
+    int had = draft_for("", title, sizeof title, text, sizeof text);
+    if (!had) { title[0] = 0; text[0] = 0; }
+    open_write(title, text, "New post");
+}
+static void edit_post(void) {
+    static char title[200], text[6000], md[6144];
+    s_cpy(g_edit_id, g_read_id, sizeof g_edit_id);
+    s_cpy(g_edit_slug, g_read_slug, sizeof g_edit_slug);
+    if (draft_for(g_edit_id, title, sizeof title, text, sizeof text)) {
+        open_write(title, text, "Edit post");
+        return;
+    }
+    char slug[48], ts[24];
+    if (!find_post(g_edit_id, md, sizeof md, slug, ts)) { snack("That post is not here any more"); return; }
+    const char *body = split_title(md, title, sizeof title);
+    if (!title[0]) slug_words(slug, title, sizeof title);
+    open_write(title, body, "Edit post");
+}
+static void post_publish(void) {
+    static char title[200], text[6000], md[6400], words[8192];
     fld("post_title", title, sizeof title);
     fld("post_text", text, sizeof text);
     trim(title); trim(text);
@@ -986,7 +1308,14 @@ static void post_blog(void) {
     if (!slug[0]) { snack("Give the post a title"); return; }
     if (s_eq(slug, "home")) { snack("That title is taken by your About text"); return; }
     if (!text[0]) { snack("Write the post first"); return; }
-    wire_lines(text, words, sizeof words);
+    /* The title travels as the first line, so it reads in its own words;
+     * the slug names the post, and an edit under the same slug replaces
+     * the old text (18.1). */
+    s_cpy(md, "# ", sizeof md);
+    s_cat(md, title, sizeof md);
+    s_cat(md, "\n\n", sizeof md);
+    s_cat(md, text, sizeof md);
+    wire_lines(md, words, sizeof words);
     char ts[24]; ts_now(ts, sizeof ts);
     g_post[0] = 0;
     pkt_put(g_post, sizeof g_post, "t", "blog");
@@ -996,16 +1325,50 @@ static void post_blog(void) {
     pkt_put(g_post, sizeof g_post, "m", words);
     char id[16];
     if (!send_post("Could not publish: the post is too long", id, sizeof id)) return;
+    int edited = g_edit_id[0] != 0;
+    /* The same name replaces whatever was published under it (18.1): an
+     * older post of that title leaves the list too. */
+    {
+        static char old[512];
+        old[0] = 0;
+        for (const char *p = g_fresh; *p; ) {
+            const char *e = p;
+            while (*e && *e != '\n') e++;
+            char fid[16], ft[160], fs[48];
+            fresh_field(p, 0, fid, sizeof fid);
+            fresh_field(p, 2, ft, sizeof ft);
+            slug_of(ft, fs, sizeof fs);
+            if (fid[0] && s_eq(fs, slug) && !s_eq(fid, g_edit_id) && s_len(old) + 8 < sizeof old) {
+                s_cat(old, fid, sizeof old);
+                s_cat(old, ",", sizeof old);
+            }
+            p = *e ? e + 1 : e;
+        }
+        for (const char *p = old; *p; ) {
+            char one[16];
+            unsigned k = 0;
+            while (*p && *p != ',' && k + 1 < sizeof one) one[k++] = *p++;
+            one[k] = 0;
+            if (*p) p++;
+            hide_post(one);
+        }
+    }
+    if (edited) {
+        /* Renamed: the old name is taken off the page; the same name is
+         * replaced by the new text and only hidden from our list. */
+        if (!s_eq(slug, g_edit_slug)) withdraw(g_edit_id);
+        else hide_post(g_edit_id);
+    }
     if (id[0]) {
         /* Drawn now, newest first, until the archive lists it (the oldest
          * line goes when the list is full). */
-        char line[400], words_t[64], first[100];
-        slug_words(slug, words_t, sizeof words_t);
-        first_line(text, first, sizeof first, 90);
+        char line[400], first[120];
+        excerpt(text, first, sizeof first, 110);
         for (char *c = first; *c; c++) if (*c == '\t') *c = ' ';
+        for (char *c = title; *c; c++) if (*c == '\t') *c = ' ';
         s_cpy(line, id, sizeof line); s_cat(line, "\t", sizeof line);
         s_cat(line, ts, sizeof line); s_cat(line, "\t", sizeof line);
-        s_cat(line, words_t, sizeof line); s_cat(line, "\t", sizeof line);
+        s_cat(line, title, sizeof line); s_cat(line, "\t", sizeof line);
         s_cat(line, first, sizeof line); s_cat(line, "\n", sizeof line);
         while (g_fresh[0] && s_len(g_fresh) + s_len(line) + 1 > sizeof g_fresh) {
             char *e = g_fresh + s_len(g_fresh) - 1;
@@ -1017,29 +1380,20 @@ static void post_blog(void) {
         s_cpy(g_fresh, line, sizeof g_fresh);
         s_cat(g_fresh, was, sizeof g_fresh);
         fresh_save();
+        s_cpy(g_last_id, id, sizeof g_last_id);
+        s_cpy(g_last_slug, slug, sizeof g_last_slug);
+        s_cpy(g_last_ts, ts, sizeof g_last_ts);
+        s_cpy(g_last_m, md, sizeof g_last_m);
+        own_keep(id, slug, ts, md);
     }
+    draft_clear();
+    g_edit_id[0] = 0;
+    g_edit_slug[0] = 0;
     field_text("post_title", "");
     field_text("post_text", "");
-    snack("Published on your page");
-}
-static void withdraw_post(const char *id) {
-    char ts[24]; ts_now(ts, sizeof ts);
-    g_post[0] = 0;
-    pkt_put(g_post, sizeof g_post, "t", "blog");
-    pkt_put(g_post, sizeof g_post, "f", g_me);
-    pkt_put(g_post, sizeof g_post, "ts", ts);
-    pkt_put(g_post, sizeof g_post, "r", id);
-    pkt_put(g_post, sizeof g_post, "remove", "blog");
-    if (!send_post("Could not delete it", 0, 0)) return;
-    /* Gone from the list now, whatever the archive says yet. */
-    if (!in_ids(g_gone, id)) {
-        if (s_len(g_gone) + s_len(id) + 2 > sizeof g_gone) g_gone[0] = 0;
-        s_cat(g_gone, id, sizeof g_gone);
-        s_cat(g_gone, ",", sizeof g_gone);
-    }
-    fresh_drop(id);
-    fresh_save();
-    snack("Post deleted");
+    draw_posts();
+    if (id[0]) open_read(id); else to_list();
+    snack(edited ? "Post updated" : "Published on your page");
 }
 
 /* Our own post is listed once the archive has filed it: core.archive is
@@ -1164,23 +1518,43 @@ static void on_prompt(void) {
     } else if (s_starts(id, "remove:")) {
         room_manage(id + 7, "close");
         snack("Removed");
-    } else if (s_starts(id, "post:")) {
-        await_filed();
-        withdraw_post(id + 5);
-        draw_posts();
     }
 }
 
 static void on_command(const char *cmd) {
     char id[48];
-    if (s_eq(cmd, "post_publish")) { await_filed(); post_blog(); draw_posts(); return; }
-    if (s_eq(cmd, "posts_remove")) {
+    /* The blog: the list (Posts), a post (Post), writing (Write). */
+    if (s_eq(cmd, "post_new")) { new_post(); return; }
+    if (s_eq(cmd, "posts_tap")) {
         fld("posts_id", id, sizeof id);
-        if (id[0]) {
-            char pid[48] = "post:";
-            s_cat(pid, id, sizeof pid);
-            ask(pid, "Delete this post?", "Visitors of your page no longer see it.", "Delete", 0);
+        if (id[0]) open_read(id);
+        return;
+    }
+    if (s_eq(cmd, "read_edit")) { edit_post(); return; }
+    if (s_eq(cmd, "read_delete")) {
+        await_filed();
+        if (withdraw(g_read_id)) {
+            withdraw_versions(g_read_slug, g_read_id);
+            snack("Post deleted");
         }
+        to_list();
+        return;
+    }
+    if (s_eq(cmd, "post_publish")) { await_filed(); post_publish(); return; }
+    if (s_eq(cmd, "draft_save")) { if (g_view == 2) draft_save(); return; }
+    if (s_eq(cmd, "write_discard")) {
+        draft_clear();
+        field_text("post_title", "");
+        field_text("post_text", "");
+        if (g_edit_id[0]) open_read(g_edit_id); else to_list();
+        return;
+    }
+    if (s_eq(cmd, "nav_back")) {
+        if (g_view == 2) {
+            draft_save();
+            if (g_edit_id[0]) { open_read(g_edit_id); return; }
+        }
+        to_list();
         return;
     }
     if (s_eq(cmd, "chat_create")) { room_create("chat"); return; }

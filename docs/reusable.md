@@ -436,3 +436,24 @@ and redraws on `core.station`, subscribed only while on screen. Homepage's
 `kind_in`) with Rename / Make public or private / Remove buttons, and
 `room_button` + `on_prompt` handle them; copy those for any other screen that
 manages the station's rooms.
+
+## A blog in a wapp: list, post, writing panels (homepage/main.c, 2026-12-13)
+
+Homepage's Posts is the pattern for any wapp that publishes writing:
+
+- **Three panels, no tabs.** `Posts` (a menu panel: a `people` list with
+  `"toolbar": true`, rows with `chevron`, a New button), `Post` and `Write`
+  (`"hidden": true`, opened with `ui.screen.open`; `ui.nav {"back":true}`
+  sends the back arrow to the wapp as `nav_back`, which goes up one level).
+- **The editor is the host's** `$type:"markdown"` field (app docs/reusable.md),
+  the reader the same field with `"readonly": true`. The wapp only moves text.
+- **Text helpers** worth copying: `wire_lines` / `wire_unlines` (newlines to
+  and from U+2029/U+2028, 4.11 "Lines"), `split_title` (the title as the first
+  `# ` line, 18.1), `excerpt` (a row's words without the marks),
+  `count_words`, `find_post` (a post by id, its parts joined).
+- **Drafts** in the wapp's kv, saved by the field's `apply` action as typing
+  pauses and on `nav_back`; one draft, keyed by the post being edited.
+- **An edit keeps the slug** so the new text replaces the old (18.1); a new
+  title withdraws the old post (`r:<id> remove:blog`). The list shows each
+  slug once, newest first, and what was just published before the archive
+  lists it (`g_fresh`).

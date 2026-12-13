@@ -31,52 +31,90 @@
   "$": "screen",
   "name": "Posts",
   "icon": "article",
+  "menu": true,
+  "toolbar": true,
+  "tip": "Your writing, newest first",
   "children": [
    {
-    "$": "group",
-    "name": "New post",
-    "children": [
-     {
-      "$": "field",
-      "name": "post_title",
-      "$type": "string",
-      "label": "Title",
-      "hint": "A short title"
-     },
-     {
-      "$": "field",
-      "name": "post_text",
-      "$type": "string",
-      "label": "Text",
-      "multiline": true,
-      "lines": 10,
-      "hint": "**bold**, *italic*, [a link](https://…)"
-     },
-     {
-      "$": "action",
-      "name": "post_publish",
-      "label": "Publish",
-      "icon": "send",
-      "style": "primary"
-     }
-    ]
+    "$": "action",
+    "name": "post_new",
+    "label": "New post",
+    "icon": "edit",
+    "style": "primary"
    },
    {
-    "$": "group",
-    "name": "Your posts",
-    "children": [
-     {
-      "$": "field",
-      "name": "posts",
-      "$type": "people",
-      "empty_title": "No posts yet",
-      "empty": "Write your first post above. It appears on your page under Writing."
-     }
-    ]
+    "$": "field",
+    "name": "posts",
+    "$type": "people",
+    "empty_title": "No posts yet",
+    "empty": "Your posts appear here, newest first, as they read on your page. Tap New post to write one."
    }
-  ],
-  "menu": true,
-  "tip": "Write and manage the posts on your page"
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Post",
+  "icon": "article",
+  "hidden": true,
+  "children": [
+   {
+    "$": "action",
+    "name": "read_edit",
+    "label": "Edit",
+    "icon": "edit"
+   },
+   {
+    "$": "action",
+    "name": "read_delete",
+    "label": "Delete",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Delete this post?",
+    "confirm-text": "Visitors of your page no longer see it."
+   },
+   {
+    "$": "field",
+    "name": "read_body",
+    "$type": "markdown",
+    "readonly": true,
+    "title_field": "read_title",
+    "meta_field": "read_meta"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Write",
+  "icon": "edit",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "post_text",
+    "$type": "markdown",
+    "title_field": "post_title",
+    "title_hint": "Title",
+    "title_heading": true,
+    "hint": "Write your post…",
+    "limit": 1580,
+    "apply": "draft_save"
+   },
+   {
+    "$": "action",
+    "name": "write_discard",
+    "label": "Discard",
+    "confirm": true,
+    "confirm-label": "Discard your changes?",
+    "confirm-text": "What you wrote here is deleted. A published post stays as it is."
+   },
+   {
+    "$": "action",
+    "name": "post_publish",
+    "label": "Publish",
+    "icon": "send",
+    "style": "primary"
+   }
+  ]
  },
  {
   "$": "screen",
