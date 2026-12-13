@@ -118,139 +118,148 @@
  },
  {
   "$": "screen",
-  "name": "Chat rooms and forum",
+  "name": "Chat",
+  "icon": "chat",
+  "menu": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "chat_on",
+    "$type": "bool",
+    "label": "Chat on your page",
+    "apply": "chat_on_apply",
+    "tip": "Visitors of your page can talk with you and with each other."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Forum",
   "icon": "forum",
+  "menu": true,
   "children": [
    {
     "$": "group",
-    "name": "New chat room",
-    "children": [
-     {
-      "$": "field",
-      "name": "chat_name",
-      "$type": "string",
-      "label": "Name",
-      "hint": "Friends, Club, Questions"
-     },
-     {
-      "$": "field",
-      "name": "chat_about",
-      "$type": "string",
-      "label": "Description",
-      "hint": "Optional"
-     },
-     {
-      "$": "action",
-      "name": "chat_create",
-      "label": "Create room",
-      "icon": "add",
-      "style": "primary"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Chat rooms",
-    "children": [
-     {
-      "$": "field",
-      "name": "chats",
-      "$type": "people",
-      "empty_title": "No chat rooms yet",
-      "empty": "Create a room above. Visitors of your page can open it and talk."
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "New forum category",
-    "children": [
-     {
-      "$": "field",
-      "name": "forum_name",
-      "$type": "string",
-      "label": "Name",
-      "hint": "News, Help, Ideas"
-     },
-     {
-      "$": "field",
-      "name": "forum_about",
-      "$type": "string",
-      "label": "Description",
-      "hint": "Optional"
-     },
-     {
-      "$": "action",
-      "name": "forum_create",
-      "label": "Create category",
-      "icon": "add",
-      "style": "primary"
-     }
-    ]
-   },
-   {
-    "$": "group",
-    "name": "Forum categories",
+    "name": "Categories",
     "children": [
      {
       "$": "field",
       "name": "forums",
       "$type": "people",
-      "empty_title": "No categories yet",
-      "empty": "Create a category above. Visitors can start topics in it."
-     }
-    ]
-   }
-  ],
-  "menu": true,
-  "tip": "Create and manage the rooms visitors can join"
- },
- {
-  "$": "screen",
-  "name": "Photos and files",
-  "icon": "photo_library",
-  "children": [
-   {
-    "$": "group",
-    "name": "Add",
-    "children": [
+      "empty": "No categories yet.",
+      "inline": true
+     },
      {
-      "$": "action",
-      "name": "share_photos",
-      "label": "Add photos",
-      "icon": "add_photo_alternate",
-      "style": "primary"
+      "$": "field",
+      "name": "forum_name",
+      "$type": "string",
+      "label": "New category",
+      "hint": "News, Help, Ideas"
      },
      {
       "$": "action",
-      "name": "share_music",
-      "label": "Add music",
-      "icon": "library_music"
-     },
-     {
-      "$": "action",
-      "name": "share_files",
-      "label": "Add documents",
-      "icon": "upload_file"
+      "name": "forum_create",
+      "label": "Add category",
+      "icon": "add"
      }
     ]
    },
    {
     "$": "group",
-    "name": "Shared on your page",
+    "name": "Moderators",
     "children": [
      {
       "$": "field",
-      "name": "shares",
+      "name": "mods",
       "$type": "people",
-      "empty_title": "Nothing shared yet",
-      "empty": "Add photos, music or documents above. Each album appears on your page."
+      "empty": "Only you. Moderators can remove posts in your forum and chat.",
+      "inline": true
+     },
+     {
+      "$": "field",
+      "name": "mod_call",
+      "$type": "string",
+      "label": "Callsign",
+      "hint": "X1ABCD"
+     },
+     {
+      "$": "action",
+      "name": "mod_add",
+      "label": "Invite moderator",
+      "icon": "person_add"
      }
     ]
    }
-  ],
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Photos",
+  "icon": "photo_library",
   "menu": true,
-  "tip": "Share albums, music and documents"
+  "toolbar": true,
+  "children": [
+   {
+    "$": "action",
+    "name": "photos_add",
+    "label": "Add folder",
+    "icon": "create_new_folder",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "photos",
+    "$type": "people",
+    "empty_title": "No photos yet",
+    "empty": "Add a folder of photos or videos. Each folder becomes an album on your page."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Music",
+  "icon": "library_music",
+  "menu": true,
+  "toolbar": true,
+  "children": [
+   {
+    "$": "action",
+    "name": "music_add",
+    "label": "Add folder",
+    "icon": "create_new_folder",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "music",
+    "$type": "people",
+    "empty_title": "No music yet",
+    "empty": "Add a folder of music. Each folder becomes an album on your page."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Files",
+  "icon": "folder",
+  "menu": true,
+  "toolbar": true,
+  "children": [
+   {
+    "$": "action",
+    "name": "files_add",
+    "label": "Add folder",
+    "icon": "create_new_folder",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "files",
+    "$type": "people",
+    "empty_title": "No files yet",
+    "empty": "Add a folder of documents to share them on your page."
+   }
+  ]
  },
  {
   "$": "screen",
@@ -316,7 +325,7 @@
       "$type": "bool",
       "label": "Forum",
       "default": true,
-      "tip": "Your forum categories, from Chat rooms and forum (menu)",
+      "tip": "Your forum categories (menu: Forum)",
       "apply": "on_forum_apply"
      },
      {
@@ -325,7 +334,7 @@
       "$type": "bool",
       "label": "Chat",
       "default": true,
-      "tip": "Your chat rooms, from Chat rooms and forum (menu)",
+      "tip": "The chat (menu: Chat)",
       "apply": "on_chat_apply"
      },
      {
@@ -334,7 +343,7 @@
       "$type": "bool",
       "label": "Files",
       "default": true,
-      "tip": "Your albums, music and documents, from Photos and files (menu)",
+      "tip": "Your photos, music and files (menu)",
       "apply": "on_files_apply"
      },
      {
@@ -386,6 +395,7 @@
   ],
   "menu": true,
   "appbar": true,
-  "tip": "What your page shows"
+  "tip": "What your page shows",
+  "appbar_only": true
  }
 ]

@@ -426,16 +426,24 @@ function; it is twenty lines of plain C).
 
 A wapp makes and changes the rooms of the station on its own device without
 any new verb: `{"type":"station.room","action":"create","kind":"chat"|"forum",
-"name","about","visibility"}` (and `rename` with `room`), `{"type":
-"station.manage","room","action":"public"|"private"|"close"}`, and
-`{"type":"station.share","kind":"gallery"|"music"|"library"}` (the host opens
-the file picker and asks for an album name). It reads them back with
-`hal_station_read {"get":"host"}` (its `call`) then `{"get":"offers","call"}`,
-and redraws on `core.station`, subscribed only while on screen. Homepage's
-`draw_rooms(field, kinds, icon)` lists one kind or several (space-separated,
-`kind_in`) with Rename / Make public or private / Remove buttons, and
-`room_button` + `on_prompt` handle them; copy those for any other screen that
-manages the station's rooms.
+"name","visibility"}` (and `rename` with `room`), `{"type":"station.manage",
+"room","action":"public"|"private"|"close"}`, moderators with
+`{"type":"station.manage","action":"appoint"|"dismiss","member":<call>}`, and
+`{"type":"station.share","kind":"gallery"|"music"|"library","pick":"folder"}`
+(the app's own folder picker, so Android gives a real path; the album takes
+the folder's name; without `pick` the system file picker and a name dialog).
+It reads them back with `hal_station_read {"get":"host"}` (its `call` and
+`moderators`: `[{call, state: mod|invited}]`) then `{"get":"offers","call"}`
+and `{"get":"folders","call","room"}`, and redraws on `core.station`,
+subscribed only while on screen.
+
+Homepage 1.6.0's panels are the pattern: Chat is one room called "Chat",
+behind one switch (`room_of` finds it, `room_create` makes it); Forum lists
+categories (`draw_forums`) with an inline name field, and `draw_mods`;
+Photos / Music / Files list albums (`draw_albums(field, kind, noun, icon)`)
+with one Add folder button. Row actions go in the row's "⋯" menu (`l_menu`
+after `l_row`: labelled entries, never a strip of bare icons); `room_button`
++ `on_prompt` handle them.
 
 ## A blog in a wapp: list, post, writing panels (homepage/main.c, 2026-12-13)
 

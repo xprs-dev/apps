@@ -105,6 +105,7 @@ static char g_follow[600];   /* "X1EFGH, X4PL3M": who is followed */
 static int  g_serving = 1;
 static char g_x3[24];        /* how this device's station is browsed (our callsign) */
 static char g_rooms[32768];  /* the station's offers, as read */
+static char g_mods[2048];    /* its moderators, as the host read says them */
 /* Our own posts drawn at once (architecture.md, "A wapp shows its own
  * action at once"): one line per post just published, "id\tts\ttitle\tline",
  * until the archive lists it; and the ids just deleted, "id,id,". Kept in
@@ -408,6 +409,14 @@ static void read_host(void) {
     const char *s = pkt__member(g_buf, "serving");
     if (s) g_serving = *s == 't';
     pkt__str(pkt__member(g_buf, "call"), g_x3, sizeof g_x3);
+    /* Who moderates the station's rooms, for the Forum panel. */
+    g_mods[0] = 0;
+    const char *m = pkt__member(g_buf, "moderators");
+    if (m) {
+        const char *e = json_skip(m);
+        unsigned len = (unsigned)(e - m);
+        if (len < sizeof g_mods) { for (unsigned i = 0; i < len; i++) g_mods[i] = m[i]; g_mods[len] = 0; }
+    }
 }
 static unsigned num_at(const char *json, const char *key) {
     const char *v = pkt__member(json, key);
@@ -884,91 +893,119 @@ static void read_rooms(void) {
     if (n <= 0) { g_rooms[0] = 0; return; }
     g_rooms[n] = 0;
 }
-/* Whether kind [k] is one of the space-separated [kinds]. */
-static int kind_in(const char *k, const char *kinds) {
-    const char *p = kinds;
-    while (*p) {
-        unsigned i = 0;
-        while (p[i] && p[i] != ' ' && k[i] == p[i]) i++;
-        if ((!p[i] || p[i] == ' ') && !k[i]) return 1;
-        while (*p && *p != ' ') p++;
-        while (*p == ' ') p++;
-    }
-    return 0;
-}
 static int room_private(const char *r) {
     const char *p = pkt__member(r, "private");
     return p && *p == 't';
 }
-static void draw_rooms(const char *field, const char *kinds, const char *icon) {
-    l_begin(field, "");
+/* A row's "⋯" menu: after l_row, instead of buttons. */
+static void l_menu(const char *label, const char *value) {
+    if (g_btns++ == 0) s_cat(g_out, "],\"menu\":[", sizeof g_out);
+    else s_cat(g_out, ",", sizeof g_out);
+    s_cat(g_out, "{\"label\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, label);
+    s_cat(g_out, "\",\"value\":\"", sizeof g_out);
+    s_cat(g_out, value, sizeof g_out);
+    s_cat(g_out, "\"}", sizeof g_out);
+}
+/* The first room of [kind], its callsign into [call] (or ""), and whether
+ * it is private. */
+static int room_of(const char *kind, char *call, unsigned cap) {
+    call[0] = 0;
     const char *a = pkt__member(g_rooms, "rooms");
     if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
-        char k[16], call[24], name[64], about[160], sub[220], act[40];
-        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !kind_in(k, kinds)) continue;
+        char k[16];
+        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !s_eq(k, kind)) continue;
+        if (!pkt__str(pkt__member(r, "call"), call, cap)) continue;
+        return room_private(r);
+    }
+    return 0;
+}
+/* Chat: one room, "Chat", on or off. */
+static void draw_chat(void) {
+    char call[24];
+    room_of("chat", call, sizeof call);
+    field_bool("chat_on", call[0] && g_on[S_CHAT]);
+}
+/* Forum: its categories, each renamed, made private or removed from "⋯". */
+static void draw_forums(void) {
+    l_begin("forums", "");
+    const char *a = pkt__member(g_rooms, "rooms");
+    if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
+        char k[16], call[24], name[64];
+        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !s_eq(k, "forum")) continue;
         if (!pkt__str(pkt__member(r, "call"), call, sizeof call)) continue;
-        name[0] = about[0] = 0;
+        name[0] = 0;
         pkt__str(pkt__member(r, "name"), name, sizeof name);
-        pkt__str(pkt__member(r, "about"), about, sizeof about);
         int priv = room_private(r);
-        s_cpy(sub, priv ? "Private: members only" : "Public: on your page", sizeof sub);
-        /* A shared album wears its kind: photos, music or documents. */
-        const char *ic = s_eq(k, "gallery") ? "photo_library" : s_eq(k, "music") ? "library_music"
-                       : s_eq(k, "library") ? "folder" : icon;
-        if (about[0]) { s_cat(sub, " · ", sizeof sub); s_cat(sub, about, sizeof sub); }
-        /* A shared room says its albums: "Hill walk · 3, Club trip · 12". */
-        if (s_eq(field, "shares")) {
-            static char fb[8192];
-            char q[96] = "{\"get\":\"folders\",\"call\":\"";
-            s_cat(q, g_x3, sizeof q);
-            s_cat(q, "\",\"room\":\"", sizeof q);
-            s_cat(q, call, sizeof q);
-            s_cat(q, "\"}", sizeof q);
-            int n = hal_station_read(q, s_len(q), fb, sizeof fb - 1);
-            const char *fa = n > 0 ? (fb[n] = 0, pkt__member(fb, "folders")) : 0;
-            int k = 0;
-            char alb[200] = "";
-            if (fa) for (const char *x = row_next(fa); x && k < 4; x = row_next(json_skip(x))) {
-                char t[48], c[12] = "";
-                if (!pkt__str(pkt__member(x, "title"), t, sizeof t) || !t[0]) continue;
-                num(c, num_at(x, "count"), 1, sizeof c);
-                if (k) s_cat(alb, ", ", sizeof alb);
-                char tw[48];
-                slug_words(t, tw, sizeof tw);
-                s_cat(alb, tw, sizeof alb);
-                s_cat(alb, " (", sizeof alb);
-                s_cat(alb, c, sizeof alb);
-                s_cat(alb, ")", sizeof alb);
-                k++;
-            }
-            /* The albums first, so a narrow row still shows them. */
-            if (alb[0]) {
-                s_cpy(sub, alb, sizeof sub);
-                s_cat(sub, priv ? " · Private" : " · Public", sizeof sub);
-            }
-        }
-        l_row(call, name[0] ? name : call, sub, ic);
-        if (s_eq(field, "shares")) {
-            /* More of the same kind, into this room. */
-            s_cpy(act, "add_", sizeof act); s_cat(act, k, sizeof act);
-            l_btn("add", act, "Add files");
-        } else {
-            s_cpy(act, field, sizeof act); s_cat(act, "_rename", sizeof act);
-            l_btn("edit", act, "Rename");
-        }
-        s_cpy(act, field, sizeof act); s_cat(act, priv ? "_public" : "_private", sizeof act);
-        l_btn(priv ? "public" : "lock", act, priv ? "Make public" : "Make private");
-        s_cpy(act, field, sizeof act); s_cat(act, "_remove", sizeof act);
-        l_btn("delete", act, "Remove");
+        l_row(call, name[0] ? name : call, priv ? "Members only" : "Everyone", "topic");
+        l_menu("Rename", "forums_rename");
+        l_menu(priv ? "Open to everyone" : "Members only", priv ? "forums_public" : "forums_private");
+        l_menu("Remove", "forums_remove");
         l_row_end();
     }
     l_end();
 }
+/* The station's moderators: they moderate the forum and the chat. */
+static void draw_mods(void) {
+    l_begin("mods", "");
+    if (g_mods[0]) for (const char *r = row_next(g_mods); r; r = row_next(json_skip(r))) {
+        char call[24], st[12];
+        if (!pkt__str(pkt__member(r, "call"), call, sizeof call) || s_eq(call, g_base)) continue;
+        st[0] = 0;
+        pkt__str(pkt__member(r, "state"), st, sizeof st);
+        l_row(call, call, s_eq(st, "invited") ? "Invited, not accepted yet" : "Moderator", "shield_person");
+        l_menu("Remove", "mods_remove");
+        l_row_end();
+    }
+    l_end();
+}
+/* Photos, Music, Files: the albums of that kind, newest room first. */
+static void draw_albums(const char *field, const char *kind, const char *noun, const char *icon) {
+    l_begin(field, "");
+    const char *a = pkt__member(g_rooms, "rooms");
+    if (a) for (const char *r = row_next(a); r; r = row_next(json_skip(r))) {
+        char k[16], call[24];
+        if (!pkt__str(pkt__member(r, "kind"), k, sizeof k) || !s_eq(k, kind)) continue;
+        if (!pkt__str(pkt__member(r, "call"), call, sizeof call)) continue;
+        int priv = room_private(r);
+        static char fb[8192];
+        char q[96] = "{\"get\":\"folders\",\"call\":\"";
+        s_cat(q, g_x3, sizeof q);
+        s_cat(q, "\",\"room\":\"", sizeof q);
+        s_cat(q, call, sizeof q);
+        s_cat(q, "\"}", sizeof q);
+        int n = hal_station_read(q, s_len(q), fb, sizeof fb - 1);
+        const char *fa = n > 0 ? (fb[n] = 0, pkt__member(fb, "folders")) : 0;
+        if (fa) for (const char *x = row_next(fa); x; x = row_next(json_skip(x))) {
+            char t[48], tw[64], c[12] = "", sub[96], id[80];
+            if (!pkt__str(pkt__member(x, "title"), t, sizeof t) || !t[0]) continue;
+            slug_words(t, tw, sizeof tw);
+            num(c, num_at(x, "count"), 1, sizeof c);
+            s_cpy(sub, c, sizeof sub);
+            s_cat(sub, " ", sizeof sub);
+            s_cat(sub, noun, sizeof sub);
+            s_cat(sub, priv ? " · Members only" : " · Everyone", sizeof sub);
+            /* The row names its room: the menu acts on the room. */
+            s_cpy(id, call, sizeof id);
+            l_row(id, tw, sub, icon);
+            char act[24];
+            s_cpy(act, field, sizeof act);
+            s_cat(act, priv ? "_public" : "_private", sizeof act);
+            l_menu(priv ? "Show to everyone" : "Members only", act);
+            l_row_end();
+        }
+    }
+    l_end();
+}
 static void draw_station(void) {
+    read_host();
     read_rooms();
-    draw_rooms("chats", "chat", "chat");
-    draw_rooms("forums", "forum", "topic");
-    draw_rooms("shares", "gallery music library", "folder_shared");
+    draw_chat();
+    draw_forums();
+    draw_mods();
+    draw_albums("photos", "gallery", "items", "photo_library");
+    draw_albums("music", "music", "tracks", "library_music");
+    draw_albums("files", "library", "files", "folder");
 }
 
 static void draw_all(void) {
@@ -1411,24 +1448,41 @@ static void filed_done(void) {
 }
 
 /* ── Rooms and files ──────────────────────────────────────────────────── */
-static void room_create(const char *kind) {
-    char nf[24], af[24], name[64], about[160];
-    s_cpy(nf, kind, sizeof nf); s_cat(nf, "_name", sizeof nf);
-    s_cpy(af, kind, sizeof af); s_cat(af, "_about", sizeof af);
-    fld(nf, name, sizeof name); fld(af, about, sizeof about);
-    trim(name); trim(about);
-    if (!name[0]) { snack("Give it a name first"); return; }
+static void room_create(const char *kind, const char *name) {
     s_cpy(g_out, "{\"type\":\"station.room\",\"action\":\"create\",\"kind\":\"", sizeof g_out);
     s_cat(g_out, kind, sizeof g_out);
     s_cat(g_out, "\",\"name\":\"", sizeof g_out);
     jesc(g_out, sizeof g_out, name);
-    s_cat(g_out, "\",\"about\":\"", sizeof g_out);
-    jesc(g_out, sizeof g_out, about);
     s_cat(g_out, "\",\"visibility\":\"public\"}", sizeof g_out);
     say(g_out);
-    field_text(nf, "");
-    field_text(af, "");
-    snack(s_eq(kind, "forum") ? "Creating the category…" : "Creating the room…");
+}
+static void forum_add(void) {
+    char name[64];
+    fld("forum_name", name, sizeof name);
+    trim(name);
+    if (!name[0]) { snack("Type the category's name first"); return; }
+    room_create("forum", name);
+    field_text("forum_name", "");
+    snack("Category added");
+}
+static void moderator(const char *action, const char *who) {
+    s_cpy(g_out, "{\"type\":\"station.manage\",\"action\":\"", sizeof g_out);
+    s_cat(g_out, action, sizeof g_out);
+    s_cat(g_out, "\",\"member\":\"", sizeof g_out);
+    jesc(g_out, sizeof g_out, who);
+    s_cat(g_out, "\"}", sizeof g_out);
+    say(g_out);
+}
+static void mod_add(void) {
+    char c[24];
+    fld("mod_call", c, sizeof c);
+    trim(c);
+    for (unsigned i = 0; c[i]; i++) c[i] = upper(c[i]);
+    if (!callsign_ok(c)) { snack("Type a callsign, like X1ABCD"); return; }
+    if (s_eq(c, g_base)) { snack("You moderate already"); return; }
+    moderator("appoint", c);
+    field_text("mod_call", "");
+    snack("Invited. They become a moderator when they accept");
 }
 static void room_manage(const char *room, const char *action) {
     s_cpy(g_out, "{\"type\":\"station.manage\",\"room\":\"", sizeof g_out);
@@ -1468,18 +1522,24 @@ static void ask(const char *id, const char *title, const char *body, const char 
     say(g_out);
 }
 static void share(const char *kind) {
-    s_cpy(g_out, "{\"type\":\"station.share\",\"kind\":\"", sizeof g_out);
+    s_cpy(g_out, "{\"type\":\"station.share\",\"pick\":\"folder\",\"kind\":\"", sizeof g_out);
     s_cat(g_out, kind, sizeof g_out);
     s_cat(g_out, "\"}", sizeof g_out);
     say(g_out);
 }
 /* A row button of a rooms list: chats_rename, forums_private, shares_remove … */
 static int room_button(const char *cmd) {
-    static const char *const lists[3] = { "forums", "chats", "shares" };
-    for (int l = 0; l < 3; l++) {
+    static const char *const lists[5] = { "forums", "photos", "music", "files", "mods" };
+    for (int l = 0; l < 5; l++) {
         unsigned n = s_len(lists[l]);
         if (!s_starts(cmd, lists[l]) || cmd[n] != '_') continue;
         const char *act = cmd + n + 1;
+        if (l == 4) {
+            char who[24];
+            fld("mods_id", who, sizeof who);
+            if (who[0] && s_eq(act, "remove")) { moderator("dismiss", who); snack("No longer a moderator"); }
+            return 1;
+        }
         char idf[24], room[24], name[64], id[48], body[200];
         s_cpy(idf, lists[l], sizeof idf); s_cat(idf, "_id", sizeof idf);
         fld(idf, room, sizeof room);
@@ -1493,9 +1553,10 @@ static int room_button(const char *cmd) {
             snack(s_eq(act, "public") ? "Public: shown on your page" : "Private: members only");
         } else if (s_eq(act, "remove")) {
             s_cpy(id, "remove:", sizeof id); s_cat(id, room, sizeof id);
-            s_cpy(body, name, sizeof body);
-            s_cat(body, " is closed and leaves your page.", sizeof body);
-            ask(id, "Remove?", body, "Remove", 0);
+            s_cpy(body, "The category ", sizeof body);
+            s_cat(body, name, sizeof body);
+            s_cat(body, " and its topics leave your page.", sizeof body);
+            ask(id, "Remove the category?", body, "Remove", 0);
         }
         return 1;
     }
@@ -1557,13 +1618,23 @@ static void on_command(const char *cmd) {
         to_list();
         return;
     }
-    if (s_eq(cmd, "chat_create")) { room_create("chat"); return; }
-    if (s_eq(cmd, "forum_create")) { room_create("forum"); return; }
+    if (s_eq(cmd, "chat_on_apply")) {
+        int on = fld_bool("chat_on", 0);
+        char call[24];
+        room_of("chat", call, sizeof call);
+        if (on && !call[0]) room_create("chat", "Chat");
+        g_on[S_CHAT] = on;
+        field_bool(k_field[S_CHAT], on);
+        if (save_page()) snack(on ? "Chat is on your page" : "Chat is off your page");
+        return;
+    }
+    if (s_eq(cmd, "forum_create")) { forum_add(); return; }
+    if (s_eq(cmd, "mod_add")) { mod_add(); return; }
+    if (s_eq(cmd, "photos_add")) { share("gallery"); return; }
+    if (s_eq(cmd, "music_add")) { share("music"); return; }
+    if (s_eq(cmd, "files_add")) { share("library"); return; }
     if (room_button(cmd)) return;
     if (s_eq(cmd, "prompt")) { on_prompt(); return; }
-    if (s_eq(cmd, "share_photos") || s_eq(cmd, "add_gallery")) { share("gallery"); return; }
-    if (s_eq(cmd, "share_music") || s_eq(cmd, "add_music")) { share("music"); return; }
-    if (s_eq(cmd, "share_files") || s_eq(cmd, "add_library")) { share("library"); return; }
     if (s_eq(cmd, "stats_tap")) {
         fld("stats_id", id, sizeof id);
         if (s_eq(id, "page")) open_link("Your page", g_link);
