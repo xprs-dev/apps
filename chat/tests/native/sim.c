@@ -1316,6 +1316,45 @@ static void t_folders(void){
  * with the request as its first row, and Accept invites them. Reported
  * 2026-11-23: the notification opened nothing and the admin had no way to
  * the request. */
+/* The other half of a request (10.3): the person who asked is let in by the
+ * admin's yes without a second question, and the admin, who could miss a
+ * grey line, finds the group badged and is asked on opening it. */
+static void t_join_request_answered(void){
+  printf("a request answered -- the asker is in at once, the admin cannot miss it\n");
+  reset_world();
+  int A=add_node("X1ANNA"); int Z=add_node("X1ZOEY");
+  grp_t* g=add_group("X5LETS","Let me in");
+  group_put(g,"X1ANNA","admin");
+  /* Zoey writes; she is no member, so the words become her request. */
+  cap_clear(); send(Z,"#X5LETS","may I join");
+  CHECK(cap_contains("xgask:#X5LETS"));
+  cap_clear(); ui(Z,"{\"command\":\"prompt\",\"prompt_id\":\"xgask:#X5LETS\"}");
+  CHECK(cap_contains("Your request to join was sent"));
+  /* The admin hears it as a request: badged, and asked when the room opens. */
+  char row[1400], tagged[1500];
+  msg_packet(row,sizeof row,"X1ZOEY","X5LETS","global","q20001","may I join");
+  snprintf(tagged,sizeof tagged,"{\"request\":true,%s",row+1);
+  enqueue(A,"xprs.message",tagged);
+  cap_clear(); pump(A);
+  { const char* u=cap_last("ui.convo.upsert");
+    CHECK(u && strstr(u,"#X5LETS") && !strstr(u,"\"unread\":0")); }
+  cap_clear(); open_room(A,"#X5LETS");
+  CHECK(cap_contains("xgreq:#X5LETS|X1ZOEY"));
+  ui(A,"{\"command\":\"prompt\",\"prompt_id\":\"xgreq:#X5LETS|X1ZOEY\",\"prompt_value\":\"yes\"}");
+  CHECK(!strcmp(grp_role(g,"X1ZOEY"),"invited"));
+  /* Zoey's station hears the invitation: she asked, so she is in. */
+  cap_clear(); pump(Z);
+  CHECK(!strcmp(grp_role(g,"X1ZOEY"),"member"));
+  CHECK(cap_contains("request to join was accepted"));
+  CHECK(!cap_contains("xgjoin:#X5LETS"));
+  /* Somebody invited without asking is still asked. */
+  int Y=add_node("X1YVES");
+  ui(A,"{\"command\":\"prompt\",\"prompt_id\":\"xgreq:#X5LETS|X1YVES\",\"prompt_value\":\"yes\"}");
+  cap_clear(); pump(Y);
+  CHECK(!strcmp(grp_role(g,"X1YVES"),"invited"));
+  (void)A;
+}
+
 static void t_join_request(void){
   printf("a request to join -- the notification opens the member list\n");
   reset_world();
@@ -1437,6 +1476,7 @@ int main(void){
   t_edits();
   t_moderation();
   t_join_request();
+  t_join_request_answered();
 
   printf("\nsim: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

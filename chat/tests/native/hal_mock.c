@@ -208,7 +208,7 @@ static int mock_is_foreign(const char* to,uint32_t tl){ if(tl!=10||to[0]!='M'||(
  * core was ASKED to send is kept (JSON form) in g_last_wire, and the
  * core's "not a member" (mock_set_send_rc(-2)) is answered for a group. */
 void mock_og_note(const char* to,uint32_t tl);
-int32_t hal_xprs_message(const char* to,uint32_t tl,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap){ if(g_hk_message) return g_hk_message(to,tl,t,l,priv,id,cap); if(tl>=2&&to[0]=='X'&&to[1]=='1'&&l>20&&strstr(t,"moderator")) mock_og_note(to,tl); int grp=tl>=2&&to[0]=='X'&&to[1]=='5'; if(grp&&g_send_rc) return g_send_rc; if(grp){ char d[64],m[1200]; snprintf(d,sizeof d,"%.*s",(int)tl,to); snprintf(m,sizeof m,"%.*s",(int)l,t); note_packet("message",d,"",m); } int fx=mock_is_foreign(to,tl); if(fx&&priv) return -3; snprintf(id,cap,"m%05d",++g_bcast_n); return fx?3:(priv?1:2); }
+int32_t hal_xprs_message(const char* to,uint32_t tl,const char* t,uint32_t l,uint32_t priv,char* id,uint32_t cap){ if(g_hk_message) return g_hk_message(to,tl,t,l,priv,id,cap); if(tl>=2&&to[0]=='X'&&to[1]=='1'&&l>20&&strstr(t,"moderator")) mock_og_note(to,tl); int grp=tl>=2&&to[0]=='X'&&to[1]=='5'; if(grp&&g_send_rc){ if(g_send_rc==4&&id&&cap>=7) snprintf(id,cap,"h%05d",++g_bcast_n); return g_send_rc; } if(grp){ char d[64],m[1200]; snprintf(d,sizeof d,"%.*s",(int)tl,to); snprintf(m,sizeof m,"%.*s",(int)l,t); note_packet("message",d,"",m); } int fx=mock_is_foreign(to,tl); if(fx&&priv) return -3; snprintf(id,cap,"m%05d",++g_bcast_n); return fx?3:(priv?1:2); }
 static char g_bcast_scope[16];
 /* The scope the wapp asked for on the last broadcast. 13.11 makes this the
  * only difference between the two broadcast rooms, so a test has to see it. */

@@ -249,5 +249,9 @@
   "notify.mentioned": "te mencionó",
   "notify.in": "en",
   "msg.mentions_muted": "menciones silenciadas",
-  "msg.mentions_unmuted": "las menciones vuelven a avisar"
+  "msg.mentions_unmuted": "las menciones vuelven a avisar",
+  "msg.request_accepted": "Tu solicitud para unirte fue aceptada. Ahora eres miembro.",
+  "msg.held_not_member": "No enviado: no eres miembro de este grupo. Pide unirte y el administrador o un moderador puede admitirte.",
+  "prompt.req_body_now": "Pide unirse. Aceptar le deja entrar.",
+  "label.req_tag": "Responder"
 }

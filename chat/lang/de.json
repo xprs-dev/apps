@@ -249,5 +249,9 @@
   "notify.mentioned": "hat dich erwähnt",
   "notify.in": "in",
   "msg.mentions_muted": "Erwähnungen stumm",
-  "msg.mentions_unmuted": "Erwähnungen melden sich wieder"
+  "msg.mentions_unmuted": "Erwähnungen melden sich wieder",
+  "msg.request_accepted": "Ihre Beitrittsanfrage wurde angenommen. Sie sind jetzt Mitglied.",
+  "msg.held_not_member": "Nicht gesendet: Sie sind kein Mitglied dieser Gruppe. Bitten Sie um Beitritt, dann kann der Admin oder ein Moderator Sie aufnehmen.",
+  "prompt.req_body_now": "Bittet um Beitritt. Annehmen nimmt die Person auf.",
+  "label.req_tag": "Antworten"
 }

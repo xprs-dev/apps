@@ -163,6 +163,8 @@ int room_no_post(const char *id);
 /* State [id]'s row to the host again, after something on it changed. */
 void room_restate(const char *id);
 void room_bump(const char *id);
+/* One more unread in [id] for something that waits for an answer. */
+void room_unread_add(const char *id);
 void room_bump_idle(const char *id);
 unsigned long long room_max_ts(const char *id);
 

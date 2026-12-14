@@ -249,5 +249,9 @@
   "notify.mentioned": "mencionou-te",
   "notify.in": "em",
   "msg.mentions_muted": "menções silenciadas",
-  "msg.mentions_unmuted": "menções voltam a avisar"
+  "msg.mentions_unmuted": "menções voltam a avisar",
+  "msg.request_accepted": "O seu pedido para entrar foi aceite. Agora é membro.",
+  "msg.held_not_member": "Não enviada: não é membro deste grupo. Peça para entrar e o administrador ou um moderador pode deixá-lo entrar.",
+  "prompt.req_body_now": "Pede para entrar. Aceitar deixa-o entrar.",
+  "label.req_tag": "Responder"
 }

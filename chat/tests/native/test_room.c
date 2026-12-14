@@ -3299,6 +3299,70 @@ TEST(a_store_that_fails_at_start_never_empties_the_chat) {
   hal_db_zx_fail(0);
 }
 
+/* A stranger writing to a private group whose record has not arrived: the
+ * core holds the words for a key that will never come to a non-member (4).
+ * They are taken back and offered as a request to join (10.3), not parked
+ * as "waiting for the key" (Join test B, 2026-12-14). */
+TEST(a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead) {
+  fresh();
+  mock_set_groups("[]");
+  mock_set_send_rc(4);
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5NOKY\",\"rooms_input\":\"please add me\"}");
+  module_handle_event();
+  CHECK(cap_contains("xgask:#X5NOKY"));
+  CHECK(!cap_contains("ui.convo.msg"));
+  CHECK(!cap_contains("has not reached this device"));
+  /* A member still waits for the key, as before. */
+  member_of("X5NOKY");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5NOKY\"}");
+  module_handle_event();
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5NOKY\",\"rooms_input\":\"waiting words\"}");
+  module_handle_event();
+  CHECK(cap_contains("has not reached this device"));
+  CHECK(cap_contains("\"status\":\"key\""));
+  mock_set_send_rc(0);
+}
+
+/* The core then learns the record and it does not list us ('notmember'):
+ * the bubble is marked, the room says why, and the words become the ask. */
+TEST(a_held_group_post_from_a_non_member_is_handed_back_as_an_ask) {
+  fresh();
+  member_of("X5NOKY");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5NOKY\"}");
+  module_handle_event();
+  mock_set_send_rc(4);
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#X5NOKY\",\"rooms_input\":\"my held words\"}");
+  module_handle_event();
+  mock_set_send_rc(0);
+  const char *b = 0;
+  for (int i = 0; i < cap_n(); i++)
+    if (strstr(cap_nth(i), "ui.convo.msg") && strstr(cap_nth(i), "my held words")) b = cap_nth(i);
+  char mid[16] = "";
+  { const char *k = b ? strstr(b, "\"mid\":\"") : 0;
+    if (k) { k += 7; int i = 0; while (k[i] && k[i] != '"' && i < 15) { mid[i] = k[i]; i++; } mid[i] = 0; } }
+  CHECK(mid[0]);
+  /* The record arrived: we were never in it. */
+  mock_set_groups("[]");
+  event_push("core.groups", "{}"); module_handle_event();
+  cap_clear();
+  char ev[200];
+  snprintf(ev, sizeof ev, "{\"id\":\"%s\",\"peer\":\"X5NOKY\",\"state\":\"notmember\"}", mid);
+  event_push("xprs.status.tx", ev);
+  module_handle_event();
+  CHECK(cap_contains("\"status\":\"expired\""));
+  CHECK(cap_contains("Not sent: you are not a member"));
+  CHECK(cap_contains("xgask:#X5NOKY"));
+  /* Yes sends the very words that waited. */
+  cap_clear();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgask:#X5NOKY\"}");
+  module_handle_event();
+  CHECK(cap_contains("Your request to join was sent"));
+  CHECK(strstr(mock_last_post(), "my held words") != 0);
+}
+
 int main(void) {
   run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
@@ -3319,6 +3383,8 @@ int main(void) {
   run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
   run_a_mention_in_a_silenced_private_chat_notifies();
   run_a_store_that_fails_at_start_never_empties_the_chat();
+  run_a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead();
+  run_a_held_group_post_from_a_non_member_is_handed_back_as_an_ask();
   run_the_composer_is_offered_people_and_groups_for_an_at_or_hash_word();
   run_a_bridged_meshtastic_message_carries_its_network_and_relay_path();
   run_the_rooms_by_range_exist_by_default_and_nothing_else();
@@ -3413,3 +3479,4 @@ int main(void) {
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }
+

@@ -44,6 +44,12 @@
   yes to a request go through `invite_into`: one request, one answer for the
   whole group (each roster is its own, XPRS.md 10.2). The web page has the
   same pair (`groupRoot`, `acceptGroup` over `groupTreeOf`).
+- **`req_prompt` / `req_prompt_first` and `asked_set` / `asked_get` in
+  `chat/main.c`**: the one Accept/Decline prompt for a request to join (from
+  the member list, on opening the room, when a request lands in the open
+  room), and the remembered "I asked to join this group", which makes the
+  admin's invitation an automatic join. `room_unread_add` (`room.c`) badges a
+  room for something that waits for an answer, like a message would.
 - **`upcase` in `chat/main.c`**: ASCII letters to uppercase in place, for
   callsigns and group names (uppercase on the wire, typed and linked in any
   case). The same loop is open-coded in chat's member search and prompts;

@@ -986,6 +986,19 @@ void room_bump(const char *id) {
   db_exec(g_idx, "UPDATE rooms SET activity_ts=? WHERE id=? AND activity_ts<?", pj_done(&p));
 }
 
+/* Something in [id] waits for this person's answer (a request to join,
+ * 10.3): counted as unread like a message, so the room is badged on the
+ * rail and in the launcher, not only noted inside it. Not in the open room,
+ * where it is already in front of them. */
+void room_unread_add(const char *id) {
+  if (!room_known(id) || s_eq(g_open, id)) return;
+  pj_t p; pj_init(&p); pj_int(&p, (long long)hal_time_epoch()); pj_str(&p, id);
+  db_exec(g_idx, "UPDATE rooms SET activity_ts=?, closed=0, unread=unread+1 WHERE id=?", pj_done(&p));
+  emit_upsert(id, 1, 0);
+  room_rail();
+  unread_publish();
+}
+
 /* The same for a group room made before this stamp existed: it still has
  * activity 0 and no message. Once stamped it is never touched again. */
 void room_bump_idle(const char *id) {

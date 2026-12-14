@@ -207,6 +207,23 @@ static int xgroup_may_post(const char *call) {
   return s_eq(g_xgroup[i].role, "member") || s_eq(g_xgroup[i].role, "mod") ||
          s_eq(g_xgroup[i].role, "admin");
 }
+static int xgroup_invited(const char *call) {
+  int i = xgroup_find(call);
+  return i >= 0 && s_eq(g_xgroup[i].role, "invited");
+}
+/* The groups this person asked to join (10.3), kept until they are let in:
+ * an invitation to one of them is the answer to their own request, so it is
+ * taken without asking again (26.3.1's accept is still signed and sent). */
+static void asked_set(const char *call, int on) {
+  char k[16] = "ask:"; s_cat(k, call, sizeof(k));
+  if (on) hal_kv_set(k, s_len(k), "1", 1);
+  else hal_kv_delete(k, s_len(k));
+}
+static int asked_get(const char *call) {
+  char k[16] = "ask:"; s_cat(k, call, sizeof(k));
+  char b[4];
+  return hal_kv_get(k, s_len(k), b, 3) >= 1;
+}
 /* What a room is called on the rail. */
 static void room_title(const char *id, char *out, unsigned osz) {
   if (s_eq(id, XROOM_LOCAL)) { s_cpy(out, wtr("room.local", "Local chat"), osz); return; }
@@ -366,6 +383,15 @@ static void join_offer(const char *call, int force) {
   s_cat(m, "\"}", sizeof(m));
   hal_msg_send(m, s_len(m));
 }
+/* An invitation answered without asking (our own request let in): never
+ * offered again this run, though the core may list it as an invitation
+ * until our acceptance is in its record. */
+static void join_quiet(const char *call) {
+  for (int i = 0; i < XGROUP_MAX; i++)
+    if (s_eq(g_join_asked[i], call)) return;
+  for (int i = 0; i < XGROUP_MAX; i++)
+    if (!g_join_asked[i][0]) { s_cpy(g_join_asked[i], call, sizeof(g_join_asked[i])); return; }
+}
 /* The admin asked us to moderate (10.3): once per session, like an
  * invitation; we stay a member whatever the answer. */
 static char g_mod_asked[XGROUP_MAX][8];
@@ -399,9 +425,10 @@ static void xgroup_room(const char *id, const char *t) {
   else if (r == 0) { room_set_title(id, t); room_bump_idle(id); }
 }
 static void sysnote(const char *room, const char *text);
+static void group_join(const char *gid);
 static void xgroups_refresh(void) {
   static char gb[12288];
-  int ask = 0;
+  int ask = 0, let_in = 0;
   int n = hal_xprs_groups(gb, sizeof(gb) - 1);
   if (n <= 0 || n >= (int)sizeof(gb)) return;
   gb[n] = 0;
@@ -474,7 +501,8 @@ static void xgroups_refresh(void) {
       xgroup_room(id, t);
       room_set_hint(id, wtr("room.invited_hint", "Invitation: tap to answer"));
       const char *up = g_xgroup[k].parent;
-      if (!ask && !(up[0] && xgroup_may_post(up))) ask = k + 1;
+      if (!let_in && asked_get(g_xgroup[k].call)) let_in = k + 1;
+      else if (!ask && !(up[0] && xgroup_may_post(up))) ask = k + 1;
     }
     else if (room_known(id)) room_set_title(id, t);
   }
@@ -487,6 +515,16 @@ static void xgroups_refresh(void) {
           : wtr("msg.no_longer_member", "You are no longer a member of this group. New messages are not shown here, and you cannot post."));
   }
   if (moved) room_rail();
+  /* Our own request answered (10.3): the invitation is taken at once. The
+   * mark goes first, so a refusal from the core falls back to the prompt. */
+  if (let_in) {
+    char gid[10] = "#"; s_cat(gid, g_xgroup[let_in - 1].call, sizeof(gid));
+    asked_set(g_xgroup[let_in - 1].call, 0);
+    join_quiet(g_xgroup[let_in - 1].call);
+    sysnote(gid, wtr("msg.request_accepted", "Your request to join was accepted. You are now a member."));
+    group_join(gid);
+    return;
+  }
   if (ask) join_offer(g_xgroup[ask - 1].call, 0);
   else for (int k = 0; k < g_xgroup_n; k++)
     if (g_xgroup[k].mod_offer && s_eq(g_xgroup[k].role, "member")) { mod_offer(g_xgroup[k].call); break; }
@@ -563,6 +601,11 @@ static void group_ask(const char *gid) {
   int32_t form = say(gid, text, "", 0, 0, 0, 0, 4u, mid);
   g_ask_text[0] = 0;
   if (form <= 0) { notify("warning", wtr("msg.could_not_send", "Could not send")); return; }
+  /* Remembered, so the admin's yes lets us in without a second question,
+   * and followed, so the core keeps asking the archivers for the group's
+   * record, where that yes is (26.3.1). */
+  asked_set(gid + 1, 1);
+  open_group_follow(gid, 1);
   sysnote(gid, wtr("msg.ask_sent", "Your request to join was sent to the group's admin and moderators."));
 }
 /* A request heard by this station, which may accept it. */
@@ -570,6 +613,34 @@ static void group_ask(const char *gid) {
 static char g_mp_gid[12];
 static int  g_mp_roster_ok;
 static void push_members_page(int offset, int header, int reset);
+/* Accept or Decline one request to join [gid] (10.3), for whoever may let
+ * people in. The same prompt from the member list, from the room, and when
+ * a request arrives in the room that is open. */
+static void req_prompt(const char *gid, const char *call) {
+  if (!hal_ui_attached() || !xgroup_is(gid) || !xgroup_can_moderate(gid + 1)) return;
+  char m[600] = "{\"type\":\"ui.prompt\",\"id\":\"xgreq:";
+  jesc(m, sizeof(m), gid); s_cat(m, "|", sizeof(m)); jesc(m, sizeof(m), call);
+  s_cat(m, "\",\"title\":\"", sizeof(m)); jesc(m, sizeof(m), call);
+  s_cat(m, "\",\"body\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("prompt.req_body_now", "Asks to join. Accepting lets them in."));
+  s_cat(m, "\",\"chips\":[{\"label\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("label.accept", "Accept"));
+  s_cat(m, "\",\"value\":\"yes\"},{\"label\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("label.decline", "Decline"));
+  s_cat(m, "\",\"value\":\"no\"}]}", sizeof(m));
+  hal_msg_send(m, s_len(m));
+}
+/* The oldest request to join [gid] still unanswered, offered when its room
+ * is opened by somebody who may answer it. */
+static void req_prompt_first(const char *gid) {
+  if (!xgroup_is(gid) || !xgroup_can_moderate(gid + 1)) return;
+  static char rq[3000];
+  if (room_joinreq_list(gid, rq, sizeof(rq)) <= 0) return;
+  const char *cur = rq; char obj[400];
+  if (!next_object(&cur, obj, sizeof(obj))) return;
+  char call[16] = ""; jstr(obj, "call", call, sizeof(call));
+  if (call[0]) req_prompt(gid, call);
+}
 static void join_request_note(const char *gid, const char *from, const char *text,
                               uint64_t ts) {
   if (!from[0] || is_blocked(from)) return;
@@ -589,6 +660,9 @@ static void join_request_note(const char *gid, const char *from, const char *tex
   s_cat(line, text ? text : "", sizeof(line));
   s_cat(line, wtr("msg.asks_join_where", " (answer in Members)"), sizeof(line));
   sysnote(gid, line);
+  /* Badged like a message: a grey line alone was missed (2026-12-14). */
+  room_unread_add(gid);
+  if (s_eq(room_open_id(), gid)) req_prompt(gid, from);
   /* Tapped, it opens the group's member list, where the request is the
    * first row and Accept is one tap (members_open, view_open). It used to
    * open nothing: the admin saw that somebody asked and had no way to it. */
@@ -889,6 +963,16 @@ static void send_message(const char *id, const char *text, const char *parent) {
   char mid[8];
   int32_t rc = say(id, text, parent, 0, 0, 0, 0, room_want(id), mid);
   if (!said(id, text, rc)) return;
+  if (rc == 4 && mid[0] && xgroup_is(id) && !xgroup_may_post(id + 1) &&
+      !xgroup_invited(id + 1)) {
+    /* No key because we are not in the group (its record has not arrived,
+     * or never named us): waiting would wait for ever. The core's held copy
+     * is taken back and the words become a request to join (10.3). */
+    char nid[8] = "";
+    say(id, "", "", 0, 0, mid, 0, 0u, nid);
+    group_refused(id, text);
+    return;
+  }
   if (rc == 4 && mid[0]) {
     /* No key yet: the words wait in the core's outbox and leave sealed when
      * it lands. Never plain. */
@@ -1190,6 +1274,30 @@ static void on_core_packet(const char *topic, const char *row) {
   admit(room, id, "in", from, m, parent, bearer, auth, 0, ts, "", "", 0, obf, path);
 }
 
+/* A group post that waited for the group's record, which then arrived and
+ * does not list us (the core's 'notmember', 26.7): never sent. Its bubble
+ * says so, and the words are offered as a request to join (10.3). */
+static void held_not_member(const char *sid, const char *row) {
+  char peer[16] = ""; jstr(row, "peer", peer, sizeof(peer));
+  char gid[12] = "#"; s_cat(gid, peer[0] == '#' ? peer + 1 : peer, sizeof(gid));
+  static char held[4000], body[BODY_MAX + 1];
+  body[0] = 0;
+  int found = 0;
+  if (room_held(gid, held, sizeof(held)) > 0) {
+    const char *cur = held; static char obj[BODY_MAX + 64];
+    while (next_object(&cur, obj, sizeof(obj))) {
+      char mid[24] = ""; jstr(obj, "mid", mid, sizeof(mid));
+      if (s_eq(mid, sid)) { jstr(obj, "body", body, sizeof(body)); found = 1; break; }
+    }
+  }
+  /* No bubble waits for it here (its words already went as a request):
+   * nothing to say. */
+  if (!found) return;
+  room_status(sid, "expired");
+  if (!xgroup_is(gid)) return;
+  sysnote(gid, wtr("msg.held_not_member", "Not sent: you are not a member of this group. Ask to join, and the admin or a moderator can let you in."));
+  if (s_eq(room_open_id(), gid)) group_refused(gid, body);
+}
 static void on_core_event(const char *topic, const char *row) {
   if (!topic[0] || !row[0]) return;
 
@@ -1206,6 +1314,7 @@ static void on_core_event(const char *topic, const char *row) {
       room_status(nid, state[0] ? state : "sent");
       return;
     }
+    if (s_eq(state, "notmember")) { held_not_member(sid, row); return; }
     room_status(sid, state);
     return;
   }
@@ -1531,6 +1640,8 @@ static void push_members_page(int offset, int header, int reset) {
         s_cat(rows, "\",\"subtitle\":\"", sizeof(rows));
         jesc(rows, sizeof(rows), wtr("label.asks_join", "Asks to join: "));
         jesc(rows, sizeof(rows), body);
+        s_cat(rows, "\",\"tag\":\"", sizeof(rows));
+        jesc(rows, sizeof(rows), wtr("label.req_tag", "Answer"));
         s_cat(rows, "\",\"icon\":\"person_add\"}", sizeof(rows));
       }
     }
@@ -2517,6 +2628,7 @@ static void do_open(const char *buf) {
     push_group_members(convo);
     int i = xgroup_find(convo + 1);
     if (i >= 0 && s_eq(g_xgroup[i].role, "invited")) join_offer(convo + 1, 1);
+    else req_prompt_first(convo);
   }
 }
 
@@ -2893,17 +3005,7 @@ void module_handle_event(void) {
     char id[48] = ""; jstr(buf, "members_id", id, sizeof(id));
     /* Somebody asking to join: let them in, or decline. */
     if (s_pre(id, "req:") && xgroup_is(g_mp_gid) && xgroup_can_moderate(g_mp_gid + 1)) {
-      char m[600] = "{\"type\":\"ui.prompt\",\"id\":\"xgreq:";
-      jesc(m, sizeof(m), g_mp_gid); s_cat(m, "|", sizeof(m)); jesc(m, sizeof(m), id + 4);
-      s_cat(m, "\",\"title\":\"", sizeof(m)); jesc(m, sizeof(m), id + 4);
-      s_cat(m, "\",\"body\":\"", sizeof(m));
-      jesc(m, sizeof(m), wtr("prompt.req_body", "Asks to join. Accepting invites them; they become a member when they say yes."));
-      s_cat(m, "\",\"chips\":[{\"label\":\"", sizeof(m));
-      jesc(m, sizeof(m), wtr("label.accept", "Accept"));
-      s_cat(m, "\",\"value\":\"yes\"},{\"label\":\"", sizeof(m));
-      jesc(m, sizeof(m), wtr("label.decline", "Decline"));
-      s_cat(m, "\",\"value\":\"no\"}]}", sizeof(m));
-      hal_msg_send(m, s_len(m));
+      req_prompt(g_mp_gid, id + 4);
       return;
     }
     /* A member tapped: talk to them. Blocking and the rest live on the

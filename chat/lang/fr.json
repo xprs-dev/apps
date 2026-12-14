@@ -249,5 +249,9 @@
   "notify.mentioned": "vous a mentionné",
   "notify.in": "dans",
   "msg.mentions_muted": "mentions ignorées",
-  "msg.mentions_unmuted": "les mentions notifient à nouveau"
+  "msg.mentions_unmuted": "les mentions notifient à nouveau",
+  "msg.request_accepted": "Votre demande d'adhésion a été acceptée. Vous êtes maintenant membre.",
+  "msg.held_not_member": "Non envoyé : vous n'êtes pas membre de ce groupe. Demandez à rejoindre, l'administrateur ou un modérateur peut vous accepter.",
+  "prompt.req_body_now": "Demande à rejoindre. Accepter le fait entrer.",
+  "label.req_tag": "Répondre"
 }
