@@ -2003,7 +2003,51 @@ static void test_firmware_roads(void)
         command("{\"command\":\"ready\",\"fields\":{}}");
         module_handle_event();
         const char *l = cap_last("ui.people.set");
-        CHECK(l && strstr(l, "through X3PTZM") && !strstr(l, "WiFi network"), "a relayed station reads 'through X3PTZM': %s", l ? l : "");
+        CHECK(l && strstr(l, "\"subtitle\":\"through X3PTZM over WiFi network\""),
+              "a relayed station names the relay and how its copy reached us: %s", l ? l : "");
+        CHECK(l && strstr(l, "\"title\":\"X3POLE (P1)\"") && strstr(l, "\"picture\":\"https://x/p1.jpg\""),
+              "the board its owner named, by the catalogue's name and picture: %s", l ? l : "");
+
+        /* The core knows the road (route) and what each station said it
+         * is (kind:, 15.5): every leg and its network, on the row and on
+         * the station's page. */
+        snprintf(g_station_json, sizeof g_station_json,
+                 "{\"call\":\"X3POLE\",\"kind\":\"station\",\"bearer\":\"lan\",\"bearers\":[\"lan\"],\"agoMs\":3000,"
+                 "\"hops\":1,\"via\":\"X3PTZM\",\"machine\":\"tdeck\","
+                 "\"route\":[{\"call\":\"X3PTZM\",\"over\":\"lan\",\"machine\":\"android\"},"
+                 "{\"call\":\"X3POLE\",\"over\":\"lora\",\"machine\":\"tdeck\"}],"
+                 "\"npub\":\"npub1poleqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
+        cap_clear();
+        command("{\"command\":\"ready\",\"fields\":{}}");
+        module_handle_event();
+        l = cap_last("ui.people.set");
+        CHECK(l && strstr(l, "\"subtitle\":\"through X3PTZM over WiFi network, then LoRa radio\""),
+              "every leg with its network: %s", l ? l : "");
+        CHECK(l && strstr(l, "\"title\":\"X3POLE (T-Deck)\"") && strstr(l, "\"picture\":\"https://x/tdeck.jpg\""),
+              "what the station says it is wins over the owner's old choice: %s", l ? l : "");
+
+        cap_clear();
+        command("{\"command\":\"devices_tap\",\"fields\":{\"devices_id\":\"X3POLE\"}}");
+        command("{\"command\":\"st_station_tap\",\"fields\":{\"st_station_id\":\"signal\"}}");
+        CHECK(cap_count("\"label\":\"This device to X3PTZM (Android phone)\",\"value\":\"WiFi network\"") >= 1
+              && cap_count("\"label\":\"X3PTZM to X3POLE (T-Deck)\",\"value\":\"LoRa radio\"") >= 1,
+              "the road here, leg by leg");
+
+        /* A leg its carrier never described says so, it is not left out. */
+        snprintf(g_station_json, sizeof g_station_json,
+                 "{\"call\":\"X3POLE\",\"kind\":\"station\",\"bearer\":\"ble\",\"bearers\":[\"ble\"],\"agoMs\":3000,"
+                 "\"hops\":2,\"via\":\"X3NEAR\","
+                 "\"route\":[{\"call\":\"X3NEAR\",\"over\":\"ble\",\"machine\":\"server\"},"
+                 "{\"call\":\"X3MIDL\",\"over\":\"ble\"},{\"call\":\"X3POLE\",\"over\":\"\"}],"
+                 "\"npub\":\"npub1poleqpzry9x8gf2tvdw0s3jn54khce6mua7lqpzry9x8gf2tvdw0s3jnqp\"}");
+        cap_clear();
+        command("{\"command\":\"back\",\"fields\":{}}");
+        command("{\"command\":\"back\",\"fields\":{}}");
+        command("{\"command\":\"ready\",\"fields\":{}}");
+        module_handle_event();
+        l = cap_last("ui.people.set");
+        CHECK(l && strstr(l, "through X3NEAR over Bluetooth, X3MIDL over Bluetooth, then a network it did not say"),
+              "two relays, and the leg nobody described: %s", l ? l : "");
     }
 
     g_fwup_json[0] = 0;

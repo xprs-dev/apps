@@ -255,3 +255,13 @@ int32_t hal_flash_state(char *out, uint32_t cap)
     memcpy(out, g_flash_json, n);
     return (int32_t)n;
 }
+
+/* ── what the host runs on: hal_platform ──────────────────────────────── */
+char g_platform[24] = "android";
+uint32_t hal_platform(char *buf, uint32_t buf_len)
+{
+    uint32_t n = (uint32_t)strlen(g_platform);
+    if (n > buf_len) n = buf_len;
+    memcpy(buf, g_platform, n);
+    return n;
+}

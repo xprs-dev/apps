@@ -110,6 +110,12 @@ typedef struct {
 } st_t;
 static int st_nrf(const st_t *s);
 static int only_relayed(st_t *s, char *out, unsigned cap);
+static void machine_of(const st_t *s, int have, char *out, unsigned cap);
+static void machine_words(const char *m, char *out, unsigned cap);
+static const char *machine_picture(const char *m);
+static const char *machine_icon(const char *m);
+static int route_words(char *out, unsigned cap);
+static void route_rows(void);
 
 static st_t g_st[ST_MAX];
 static int  g_nst;
@@ -145,7 +151,7 @@ static char g_out[8192];
 /* The owner's API answers (below, "The owner's station API"), read by the
  * station figures too. */
 static char g_zfor[16], g_znet[1400];
-static char g_host[1536];         /* one hal_xprs_station answer */
+static char g_host[2048];         /* one hal_xprs_station answer */
 static char g_heard[65536];       /* one hal_xprs_stations answer. A busy place
                                    * is far past 16 KB: with 71 stations heard
                                    * (bench, 2026-11-28) the answer did not
@@ -569,7 +575,8 @@ static const char *bearer_name(const char *b)
     if (dv_eq(b, "lan")) return "WiFi network";
     if (dv_eq(b, "wifi")) return "WiFi";
     if (dv_eq(b, "lora")) return "LoRa radio";
-    if (dv_eq(b, "rns") || dv_eq(b, "reticulum")) return "Reticulum";
+    if (dv_eq(b, "rns") || dv_eq(b, "reticulum")) return "Internet (Reticulum)";
+    if (dv_eq(b, "espnow")) return "ESP-NOW";
     return b[0] ? b : "";
 }
 
@@ -1100,7 +1107,7 @@ const char *st_sections(int part)
             }
             int have = host_facts(s);
             unsigned long long agoms = have ? host_num("agoMs") : 0;
-            char sub[128] = "", b[12], fw[24], v[24];
+            char sub[200] = "", b[12], fw[24], v[24];
             /* The figures that tell one station from the next, on the row:
              * how it is heard from here, what it holds, how many it
              * reaches. Opening it is for the rest. */
@@ -1108,17 +1115,21 @@ const char *st_sections(int part)
             if (is_this_device(s)) {
                 dv_cat(sub, "This device", sizeof sub);
             } else {
-                char r[24], bb[12];
+                char r[120], bb[12];
                 int rssi = 0;
                 signal_parts(s, have, r, sizeof r, &rssi);
                 bearer_of(s, have, bb, sizeof bb);
                 dv_cpy(r, bearer_name(bb), sizeof r);
-                /* A copy another station passed on says how that one
-                 * reached us, not this one: name the station instead. */
+                /* A copy another station passed on: every station on the
+                 * road and the network each leg used, as the core knows
+                 * it (route); else the relay and how its copy reached us. */
                 char via[16];
                 if (have && agoms <= 600000ULL && only_relayed(s, via, sizeof via)) {
-                    dv_cpy(r, "through ", sizeof r);
-                    dv_cat(r, via, sizeof r);
+                    if (!route_words(r, sizeof r)) {
+                        dv_cpy(r, "through ", sizeof r);
+                        dv_cat(r, via, sizeof r);
+                        if (bb[0]) { dv_cat(r, " over ", sizeof r); dv_cat(r, bearer_name(bb), sizeof r); }
+                    }
                     rssi = 0;
                 }
                 if (!r[0] || !have) dv_cpy(r, "not heard lately", sizeof r);
@@ -1161,8 +1172,23 @@ const char *st_sections(int part)
             if (pass == 1 && s->crash[0]) tag(tags, sizeof tags, "", "crashed");
             if (has_word(serve, "archive")) tag(tags, sizeof tags, "", dv_eq(s->pol_room, "no") ? "archiver, full" : "archiver");
             tag(tags, sizeof tags, "XPRS ", fw);
-            item_full(s->call, s->nick[0] ? s->nick : s->call, sub, tags,
-                      !is_this_device(s) && (!have || agoms > 600000ULL), bearer_icon(b), "", &first);
+            /* What machine it is, in the title, and the board's picture
+             * from the catalogue the Firmware screen shows: a callsign
+             * alone says nothing to somebody seeing it the first time. */
+            char mach[24], title[96];
+            machine_of(s, have, mach, sizeof mach);
+            dv_cpy(title, s->nick[0] ? s->nick : s->call, sizeof title);
+            if (mach[0]) {
+                char mw[48];
+                machine_words(mach, mw, sizeof mw);
+                dv_cat(title, " (", sizeof title);
+                dv_cat(title, mw, sizeof title);
+                dv_cat(title, ")", sizeof title);
+            }
+            const char *pic = machine_picture(mach);
+            const char *ic = mach[0] && machine_icon(mach)[0] ? machine_icon(mach) : bearer_icon(b);
+            item_full(s->call, title, sub, tags,
+                      !is_this_device(s) && (!have || agoms > 600000ULL), ic, pic, &first);
         }
         if (!first) dv_cat(g_out, "]}", sizeof g_out);
     }
@@ -2196,6 +2222,7 @@ static void push_tile(const char *id)
             det_row("Hops", v);
             dv_json(g_host, "via", via, sizeof via);
             det_row("Through", via[0] ? via : "directly");
+            if (via[0]) route_rows();
             dv_json(g_host, "packets", v, sizeof v);
             det_row("Packets heard", v);
             dv_json(g_host, "sig", v, sizeof v);
@@ -2206,6 +2233,12 @@ static void push_tile(const char *id)
         row_num("Since its last restart", "uptime", s->uptime);
         row_num("Across every restart", "lifetime", s->life);
         det_row("Last reset", dv_eq(s->reset, "unknown") ? "" : s->reset);
+        {
+            char m[24], mw[48];
+            machine_of(s, have, m, sizeof m);
+            if (m[0]) machine_words(m, mw, sizeof mw); else mw[0] = 0;
+            det_row("Machine", mw[0] ? mw : "it has not said");
+        }
         det_section("Firmware");
         fw_of(s, have, v, sizeof v);
         det_row("Runs", v[0] ? v : (s->soft ? "the XPRS app or server" : ""));
@@ -3233,6 +3266,120 @@ static const fboard_t *board_of(const char *id)
     return 0;
 }
 
+/* ── What machine a station is ────────────────────────────────────────
+ * XPRS.md 15.5: a station's own observation says it in kind:, a board by
+ * its catalogue name (heltec-v3), the XPRS program by android, ios, linux,
+ * windows, macos or server; the core hands it over as `machine`. A board
+ * on older firmware has not said: then what its owner's zdiag or Update
+ * page named, and for this device what the host runs on. "" when nothing
+ * is known; nothing is guessed from a callsign. */
+static void st_board(const st_t *s, char *out, unsigned cap);
+static void machine_of(const st_t *s, int have, char *out, unsigned cap)
+{
+    out[0] = 0;
+    if (have) dv_json(g_host, "machine", out, cap);
+    if (!out[0]) st_board(s, out, cap);
+    if (!out[0] && is_this_device(s)) {
+        char pf[24];
+        uint32_t n = hal_platform(pf, sizeof pf - 1);
+        pf[n < sizeof pf ? n : 0] = 0;
+        if (dv_eq(pf, "android")) dv_cpy(out, "android", cap);
+        else if (dv_eq(pf, "linux-desktop")) dv_cpy(out, "linux", cap);
+        else if (dv_eq(pf, "linux-cli")) dv_cpy(out, "server", cap);
+        else if (pf[0] && !dv_eq(pf, "esp32")) dv_cpy(out, pf, cap);
+    }
+}
+
+/* Its name for a person: the catalogue's for a board, plain words for
+ * the program's, else the word as it came. */
+static void machine_words(const char *m, char *out, unsigned cap)
+{
+    const fboard_t *b = board_of(m);
+    if (b && b->name[0]) { dv_cpy(out, b->name, cap); return; }
+    dv_cpy(out, dv_eq(m, "android") ? "Android phone"
+              : dv_eq(m, "ios") ? "iPhone"
+              : dv_eq(m, "linux") ? "Linux computer"
+              : dv_eq(m, "windows") ? "Windows computer"
+              : dv_eq(m, "macos") ? "Mac"
+              : dv_eq(m, "server") ? "XPRS server"
+              : m, cap);
+}
+
+/* The board's picture from the catalogue, "" for anything else. */
+static const char *machine_picture(const char *m)
+{
+    const fboard_t *b = m[0] ? board_of(m) : 0;
+    return b ? b->photo : "";
+}
+
+/* A machine with no picture gets the icon of what it is. */
+static const char *machine_icon(const char *m)
+{
+    if (dv_eq(m, "android") || dv_eq(m, "ios")) return "smartphone";
+    if (dv_eq(m, "linux") || dv_eq(m, "windows") || dv_eq(m, "macos")) return "computer";
+    if (dv_eq(m, "server")) return "dns";
+    return "";
+}
+
+/* The road a relayed station's newest packet took, from the core's
+ * `route` in g_host: one leg per station from here outwards, each with the
+ * network it used ("" when that carrier never said). */
+#define ROUTE_MAX 6
+static int route_read(char calls[][16], char overs[][16], char machs[][24])
+{
+    char leg[160];
+    int k = 0;
+    const char *p = dv_json_arr(g_host, "route");
+    while (p && k < ROUTE_MAX && (p = dv_json_next(p, leg, sizeof leg))) {
+        dv_json(leg, "call", calls[k], 16);
+        dv_json(leg, "over", overs[k], 16);
+        dv_json(leg, "machine", machs[k], 24);
+        for (char *c = overs[k]; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+        k++;
+    }
+    return k;
+}
+
+/* "through X3PTZM over WiFi network, then LoRa radio". 0 when the core
+ * gave no road (an older core), and the row says what it can. */
+static int route_words(char *out, unsigned cap)
+{
+    char calls[ROUTE_MAX][16], overs[ROUTE_MAX][16], machs[ROUTE_MAX][24];
+    int k = route_read(calls, overs, machs);
+    if (k < 2) return 0;
+    dv_cpy(out, "through ", cap);
+    for (int i = 0; i < k - 1; i++) {
+        if (i) dv_cat(out, ", ", cap);
+        dv_cat(out, calls[i], cap);
+        if (overs[i][0]) { dv_cat(out, " over ", cap); dv_cat(out, bearer_name(overs[i]), cap); }
+    }
+    dv_cat(out, ", then ", cap);
+    dv_cat(out, overs[k - 1][0] ? bearer_name(overs[k - 1]) : "a network it did not say", cap);
+    return 1;
+}
+
+/* The same road on the station's page, a row per leg: who, what machine,
+ * over which network. */
+static void route_rows(void)
+{
+    char calls[ROUTE_MAX][16], overs[ROUTE_MAX][16], machs[ROUTE_MAX][24];
+    int k = route_read(calls, overs, machs);
+    if (k < 2) return;
+    det_section("The road here");
+    for (int i = 0; i < k; i++) {
+        char who[96], mw[48];
+        who[0] = 0;
+        if (i == 0) dv_cpy(who, "This device to ", sizeof who);
+        else { dv_cpy(who, calls[i - 1], sizeof who); dv_cat(who, " to ", sizeof who); }
+        dv_cat(who, calls[i], sizeof who);
+        if (machs[i][0]) {
+            machine_words(machs[i], mw, sizeof mw);
+            dv_cat(who, " (", sizeof who); dv_cat(who, mw, sizeof who); dv_cat(who, ")", sizeof who);
+        }
+        det_row(who, overs[i][0] ? bearer_name(overs[i]) : "not said");
+    }
+}
+
 static void fw_board_key(const st_t *s, char *k, unsigned cap);
 /* Which board a station is: what it said (zb:), else what its owner chose
  * on the Update page. "" when neither. */
@@ -4031,6 +4178,7 @@ static void push_flash_all(void)
     dv_cat(k, g_board, sizeof k);
     dv_cat(k, g_fs.runs_version, sizeof k);
     dv_cat(k, g_latest, sizeof k);
+    dv_cat_u(k, (unsigned)g_fs.nbrd, sizeof k);
     if (!dv_eq(k, g_cable_key)) { dv_cpy(g_cable_key, k, sizeof g_cable_key); push_list(); }
     push_device();
     push_pick();
