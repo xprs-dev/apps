@@ -422,6 +422,25 @@ TEST(a_message_for_the_open_room_does_not_count) {
   CHECK(cap_contains("\"unread\":1"));
 }
 
+/* A phone's back to the list says rooms_left (a room is closed, not swapped
+ * for another): what lands in it afterwards counts again (2026-12-14). */
+TEST(a_room_the_host_closed_counts_again) {
+  fresh();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  /* Another room's close changes nothing. */
+  inbox_set("{\"command\":\"rooms_left\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  cap_clear();
+  local_packet("X1PEER", "fff666", "still open", "local");
+  CHECK(cap_contains("\"unread\":0"));
+  inbox_set("{\"command\":\"rooms_left\",\"rooms_convo\":\"#local\"}");
+  module_handle_event();
+  cap_clear();
+  local_packet("X1PEER", "ggg777", "after the host closed it", "local");
+  CHECK(cap_contains("\"unread\":1"));
+}
+
 /* The first frame waits for module_init (the host runs it on the UI isolate),
  * so init draws the chats from the index and leaves the archive catch-up for
  * the first event, which the page sends once the frame is up. */
@@ -3399,6 +3418,7 @@ int main(void) {
   run_own_broadcast_and_its_echo_are_one_bubble();
   run_open_repaints_from_the_database_newest_fifty();
   run_a_message_for_the_open_room_does_not_count();
+  run_a_room_the_host_closed_counts_again();
   run_the_archive_catch_up_waits_for_the_first_event();
   run_a_room_is_drawn_in_the_order_things_were_said();
   run_replay_from_the_archive_is_silent();

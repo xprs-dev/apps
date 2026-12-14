@@ -162,6 +162,7 @@
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"msg 58","time":"10:00","date":"2026-09-04","key":"id0058","mid":"id0058","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"msg 59","time":"10:00","date":"2026-09-04","key":"id0059","mid":"id0059","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"after leaving","time":"10:00","date":"2026-09-04","key":"eee555","mid":"eee555","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
+{"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"after the host closed it","time":"10:00","date":"2026-09-04","key":"ggg777","mid":"ggg777","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"late","time":"22:13","date":"2023-11-14","key":"h10001","mid":"h10001","via":"BLE","auth":"verified","ts":1700000000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"first","time":"10:00","date":"2026-09-04","key":"o2","mid":"o2","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"second","time":"10:01","date":"2026-09-04","key":"o1","mid":"o1","via":"BLE","auth":"verified","ts":1788516060,"backfill":true},

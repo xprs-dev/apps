@@ -2893,6 +2893,14 @@ void module_handle_event(void) {
     if (id[0] && title[0]) { room_set_title(id, title); room_rail(); }
   }
   else if (s_eq(cmd, "nav_back")) { g_search_live = 0; room_left(); }
+  /* The host closed the room on screen (back to the list on a phone). Until
+   * this was said the room stayed "open" here: what landed in it was not
+   * badged and a join request's prompt came up over the list (2026-12-14). */
+  else if (s_eq(cmd, "rooms_left")) {
+    char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
+    if (id[0] == '#') upcase(id);
+    if (id[0] && s_eq(room_open_id(), id)) room_left();
+  }
   else if (s_eq(cmd, "rooms_close") || s_eq(cmd, "conversations_close")) {
     char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
     if (id[0]) room_close(id);
