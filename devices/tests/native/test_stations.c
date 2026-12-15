@@ -255,6 +255,23 @@ static void test_the_core_delivers(void)
     CHECK(cap_count("never said how it ended") >= 1, "taken and never finished is said so");
 }
 
+/* A Save that changes nothing says so under the button, not only in
+ * Answers: on the phone it looked as if Save did nothing (2026-12-15). */
+static void test_save_nothing_says_so(void)
+{
+    cap_clear();
+    command("{\"command\":\"stats\",\"fields\":{}}");
+    char id[7];
+    last_id(id);
+    result(ST, id, "\"code\":\"200\",\"wifi\":\"up\",\"ip\":\"192.168.1.40\",\"ap\":\"off\",\"nick\":\"roof\",\"zone\":\"+01:00\"");
+    cap_clear();
+    int aired = g_aired_n;
+    command("{\"command\":\"station_apply\",\"fields\":{\"nick\":\"\",\"zone\":\"+01:00\",\"hotspot\":\"same\"}}");
+    CHECK(g_aired_n == aired, "nothing to send, nothing aired");
+    const char *n = cap_last("\"field\":\"settings_now\"");
+    CHECK(n && strstr(n, "Nothing to change"), "said under Save: %s", n ? n : "");
+}
+
 static void test_408_restamps_once(void)
 {
     cap_clear();
@@ -2069,6 +2086,7 @@ int main(void)
     test_wifi_long_goes_in_two();
     test_the_core_delivers();
     test_408_restamps_once();
+    test_save_nothing_says_so();
     test_lora_mode();
     test_zdiag();
     test_new_key();

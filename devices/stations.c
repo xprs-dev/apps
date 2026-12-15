@@ -4920,7 +4920,7 @@ void st_command(void)
         /* Reading how it is doing never holds a person's own command back:
          * the ask is given up, and made again the next time the page opens. */
         if (dv_eq(s->pend_what, "zdiag")) done_pending(s);
-        else { log_line(s->call, "Still waiting for its last answer"); return; }
+        else { log_line(s->call, "Still waiting for its last answer"); set_now(s, "Still waiting for its answer to the last change."); return; }
     }
     if (s->pend_id[0]) done_pending(s);
 
@@ -5087,8 +5087,10 @@ void st_command(void)
          * frequency (433.900MHz, or hertz) or `preset` to take the
          * region's own back. The station answers with where it landed. */
         if (freq[0] && !dv_eq(freq, s->freq)) kv_add(&f, "freq", freq);
-        if (!s->mine) log_line(s->call, "Claim it first");
-        else if (!f.n) log_line(s->call, "Nothing to change");
+        /* Said under Save too: a refusal only in Answers left the button
+         * looking dead (2026-12-15, a Save that changed nothing). */
+        if (!s->mine) { log_line(s->call, "Claim it first"); set_now(s, "Claim it first."); }
+        else if (!f.n) { log_line(s->call, "Nothing to change"); set_now(s, "Nothing to change: it already has these settings."); }
         else do_set(s, f.kv, "set");
     } else if (dv_eq(cmd, "identity_apply")) {
         char how[12] = "", nsec[72] = "";
