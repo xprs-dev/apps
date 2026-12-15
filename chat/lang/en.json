@@ -253,5 +253,6 @@
   "msg.request_accepted": "Your request to join was accepted. You are now a member.",
   "msg.held_not_member": "Not sent: you are not a member of this group. Ask to join, and the admin or a moderator can let you in.",
   "prompt.req_body_now": "Asks to join. Accepting lets them in.",
-  "label.req_tag": "Answer"
+  "label.req_tag": "Answer",
+  "preview.you": "You"
 }

@@ -472,6 +472,25 @@ static int has_sub(const char *hay, const char *needle) {
   return 0;
 }
 
+/* The line under a room's name. In a conversation with one peer the room is
+ * already named after them: their words stand alone, and the person's own
+ * read "You: ...". A room of many keeps who said it. (A Telegram group's
+ * words carry their author inside, put there by the bridge.) */
+static void preview_line(char *out, unsigned cap, const char *room,
+                         const char *dir, const char *sender, const char *body) {
+  out[0] = 0;
+  if (room[0] != '#') {
+    if (s_eq(dir, "out")) {
+      s_cpy(out, wtr("preview.you", "You"), cap);
+      s_cat(out, ": ", cap);
+    }
+  } else if (sender[0]) {
+    s_cpy(out, sender, cap);
+    s_cat(out, ": ", cap);
+  }
+  s_cat(out, body, cap);
+}
+
 /* The conversation list's preview line is built from the last message, so it
  * still carries the words that were just corrected or withdrawn. A withdrawn
  * message must leave them nowhere, so the line is rewritten (or emptied) when
@@ -479,10 +498,10 @@ static int has_sub(const char *hay, const char *needle) {
 static void relast(int h, const char *room, const char *mid, const room_view_t *v) {
   static char orow[1300], irow[400];
   static char body[BODY_MAX + 1];
-  char sender[24] = "", last[140] = "";
+  char sender[24] = "", dir[8] = "", last[140] = "";
   { pj_t p; pj_init(&p); pj_str(&p, mid);
-    if (db_query(h, "SELECT sender,body FROM messages WHERE mid=? LIMIT 1", pj_done(&p), orow, sizeof(orow)) <= 0) return; }
-  jstr(orow, "sender", sender, sizeof(sender)); body[0] = 0; jstr(orow, "body", body, sizeof(body));
+    if (db_query(h, "SELECT sender,dir,body FROM messages WHERE mid=? LIMIT 1", pj_done(&p), orow, sizeof(orow)) <= 0) return; }
+  jstr(orow, "sender", sender, sizeof(sender)); jstr(orow, "dir", dir, sizeof(dir)); body[0] = 0; jstr(orow, "body", body, sizeof(body));
   { pj_t p; pj_init(&p); pj_str(&p, room);
     if (db_query(g_idx, "SELECT last_line FROM rooms WHERE id=? LIMIT 1", pj_done(&p), irow, sizeof(irow)) <= 0) return; }
   jstr(irow, "last_line", last, sizeof(last));
@@ -503,9 +522,7 @@ static void relast(int h, const char *room, const char *mid, const room_view_t *
   }
   if (!held) return;
   char now[140] = "";
-  if (!v->deleted) {
-    s_cpy(now, sender, sizeof(now)); s_cat(now, ": ", sizeof(now)); s_cat(now, v->text, sizeof(now));
-  }
+  if (!v->deleted) preview_line(now, sizeof(now), room, dir, sender, v->text);
   pj_t p; pj_init(&p); pj_str(&p, now); pj_str(&p, room);
   db_exec(g_idx, "UPDATE rooms SET last_line=? WHERE id=?", pj_done(&p));
   emit_upsert(room, 0, 0);
@@ -1183,9 +1200,7 @@ int room_admit(const room_msg_t *m0) {
       long long at = (long long)ts < now ? (long long)ts : now;
       if ((long long)ts >= top) {
         char last[128] = "";
-        s_cpy(last, sender, sizeof(last));
-        if (last[0]) s_cat(last, ": ", sizeof(last));
-        s_cat(last, body, sizeof(last));
+        preview_line(last, sizeof(last), m->room, m->dir, sender, body);
         pj_init(&p); pj_str(&p, last); pj_int(&p, at);
         pj_str(&p, m->room); pj_int(&p, at);
         db_exec(g_idx, "UPDATE rooms SET last_line=?, activity_ts=? WHERE id=? AND activity_ts<=?",
@@ -1198,11 +1213,7 @@ int room_admit(const room_msg_t *m0) {
     db_exec(g_idx, "UPDATE rooms SET activity_ts=?, closed=0, unread=unread+? WHERE id=?", pj_done(&p));
   } else {
     char last[128] = "";
-    if (!m->sys) {
-      s_cpy(last, sender, sizeof(last));
-      if (last[0]) s_cat(last, ": ", sizeof(last));
-      s_cat(last, body, sizeof(last));
-    }
+    if (!m->sys) preview_line(last, sizeof(last), m->room, m->dir, sender, body);
     pj_t p; pj_init(&p);
     pj_int(&p, (long long)hal_time_epoch());
     /* One value per placeholder: a system line has no last_line slot. zx

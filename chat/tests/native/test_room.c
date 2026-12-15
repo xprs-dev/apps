@@ -630,12 +630,16 @@ TEST(own_words_from_elsewhere_are_on_my_side) {
   { const char *m = cap_find("ui.convo.msg");
     CHECK(m && strstr(m, "\"dir\":\"out\"")); }
   CHECK(room_known("X1PEER"));
+  /* Under the room's name: mine read "You: ...", never my callsign. */
+  CHECK(cap_contains("\"subtitle\":\"You: on my way\""));
   cap_clear();
   event_push("xprs.message",
     "{\"id\":\"own002\",\"type\":\"message\",\"from\":\"\",\"call\":\"X1PEER\",\"to\":\"\",\"content\":\"see you\",\"title\":\"X1PEER\",\"ts\":1700000060,\"forUs\":true,\"bearer\":\"telegram\"}");
   module_handle_event();
   { const char *m = cap_find("ui.convo.msg");
     CHECK(m && strstr(m, "\"dir\":\"in\"")); }
+  /* Theirs stand alone: the room is already named after them. */
+  CHECK(cap_contains("\"subtitle\":\"see you\""));
 }
 
 TEST(a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart) {
@@ -1365,11 +1369,11 @@ TEST(a_moderator_acts_through_the_core_and_a_member_cannot) {
 TEST(a_withdrawn_message_leaves_its_words_nowhere_not_even_in_the_list_preview) {
   fresh();
   dm("X1PEER", "aaa111", "my bank pin is 4321", 1, "", "", "verified", 1700000000);
-  /* The list preview quotes the last message. */
+  /* The list preview quotes the last message (theirs alone: the room is them). */
   cap_clear();
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"X1PEER\"}");
   module_handle_event();
-  CHECK(cap_contains("\"subtitle\":\"X1PEER: my bank pin is 4321\""));
+  CHECK(cap_contains("\"subtitle\":\"my bank pin is 4321\""));
   /* A correction updates the preview to the words that stand. */
   cap_clear();
   dm("X1PEER", "bbb222", "my pin is a secret", 1, "aaa111", "", "verified", 1700000100);

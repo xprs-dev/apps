@@ -253,5 +253,6 @@
   "msg.request_accepted": "Tu solicitud para unirte fue aceptada. Ahora eres miembro.",
   "msg.held_not_member": "No enviado: no eres miembro de este grupo. Pide unirte y el administrador o un moderador puede admitirte.",
   "prompt.req_body_now": "Pide unirse. Aceptar le deja entrar.",
-  "label.req_tag": "Responder"
+  "label.req_tag": "Responder",
+  "preview.you": "Tú"
 }
