@@ -356,6 +356,46 @@ TEST(an_index_that_lost_the_global_room_gets_it_back) {
   CHECK(room_known("#GLOBAL"));
 }
 
+static void tg_in(const char *chat, const char *id, const char *content, long ts, int history);
+/* A one-to-one whose line an older build wrote as "<sender>: words" reads
+ * the way a new one does after the update: the other person's words alone. */
+TEST(an_old_one_to_one_preview_is_redone_once) {
+  fresh();
+  tg_in("TG555666777", "tg0601", "see you there", 1700000000, 0);
+  module_destroy();
+  { int h = db_open("index.zx");
+    db_exec(h, "UPDATE rooms SET last_line='TG555666777: see you there' WHERE id='TG555666777'", 0);
+    db_exec(h, "DELETE FROM meta WHERE k='preview_v2'", 0);
+    db_close(h); }
+  cap_clear();
+  module_init(); module_handle_event();
+  { int h = db_open("index.zx");
+    static char row[400];
+    CHECK(db_query(h, "SELECT last_line FROM rooms WHERE id='TG555666777' LIMIT 1", 0, row, sizeof row) > 0);
+    CHECK(strstr(row, "\"last_line\":\"see you there\"") != 0);
+    db_close(h); }
+}
+
+TEST(a_group_line_a_folder_wrote_is_given_back_once) {
+  fresh();
+  event_push("xprs.message",
+    "{\"id\":\"tg0901\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG1352835624H57\",\"sig\":\"unsigned\",\"to\":\"\",\"content\":\"Ana: in a topic\",\"r\":\"\",\"title\":\"TG1352835624H57\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"sealed\":false,\"in\":\"TG1352835624H\"}");
+  module_handle_event();
+  module_destroy();
+  /* What one build left: the folder's words as the group's own. */
+  { int h = db_open("index.zx");
+    db_exec(h, "UPDATE rooms SET last_line='Ana: in a topic', activity_ts=1700000000, kids_ts=0, kids_line='' WHERE id='TG1352835624H'", 0);
+    db_exec(h, "DELETE FROM meta WHERE k='kids_v1'", 0);
+    db_close(h); }
+  module_init(); module_handle_event();
+  { int h = db_open("index.zx");
+    static char r[400];
+    CHECK(db_query(h, "SELECT last_line,kids_line FROM rooms WHERE id='TG1352835624H' LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "\"last_line\":\"\"") != 0);
+    CHECK(strstr(r, "\"kids_line\":\"Ana: in a topic\"") != 0);
+    db_close(h); }
+}
+
 TEST(own_broadcast_and_its_echo_are_one_bubble) {
   fresh();
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#LOCAL\",\"rooms_input\":\"from me\"}");
@@ -3069,6 +3109,42 @@ TEST(a_telegram_topic_is_a_folder_under_its_group) {
   CHECK(rail && strstr(rail, "\"id\":\"TG1352835624H\""));
   /* The words land in the folder, not in the group. */
   CHECK(last_msg_in("TG1352835624H57"));
+  /* And the group's row says when and what its newest folder said. */
+  { int h = db_open("index.zx");
+    static char r[400];
+    CHECK(db_query(h, "SELECT last_line,kids_line,kids_ts FROM rooms WHERE id='TG1352835624H' LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "\"kids_line\":\"Ana: in a topic\"") != 0);
+    CHECK(strstr(r, "\"kids_ts\":0") == 0);
+    /* Its own conversation ("General") said nothing: its own line stays. */
+    CHECK(strstr(r, "\"last_line\":\"\"") != 0);
+    db_close(h); }
+  /* The list shows the folder's line, General inside shows its own. */
+  { const char *u = 0;
+    for (int i = 0; i < cap_n(); i++)
+      if (strstr(cap_nth(i), "ui.convo.upsert") && strstr(cap_nth(i), "\"id\":\"TG1352835624H\"")) u = cap_nth(i);
+    CHECK(u && strstr(u, "\"subtitle\":\"Ana: in a topic\"") && strstr(u, "\"ownLine\":\"\""));
+    /* And the rail ranks the group by its folder's word, not at zero. */
+    const char *rail = 0;
+    for (int i = 0; i < cap_n(); i++) if (strstr(cap_nth(i), "ui.rooms.set")) rail = cap_nth(i);
+    const char *g = rail ? strstr(rail, "\"id\":\"TG1352835624H\"") : 0;
+    CHECK(g && !strstr(g, "\"seen\":0,") ); }
+}
+
+/* The same, fetched as history when the group is switched on: the folder
+ * is made and filed under the group, nothing rings. */
+TEST(a_telegram_topic_from_history_is_a_folder_too) {
+  fresh();
+  char row[1400];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"tg0511\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG2392110483H1234\",\"sig\":\"unsigned\",\"to\":\"\",\"content\":\"Ana: earlier\",\"r\":\"\",\"title\":\"TG2392110483H1234\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"sealed\":false,\"history\":true,\"in\":\"TG2392110483H\"}");
+  event_push("xprs.message", row);
+  module_handle_event();
+  const char *rail = 0;
+  for (int i = 0; i < cap_n(); i++)
+    if (strstr(cap_nth(i), "ui.rooms.set")) rail = cap_nth(i);
+  const char *f = rail ? strstr(rail, "\"id\":\"TG2392110483H1234\"") : 0;
+  CHECK(f && strstr(f, "\"parent\":\"TG2392110483H\""));
+  CHECK(rail && strstr(rail, "\"id\":\"TG2392110483H\""));
 }
 
 /* A bridged message wears its network's tag once: the bearer is the same
@@ -3081,6 +3157,13 @@ TEST(a_telegram_message_wears_one_telegram_tag) {
     if (strstr(cap_nth(i), "ui.convo.msg") && strstr(cap_nth(i), "Bem vindos")) m = cap_nth(i);
   CHECK(m && strstr(m, "\"net\":\"Telegram\""));
   CHECK(m && !strstr(m, "\"via\":\"telegram\""));
+  /* No lock: a Telegram chat cannot be sealed, so neither the clear-text
+   * mark on each bubble nor the switch in the composer. */
+  CHECK(m && !strstr(m, "\"plain\":true"));
+  { const char *u = 0;
+    for (int i = 0; i < cap_n(); i++)
+      if (strstr(cap_nth(i), "ui.convo.upsert") && strstr(cap_nth(i), "TG19315837G")) u = cap_nth(i);
+    CHECK(u && strstr(u, "\"sealable\":false") && strstr(u, "\"private\":false")); }
   CHECK(m && !strstr(m, "\"via\":\"Telegram\""));
 }
 
@@ -3548,6 +3631,9 @@ int main(void) {
   run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
   run_a_mention_in_a_silenced_private_chat_notifies();
   run_a_telegram_topic_is_a_folder_under_its_group();
+  run_a_telegram_topic_from_history_is_a_folder_too();
+  run_an_old_one_to_one_preview_is_redone_once();
+  run_a_group_line_a_folder_wrote_is_given_back_once();
   run_a_telegram_message_wears_one_telegram_tag();
   run_telegram_history_is_filed_without_ringing();
   run_a_telegram_notification_says_whom_it_is_from();

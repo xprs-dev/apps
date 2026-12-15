@@ -282,14 +282,19 @@ static const char *via_label(const char *via) {
 /* One row of the index as the host's list row. */
 static void emit_upsert(const char *id, int bump, int select) {
   pj_t p; pj_init(&p); pj_str(&p, id);
-  char row[400];
-  if (db_query(g_idx, "SELECT title,unread,plain,last_line," NOTIFY_ON " AS ntf "
+  static char row[700];
+  if (db_query(g_idx, "SELECT title,unread,plain,last_line,activity_ts,kids_ts,kids_line," NOTIFY_ON " AS ntf "
                       "FROM rooms WHERE id=? LIMIT 1",
                pj_done(&p), row, sizeof(row)) <= 0) return;
-  char title[80], last[140];
+  char title[80], last[140], own[140];
   jstr(row, "title", title, sizeof(title));
   jstr(row, "last_line", last, sizeof(last));
-  char m[700] = "{\"type\":\"ui.convo.upsert\",\"id\":\"";
+  /* A conversation with folders reads, on the list, as its newest folder
+   * does; its own line is said apart, for its "General" inside. */
+  s_cpy(own, last, sizeof(own));
+  int lifted = jint(row, "kids_ts") > jint(row, "activity_ts");
+  if (lifted) jstr(row, "kids_line", last, sizeof(last));
+  char m[1000] = "{\"type\":\"ui.convo.upsert\",\"id\":\"";
   jesc(m, sizeof(m), id);
   s_cat(m, "\",\"title\":\"", sizeof(m)); jesc(m, sizeof(m), title);
   s_cat(m, "\",\"subtitle\":\"", sizeof(m)); jesc(m, sizeof(m), last);
@@ -297,8 +302,12 @@ static void emit_upsert(const char *id, int bump, int select) {
   s_cat(m, "\",\"unread\":", sizeof(m));
   { char nb[16]; u_lltoa((unsigned long long)jint(row, "unread"), nb); s_cat(m, nb, sizeof(m)); }
   s_cat(m, ",\"closed\":false,\"private\":", sizeof(m));
-  /* A group is never sealed (6.3: no single key); a 1:1 is, unless marked. */
-  s_cat(m, (id[0] != '#' && !jint(row, "plain")) ? "true" : "false", sizeof(m));
+  /* A group is never sealed (6.3: no single key); a 1:1 is, unless marked.
+   * A chat on another network (a bridge) cannot be sealed at all: no lock
+   * to offer, and its words go as that network carries them. */
+  int foreign = id[0] != '#' && xprs_network_name(id)[0];
+  s_cat(m, (id[0] != '#' && !foreign && !jint(row, "plain")) ? "true" : "false", sizeof(m));
+  if (foreign) s_cat(m, ",\"sealable\":false", sizeof(m));
   /* Stated on every row: the host draws the switch and drops a notification
    * for a muted room in both engines (ConversationStore.mayNotifyFor). */
   s_cat(m, ",\"muted\":", sizeof(m));
@@ -312,6 +321,12 @@ static void emit_upsert(const char *id, int bump, int select) {
   /* A group closed to new posts takes none from a member (10.4.2): the host
    * shows a note where the message box was. */
   if (room_no_post(id)) s_cat(m, ",\"nopost\":true", sizeof(m));
+  if (jint(row, "kids_ts") > 0) {
+    s_cat(m, ",\"ownLine\":\"", sizeof(m)); jesc(m, sizeof(m), own);
+    s_cat(m, "\",\"ownTs\":", sizeof(m));
+    { char nb[24]; u_lltoa((unsigned long long)jint(row, "activity_ts"), nb); s_cat(m, nb, sizeof(m)); }
+  }
+  (void)lifted;
   if (bump) s_cat(m, ",\"bump\":true", sizeof(m));
   if (select) s_cat(m, ",\"select\":true", sizeof(m));
   s_cat(m, "}", sizeof(m));
@@ -554,7 +569,8 @@ static void emit_view(const char *room, const char *mid, const room_view_t *v) {
   if (v->edited && v->by[0]) { s_cat(m, ",\"by\":\"", sizeof(m)); jesc(m, sizeof(m), v->by); s_cat(m, "\"", sizeof(m)); }
   if (v->deleted) s_cat(m, ",\"deleted\":true", sizeof(m));
   if (v->enc) s_cat(m, ",\"enc\":true", sizeof(m));
-  else if (room[0] != '#') s_cat(m, ",\"plain\":true", sizeof(m));
+  /* Clear text is worth a mark only where sealing was possible. */
+  else if (room[0] != '#' && !xprs_network_name(room)[0]) s_cat(m, ",\"plain\":true", sizeof(m));
   if (v->rid[0]) { s_cat(m, ",\"rid\":\"", sizeof(m)); jesc(m, sizeof(m), v->rid); s_cat(m, "\"", sizeof(m)); }
   if (v->status[0]) { s_cat(m, ",\"status\":\"", sizeof(m)); jesc(m, sizeof(m), v->status); s_cat(m, "\"", sizeof(m)); }
   s_cat(m, "}", sizeof(m));
@@ -637,7 +653,7 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   if (rid && rid[0]) { s_cat(m, ",\"rid\":\"", sizeof(m)); jesc(m, sizeof(m), rid); s_cat(m, "\"", sizeof(m)); }
   if (status && status[0]) { s_cat(m, ",\"status\":\"", sizeof(m)); jesc(m, sizeof(m), status); s_cat(m, "\"", sizeof(m)); }
   if (enc) s_cat(m, ",\"enc\":true", sizeof(m));
-  else if (id[0] != '#' && !sys) s_cat(m, ",\"plain\":true", sizeof(m));
+  else if (id[0] != '#' && !sys && !xprs_network_name(id)[0]) s_cat(m, ",\"plain\":true", sizeof(m));
   if (priv) s_cat(m, ",\"private\":true", sizeof(m));
   if (obf) { s_cat(m, ",\"obfuscated\":true,\"tip\":\"", sizeof(m)); jesc(m, sizeof(m), wtr("label.tap_reveal", "Tap to reveal hidden text")); s_cat(m, "\"", sizeof(m)); }
   if (sys) s_cat(m, ",\"sys\":true", sizeof(m));
@@ -745,7 +761,7 @@ void room_rail(void) {
    * every chat gone from the screen until the next start. What is on screen
    * stays instead, and the next change states the rail again. */
   if (g_idx < 0) return;
-  int n = db_query(g_idx, "SELECT id,title,activity_ts,parent FROM rooms WHERE closed=0 AND archived=0 "
+  int n = db_query(g_idx, "SELECT id,title,CASE WHEN kids_ts>activity_ts THEN kids_ts ELSE activity_ts END AS activity_ts,parent FROM rooms WHERE closed=0 AND archived=0 "
                           "ORDER BY activity_ts DESC, id LIMIT 64", 0, g_q, sizeof(g_q));
   if (n < 0) { log1("[chat] rail: the index did not answer, the rail stays as drawn"); return; }
   char lg[900] = "[chat] rail:";
@@ -987,6 +1003,24 @@ int room_ensure(const char *id, const char *title) {
   if (db_exec(g_idx, "INSERT OR IGNORE INTO rooms(id,file,title) VALUES(?,?,?)", pj_done(&p)) != 0)
     return -1;
   return db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0 ? 1 : 0;
+}
+
+/* A folder the core filed under a conversation (a Telegram topic under its
+ * group): the group's row says when the newest word inside it was said, and
+ * what, as a messenger lists a group with topics. Redrawn on a change only. */
+static void lift_parent(const char *id) {
+  if (g_idx < 0) return;
+  static char row[400];
+  pj_t p; pj_init(&p); pj_str(&p, id);
+  if (db_query(g_idx, "SELECT parent,activity_ts,last_line FROM rooms WHERE id=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return;
+  char up[32] = "", last[140] = "";
+  jstr(row, "parent", up, sizeof(up));
+  if (!up[0]) return;
+  jstr(row, "last_line", last, sizeof(last));
+  long long at = (long long)jint(row, "activity_ts");
+  pj_init(&p); pj_int(&p, at); pj_str(&p, last); pj_str(&p, up); pj_int(&p, at);
+  if (db_exec(g_idx, "UPDATE rooms SET kids_ts=?, kids_line=?, closed=0 WHERE id=? AND kids_ts<?", pj_done(&p)) != 0) return;
+  if (db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0) emit_upsert(up, 0, 0);
 }
 
 void room_set_parent(const char *id, const char *parent) {
@@ -1241,6 +1275,7 @@ int room_admit(const room_msg_t *m0) {
   /* The row first, then the bubble: the host drops a bubble for a row it
    * holds as closed, and the row says closed:false. */
   emit_upsert(m->room, !m->replay, 0);
+  if (!m->sys) lift_parent(m->room);
   emit_msg(m->room, m->mid, m->dir, sender, ts, body, parent, via,
            m->path ? m->path : "", auth,
            m->enc, rid, status, m->sys, 0, m->obf, viewed ? &view : 0);
@@ -2226,6 +2261,74 @@ void room_suggest(const char *room, const char *q) {
 }
 
 /* ── lifecycle ────────────────────────────────────────────────────── */
+/* The line under a one-to-one's name was written as "<sender>: words"
+ * before preview_line said "You: " for one's own and nothing for the other
+ * person's. Written once per room, it stayed so until the next message:
+ * redone once, for every conversation whose line still holds its newest
+ * message's words. */
+static void previews_redo(void) {
+  if (db_int(g_idx, "SELECT 1 AS n FROM meta WHERE k='preview_v2' LIMIT 1", 0, 0) == 1) return;
+  static char rooms[16384];
+  if (db_query(g_idx, "SELECT id,last_line FROM rooms WHERE last_line<>'' LIMIT 200", 0, rooms, sizeof(rooms)) > 0) {
+    const char *cur = rooms; static char row[400];
+    while (next_object(&cur, row, sizeof(row))) {
+      char id[48] = "", last[140] = "";
+      jstr(row, "id", id, sizeof(id)); jstr(row, "last_line", last, sizeof(last));
+      if (!id[0] || id[0] == '#') continue;
+      int h = room_handle(id);
+      if (h < 0) continue;
+      static char mrow[1300]; static char body[BODY_MAX + 1];
+      if (db_query(h, "SELECT sender,dir,body FROM messages WHERE deleted=0 ORDER BY ts DESC LIMIT 1", 0, mrow, sizeof(mrow)) <= 0) continue;
+      char sender[24] = "", dir[8] = ""; body[0] = 0;
+      jstr(mrow, "sender", sender, sizeof(sender)); jstr(mrow, "dir", dir, sizeof(dir)); jstr(mrow, "body", body, sizeof(body));
+      char probe[48]; s_cpy(probe, body, sizeof(probe));
+      if (!probe[0] || !has_sub(last, probe)) continue;
+      char now[140] = "";
+      preview_line(now, sizeof(now), id, dir, sender, body);
+      if (s_eq(now, last)) continue;
+      pj_t p; pj_init(&p); pj_str(&p, now); pj_str(&p, id);
+      db_exec(g_idx, "UPDATE rooms SET last_line=? WHERE id=?", pj_done(&p));
+    }
+  }
+  db_exec(g_idx, "INSERT OR REPLACE INTO meta(k,v) VALUES('preview_v2','1')", 0);
+}
+
+/* A group with folders (a Telegram group's topics): one build wrote its
+ * newest folder's line and time over the group's own, so its "General" read
+ * a folder's words. Redone once: the folders' newest in kids_*, the group's
+ * own line from its own newest message, or none. */
+static void kids_redo(void) {
+  if (db_int(g_idx, "SELECT 1 AS n FROM meta WHERE k='kids_v1' LIMIT 1", 0, 0) == 1) return;
+  static char ups[4096];
+  if (db_query(g_idx, "SELECT DISTINCT parent FROM rooms WHERE parent<>'' LIMIT 64", 0, ups, sizeof(ups)) > 0) {
+    const char *cur = ups; char row[96];
+    while (next_object(&cur, row, sizeof(row))) {
+      char up[32] = ""; jstr(row, "parent", up, sizeof(up));
+      if (!up[0]) continue;
+      static char kid[400];
+      pj_t p; pj_init(&p); pj_str(&p, up);
+      if (db_query(g_idx, "SELECT activity_ts,last_line FROM rooms WHERE parent=? ORDER BY activity_ts DESC LIMIT 1",
+                   pj_done(&p), kid, sizeof(kid)) > 0) {
+        char kl[140] = ""; jstr(kid, "last_line", kl, sizeof(kl));
+        pj_init(&p); pj_int(&p, (long long)jint(kid, "activity_ts")); pj_str(&p, kl); pj_str(&p, up);
+        db_exec(g_idx, "UPDATE rooms SET kids_ts=?, kids_line=? WHERE id=?", pj_done(&p));
+      }
+      char own[140] = ""; long long at = 0;
+      int h = room_handle(up);
+      static char mrow[1300]; static char body[BODY_MAX + 1];
+      if (h >= 0 && db_query(h, "SELECT sender,dir,body,ts FROM messages WHERE deleted=0 ORDER BY ts DESC LIMIT 1", 0, mrow, sizeof(mrow)) > 0) {
+        char sender[24] = "", dir[8] = ""; body[0] = 0;
+        jstr(mrow, "sender", sender, sizeof(sender)); jstr(mrow, "dir", dir, sizeof(dir)); jstr(mrow, "body", body, sizeof(body));
+        preview_line(own, sizeof(own), up, dir, sender, body);
+        at = (long long)jint(mrow, "ts");
+      }
+      pj_init(&p); pj_str(&p, own); pj_int(&p, at); pj_str(&p, up);
+      db_exec(g_idx, "UPDATE rooms SET last_line=?, activity_ts=? WHERE id=?", pj_done(&p));
+    }
+  }
+  db_exec(g_idx, "INSERT OR REPLACE INTO meta(k,v) VALUES('kids_v1','1')", 0);
+}
+
 void room_init(const char *self) {
   s_cpy(g_self, self ? self : "", sizeof(g_self));
   /* A fresh module has no conversation on screen. Reset it explicitly: g_open
@@ -2252,6 +2355,8 @@ void room_init(const char *self) {
   room_ensure(LOCAL, "Local chat");
   room_ensure(REGIONAL, "Regional chat");
   room_ensure(GLOBAL, "Global chat");
+  previews_redo();
+  kids_redo();
 }
 
 /* The index did not open at start (a profile not yet unlocked, a store busy

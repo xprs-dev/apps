@@ -226,6 +226,11 @@ void db_init_index(int h) {
    * Telegram group's topic: its group, delivered as `in`). An XPRS group's
    * folders come from hal_xprs_groups instead. */
   db_exec(h, "ALTER TABLE rooms ADD COLUMN parent TEXT NOT NULL DEFAULT ''", 0);
+  /* For a conversation with folders: when its newest folder last spoke and
+   * what was said there. Its own last_line/activity_ts stay its own (the
+   * group's "General"); the rail lists it by whichever is newer. */
+  db_exec(h, "ALTER TABLE rooms ADD COLUMN kids_ts INTEGER NOT NULL DEFAULT 0", 0);
+  db_exec(h, "ALTER TABLE rooms ADD COLUMN kids_line TEXT NOT NULL DEFAULT ''", 0);
   /* A 1:1 is SEALED unless a person chose clear text for it. The old `private`
    * column said the opposite (0 = plain), so every conversation made before
    * this default would have stayed readable on the air; `plain` is 1 only
