@@ -491,6 +491,50 @@ static int has_sub(const char *hay, const char *needle) {
  * already named after them: their words stand alone, and the person's own
  * read "You: ...". A room of many keeps who said it. (A Telegram group's
  * words carry their author inside, put there by the bridge.) */
+/* What a shared file is called in a one-line preview, by its extension:
+ * the list shows "Photo", never the token the host draws a bubble from. */
+static const char *file_word(const char *ref, unsigned n) {
+  const char *dot = 0;
+  for (unsigned i = 0; i < n; i++) if (ref[i] == '.') dot = ref + i + 1;
+  char ext[8] = "";
+  if (dot) {
+    unsigned k = 0;
+    while (dot + k < ref + n && k + 1 < sizeof(ext)) {
+      char c = dot[k];
+      ext[k++] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    }
+    ext[k] = 0;
+  }
+  static const char *const photo[] = {"jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", 0};
+  static const char *const video[] = {"mp4", "webm", "mov", "mkv", "m4v", "3gp", 0};
+  static const char *const audio[] = {"ogg", "oga", "opus", "mp3", "m4a", "wav", "flac", "aac", 0};
+  for (int i = 0; photo[i]; i++) if (s_eq(ext, photo[i])) return wtr("preview.photo", "Photo");
+  for (int i = 0; video[i]; i++) if (s_eq(ext, video[i])) return wtr("preview.video", "Video");
+  for (int i = 0; audio[i]; i++) if (s_eq(ext, audio[i])) return wtr("preview.audio", "Audio");
+  return wtr("preview.file", "File");
+}
+
+/* [body] onto [out] with every `file:<ref>` token said as a word. */
+static void preview_words(char *out, unsigned cap, const char *body) {
+  unsigned o = 0;
+  while (out[o]) o++;
+  for (const char *b = body; *b && o + 1 < cap;) {
+    int start = (b == body || b[-1] == ' ' || b[-1] == '\n');
+    if (start && b[0] == 'f' && b[1] == 'i' && b[2] == 'l' && b[3] == 'e' && b[4] == ':') {
+      const char *r = b + 5;
+      unsigned n = 0;
+      while (r[n] && r[n] != ' ' && r[n] != '\n') n++;
+      out[o] = 0;
+      s_cat(out, file_word(r, n), cap);
+      while (out[o]) o++;
+      b = r + n;
+      continue;
+    }
+    out[o++] = *b++;
+  }
+  out[o < cap ? o : cap - 1] = 0;
+}
+
 static void preview_line(char *out, unsigned cap, const char *room,
                          const char *dir, const char *sender, const char *body) {
   out[0] = 0;
@@ -503,7 +547,7 @@ static void preview_line(char *out, unsigned cap, const char *room,
     s_cpy(out, sender, cap);
     s_cat(out, ": ", cap);
   }
-  s_cat(out, body, cap);
+  preview_words(out, cap, body);
 }
 
 /* The conversation list's preview line is built from the last message, so it
@@ -1108,6 +1152,9 @@ int room_admit(const room_msg_t *m0) {
   }
   /* Deleted by the person: a refill must not bring back what they removed. */
   if (m->replay && m->ts && m->ts <= room_cleared(h)) return 0;
+  /* Said again in full already (room_replace): this copy is the old one. */
+  { pj_t p; pj_init(&p); pj_str(&p, m->mid);
+    if (db_int(h, "SELECT 1 AS n FROM replaced WHERE mid=? LIMIT 1", pj_done(&p), 0) == 1) return 0; }
   /* "Have I seen this" is the primary key. A second copy off another bearer,
    * our own post echoed off the air, a refill re-reading last week: one row. */
   /* A placeholder made from a correction that arrived first (7.8.1) is filled
@@ -1502,6 +1549,63 @@ int room_rekey(const char *held, const char *mid, int enc) {
     db_exec(g_idx, "DELETE FROM tx WHERE rid=?", pj_done(&p)); }
   if (s_eq(room, g_open)) {
     emit_remove(room, held);
+    static char one[1600];
+    pj_t p; pj_init(&p); pj_str(&p, mid);
+    if (db_query(h, "SELECT " ROW_COLS " FROM messages WHERE mid=? LIMIT 1", pj_done(&p),
+                 one, sizeof(one)) > 0) {
+      const char *cur = one; static char obj[1500];
+      if (next_object(&cur, obj, sizeof(obj))) emit_stored(room, h, obj);
+    }
+  }
+  return 1;
+}
+
+/* The newest message said again (room_replace): the list's line, and the
+ * group's line when this room is a folder under it, say it as it is now. */
+static void relast_replaced(int h, const char *room, const char *mid, const char *body) {
+  static char row[600];
+  if (db_query(h, "SELECT mid,sender,dir FROM messages WHERE sys=0 ORDER BY ts DESC LIMIT 1",
+               0, row, sizeof(row)) <= 0) return;
+  char top[24] = "", sender[24] = "", dir[8] = "";
+  jstr(row, "mid", top, sizeof(top));
+  if (!s_eq(top, mid)) return;
+  jstr(row, "sender", sender, sizeof(sender)); jstr(row, "dir", dir, sizeof(dir));
+  char was[140] = "", up[32] = "", now[140] = "";
+  { pj_t p; pj_init(&p); pj_str(&p, room);
+    if (db_query(g_idx, "SELECT parent,last_line FROM rooms WHERE id=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return; }
+  jstr(row, "last_line", was, sizeof(was)); jstr(row, "parent", up, sizeof(up));
+  preview_line(now, sizeof(now), room, dir, sender, body);
+  if (s_eq(was, now)) return;
+  { pj_t p; pj_init(&p); pj_str(&p, now); pj_str(&p, room);
+    db_exec(g_idx, "UPDATE rooms SET last_line=? WHERE id=?", pj_done(&p)); }
+  emit_upsert(room, 0, 0);
+  if (!up[0]) return;
+  { pj_t p; pj_init(&p); pj_str(&p, now); pj_str(&p, up); pj_str(&p, was);
+    db_exec(g_idx, "UPDATE rooms SET kids_line=? WHERE id=? AND kids_line=?", pj_done(&p)); }
+  if (db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0) emit_upsert(up, 0, 0);
+}
+
+int room_replace(const char *room, const char *old, const char *mid, const char *body) {
+  if (!room || !old[0] || !mid[0] || s_eq(old, mid)) return 0;
+  int h = room_handle(room);
+  if (h < 0) return 0;
+  { pj_t p; pj_init(&p); pj_str(&p, old);
+    if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) != 1) return 0; }
+  { pj_t p; pj_init(&p); pj_str(&p, old); pj_str(&p, mid);
+    db_exec(h, "INSERT OR REPLACE INTO replaced(mid,new_mid) VALUES(?,?)", pj_done(&p)); }
+  { pj_t p; pj_init(&p); pj_str(&p, mid);
+    if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) == 1) {
+      /* Both are here already: the old one goes. */
+      pj_t q; pj_init(&q); pj_str(&q, old);
+      db_exec(h, "DELETE FROM messages WHERE mid=?", pj_done(&q));
+      if (s_eq(room, g_open)) emit_remove(room, old);
+      return 1;
+    } }
+  { pj_t p; pj_init(&p); pj_str(&p, mid); pj_str(&p, body); pj_str(&p, old);
+    if (db_exec(h, "UPDATE messages SET mid=?, body=? WHERE mid=?", pj_done(&p)) != 0) return 0; }
+  relast_replaced(h, room, mid, body);
+  if (s_eq(room, g_open)) {
+    emit_remove(room, old);
     static char one[1600];
     pj_t p; pj_init(&p); pj_str(&p, mid);
     if (db_query(h, "SELECT " ROW_COLS " FROM messages WHERE mid=? LIMIT 1", pj_done(&p),

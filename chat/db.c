@@ -309,6 +309,10 @@ void db_init_room(int h) {
   db_exec(h, "CREATE INDEX IF NOT EXISTS marks_ts ON marks(ts)", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS reactions("
              "mid TEXT, who TEXT, kind TEXT, PRIMARY KEY(mid, who))", 0);
+  /* Messages said again in full (room_replace: a bridged picture first said
+   * as "[photo]"): the words-only copy's id, so a later replay of it (a
+   * refill from the archive) is not a second row. */
+  db_exec(h, "CREATE TABLE IF NOT EXISTS replaced(mid TEXT PRIMARY KEY, new_mid TEXT NOT NULL)", 0);
   db_exec(h, "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)", 0);
   /* Whether an inbound message has had its s:read sent (XPRS.md 13.7). A per-
    * message flag on the row itself, in the DATABASE not RAM, because the

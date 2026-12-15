@@ -1397,6 +1397,11 @@ static void on_core_event(const char *topic, const char *row) {
       room_version_add(room, ed, mid, VER_EDIT, call, ts, body, jbool(row, "sealed"), "", "", 0);
       return;
     } }
+  /* The core says this one takes an earlier one's place (a bridge saying
+   * again, with its picture, what it first said as "[photo]"): the old row
+   * is changed, not joined by a second. Only the core sets it. */
+  { char rep[12] = ""; jstr(row, "replaces", rep, sizeof(rep));
+    if (rep[0] && room_replace(room, rep, mid, body)) return; }
   /* The read half of 13.7 is recorded by room_admit (a live inbound 1:1 is
    * queued in the room's database) and aired when the user opens the thread
    * (room_open -> room_flush_reads). Nothing to do here. */

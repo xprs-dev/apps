@@ -682,6 +682,47 @@ TEST(own_words_from_elsewhere_are_on_my_side) {
   CHECK(cap_contains("\"subtitle\":\"see you\""));
 }
 
+/* A bridge that now keeps the file says the same message again: the old copy
+ * had "[photo]" in its words, the new one the picture and no words, under
+ * its own identifier. Both are handed over; the picture must show. */
+TEST(a_bridged_picture_said_again_with_its_file_shows) {
+  fresh();
+  event_push("xprs.message",
+    "{\"id\":\"ph0001\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG1352835624H57\",\"to\":\"\",\"content\":\"[photo]\",\"title\":\"TG1352835624H57\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"own\":true,\"history\":true,\"in\":\"TG1352835624H\"}");
+  module_handle_event();
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"ph0002\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG1352835624H57\",\"to\":\"\",\"content\":\"\",\"file\":\"abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE.jpg\",\"title\":\"TG1352835624H57\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"own\":true,\"history\":true,\"replaces\":\"ph0001\",\"in\":\"TG1352835624H\"}");
+  module_handle_event();
+  /* In the old one's place: one row, not "[photo]" and the picture. */
+  { int h = db_open("rooms/TG1352835624H57.zx"); char r[200] = "";
+    CHECK(h >= 0 && db_query(h, "SELECT COUNT(*) AS n FROM messages WHERE sys=0 LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "\"n\":1") != 0);
+    CHECK(db_query(h, "SELECT mid FROM messages WHERE sys=0 LIMIT 1", 0, r, sizeof r) > 0 && strstr(r, "ph0002"));
+    CHECK(db_query(h, "SELECT body FROM messages WHERE sys=0 LIMIT 1", 0, r, sizeof r) > 0
+          && strstr(r, "file:abcdefghijklmnopqrstuvwxyz0123456789_-ABCDE.jpg"));
+    db_close(h); }
+  /* The list says what it is, never the token. */
+  { int h = db_open("index.zx"); char r[300] = "";
+    CHECK(h >= 0 && db_query(h, "SELECT last_line FROM rooms WHERE id='TG1352835624H57' LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "Photo") != 0);
+    CHECK(strstr(r, "file:") == 0);
+    db_close(h); }
+  /* The words-only copy, replayed later (a refill from the archive), is the
+   * message already shown: no second row, and the line still says Photo. */
+  event_push("xprs.message",
+    "{\"id\":\"ph0001\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG1352835624H57\",\"to\":\"\",\"content\":\"[photo]\",\"title\":\"TG1352835624H57\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"own\":true,\"history\":true,\"in\":\"TG1352835624H\"}");
+  module_handle_event();
+  { int h = db_open("rooms/TG1352835624H57.zx"); char r[600] = "";
+    CHECK(h >= 0 && db_query(h, "SELECT COUNT(*) AS n FROM messages WHERE sys=0 LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "\"n\":1") != 0);
+    db_close(h); }
+  { int h = db_open("index.zx"); char r[300] = "";
+    CHECK(h >= 0 && db_query(h, "SELECT last_line FROM rooms WHERE id='TG1352835624H57' LIMIT 1", 0, r, sizeof r) > 0);
+    CHECK(strstr(r, "Photo") != 0);
+    db_close(h); }
+}
+
 TEST(a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart) {
   fresh();
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"X1PEER\",\"rooms_input\":\"yo\"}");
@@ -3666,6 +3707,7 @@ int main(void) {
   run_hide_forgets_a_message_for_good();
   run_a_one_to_one_arrives_by_callsign_and_creates_its_room();
   run_own_words_from_elsewhere_are_on_my_side();
+  run_a_bridged_picture_said_again_with_its_file_shows();
   run_a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart();
   run_a_one_to_one_is_sealed_by_default_and_every_bubble_shows_its_lock();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();

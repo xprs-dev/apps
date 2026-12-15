@@ -254,5 +254,9 @@
   "msg.held_not_member": "No enviado: no eres miembro de este grupo. Pide unirte y el administrador o un moderador puede admitirte.",
   "prompt.req_body_now": "Pide unirse. Aceptar le deja entrar.",
   "label.req_tag": "Responder",
-  "preview.you": "Tú"
+  "preview.you": "Tú",
+  "preview.photo": "📷 Foto",
+  "preview.video": "🎬 Vídeo",
+  "preview.audio": "🎤 Audio",
+  "preview.file": "📎 Archivo"
 }

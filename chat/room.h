@@ -86,6 +86,9 @@ void room_history(const char *room, const char *mid);
 /* A message that waited in the core's outbox for a key now has its real
  * identifier [mid] (sealed when [enc]): move its bubble there. 1 moved. */
 int  room_rekey(const char *held, const char *mid, int enc);
+/* A message said again, better, in place of the one it replaces (the core's
+ * `replaces`): the old row takes the new identifier and words. 1 done. */
+int  room_replace(const char *room, const char *old, const char *mid, const char *body);
 /* Our messages in [room] still waiting for a key: rows {mid,body}. */
 int  room_held(const char *room, char *out, unsigned cap);
 /* One stored message and its versions, for the Info page:
