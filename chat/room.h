@@ -189,6 +189,9 @@ void room_suggest(const char *room, const char *q);
  * sits below its root; any other room returns 0 with [parent] empty.
  * Defined in main.c, which holds the core's answer. */
 int room_tree(const char *id, char *parent, unsigned cap);
+/* [id] is a folder of [parent] (the core's `in`): kept on its row, and the
+ * parent's own row made so the folder has somewhere to hang. */
+void room_set_parent(const char *id, const char *parent);
 
 /* May this station add a folder below room [id] (the admin of a closed
  * group not yet five levels deep)? Stated on its rail entry as `nest`, so the host

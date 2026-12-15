@@ -1408,6 +1408,10 @@ static void on_core_event(const char *topic, const char *row) {
    * elsewhere (a bridge carrying what their account sent from another app):
    * their side of the conversation. */
   int own = jbool(row, "own");
+  /* `in`: this conversation is a folder of another (a Telegram topic of its
+   * group): filed under it on the rail, as a group's folders are. */
+  { char up[32] = ""; jstr(row, "in", up, sizeof(up));
+    if (up[0]) room_set_parent(room, up); }
   admit(room, mid, own ? "out" : "in", own ? g_call : call, body, parent, bearer,
         s_eq(sigv, "verified") ? "verified" : "", jbool(row, "sealed"), ts, "", "",
         jbool(row, "history"), obf, cpath);

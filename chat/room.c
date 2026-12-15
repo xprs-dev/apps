@@ -745,7 +745,7 @@ void room_rail(void) {
    * every chat gone from the screen until the next start. What is on screen
    * stays instead, and the next change states the rail again. */
   if (g_idx < 0) return;
-  int n = db_query(g_idx, "SELECT id,title,activity_ts FROM rooms WHERE closed=0 AND archived=0 "
+  int n = db_query(g_idx, "SELECT id,title,activity_ts,parent FROM rooms WHERE closed=0 AND archived=0 "
                           "ORDER BY activity_ts DESC, id LIMIT 64", 0, g_q, sizeof(g_q));
   if (n < 0) { log1("[chat] rail: the index did not answer, the rail stays as drawn"); return; }
   char lg[900] = "[chat] rail:";
@@ -764,7 +764,10 @@ void room_rail(void) {
       s_cat(rail, "{\"id\":\"", sizeof(rail)); jesc(rail, sizeof(rail), id);
       s_cat(rail, "\",\"name\":\"", sizeof(rail)); jesc(rail, sizeof(rail), title);
       /* A folder is drawn under its group (10.2); the host orders the tree. */
-      char up[16]; int depth = room_tree(id, up, sizeof(up));
+      char up[32]; int depth = room_tree(id, up, sizeof(up));
+      /* A folder the core named (`in`, a Telegram topic): read with the
+       * row, not asked again per room. */
+      if (!up[0]) { jstr(row, "parent", up, sizeof(up)); if (up[0]) depth = 1; }
       if (up[0]) {
         s_cat(rail, "\",\"parent\":\"", sizeof(rail)); jesc(rail, sizeof(rail), up);
       }
@@ -984,6 +987,15 @@ int room_ensure(const char *id, const char *title) {
   if (db_exec(g_idx, "INSERT OR IGNORE INTO rooms(id,file,title) VALUES(?,?,?)", pj_done(&p)) != 0)
     return -1;
   return db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0 ? 1 : 0;
+}
+
+void room_set_parent(const char *id, const char *parent) {
+  if (g_idx < 0 || !parent || !parent[0] || s_eq(id, parent)) return;
+  room_ensure(parent, parent);
+  room_ensure(id, id);
+  pj_t p; pj_init(&p); pj_str(&p, parent); pj_str(&p, id); pj_str(&p, parent);
+  if (db_exec(g_idx, "UPDATE rooms SET parent=? WHERE id=? AND parent IS NOT ?", pj_done(&p)) != 0) return;
+  if (db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0) room_rail();
 }
 
 void room_set_title(const char *id, const char *title) {

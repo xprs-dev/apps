@@ -3048,6 +3048,29 @@ static void tg_in(const char *chat, const char *id, const char *content, long ts
   module_handle_event();
 }
 
+/* A Telegram group split into topics: each topic is a folder of the group,
+ * as the core says with `in`, and the rail draws it under the group. */
+TEST(a_telegram_topic_is_a_folder_under_its_group) {
+  fresh();
+  char row[1400];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"tg0501\",\"type\":\"message\",\"from\":\"\",\"call\":\"TG1352835624H57\",\"sig\":\"unsigned\",\"to\":\"\",\"content\":\"Ana: in a topic\",\"r\":\"\",\"title\":\"TG1352835624H57\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"sealed\":false,\"in\":\"TG1352835624H\"}");
+  event_push("xprs.message", row);
+  module_handle_event();
+  const char *rail = 0;
+  for (int i = 0; i < cap_n(); i++)
+    if (strstr(cap_nth(i), "ui.rooms.set")) rail = cap_nth(i);
+  CHECK(rail != 0);
+  /* The folder names its group and sits one level down; the group is there
+   * too, so the folder has somewhere to hang. */
+  const char *f = rail ? strstr(rail, "\"id\":\"TG1352835624H57\"") : 0;
+  CHECK(f && strstr(f, "\"parent\":\"TG1352835624H\""));
+  CHECK(f && strstr(f, "\"depth\":1"));
+  CHECK(rail && strstr(rail, "\"id\":\"TG1352835624H\""));
+  /* The words land in the folder, not in the group. */
+  CHECK(last_msg_in("TG1352835624H57"));
+}
+
 /* A bridged message wears its network's tag once: the bearer is the same
  * word and is not shown beside it. */
 TEST(a_telegram_message_wears_one_telegram_tag) {
@@ -3524,6 +3547,7 @@ int main(void) {
   run_any_room_can_be_silenced_with_the_same_switch();
   run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
   run_a_mention_in_a_silenced_private_chat_notifies();
+  run_a_telegram_topic_is_a_folder_under_its_group();
   run_a_telegram_message_wears_one_telegram_tag();
   run_telegram_history_is_filed_without_ringing();
   run_a_telegram_notification_says_whom_it_is_from();

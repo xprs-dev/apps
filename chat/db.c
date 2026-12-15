@@ -222,6 +222,10 @@ void db_init_index(int h) {
    * Unlike `closed`, a new message does not bring it back. ALTER for older
    * tables; the duplicate-column error is ignored (db_exec never throws). */
   db_exec(h, "ALTER TABLE rooms ADD COLUMN archived INTEGER NOT NULL DEFAULT 0", 0);
+  /* The conversation this one is a folder of, when the core says so (a
+   * Telegram group's topic: its group, delivered as `in`). An XPRS group's
+   * folders come from hal_xprs_groups instead. */
+  db_exec(h, "ALTER TABLE rooms ADD COLUMN parent TEXT NOT NULL DEFAULT ''", 0);
   /* A 1:1 is SEALED unless a person chose clear text for it. The old `private`
    * column said the opposite (0 = plain), so every conversation made before
    * this default would have stayed readable on the air; `plain` is 1 only
