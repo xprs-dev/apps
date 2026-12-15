@@ -619,6 +619,25 @@ TEST(a_one_to_one_arrives_by_callsign_and_creates_its_room) {
   CHECK(cap_count("ui.convo.msg") == 0);
 }
 
+/* What the person wrote from another app of a bridged network, carried back
+ * by the bridge (`own`): their side of the conversation, not a ring and not
+ * unread; the other side's words stay theirs. */
+TEST(own_words_from_elsewhere_are_on_my_side) {
+  fresh();
+  event_push("xprs.message",
+    "{\"id\":\"own001\",\"type\":\"message\",\"from\":\"\",\"call\":\"X1PEER\",\"to\":\"\",\"content\":\"on my way\",\"title\":\"X1PEER\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"telegram\",\"own\":true,\"history\":true}");
+  module_handle_event();
+  { const char *m = cap_find("ui.convo.msg");
+    CHECK(m && strstr(m, "\"dir\":\"out\"")); }
+  CHECK(room_known("X1PEER"));
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"own002\",\"type\":\"message\",\"from\":\"\",\"call\":\"X1PEER\",\"to\":\"\",\"content\":\"see you\",\"title\":\"X1PEER\",\"ts\":1700000060,\"forUs\":true,\"bearer\":\"telegram\"}");
+  module_handle_event();
+  { const char *m = cap_find("ui.convo.msg");
+    CHECK(m && strstr(m, "\"dir\":\"in\"")); }
+}
+
 TEST(a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart) {
   fresh();
   inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"X1PEER\",\"rooms_input\":\"yo\"}");
@@ -3532,6 +3551,7 @@ int main(void) {
   run_a_blocked_sender_never_enters();
   run_hide_forgets_a_message_for_good();
   run_a_one_to_one_arrives_by_callsign_and_creates_its_room();
+  run_own_words_from_elsewhere_are_on_my_side();
   run_a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart();
   run_a_one_to_one_is_sealed_by_default_and_every_bubble_shows_its_lock();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();

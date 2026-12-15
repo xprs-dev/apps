@@ -1404,8 +1404,11 @@ static void on_core_event(const char *topic, const char *row) {
   char cpath[96] = ""; jstr(row, "via", cpath, sizeof(cpath));
   /* `history`: said earlier, fetched because the conversation was opened (a
    * bridge reading its network's history): filed where it was said, no
-   * ring, no unread -- a replay. */
-  admit(room, mid, "in", call, body, parent, bearer,
+   * ring, no unread -- a replay. `own`: the person wrote it themselves,
+   * elsewhere (a bridge carrying what their account sent from another app):
+   * their side of the conversation. */
+  int own = jbool(row, "own");
+  admit(room, mid, own ? "out" : "in", own ? g_call : call, body, parent, bearer,
         s_eq(sigv, "verified") ? "verified" : "", jbool(row, "sealed"), ts, "", "",
         jbool(row, "history"), obf, cpath);
 }
