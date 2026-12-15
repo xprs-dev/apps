@@ -114,7 +114,7 @@ int xprs_is_station(const char *addr) {
 }
 
 /* The network a callsign belongs to, for the bubble's tag beside the bearer:
- * "Meshtastic"/"MeshCore"/"another network" for a `foreign:` kind, "" for one
+ * "Meshtastic"/"MeshCore"/"Telegram"/"another network" for a `foreign:` kind, "" for one
  * of ours. Memoised like xprs_is_station: emit_msg asks it for every row a
  * room draws, including a full history replay, and the answer never changes. */
 #define NET_MEMO 16
@@ -145,6 +145,7 @@ const char *xprs_network_name(const char *addr) {
           colon[3] == 'h' && colon[4] == 't') net = "Meshtastic";
       else if (colon[0] == 'm' && colon[1] == 'e' && colon[2] == 's' &&
                colon[3] == 'h' && colon[4] == 'c') net = "MeshCore";
+      else if (colon[0] == 't' && colon[1] == 'e' && colon[2] == 'l') net = "Telegram";
       else net = "another network";
     }
   }
