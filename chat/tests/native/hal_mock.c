@@ -195,7 +195,12 @@ int32_t hal_xprs_kind(const char* a,uint32_t l,char* o,uint32_t cap){
   const char* k;
   int dash=0, digit=0; for(uint32_t i=0;i<l;i++) if(a[i]=='-') dash=1;
   for(uint32_t i=1;i<l && i<3;i++) if(a[i]>='0'&&a[i]<='9') digit=1;
-  if(mock_is_foreign(a,l)) k = a[1]=='T' ? "foreign:meshtastic" : "foreign:meshcore";
+  /* TG<5-12 digits>[G|H]: a Telegram chat (core xprsNetworkOf). */
+  int tg = l>=7 && a[0]=='T' && a[1]=='G';
+  if(tg){ uint32_t d=2; while(d<l && a[d]>='0'&&a[d]<='9') d++;
+    tg = d-2>=5 && d-2<=12 && (d==l || (d==l-1 && (a[d]=='G'||a[d]=='H'))); }
+  if(tg) k = "foreign:telegram";
+  else if(mock_is_foreign(a,l)) k = a[1]=='T' ? "foreign:meshtastic" : "foreign:meshcore";
   else if((l>=6 && a[0]=='X' && a[1]>='1' && a[1]<='5') || dash || digit)
     k = (a[0]=='X'&&a[1]=='5') ? "closed" : (a[0]=='X'&&a[1]=='1') ? "user" : (a[0]=='X'&&a[1]=='4') ? "device" : (a[0]=='X'&&a[1]=='2') ? "bot" : "station";
   else k="open";
@@ -305,7 +310,23 @@ static const char* mock_row_scope(const char* row, size_t len){
 }
 /* Answers what the core's hal_xprs_history answers for `scope`: only the rows
  * of that room. Without a scope, everything, as the old core did. */
+/* One station's answer (hal_xprs_station), set by a test per call. */
+static char g_st_call[8][24], g_st_ans[8][256]; static int g_st_n;
+void mock_station_set(const char* call,const char* ans){
+  for(int i=0;i<g_st_n;i++) if(!strcmp(g_st_call[i],call)){ snprintf(g_st_ans[i],sizeof g_st_ans[i],"%s",ans); return; }
+  if(g_st_n<8){ snprintf(g_st_call[g_st_n],24,"%s",call); snprintf(g_st_ans[g_st_n],256,"%s",ans); g_st_n++; } }
+void mock_station_clear(void){ g_st_n=0; }
+int32_t hal_xprs_station(const char* c,uint32_t cl,char* o,uint32_t cap){
+  for(int i=0;i<g_st_n;i++) if(strlen(g_st_call[i])==cl&&!memcmp(g_st_call[i],c,cl)){
+    uint32_t n=strlen(g_st_ans[i]); if(n>cap) return -(int32_t)n; memcpy(o,g_st_ans[i],n); return n; }
+  return 0; }
+/* The `only:` of every history ask, newest last: the core's cue to fetch. */
+static char g_hist_only[512];
+const char* mock_history_only(void){ return g_hist_only; }
+void mock_history_only_clear(void){ g_hist_only[0]=0; }
 int32_t hal_xprs_history(const char* q,uint32_t ql,char* o,uint32_t cap){
+  { const char* oq=q?memmem(q,ql,"\"only\":\"",8):0;
+    if(oq){ oq+=8; size_t n=strlen(g_hist_only); while(n<sizeof(g_hist_only)-2&&*oq&&*oq!='"'&&oq<q+ql) g_hist_only[n++]=*oq++; g_hist_only[n++]=' '; g_hist_only[n]=0; } }
   char scope[16]=""; const char* sq=q?memmem(q,ql,"\"scope\":\"",9):0;
   if(sq){ sq+=9; size_t i=0; while(i<sizeof(scope)-1&&sq[i]&&sq[i]!='"'&&sq<q+ql){ scope[i]=sq[i]; i++; } scope[i]=0; }
   /* And the window: the core answers the newest `limit` rows and no more,

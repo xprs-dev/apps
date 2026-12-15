@@ -3009,6 +3009,82 @@ static void dm_in(const char *from, const char *id, const char *content, int sea
   module_handle_event();
 }
 
+void mock_station_set(const char* call,const char* ans);
+void mock_station_clear(void);
+const char* mock_history_only(void);
+void mock_history_only_clear(void);
+
+/* A Telegram message as the bridge hands it over: from the chat's address,
+ * on bearer `telegram`; [history] when fetched because the room opened. */
+static void tg_in(const char *chat, const char *id, const char *content, long ts, int history) {
+  char row[1400];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"\",\"call\":\"%s\",\"sig\":\"unsigned\",\"to\":\"\",\"content\":\"%s\",\"r\":\"\",\"title\":\"%s\",\"ts\":%ld,\"forUs\":true,\"bearer\":\"telegram\",\"sealed\":false%s}",
+    id, chat, content, chat, ts, history ? ",\"history\":true" : "");
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+
+/* A bridged message wears its network's tag once: the bearer is the same
+ * word and is not shown beside it. */
+TEST(a_telegram_message_wears_one_telegram_tag) {
+  fresh();
+  tg_in("TG19315837G", "tg0001", "Luis: Bem vindos", 1700000000, 0);
+  const char *m = 0;
+  for (int i = 0; i < cap_n(); i++)
+    if (strstr(cap_nth(i), "ui.convo.msg") && strstr(cap_nth(i), "Bem vindos")) m = cap_nth(i);
+  CHECK(m && strstr(m, "\"net\":\"Telegram\""));
+  CHECK(m && !strstr(m, "\"via\":\"telegram\""));
+  CHECK(m && !strstr(m, "\"via\":\"Telegram\""));
+}
+
+/* History fetched when a room opened is filed where it was said: no ring,
+ * no unread, and the line under the room's name is its newest word. */
+TEST(telegram_history_is_filed_without_ringing) {
+  fresh();
+  tg_in("TG19315837G", "tg0101", "Ana: first", 1700000000, 1);
+  tg_in("TG19315837G", "tg0102", "Rui: second", 1700000100, 1);
+  CHECK(room_known("TG19315837G"));
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  CHECK(!cap_contains("\"unread\":1"));
+  CHECK(cap_contains("Rui: second"));
+}
+
+/* Opening a bridged conversation asks the core for it by name (the cue its
+ * bridge answers with the recent messages); a room of ours does not. */
+TEST(opening_a_telegram_room_cues_its_history) {
+  fresh();
+  tg_in("TG19315837G", "tg0201", "Ana: hi", 1700000000, 0);
+  mock_history_only_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"TG19315837G\"}");
+  module_handle_event();
+  CHECK(strstr(mock_history_only(), "TG19315837G") != 0);
+}
+
+/* A bridged group switched off is taken off the rail when the names change;
+ * one still carried, and one the core says nothing about, stay. */
+TEST(a_telegram_group_switched_off_leaves_the_rail) {
+  fresh();
+  mock_station_clear();
+  tg_in("TG19315837G", "tg0301", "Ana: hi", 1700000000, 0);
+  tg_in("TG1352835624H", "tg0302", "Rui: ola", 1700000000, 0);
+  tg_in("TG512345678", "tg0303", "hello", 1700000000, 0);
+  CHECK(room_known("TG19315837G") && room_known("TG1352835624H") && room_known("TG512345678"));
+  mock_station_set("TG19315837G", "{\"call\":\"TG19315837G\",\"kind\":\"foreign:telegram\",\"carried\":false}");
+  mock_station_set("TG512345678", "{\"call\":\"TG512345678\",\"kind\":\"foreign:telegram\",\"carried\":true}");
+  cap_clear();
+  event_push("core.names", "{}");
+  module_handle_event();
+  CHECK(!room_known("TG19315837G"));
+  CHECK(room_known("TG1352835624H"));
+  CHECK(room_known("TG512345678"));
+  /* Shown again: its history comes back, not refused as cleared. */
+  mock_station_set("TG19315837G", "{\"call\":\"TG19315837G\",\"carried\":true}");
+  tg_in("TG19315837G", "tg0304", "Ana: back", 1700000200, 1);
+  CHECK(room_known("TG19315837G"));
+  mock_station_clear();
+}
+
 /* The desktop case of 2026-12-07: a private chat silenced, its peer writes
  * once without a mention and once with one. */
 TEST(a_mention_in_a_silenced_private_chat_notifies) {
@@ -3416,6 +3492,10 @@ int main(void) {
   run_any_room_can_be_silenced_with_the_same_switch();
   run_a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted();
   run_a_mention_in_a_silenced_private_chat_notifies();
+  run_a_telegram_message_wears_one_telegram_tag();
+  run_telegram_history_is_filed_without_ringing();
+  run_opening_a_telegram_room_cues_its_history();
+  run_a_telegram_group_switched_off_leaves_the_rail();
   run_a_store_that_fails_at_start_never_empties_the_chat();
   run_a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead();
   run_a_held_group_post_from_a_non_member_is_handed_back_as_an_ask();

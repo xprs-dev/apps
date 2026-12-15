@@ -692,6 +692,7 @@ static void join_request_note(const char *gid, const char *from, const char *tex
  * sender stamp and archive stamp); anything re-read is a duplicate by primary
  * key and costs one indexed lookup. */
 static char g_hist[32768];
+static void foreign_prune(void);
 
 static int xroom_backfill_one(const char *room, const char *scope, int *read);
 static int xroom_backfill(void) {
@@ -1401,8 +1402,12 @@ static void on_core_event(const char *topic, const char *row) {
    * (room_open -> room_flush_reads). Nothing to do here. */
   int obf = jbool(row, "obfuscated");
   char cpath[96] = ""; jstr(row, "via", cpath, sizeof(cpath));
+  /* `history`: said earlier, fetched because the conversation was opened (a
+   * bridge reading its network's history): filed where it was said, no
+   * ring, no unread -- a replay. */
   admit(room, mid, "in", call, body, parent, bearer,
-        s_eq(sigv, "verified") ? "verified" : "", jbool(row, "sealed"), ts, "", "", 0, obf, cpath);
+        s_eq(sigv, "verified") ? "verified" : "", jbool(row, "sealed"), ts, "", "",
+        jbool(row, "history"), obf, cpath);
 }
 
 static void push_group_members(const char *gid);
@@ -1511,7 +1516,7 @@ static void drain_core_events(void) {
       }
       continue;
     }
-    if (s_eq(topic, "core.names")) { if (g_search_live) search_render(); continue; }
+    if (s_eq(topic, "core.names")) { foreign_prune(); if (g_search_live) search_render(); continue; }
     if (s_eq(topic, "xprs.unlock")) { on_xr_unlock(row); continue; }
     if (s_eq(topic, "xprs.redacted")) { on_xr_redacted(row); continue; }
     on_core_event(topic, row);
@@ -2602,6 +2607,31 @@ static int cmd_field(const char *buf, const char *key, char *out, unsigned m) {
   return jstr(buf, k, out, m);
 }
 
+/* Conversations on another network this device reaches over its owner's
+ * account (a bridge): the core says whether each still comes here at all
+ * (hal_xprs_station "carried"). One switched off is taken off the rail;
+ * an answer that says nothing keeps it. Asked at start and when the names
+ * change (core.names), never on a clock. */
+static void foreign_prune(void) {
+  static char ids[8192];
+  int n = room_ids(ids, sizeof(ids));
+  if (n <= 0) return;
+  static char drop[16][48]; int nd = 0;
+  const char *cur = ids; char row[96];
+  while (nd < 16 && next_object(&cur, row, sizeof(row))) {
+    char id[48] = ""; jstr(row, "id", id, sizeof(id));
+    if (!id[0] || id[0] == '#') continue;
+    const char *net = xprs_network_name(id);
+    if (!net || !net[0]) continue;
+    static char st[2048];
+    int32_t k = hal_xprs_station(id, s_len(id), st, sizeof(st) - 1);
+    if (k <= 0 || k >= (int32_t)sizeof(st)) continue;
+    st[k] = 0;
+    if (!jbool_def(st, "carried", 1)) s_cpy(drop[nd++], id, sizeof(drop[0]));
+  }
+  for (int i = 0; i < nd; i++) room_forget(drop[i]);
+}
+
 static void do_open(const char *buf) {
   char convo[48] = ""; cmd_field(buf, "convo", convo, sizeof(convo));
   if (!convo[0]) return;
@@ -2618,6 +2648,18 @@ static void do_open(const char *buf) {
   if (xgroup_is(convo) || pubroom_is(convo) || open_group_is(convo)) room_moderation_sync(convo);
   open_group_follow(convo, 1);
   room_open(convo);
+  /* A conversation on another network (a bridge): reading it is the core's
+   * cue to bring its recent messages (XPRS.md 12.6's fetch; the bridge
+   * answers for its own network). They arrive as history. */
+  if (convo[0] != '#') {
+    const char *net = xprs_network_name(convo);
+    if (net && net[0]) {
+      char q[96] = "{\"only\":\"";
+      s_cat(q, convo, sizeof(q));
+      s_cat(q, "\",\"types\":[\"message\"],\"limit\":1}", sizeof(q));
+      (void)hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
+    }
+  }
   /* Opening the room is the one moment somebody is asking to SEE it. The
    * guard is a memory of the last refill, not a schedule. */
   if (xroom_is(convo)) {
@@ -2714,6 +2756,7 @@ void module_init(void) {
    * (performance.md 8.4: a wapp's cost is what it does per event). */
   g_xroom_fill_at = hal_time_epoch();
   room_hydrate();
+  foreign_prune();
   pics_say();
   g_catchup_pending = 1;
 }

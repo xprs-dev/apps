@@ -141,6 +141,8 @@ int  room_set_notify(const char *id, int on);
  * rail, empty; any other conversation leaves the index until it is used
  * again. */
 void room_delete(const char *id);
+void room_forget(const char *id);
+int room_ids(char *out, unsigned cap);
 void room_set_hint(const char *id, const char *line);
 int room_joinreq_add(const char *gid, const char *call, const char *body,
                      long long mts);

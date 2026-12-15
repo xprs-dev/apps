@@ -591,6 +591,20 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
       s_cpy(lab, wtr("label.via", "via"), sizeof(lab));
       s_cat(lab, " ", sizeof(lab)); s_cat(lab, last, sizeof(lab));
     } else if (via && via[0]) s_cpy(lab, via_label(via), sizeof(lab));
+    /* A bridged network's own bearer (`telegram`) is the network tag below
+     * again: one tag, not the same word twice. */
+    { const char *net = xprs_network_name(sender);
+      if (lab[0] && net && net[0]) {
+        int same = 1;
+        for (int i = 0; same; i++) {
+          char x = lab[i], y = net[i];
+          if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
+          if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
+          if (x != y) same = 0;
+          else if (!x) break;
+        }
+        if (same) lab[0] = 0;
+      } }
     if (lab[0]) { s_cat(m, ",\"via\":\"", sizeof(m)); jesc(m, sizeof(m), lab); s_cat(m, "\"", sizeof(m)); } }
   /* The network a foreign sender belongs to (Meshtastic/MeshCore), so a
    * bubble can wear a tag beside the bearer -- most people do not know an
@@ -1155,6 +1169,26 @@ int room_admit(const room_msg_t *m0) {
   if (m->replay) {
     pj_t p; pj_init(&p); pj_str(&p, m->room);
     db_exec(g_idx, "UPDATE rooms SET closed=0 WHERE id=?", pj_done(&p));
+    /* The newest word of the room, even fetched late (a conversation's
+     * history brought in when it was opened): the line under its name,
+     * and its place on the rail by when it was said -- never later than a
+     * live arrival already put it, nor than now. A conversation with one
+     * peer only: a public room's refill keeps its place. */
+    if (!m->sys && m->room[0] != '#') {
+      long long top = db_int(h, "SELECT ts AS n FROM messages ORDER BY ts DESC LIMIT 1", 0, 0);
+      long long now = (long long)hal_time_epoch();
+      long long at = (long long)ts < now ? (long long)ts : now;
+      if ((long long)ts >= top) {
+        char last[128] = "";
+        s_cpy(last, sender, sizeof(last));
+        if (last[0]) s_cat(last, ": ", sizeof(last));
+        s_cat(last, body, sizeof(last));
+        pj_init(&p); pj_str(&p, last); pj_int(&p, at);
+        pj_str(&p, m->room); pj_int(&p, at);
+        db_exec(g_idx, "UPDATE rooms SET last_line=?, activity_ts=? WHERE id=? AND activity_ts<=?",
+                pj_done(&p));
+      }
+    }
   } else if (late) {
     /* News, but not the newest: counted and lifted, the line stays. */
     pj_t p; pj_init(&p); pj_int(&p, (long long)hal_time_epoch()); pj_int(&p, count); pj_str(&p, m->room);
@@ -1924,6 +1958,22 @@ void room_delete(const char *id) {
   room_rail();
   unread_publish();
   room_archived_publish();
+}
+
+/* A conversation that no longer comes here at all (a bridged group switched
+ * off): gone from the rail like a deleted one, but not marked cleared, so
+ * its history comes back whole if it is shown again. */
+/* Every conversation's id, as rows {"id":...}: at most 300. */
+int room_ids(char *out, unsigned cap) {
+  if (g_idx < 0) return 0;
+  return db_query(g_idx, "SELECT id FROM rooms LIMIT 300", 0, out, cap);
+}
+
+void room_forget(const char *id) {
+  if (!room_known(id)) return;
+  room_delete(id);
+  int h = room_handle(id);
+  if (h >= 0) db_exec(h, "DELETE FROM meta WHERE k='cleared'", 0);
 }
 
 void room_archived_publish(void) {
