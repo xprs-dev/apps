@@ -3050,6 +3050,15 @@ TEST(telegram_history_is_filed_without_ringing) {
   CHECK(cap_contains("Rui: second"));
 }
 
+/* A live bridged message rings, and says whom it is from, so the host can
+ * name the chat and show its picture instead of the number. */
+TEST(a_telegram_notification_says_whom_it_is_from) {
+  fresh();
+  tg_in("TG555666777", "tg0401", "hello there", 1700000000, 0);
+  const char *n = cap_find("\"type\":\"notify\"");
+  CHECK(n && strstr(n, "\"from\":\"TG555666777\""));
+}
+
 /* Opening a bridged conversation asks the core for it by name (the cue its
  * bridge answers with the recent messages); a room of ours does not. */
 TEST(opening_a_telegram_room_cues_its_history) {
@@ -3494,6 +3503,7 @@ int main(void) {
   run_a_mention_in_a_silenced_private_chat_notifies();
   run_a_telegram_message_wears_one_telegram_tag();
   run_telegram_history_is_filed_without_ringing();
+  run_a_telegram_notification_says_whom_it_is_from();
   run_opening_a_telegram_room_cues_its_history();
   run_a_telegram_group_switched_off_leaves_the_rail();
   run_a_store_that_fails_at_start_never_empties_the_chat();
