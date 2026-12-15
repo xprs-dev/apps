@@ -343,6 +343,7 @@ static int xgroup_public(const char *call) {
 static char g_join_asked[XGROUP_MAX][8];
 static void join_offer(const char *call, int force) {
   if (!hal_ui_attached()) return;
+  { char gid[10] = "#"; s_cat(gid, call, sizeof(gid)); if (!xgroup_is(gid)) return; }
   int slot = -1;
   for (int i = 0; i < XGROUP_MAX; i++) {
     if (s_eq(g_join_asked[i], call)) { if (!force) return; slot = i; break; }
@@ -492,7 +493,10 @@ static void xgroups_refresh(void) {
     if (xgroup_may_post(g_xgroup[k].call)) {
       xgroup_room(id, t);
     }
-    else if (s_eq(g_xgroup[k].role, "invited")) {
+    /* Only a closed group (X5) invites anybody: a station's open rooms
+     * (10.10) have no member list, and a pending appointment there is not
+     * an invitation group_join could take. */
+    else if (s_eq(g_xgroup[k].role, "invited") && xgroup_is(id)) {
       /* An invitation is ours to answer, so it gets a room too: the place it
        * is seen and accepted, durable until it is (26.3.1). A folder of a
        * group we already belong to is asked when it is opened, not on

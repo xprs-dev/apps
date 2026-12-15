@@ -2092,6 +2092,21 @@ TEST(a_group_that_becomes_ours_goes_to_the_top_of_the_rail) {
   mock_set_groups("[]");
 }
 
+/* A station's open rooms (10.10) have no member list: an appointment its
+ * admin has not seen accepted reads "invited", and group_join cannot take
+ * it. TANK2, 2026-12-15: a prompt for #X3XZTZ at every start, and Join and
+ * Not now did nothing. */
+TEST(a_station_is_never_offered_as_a_group_to_join) {
+  fresh();
+  cap_clear();
+  mock_set_groups("[{\"call\":\"X3XZTZ\",\"role\":\"invited\"}]");
+  event_push("core.groups", "{}");
+  module_handle_event();
+  CHECK(!cap_contains("xgjoin:"));
+  CHECK(!room_known("#X3XZTZ"));
+  mock_set_groups("[]");
+}
+
 TEST(an_invitation_gets_a_room_and_a_join_prompt_and_the_core_signs) {
   fresh();
   mock_set_accept_rc(0);
