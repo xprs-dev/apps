@@ -1,7 +1,7 @@
 /*
  * Karma's banners, drawn in her script: a blank card of the design (the
- * framed portrait of a mood above the empty dialog box, 576 x 736, upright
- * so a phone shows it whole in a chat), the
+ * framed portrait of a mood above the empty dialog box, 576 x 624, the
+ * shape a phone shows whole in a Telegram chat), the
  * label and the message written into the box in whatever language, and
  * the whole encoded as a JPEG for Telegram's sendPhoto.
  *
@@ -26,9 +26,9 @@
 #define H KB_H
 #define TEXT_LEFT 50
 #define TEXT_RIGHT 526
-#define LABEL_TOP 480
-#define BODY_TOP 502
-#define BODY_BOTTOM 690
+#define LABEL_TOP 368
+#define BODY_TOP 390
+#define BODY_BOTTOM 578
 #define MSG_LINE 37
 #define MSG_SIZE 28
 #define LABEL_TRACK64 154 /* 2.4 px */

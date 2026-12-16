@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Karma's banner assets as C (build step, needs Pillow): the three blank
 cards as PNG bytes (drawn here from the portraits, in the design's colours:
-a portrait card for a phone held upright, 576 x 736), and every glyph Karma may draw, from the two fonts of
+a card a phone shows whole in a Telegram chat, 576 x 624; Telegram on
+Android crops a picture taller than about 1.16 times its width), and every glyph Karma may draw, from the two fonts of
 the banner design, already rasterised at the size it is drawn at.
 
   python3 gen_assets.py > banner_assets.h
@@ -33,11 +34,11 @@ FONTS = [
 ]
 
 # The card; banner.c draws the words at the same places.
-W, H = 576, 736
+W, H = 576, 624
 ACCENT, INK, PANEL, CREAM = (0xE5, 0x43, 0x2D), (0x0A, 0x06, 0x07), (0x0E, 0x08, 0x09), (0xE8, 0xD9, 0xC4)
-PORTRAIT = (20, 20, 556, 408)       # frame, outer edge
-DIALOG = (20, 438, 556, 716)
-FOCUS = {'neutral': 0.08, 'happy': 0.25, 'sad': 0.25}   # where the crop sits, from the top
+PORTRAIT = (20, 20, 556, 296)       # frame, outer edge
+DIALOG = (20, 326, 556, 604)
+FOCUS = {'neutral': 0.32, 'happy': 0.36, 'sad': 0.36}   # where the crop sits, from the top
 
 
 def blank(mood):
