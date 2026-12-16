@@ -4,9 +4,9 @@
  * The first thing she does is link the two: a Telegram account to the X1
  * of the same person, and back.
  *
- *   on XPRS      link      a one-time code and the t.me link to finish it
- *                <code>    finish a link started on Telegram with /link
- *                unlink, whoami, help
+ *   on XPRS      /link     a one-time code and the t.me link to finish it
+ *                /link <code>  finish a link started on Telegram with /link
+ *                /unlink, /whoami, /help (the same words as on Telegram)
  *   on Telegram  /start <code>  finish a link started on XPRS
  *                /link     a one-time code to send to Karma on XPRS
  *                /unlink, /whoami, /help
@@ -428,6 +428,7 @@ static void words_of(const banner_job *b, char *out, unsigned cap)
 }
 
 static void pump(void);
+static void warm(void);
 
 static void photo_sent(int status, const char *body, int len, void *ctx)
 {
@@ -446,6 +447,7 @@ static void photo_sent(int status, const char *body, int len, void *ctx)
     q_count--;
     q_busy = 0;
     pump();
+    warm();
 }
 
 static void part(uint8_t *b, int *n, int cap, const char *s)
@@ -465,11 +467,32 @@ static void mp_field(uint8_t *b, int *n, int cap, const char *name, const char *
     part(b, n, cap, "\r\n");
 }
 
-/* Draw and send the banner at the head of the queue, unless one is out. */
+/* A call into her has a budget, and a banner is most of it (about 130M of
+ * 200M instructions; decoding a blank card is about 75M). So a call does at
+ * most one heavy step: decode one blank, or draw one banner. What is left
+ * waits for her next call: Telegram answering the upload, or the long poll
+ * (at most 15 s), or the minute. */
+static uint32_t heavy_turn = 0xFFFFFFFFu;
+static int heavy_free(void) { return heavy_turn != bot_turn(); }
+static void heavy_take(void) { heavy_turn = bot_turn(); }
+
+/* Decode the next blank card ahead, when this call has nothing heavier. */
+static void warm(void)
+{
+    if (!token[0] || !heavy_free()) return;
+    for (int m = 0; m < 3; m++) {
+        if (!banner_ready(m)) { heavy_take(); banner_prepare(m); return; }
+    }
+}
+
+/* Draw and send the banner at the head of the queue, unless one is out or
+ * this call already did its heavy step. */
 static void pump(void)
 {
-    while (q_count > 0 && !q_busy) {
+    while (q_count > 0 && !q_busy && heavy_free()) {
         banner_job *b = &queue[q_head];
+        heavy_take();
+        if (!banner_ready(b->mood) && banner_prepare(b->mood) == 0) return; /* drawn next call */
         uint8_t *jpg = 0, *body = 0;
         int jn = 0, n = 0, cap = 0;
         if (banner_jpeg(b->mood, b->label, b->text, &jpg, &jn) == 0) {
@@ -547,9 +570,9 @@ static void tg_banner(const char *chat, int lang, const kind_t *kind, const char
 /* On XPRS she is a general helper: nothing here is about one network. */
 static const char *help_x =
     "Hi, I am Karma! I look after things here on the XPRS network, and I keep "
-    "learning new tricks. If you are on other networks too, write link and I "
-    "will connect them to your callsign. Write whoami any time to see what is "
-    "connected, or unlink to undo it. Just write to me whenever you need "
+    "learning new tricks. If you are on other networks too, send /link and I "
+    "will connect them to your callsign. Send /whoami any time to see what is "
+    "connected, or /unlink to undo it. Just write to me whenever you need "
     "something.";
 
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
@@ -670,6 +693,8 @@ static void polled(int status, const char *body, int len, void *ctx)
         number(off, last + 1, sizeof off);
         kv_set("telegram_offset", off);
     }
+    pump();
+    warm();
     poll_telegram();
 }
 
@@ -699,6 +724,7 @@ void setup(void)
     char a[128];
     if (kv_get("telegram_api", a, sizeof a) > 0) bot__cpy(api, a, sizeof api);
     bot_log(token[0] ? "Karma: up, Telegram door open" : "Karma: up, no Telegram token");
+    warm();
     poll_telegram();
 }
 
@@ -708,14 +734,17 @@ void on_message(msg_t *m)
     bare_call(x1, sizeof x1, m->from);
     lower_trim(cmd, sizeof cmd, m->text);
     char tg[32], tu[TG_USER_MAX], tx[16];
-    if (same(cmd, "link")) {
+    /* "/link <code>" finishes a link started on Telegram; a code pasted on
+     * its own works too. */
+    const char *code_in = starts(cmd, "/link ") ? j_ws(cmd + 6) : cmd;
+    if (same(cmd, "/link")) {
         char code[CODE_LEN + 1], t[300] = "Here you go: open https://t.me/XPRSkarmabot?start=";
         new_code(code);
         keep_code(code, "x", x1, "");
         append(t, code, sizeof t);
         append(t, " and tap Start. The link works for the next 10 minutes.", sizeof t);
         reply(m, t);
-    } else if (same(cmd, "whoami")) {
+    } else if (same(cmd, "/whoami")) {
         if (link_of("x1", x1, tg, sizeof tg, tu, sizeof tu, tx, sizeof tx)) {
             char t[160] = "Your callsign is connected to ";
             append(t, tu[0] ? "@" : "number ", sizeof t);
@@ -723,9 +752,9 @@ void on_message(msg_t *m)
             append(t, " on Telegram.", sizeof t);
             reply(m, t);
         } else {
-            reply(m, "Nothing is connected to your callsign yet. Write link whenever you want to set it up.");
+            reply(m, "Nothing is connected to your callsign yet. Send /link whenever you want to set it up.");
         }
-    } else if (same(cmd, "unlink")) {
+    } else if (same(cmd, "/unlink")) {
         if (link_of("x1", x1, tg, sizeof tg, tu, sizeof tu, tx, sizeof tx)) {
             char p[160];
             params1(p, sizeof p, x1);
@@ -735,13 +764,13 @@ void on_message(msg_t *m)
         } else {
             reply(m, "There is nothing connected to remove.");
         }
-    } else if (len_of(cmd) == CODE_LEN) {
+    } else if (len_of(code_in) == CODE_LEN) {
         char who[32], tguser[TG_USER_MAX];
         if (too_many_tries(x1)) {
             reply(m, "That is a few too many wrong codes. Give it an hour and try again.");
-        } else if (take_code(cmd, "t", who, sizeof who, tguser, sizeof tguser)) {
+        } else if (take_code(code_in, "t", who, sizeof who, tguser, sizeof tguser)) {
             make_link(who, tguser, x1);
-            reply(m, "All set, you are connected! Write whoami if you want to check.");
+            reply(m, "All set, you are connected! Send /whoami if you want to check.");
         } else {
             reply(m, "Hmm, I do not recognise that code. It may have expired, so ask for a fresh one and try again.");
         }
@@ -750,7 +779,7 @@ void on_message(msg_t *m)
     }
 }
 
-void on_command(cmd_t *c) { result(c, 404, "I prefer a chat: just write to me, or write help."); }
+void on_command(cmd_t *c) { result(c, 404, "I prefer a chat: just write to me, or send /help."); }
 
 void every_minute(void)
 {
@@ -761,6 +790,8 @@ void every_minute(void)
     append(p, "[", sizeof p); append(p, m, sizeof p); append(p, "]", sizeof p);
     db_exec("DELETE FROM codes WHERE made < ?", p);
     if (minute % 60 == 0) db_exec("DELETE FROM tries", 0);
+    pump();
+    warm();
     poll_telegram();
 }
 

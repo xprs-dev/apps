@@ -1,12 +1,13 @@
 /*
- * Karma's banners, drawn in her script: a blank banner of the design (the
- * framed portrait of a mood and the empty dialog box, 1280 x 320), the
+ * Karma's banners, drawn in her script: a blank card of the design (the
+ * framed portrait of a mood above the empty dialog box, 576 x 736, upright
+ * so a phone shows it whole in a chat), the
  * label and the message written into the box in whatever language, and
  * the whole encoded as a JPEG for Telegram's sendPhoto.
  *
- * Geometry and colours are the design's (banner.css, render_pillow.py):
- * the label in IBM Plex Mono 13 px tracked 2.1 px, the message in
- * DotGothic16 28 px on 42 px lines, wrapped at the box, at most four lines,
+ * Colours and fonts are the design's (banner.css); gen_assets.py draws the
+ * card. The label in IBM Plex Mono 15 px tracked 2.4 px, the message in
+ * DotGothic16 28 px on 37 px lines, wrapped at the box, at most five lines,
  * centred in the box, an ellipsis when it does not fit. The glyphs come
  * rasterised from the fonts at build time (gen_assets.py), so drawing is
  * blending alpha masks: no font engine in the module.
@@ -21,16 +22,16 @@
 #include "../vendor/stb_image.h"
 #include "../vendor/stb_image_write.h"
 
-#define W 1280
-#define H 320
-#define TEXT_LEFT 310
-#define TEXT_RIGHT 1212
-#define LABEL_TOP 64
-#define BODY_TOP 89
-#define BODY_BOTTOM 268
-#define MSG_LINE 42
+#define W KB_W
+#define H KB_H
+#define TEXT_LEFT 50
+#define TEXT_RIGHT 526
+#define LABEL_TOP 480
+#define BODY_TOP 502
+#define BODY_BOTTOM 690
+#define MSG_LINE 37
 #define MSG_SIZE 28
-#define LABEL_TRACK64 134 /* 2.1 px */
+#define LABEL_TRACK64 154 /* 2.4 px */
 #define MAX_LINES ((BODY_BOTTOM - BODY_TOP) / MSG_LINE)
 
 static const uint8_t TEXT_RGB[3] = {245, 237, 230};  /* #F5EDE6 */
@@ -163,6 +164,29 @@ static void put(void *ctx, void *data, int size)
     o->n += size;
 }
 
+/* The blank cards, decoded once and kept. Decoding is a good part of a
+ * banner, so banner_prepare can be called ahead (in a call of its own) and
+ * the banner itself is then only the words and the JPEG. */
+static uint8_t *blank[3];
+
+int banner_ready(int mood) { return mood >= 0 && mood <= 2 && blank[mood] != 0; }
+
+int banner_prepare(int mood)
+{
+    if (mood < 0 || mood > 2) return -1;
+    if (blank[mood]) return 0;
+    const uint8_t *png = mood == 1 ? kb_blank_happy : mood == 2 ? kb_blank_sad : kb_blank_neutral;
+    int len = mood == 1 ? (int)sizeof kb_blank_happy
+            : mood == 2 ? (int)sizeof kb_blank_sad
+                        : (int)sizeof kb_blank_neutral;
+    int w, h, ch;
+    uint8_t *b = stbi_load_from_memory(png, len, &w, &h, &ch, 3);
+    if (!b) return -1;
+    if (w != W || h != H) { stbi_image_free(b); return -1; }
+    blank[mood] = b;
+    return 0;
+}
+
 int banner_jpeg(int mood, const char *label, const char *msg, uint8_t **out, int *out_len)
 {
     *out = 0;
@@ -173,16 +197,9 @@ int banner_jpeg(int mood, const char *label, const char *msg, uint8_t **out, int
     int len = mood == BANNER_HAPPY ? (int)sizeof kb_blank_happy
             : mood == BANNER_SAD   ? (int)sizeof kb_blank_sad
                                    : (int)sizeof kb_blank_neutral;
-    /* Each blank is decoded once and kept: decoding is most of the cost. */
-    static uint8_t *blank[3];
     int mi = mood == BANNER_HAPPY ? 1 : mood == BANNER_SAD ? 2 : 0;
-    if (!blank[mi]) {
-        int w, h, ch;
-        uint8_t *b = stbi_load_from_memory(png, len, &w, &h, &ch, 3);
-        if (!b) return -1;
-        if (w != W || h != H) { stbi_image_free(b); return -1; }
-        blank[mi] = b;
-    }
+    (void)png; (void)len;
+    if (banner_prepare(mi) != 0) return -1;
     uint8_t *img = malloc((size_t)W * H * 3);
     if (!img) return -1;
     memcpy(img, blank[mi], (size_t)W * H * 3);
@@ -197,7 +214,7 @@ int banner_jpeg(int mood, const char *label, const char *msg, uint8_t **out, int
     static char last[512];
     int cut = n > MAX_LINES;
     if (cut) {
-        /* Too long for the box: four lines, the last ending in an ellipsis. */
+        /* Too long for the box: five lines, the last ending in an ellipsis. */
         n = MAX_LINES;
         span_t l = lines[n - 1];
         int k = l.n < (int)sizeof last - 4 ? l.n : (int)sizeof last - 4;

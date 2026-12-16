@@ -25,6 +25,9 @@
  *   http_post(url, headers, body, len, done, ctx)
  *                            send bytes (a form, a picture), answered the same
  *   ask_ai(question, done, ctx)  ask the AI the owner set up
+ *   bot_turn()               a number that changes with every call the
+ *                            host makes into the script: each call has a
+ *                            budget, so heavy work is spread one per turn
  *   db_exec(sql, params) / db_query(sql, params, out, cap)
  *                            the bot's own database (zx, SQL), params a
  *                            JSON array or 0
@@ -159,6 +162,12 @@ static void append_json(char *dst, const char *text, unsigned cap)
 /* ── who the bot is ───────────────────────────────────────────────────── */
 static char bot__me[16], bot__owner[16];
 static int bot__started;
+static uint32_t bot__turn;
+
+/* A number that changes with every call the host makes into the script
+ * (one call may hand it several events). Each call has a budget of
+ * instructions, so a script with heavy steps does one per turn. */
+static uint32_t bot_turn(void) { return bot__turn; }
 static const char *me(void) { return bot__me; }
 static const char *owner(void) { return bot__owner; }
 
@@ -522,6 +531,7 @@ int32_t module_init(void)
 
 int32_t module_handle_event(void)
 {
+    bot__turn++;
     for (int guard = 0; guard < 32; guard++) {
         uint32_t n = hal_msg_recv(bot__msg, sizeof bot__msg - 1);
         if (n == 0) break;
@@ -563,6 +573,7 @@ int32_t module_handle_event(void)
 
 int32_t module_tick(void)
 {
+    bot__turn++;
     if (bot__started) every_minute();
     return 0;
 }

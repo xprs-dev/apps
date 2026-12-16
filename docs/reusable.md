@@ -504,3 +504,8 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
 - `bots/karma/lang/<code>.json` + `gen_lang.py`: a script's words per
   language as a C table, English the fallback, picked from the language
   the other side names.
+- `bot_turn()` in `sdk/bot.h` changes with every call the host makes into a
+  script. A script with heavy steps does one per turn (Karma: `heavy_free` /
+  `heavy_take`, `warm` decodes a blank card ahead when a turn is free).
+  Measured on the server: a 576 x 736 JPEG about 130M instructions, a PNG
+  decode about 75-115M, of the 200M a call may use.
