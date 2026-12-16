@@ -1,5 +1,5 @@
 {
-  "hello.label": "HALLO",
+  "hello.label": "INTRO",
   "hello.text": "Hallo, ich bin Karma! Ich verbinde dein Telegram-Konto mit deinem XPRS-Rufzeichen, damit deine Freunde dich überall finden.",
   "hello.caption": "/link  hol dir einen Code, um dein XPRS-Rufzeichen zu verbinden\n/whoami  zeigt deine Verbindung\n/unlink  entfernt sie\n\nAuf XPRS bin ich <code>{me}</code>. Schon in der XPRS-App? Schreib mir dort link.",
   "code.label": "DEIN CODE",
