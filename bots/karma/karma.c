@@ -18,10 +18,18 @@
  *
  * The Telegram door is the Bot API over the web (http_get): getUpdates as
  * a long poll, each answer starting the next one, every_minute starting it
- * again when one failed. The token is in her kv ("telegram_token"), put
+ * again when one failed. On Telegram she answers with a banner she draws
+ * herself (banner/banner.c) in the language of whoever wrote (lang/), and
+ * what they may want to copy (a code, a callsign) in its caption. The token is in her kv ("telegram_token"), put
  * there on the server with `xprs-server bot kv`, never in this source.
  */
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "../../sdk/bot.h"
+#include "banner/banner.h"
+#include "lang.h"
 
 #define TG_USER_MAX 48
 #define CODE_LEN 6
@@ -211,6 +219,9 @@ static void db_setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS links(tg TEXT PRIMARY KEY, tguser TEXT, x1 TEXT, since TEXT)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS codes(code TEXT PRIMARY KEY, side TEXT, who TEXT, tguser TEXT, made INTEGER)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS tries(who TEXT PRIMARY KEY, n INTEGER)", 0);
+    /* The language each Telegram account last wrote in, for what she tells
+     * it later on her own (a link moved, a link removed from XPRS). */
+    db_exec("CREATE TABLE IF NOT EXISTS langs(tg TEXT PRIMARY KEY, lang INTEGER)", 0);
     /* Her clock starts again with her: codes from before are gone. */
     db_exec("DELETE FROM codes", 0);
 }
@@ -316,38 +327,221 @@ static void sent(int status, const char *body, int len, void *ctx)
     }
 }
 
-static void tg_say(const char *chat, const char *text)
+/* ── her words on Telegram ────────────────────────────────────────────── */
+
+/* The language of a Telegram language_code ("pt-br"): one of hers, else
+ * English. */
+static int lang_index(const char *code)
+{
+    for (int i = 0; i < (int)(sizeof kl_codes / sizeof kl_codes[0]); i++) {
+        const char *c = kl_codes[i];
+        if (code[0] == c[0] && code[1] == c[1] && (code[2] == 0 || code[2] == '-' || code[2] == '_'))
+            return i;
+    }
+    return 0;
+}
+
+static void remember_lang(const char *tg, int lang)
+{
+    char p[96], n[8] = "";
+    number(n, lang, sizeof n);
+    p[0] = 0;
+    append(p, "[\"", sizeof p); append_json(p, tg, sizeof p);
+    append(p, "\",", sizeof p); append(p, n, sizeof p); append(p, "]", sizeof p);
+    db_exec("INSERT OR REPLACE INTO langs(tg,lang) VALUES(?,?)", p);
+}
+
+static int lang_of(const char *tg)
+{
+    char p[64], rows[96], v[8];
+    params1(p, sizeof p, tg);
+    db_query("SELECT lang FROM langs WHERE tg=?", p, rows, sizeof rows);
+    if (!json_get(rows, "lang", v, sizeof v)) return 0;
+    int n = v[0] - '0';
+    return n >= 0 && n < (int)(sizeof kl_codes / sizeof kl_codes[0]) ? n : 0;
+}
+
+/* One kind of banner: its words, its mood, its number on the label. */
+typedef struct { int label, text, caption, mood, num; } kind_t;
+#define NONE (-1)
+static const kind_t K_HELLO     = {L_HELLO_LABEL, L_HELLO_TEXT, L_HELLO_CAPTION, BANNER_NEUTRAL, 1};
+static const kind_t K_CODE      = {L_CODE_LABEL, L_CODE_TEXT, L_CODE_CAPTION, BANNER_NEUTRAL, 2};
+static const kind_t K_LINKED    = {L_LINKED_LABEL, L_LINKED_TEXT, L_LINKED_CAPTION, BANNER_HAPPY, 3};
+static const kind_t K_WHOAMI    = {L_WHOAMI_LABEL, L_WHOAMI_TEXT, L_WHOAMI_CAPTION, BANNER_HAPPY, 4};
+static const kind_t K_NOTLINKED = {L_NOTLINKED_LABEL, L_NOTLINKED_TEXT, NONE, BANNER_NEUTRAL, 5};
+static const kind_t K_UNLINKED  = {L_UNLINKED_LABEL, L_UNLINKED_TEXT, NONE, BANNER_NEUTRAL, 6};
+static const kind_t K_NOTHING   = {L_NOTHING_LABEL, L_NOTHING_TEXT, NONE, BANNER_NEUTRAL, 7};
+static const kind_t K_BADCODE   = {L_BADCODE_LABEL, L_BADCODE_TEXT, NONE, BANNER_SAD, 8};
+static const kind_t K_SLOWDOWN  = {L_SLOWDOWN_LABEL, L_SLOWDOWN_TEXT, NONE, BANNER_SAD, 9};
+static const kind_t K_MOVED     = {L_MOVED_LABEL, L_MOVED_TEXT, NONE, BANNER_SAD, 10};
+static const kind_t K_DROPPED   = {L_DROPPED_LABEL, L_DROPPED_TEXT, NONE, BANNER_NEUTRAL, 11};
+
+/* [tpl] with {me}, {call} and {code} filled in. */
+static void fill(char *out, unsigned cap, const char *tpl, const char *call, const char *code)
+{
+    out[0] = 0;
+    for (const char *p = tpl; *p;) {
+        const char *v = 0;
+        unsigned skip = 0;
+        if (starts(p, "{me}")) { v = me(); skip = 4; }
+        else if (starts(p, "{call}")) { v = call; skip = 6; }
+        else if (starts(p, "{code}")) { v = code; skip = 6; }
+        if (v) {
+            append(out, v, cap);
+            p += skip;
+            continue;
+        }
+        char one[2] = {*p++, 0};
+        append(out, one, cap);
+    }
+}
+
+static void tg_say_html(const char *chat, const char *html)
 {
     if (!token[0] || !chat[0]) return;
-    static char url[2400];
+    static char url[4000];
     url[0] = 0;
     append(url, api, sizeof url);
     append(url, "/bot", sizeof url);
     append(url, token, sizeof url);
-    append(url, "/sendMessage?chat_id=", sizeof url);
+    append(url, "/sendMessage?parse_mode=HTML&chat_id=", sizeof url);
     url_add(url, chat, sizeof url);
     append(url, "&text=", sizeof url);
-    url_add(url, text, sizeof url);
+    url_add(url, html, sizeof url);
     if (http_get(url, sent, 0) != 0) bot_log("telegram: no free slot to send");
 }
 
-/* Help, written for people: what she does, how to start, what else. */
-static void tg_help(const char *chat)
+/* Banners waiting to be drawn and sent, in order. One is drawn in a call
+ * into her and the next when Telegram answered for the last, so a reply
+ * that tells two people (a link that moved) never draws two in one call;
+ * a call has a budget, and a banner is most of it. */
+#define QUEUED 8
+typedef struct { char chat[32]; char label[96]; char text[600]; char caption[1100]; int mood; } banner_job;
+static banner_job queue[QUEUED];
+static int q_head, q_count, q_busy;
+
+static void words_of(const banner_job *b, char *out, unsigned cap)
 {
-    static char t[900];
-    t[0] = 0;
-    append(t, "Hi, I am Karma, from the XPRS network!\n\n"
-              "I can link this Telegram account with your XPRS callsign, so your "
-              "friends can find you in both places.\n\n"
-              "Just send /link and I will give you a short code. Then open the "
-              "XPRS app, write to me in the Chat (I am ", sizeof t);
-    append(t, me(), sizeof t);
-    append(t, ") and paste the code there.\n\n"
-              "Already in the XPRS app? Write link to me there and tap the link "
-              "I send you.\n\n"
-              "You can check your link any time with /whoami, or remove it with "
-              "/unlink.", sizeof t);
-    tg_say(chat, t);
+    out[0] = 0;
+    append(out, b->text, cap);
+    if (b->caption[0]) { append(out, "\n\n", cap); append(out, b->caption, cap); }
+}
+
+static void pump(void);
+
+static void photo_sent(int status, const char *body, int len, void *ctx)
+{
+    (void)body; (void)len; (void)ctx;
+    banner_job *b = &queue[q_head];
+    if (status != 200) {
+        /* Not taken: the same words, as a message. */
+        char l[64] = "telegram: sendPhoto answered ";
+        number(l, status, sizeof l);
+        bot_log(l);
+        static char words[1800];
+        words_of(b, words, sizeof words);
+        tg_say_html(b->chat, words);
+    }
+    q_head = (q_head + 1) % QUEUED;
+    q_count--;
+    q_busy = 0;
+    pump();
+}
+
+static void part(uint8_t *b, int *n, int cap, const char *s)
+{
+    int k = (int)len_of(s);
+    if (*n + k > cap) return;
+    memcpy(b + *n, s, (size_t)k);
+    *n += k;
+}
+
+static void mp_field(uint8_t *b, int *n, int cap, const char *name, const char *value)
+{
+    part(b, n, cap, "--karma-banner\r\nContent-Disposition: form-data; name=\"");
+    part(b, n, cap, name);
+    part(b, n, cap, "\"\r\n\r\n");
+    part(b, n, cap, value);
+    part(b, n, cap, "\r\n");
+}
+
+/* Draw and send the banner at the head of the queue, unless one is out. */
+static void pump(void)
+{
+    while (q_count > 0 && !q_busy) {
+        banner_job *b = &queue[q_head];
+        uint8_t *jpg = 0, *body = 0;
+        int jn = 0, n = 0, cap = 0;
+        if (banner_jpeg(b->mood, b->label, b->text, &jpg, &jn) == 0) {
+            cap = jn + 4096;
+            body = malloc((size_t)cap);
+        }
+        if (body) {
+            mp_field(body, &n, cap, "chat_id", b->chat);
+            if (b->caption[0]) {
+                mp_field(body, &n, cap, "caption", b->caption);
+                mp_field(body, &n, cap, "parse_mode", "HTML");
+            }
+            part(body, &n, cap, "--karma-banner\r\nContent-Disposition: form-data; name=\"photo\"; "
+                                "filename=\"karma.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n");
+            memcpy(body + n, jpg, (size_t)jn);
+            n += jn;
+            part(body, &n, cap, "\r\n--karma-banner--\r\n");
+            static char url[400];
+            url[0] = 0;
+            append(url, api, sizeof url);
+            append(url, "/bot", sizeof url);
+            append(url, token, sizeof url);
+            append(url, "/sendPhoto", sizeof url);
+            if (http_post(url, "Content-Type: multipart/form-data; boundary=karma-banner", body, n,
+                          photo_sent, 0) == 0) {
+                q_busy = 1;
+            }
+        }
+        free(jpg);
+        free(body);
+        if (q_busy) return;
+        /* No picture this time: the words, and on to the next. */
+        bot_log("telegram: no banner, said in words");
+        static char words[1800];
+        words_of(b, words, sizeof words);
+        tg_say_html(b->chat, words);
+        q_head = (q_head + 1) % QUEUED;
+        q_count--;
+    }
+}
+
+/* Answer [chat] in [lang] with the banner of [kind]: the picture, and its
+ * caption below with what is worth copying. */
+static void tg_banner(const char *chat, int lang, const kind_t *kind, const char *call,
+                      const char *code)
+{
+    if (!token[0] || !chat[0]) return;
+    const char *const *t = kl_text[lang];
+    banner_job one;
+    banner_job *b = q_count < QUEUED ? &queue[(q_head + q_count) % QUEUED] : &one;
+    char num[8] = "";
+    number(num, kind->num, sizeof num);
+    b->label[0] = 0;
+    append(b->label, "[ ", sizeof b->label);
+    if (kind->num < 10) append(b->label, "0", sizeof b->label);
+    append(b->label, num, sizeof b->label);
+    append(b->label, " ] ", sizeof b->label);
+    append(b->label, t[kind->label], sizeof b->label);
+    fill(b->text, sizeof b->text, t[kind->text], call, code);
+    if (kind->caption != NONE) fill(b->caption, sizeof b->caption, t[kind->caption], call, code);
+    else b->caption[0] = 0;
+    bot__cpy(b->chat, chat, sizeof b->chat);
+    b->mood = kind->mood;
+    if (b == &one) {
+        /* A full queue: the words at once. */
+        static char words[1800];
+        words_of(b, words, sizeof words);
+        tg_say_html(chat, words);
+        return;
+    }
+    q_count++;
+    pump();
 }
 
 /* On XPRS she is a general helper: nothing here is about one network. */
@@ -364,7 +558,7 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     char otg[32], ou[TG_USER_MAX], ox[16];
     /* The X1 had another Telegram account: that one is told it is gone. */
     if (link_of("x1", x1, otg, sizeof otg, ou, sizeof ou, ox, sizeof ox) && !same(otg, tg)) {
-        tg_say(otg, "Just so you know, your XPRS callsign is now linked to a different Telegram account, so this one is no longer linked.");
+        tg_banner(otg, lang_of(otg), &K_MOVED, "", "");
     }
     char p[400];
     params1(p, sizeof p, x1);
@@ -375,10 +569,7 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     append(p, "\",\"", sizeof p); append_json(p, x1, sizeof p);
     append(p, "\",\"\"]", sizeof p);
     db_exec("INSERT OR REPLACE INTO links(tg,tguser,x1,since) VALUES(?,?,?,?)", p);
-    char t[160] = "All set! This Telegram account is now linked to ";
-    append(t, x1, sizeof t);
-    append(t, " on XPRS.", sizeof t);
-    tg_say(tg, t);
+    tg_banner(tg, lang_of(tg), &K_LINKED, x1, "");
     /* Said unsealed, so it names no account: whoami answers in private. */
     send_to(x1, "All set, your account is now connected to this callsign. Write whoami if you want to check.");
     char l[96] = "linked ";
@@ -386,8 +577,10 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     bot_log(l);
 }
 
-static void on_telegram(const char *chat, const char *tg, const char *tguser, const char *text)
+static void on_telegram(const char *chat, const char *tg, const char *tguser, const char *text,
+                        int lang)
 {
+    remember_lang(tg, lang);
     char cmd[300];
     lower_trim(cmd, sizeof cmd, text);
     char ttg[32], tu[TG_USER_MAX], tx[16];
@@ -397,40 +590,35 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
         while (*code && *code != ' ') code++;
         while (*code == ' ') code++;
         if (too_many_tries(tg)) {
-            tg_say(chat, "That is a few too many wrong codes. Give it an hour and try again.");
+            tg_banner(chat, lang, &K_SLOWDOWN, "", "");
         } else if (take_code(code, "x", who, sizeof who, unused, sizeof unused)) {
             make_link(tg, tguser, who);
         } else {
-            tg_say(chat, "Hmm, I do not recognise that code. It may have expired, so write link to me in the XPRS app for a fresh one.");
+            tg_banner(chat, lang, &K_BADCODE, "", "");
         }
     } else if (same(cmd, "/link") || starts(cmd, "/link@")) {
-        char code[CODE_LEN + 1], t[200] = "Here is your code: ";
+        char code[CODE_LEN + 1];
         new_code(code);
         keep_code(code, "t", tg, tguser);
-        append(t, code, sizeof t);
-        append(t, "\nWrite it to me in the Chat of the XPRS app within the next 10 minutes.", sizeof t);
-        tg_say(chat, t);
+        tg_banner(chat, lang, &K_CODE, "", code);
     } else if (same(cmd, "/whoami") || starts(cmd, "/whoami@")) {
         if (link_of("tg", tg, ttg, sizeof ttg, tu, sizeof tu, tx, sizeof tx)) {
-            char t[120] = "This account is linked to ";
-            append(t, tx, sizeof t);
-            append(t, " on XPRS.", sizeof t);
-            tg_say(chat, t);
+            tg_banner(chat, lang, &K_WHOAMI, tx, "");
         } else {
-            tg_say(chat, "This account is not linked yet. Send /link whenever you want to set it up.");
+            tg_banner(chat, lang, &K_NOTLINKED, "", "");
         }
     } else if (same(cmd, "/unlink") || starts(cmd, "/unlink@")) {
         if (link_of("tg", tg, ttg, sizeof ttg, tu, sizeof tu, tx, sizeof tx)) {
             char p[160];
             params1(p, sizeof p, tg);
             db_exec("DELETE FROM links WHERE tg=?", p);
-            tg_say(chat, "Done, this account is no longer linked to XPRS.");
+            tg_banner(chat, lang, &K_UNLINKED, "", "");
             send_to(tx, "Just so you know, the connection with your other account was removed.");
         } else {
-            tg_say(chat, "There is nothing linked to remove.");
+            tg_banner(chat, lang, &K_NOTHING, "", "");
         }
     } else {
-        tg_help(chat);
+        tg_banner(chat, lang, &K_HELLO, "", "");
     }
 }
 
@@ -461,16 +649,17 @@ static void polled(int status, const char *body, int len, void *ctx)
         const char *m = j_get(u, "message");
         if (m) {
             const char *chat = j_get(m, "chat"), *from = j_get(m, "from");
-            char type[16], chat_id[32], tg[32], user[TG_USER_MAX], bot[8], text[1200];
+            char type[16], chat_id[32], tg[32], user[TG_USER_MAX], bot[8], text[1200], lc[16];
             j_text(chat ? j_get(chat, "type") : 0, type, sizeof type);
             j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
             j_text(from ? j_get(from, "id") : 0, tg, sizeof tg);
             j_text(from ? j_get(from, "username") : 0, user, sizeof user);
             j_text(from ? j_get(from, "is_bot") : 0, bot, sizeof bot);
+            j_text(from ? j_get(from, "language_code") : 0, lc, sizeof lc);
             j_text(j_get(m, "text"), text, sizeof text);
             /* Private chats only, with people: groups wait for later. */
             if (same(type, "private") && tg[0] && !same(bot, "true") && text[0]) {
-                on_telegram(chat_id, tg, user, text);
+                on_telegram(chat_id, tg, user, text, lang_index(lc));
             }
         }
         if (*p != ',') break;
@@ -542,7 +731,7 @@ void on_message(msg_t *m)
             params1(p, sizeof p, x1);
             db_exec("DELETE FROM links WHERE x1=?", p);
             reply(m, "Done, I removed the connection.");
-            tg_say(tg, "Just so you know, your XPRS callsign is no longer linked to this account.");
+            tg_banner(tg, lang_of(tg), &K_DROPPED, "", "");
         } else {
             reply(m, "There is nothing connected to remove.");
         }

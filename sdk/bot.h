@@ -22,6 +22,8 @@
  *   send_to(call, text)      write to somebody (they may not answer back)
  *   http_get(url, done, ctx) fetch a web page; done(status, body, len,
  *                            ctx) is called when it is in
+ *   http_post(url, headers, body, len, done, ctx)
+ *                            send bytes (a form, a picture), answered the same
  *   ask_ai(question, done, ctx)  ask the AI the owner set up
  *   db_exec(sql, params) / db_query(sql, params, out, cap)
  *                            the bot's own database (zx, SQL), params a
@@ -311,6 +313,26 @@ static int http_get(const char *url, http_done_t done, void *ctx)
     bot__http[slot].done = done;
     bot__http[slot].ctx = ctx;
     bot__answered = 1;  /* the answer may come with the page: not left unanswered */
+    return 0;
+}
+
+/* Send [body] ([len] bytes, binary is fine) to [url] as a POST with the
+ * [headers] given, one "Name: value" a line (the Content-Type at least).
+ * [done] as for http_get. The bytes are copied when this returns, so the
+ * caller may free them at once. Returns 0, or -1 when four are waiting. */
+static int http_post(const char *url, const char *headers,
+                     const void *body, int len, http_done_t done, void *ctx)
+{
+    int slot = -1;
+    for (int i = 0; i < BOT_HTTP_MAX; i++) if (!bot__http[i].done) { slot = i; break; }
+    if (slot < 0) return -1;
+    int32_t id = hal_http_request2(1, url, bot__len(url), headers, bot__len(headers),
+                                   (const char *)body, (uint32_t)len, 30000);
+    if (id < 0) return -1;
+    bot__http[slot].id = id;
+    bot__http[slot].done = done;
+    bot__http[slot].ctx = ctx;
+    bot__answered = 1;
     return 0;
 }
 

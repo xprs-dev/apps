@@ -485,3 +485,22 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
   title withdraws the old post (`r:<id> remove:blog`). The list shows each
   slug once, newest first, and what was just published before the archive
   lists it (`g_fresh`).
+
+## Bots: sending bytes and drawing pictures
+
+- `http_post(url, headers, body, len, done, ctx)` in `sdk/bot.h`: a POST
+  with any bytes (a multipart form, a picture), answered like `http_get`.
+  Karma builds a multipart/form-data body with `part` / `mp_field` in
+  `bots/karma/karma.c` (copy them for any upload).
+- `bots/karma/banner/`: a picture drawn in a script with no font engine.
+  `gen_assets.py` rasterises the glyphs of a TTF at build time into a C
+  table (alpha masks, offsets, 1/64 px advances, Pillow's own layout) and
+  embeds PNG backgrounds; `banner.c` wraps UTF-8 text, blends the glyphs
+  and encodes a JPEG with vendored stb (`stb_impl.c`, built with `-w`).
+  Reuse it for any bot that answers with an image.
+- A call into a script has a budget: work that may come twice in one
+  reply (two pictures) goes in a queue drained one per answer
+  (`pump` / `photo_sent` in karma.c), never two in one call.
+- `bots/karma/lang/<code>.json` + `gen_lang.py`: a script's words per
+  language as a C table, English the fallback, picked from the language
+  the other side names.

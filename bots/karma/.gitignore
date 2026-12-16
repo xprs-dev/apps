@@ -1,0 +1,5 @@
+karma.o
+banner.o
+stb_impl.o
+lang.h
+banner_assets.h
