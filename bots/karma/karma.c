@@ -336,28 +336,27 @@ static void tg_help(const char *chat)
 {
     static char t[900];
     t[0] = 0;
-    append(t, "Hello, I am Karma, the bot of the XPRS network.\n\n"
-              "I connect your Telegram account with your XPRS callsign, so the "
-              "people you know can find you on both sides.\n\n"
-              "To start, send /link. I will give you a short code: write it to "
-              "me in the Chat of the XPRS app, where I am ", sizeof t);
+    append(t, "Hi, I am Karma, from the XPRS network!\n\n"
+              "I can link this Telegram account with your XPRS callsign, so your "
+              "friends can find you in both places.\n\n"
+              "Just send /link and I will give you a short code. Then open the "
+              "XPRS app, write to me in the Chat (I am ", sizeof t);
     append(t, me(), sizeof t);
-    append(t, ".\n\nAlready in the XPRS app? Write link to me there and open "
-              "the link I send you.\n\n"
-              "/whoami shows your link and /unlink removes it. "
-              "More services are on the way.", sizeof t);
+    append(t, ") and paste the code there.\n\n"
+              "Already in the XPRS app? Write link to me there and tap the link "
+              "I send you.\n\n"
+              "You can check your link any time with /whoami, or remove it with "
+              "/unlink.", sizeof t);
     tg_say(chat, t);
 }
 
+/* On XPRS she is a general helper: nothing here is about one network. */
 static const char *help_x =
-    "Hello, I am Karma, the bot of the XPRS network. "
-    "I connect your callsign with your Telegram account, so the people you "
-    "know can find you on both sides. "
-    "To start, write link and I will send you a short code with a link to "
-    "open in Telegram. Already started in Telegram? Just write the code you "
-    "got there. "
-    "Write whoami to see your link, or unlink to remove it. "
-    "More services are on the way.";
+    "Hi, I am Karma! I look after things here on the XPRS network, and I keep "
+    "learning new tricks. If you are on other networks too, write link and I "
+    "will connect them to your callsign. Write whoami any time to see what is "
+    "connected, or unlink to undo it. Just write to me whenever you need "
+    "something.";
 
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
 static void make_link(const char *tg, const char *tguser, const char *x1)
@@ -365,7 +364,7 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     char otg[32], ou[TG_USER_MAX], ox[16];
     /* The X1 had another Telegram account: that one is told it is gone. */
     if (link_of("x1", x1, otg, sizeof otg, ou, sizeof ou, ox, sizeof ox) && !same(otg, tg)) {
-        tg_say(otg, "This Telegram account is no longer linked to an XPRS callsign: another account was linked in its place.");
+        tg_say(otg, "Just so you know, your XPRS callsign is now linked to a different Telegram account, so this one is no longer linked.");
     }
     char p[400];
     params1(p, sizeof p, x1);
@@ -376,12 +375,12 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     append(p, "\",\"", sizeof p); append_json(p, x1, sizeof p);
     append(p, "\",\"\"]", sizeof p);
     db_exec("INSERT OR REPLACE INTO links(tg,tguser,x1,since) VALUES(?,?,?,?)", p);
-    char t[160] = "Linked: this Telegram account is now ";
+    char t[160] = "All set! This Telegram account is now linked to ";
     append(t, x1, sizeof t);
     append(t, " on XPRS.", sizeof t);
     tg_say(tg, t);
     /* Said unsealed, so it names no account: whoami answers in private. */
-    send_to(x1, "Your Telegram account is now linked to this callsign. Write whoami to see it.");
+    send_to(x1, "All set, your account is now connected to this callsign. Write whoami if you want to check.");
     char l[96] = "linked ";
     append(l, x1, sizeof l);
     bot_log(l);
@@ -398,36 +397,37 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
         while (*code && *code != ' ') code++;
         while (*code == ' ') code++;
         if (too_many_tries(tg)) {
-            tg_say(chat, "Too many wrong codes. Try again in an hour.");
+            tg_say(chat, "That is a few too many wrong codes. Give it an hour and try again.");
         } else if (take_code(code, "x", who, sizeof who, unused, sizeof unused)) {
             make_link(tg, tguser, who);
         } else {
-            tg_say(chat, "That code is not valid or has expired. Write link to Karma in the XPRS app for a new one.");
+            tg_say(chat, "Hmm, I do not recognise that code. It may have expired, so write link to me in the XPRS app for a fresh one.");
         }
     } else if (same(cmd, "/link") || starts(cmd, "/link@")) {
-        char code[CODE_LEN + 1], t[200] = "Send this code to Karma in the Chat of the XPRS app within 10 minutes: ";
+        char code[CODE_LEN + 1], t[200] = "Here is your code: ";
         new_code(code);
         keep_code(code, "t", tg, tguser);
         append(t, code, sizeof t);
+        append(t, "\nWrite it to me in the Chat of the XPRS app within the next 10 minutes.", sizeof t);
         tg_say(chat, t);
     } else if (same(cmd, "/whoami") || starts(cmd, "/whoami@")) {
         if (link_of("tg", tg, ttg, sizeof ttg, tu, sizeof tu, tx, sizeof tx)) {
-            char t[120] = "This Telegram account is linked to ";
+            char t[120] = "This account is linked to ";
             append(t, tx, sizeof t);
             append(t, " on XPRS.", sizeof t);
             tg_say(chat, t);
         } else {
-            tg_say(chat, "This Telegram account is not linked. Send /link to start.");
+            tg_say(chat, "This account is not linked yet. Send /link whenever you want to set it up.");
         }
     } else if (same(cmd, "/unlink") || starts(cmd, "/unlink@")) {
         if (link_of("tg", tg, ttg, sizeof ttg, tu, sizeof tu, tx, sizeof tx)) {
             char p[160];
             params1(p, sizeof p, tg);
             db_exec("DELETE FROM links WHERE tg=?", p);
-            tg_say(chat, "Unlinked. This Telegram account is no longer linked to an XPRS callsign.");
-            send_to(tx, "Your Telegram account was unlinked from this callsign.");
+            tg_say(chat, "Done, this account is no longer linked to XPRS.");
+            send_to(tx, "Just so you know, the connection with your other account was removed.");
         } else {
-            tg_say(chat, "This Telegram account is not linked.");
+            tg_say(chat, "There is nothing linked to remove.");
         }
     } else {
         tg_help(chat);
@@ -520,50 +520,48 @@ void on_message(msg_t *m)
     lower_trim(cmd, sizeof cmd, m->text);
     char tg[32], tu[TG_USER_MAX], tx[16];
     if (same(cmd, "link")) {
-        char code[CODE_LEN + 1], t[300] = "Open https://t.me/XPRSkarmabot?start=";
+        char code[CODE_LEN + 1], t[300] = "Here you go: open https://t.me/XPRSkarmabot?start=";
         new_code(code);
         keep_code(code, "x", x1, "");
         append(t, code, sizeof t);
-        append(t, " in Telegram within 10 minutes, or send /start ", sizeof t);
-        append(t, code, sizeof t);
-        append(t, " to @XPRSkarmabot.", sizeof t);
+        append(t, " and tap Start. The link works for the next 10 minutes.", sizeof t);
         reply(m, t);
     } else if (same(cmd, "whoami")) {
         if (link_of("x1", x1, tg, sizeof tg, tu, sizeof tu, tx, sizeof tx)) {
-            char t[160] = "This callsign is linked to the Telegram account ";
+            char t[160] = "Your callsign is connected to ";
             append(t, tu[0] ? "@" : "number ", sizeof t);
             append(t, tu[0] ? tu : tg, sizeof t);
-            append(t, ".", sizeof t);
+            append(t, " on Telegram.", sizeof t);
             reply(m, t);
         } else {
-            reply(m, "This callsign is not linked to Telegram. Write link to start.");
+            reply(m, "Nothing is connected to your callsign yet. Write link whenever you want to set it up.");
         }
     } else if (same(cmd, "unlink")) {
         if (link_of("x1", x1, tg, sizeof tg, tu, sizeof tu, tx, sizeof tx)) {
             char p[160];
             params1(p, sizeof p, x1);
             db_exec("DELETE FROM links WHERE x1=?", p);
-            reply(m, "Unlinked. This callsign is no longer linked to Telegram.");
-            tg_say(tg, "This Telegram account was unlinked from its XPRS callsign.");
+            reply(m, "Done, I removed the connection.");
+            tg_say(tg, "Just so you know, your XPRS callsign is no longer linked to this account.");
         } else {
-            reply(m, "This callsign is not linked to Telegram.");
+            reply(m, "There is nothing connected to remove.");
         }
     } else if (len_of(cmd) == CODE_LEN) {
         char who[32], tguser[TG_USER_MAX];
         if (too_many_tries(x1)) {
-            reply(m, "Too many wrong codes. Try again in an hour.");
+            reply(m, "That is a few too many wrong codes. Give it an hour and try again.");
         } else if (take_code(cmd, "t", who, sizeof who, tguser, sizeof tguser)) {
             make_link(who, tguser, x1);
-            reply(m, "Linked. Write whoami to see the Telegram account.");
+            reply(m, "All set, you are connected! Write whoami if you want to check.");
         } else {
-            reply(m, "That code is not valid or has expired. Send /link to @XPRSkarmabot for a new one.");
+            reply(m, "Hmm, I do not recognise that code. It may have expired, so ask for a fresh one and try again.");
         }
     } else {
         reply(m, help_x);
     }
 }
 
-void on_command(cmd_t *c) { result(c, 404, "Karma takes messages: write help"); }
+void on_command(cmd_t *c) { result(c, 404, "I prefer a chat: just write to me, or write help."); }
 
 void every_minute(void)
 {
