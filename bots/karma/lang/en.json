@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "Hi, I am Karma! I link your Telegram account with your XPRS callsign, so your friends can find you in both places.",
-  "hello.caption": "/link  get a code to link your XPRS callsign\n/whoami  see your link\n/unlink  remove it\n\nOn XPRS I am <code>{me}</code>. Already in the XPRS app? Send /link to me there.",
+  "hello.caption": "/map  the map of XPRS stations around the world\n/link  get a code to link your XPRS callsign\n/whoami  see your link\n/unlink  remove it\n\nOn XPRS I am <code>{me}</code>. Already in the XPRS app? Send /link to me there.",
   "code.label": "CODE",
   "code.text": "Here is your code! Send it to me in the Chat of the XPRS app, as written below, within the next 10 minutes.",
   "code.caption": "<code>/link {code}</code>\n\nOn XPRS I am <code>{me}</code>.",
@@ -24,5 +24,9 @@
   "moved.label": "NOTICE",
   "moved.text": "Just so you know, your XPRS callsign is now linked to another Telegram account, so this one is no longer linked.",
   "dropped.label": "NOTICE",
-  "dropped.text": "Just so you know, your XPRS callsign is no longer linked to this account."
+  "dropped.text": "Just so you know, your XPRS callsign is no longer linked to this account.",
+  "map.label": "MAP",
+  "map.text": "Here is the map of XPRS stations around the world. Tap a station to see who it is and write to it.",
+  "map.button": "Open the map",
+  "map.menu": "Map"
 }

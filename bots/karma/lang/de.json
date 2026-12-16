@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "Hallo, ich bin Karma! Ich verbinde dein Telegram-Konto mit deinem XPRS-Rufzeichen, damit deine Freunde dich überall finden.",
-  "hello.caption": "/link  hol dir einen Code, um dein XPRS-Rufzeichen zu verbinden\n/whoami  zeigt deine Verbindung\n/unlink  entfernt sie\n\nAuf XPRS bin ich <code>{me}</code>. Schon in der XPRS-App? Sende mir dort /link.",
+  "hello.caption": "/map  die Karte der XPRS-Stationen weltweit\n/link  hol dir einen Code, um dein XPRS-Rufzeichen zu verbinden\n/whoami  zeigt deine Verbindung\n/unlink  entfernt sie\n\nAuf XPRS bin ich <code>{me}</code>. Schon in der XPRS-App? Sende mir dort /link.",
   "code.label": "CODE",
   "code.text": "Hier ist dein Code! Sende ihn mir in den nächsten 10 Minuten im Chat der XPRS-App, so wie er unten steht.",
   "code.caption": "<code>/link {code}</code>\n\nAuf XPRS bin ich <code>{me}</code>.",
@@ -24,5 +24,8 @@
   "moved.label": "HINWEIS",
   "moved.text": "Nur zur Info: Dein XPRS-Rufzeichen ist jetzt mit einem anderen Telegram-Konto verbunden, daher ist dieses nicht mehr verbunden.",
   "dropped.label": "HINWEIS",
-  "dropped.text": "Nur zur Info: Dein XPRS-Rufzeichen ist nicht mehr mit diesem Konto verbunden."
+  "dropped.text": "Nur zur Info: Dein XPRS-Rufzeichen ist nicht mehr mit diesem Konto verbunden.",
+  "map.label": "KARTE",
+  "map.text": "Hier ist die Karte der XPRS-Stationen weltweit. Tippe auf eine Station, um zu sehen, wer sie ist, und ihr zu schreiben.",
+  "map.button": "Karte öffnen"
 }

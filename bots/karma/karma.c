@@ -7,9 +7,16 @@
  *   on XPRS      /link     a one-time code and the t.me link to finish it
  *                /link <code>  finish a link started on Telegram with /link
  *                /unlink, /whoami, /help (the same words as on Telegram)
+ *                /map      the address of the map of stations
  *   on Telegram  /start <code>  finish a link started on XPRS
  *                /link     a one-time code to send to Karma on XPRS
+ *                /map      the map, opened inside Telegram (a Mini App)
  *                /unlink, /whoami, /help
+ *
+ * The map is the station page as a Telegram Mini App, at the hub's /map/
+ * (portal page/xprs_tg.js): her menu button opens it, and so do the button
+ * under her introduction and /map. Its address is kv "map_url", else
+ * MAP_URL.
  *
  * Each side proves itself: on XPRS the core verified the signature of the
  * message (m->from), on Telegram the Bot API names the account that wrote.
@@ -38,6 +45,8 @@
 
 static char token[128];
 static char api[128] = "https://api.telegram.org";
+#define MAP_URL "https://hub1.xprs.dev/map/"
+static char map_url[128] = MAP_URL;
 static long minute;          /* minutes since she started: her clock */
 static int polling;
 
@@ -361,20 +370,33 @@ static int lang_of(const char *tg)
     return n >= 0 && n < (int)(sizeof kl_codes / sizeof kl_codes[0]) ? n : 0;
 }
 
-/* One kind of banner: its words, its mood, its number on the label. */
-typedef struct { int label, text, caption, mood, num; } kind_t;
+/* One kind of banner: its words, its mood, its number on the label, and
+ * whether a button under it opens the map. */
+typedef struct { int label, text, caption, mood, num, map; } kind_t;
 #define NONE (-1)
-static const kind_t K_HELLO     = {L_HELLO_LABEL, L_HELLO_TEXT, L_HELLO_CAPTION, BANNER_NEUTRAL, 1};
-static const kind_t K_CODE      = {L_CODE_LABEL, L_CODE_TEXT, L_CODE_CAPTION, BANNER_NEUTRAL, 2};
-static const kind_t K_LINKED    = {L_LINKED_LABEL, L_LINKED_TEXT, L_LINKED_CAPTION, BANNER_HAPPY, 3};
-static const kind_t K_WHOAMI    = {L_WHOAMI_LABEL, L_WHOAMI_TEXT, L_WHOAMI_CAPTION, BANNER_HAPPY, 4};
-static const kind_t K_NOTLINKED = {L_NOTLINKED_LABEL, L_NOTLINKED_TEXT, NONE, BANNER_NEUTRAL, 5};
-static const kind_t K_UNLINKED  = {L_UNLINKED_LABEL, L_UNLINKED_TEXT, NONE, BANNER_NEUTRAL, 6};
-static const kind_t K_NOTHING   = {L_NOTHING_LABEL, L_NOTHING_TEXT, NONE, BANNER_NEUTRAL, 7};
-static const kind_t K_BADCODE   = {L_BADCODE_LABEL, L_BADCODE_TEXT, NONE, BANNER_SAD, 8};
-static const kind_t K_SLOWDOWN  = {L_SLOWDOWN_LABEL, L_SLOWDOWN_TEXT, NONE, BANNER_SAD, 9};
-static const kind_t K_MOVED     = {L_MOVED_LABEL, L_MOVED_TEXT, NONE, BANNER_SAD, 10};
-static const kind_t K_DROPPED   = {L_DROPPED_LABEL, L_DROPPED_TEXT, NONE, BANNER_NEUTRAL, 11};
+static const kind_t K_HELLO     = {L_HELLO_LABEL, L_HELLO_TEXT, L_HELLO_CAPTION, BANNER_NEUTRAL, 1, 1};
+static const kind_t K_CODE      = {L_CODE_LABEL, L_CODE_TEXT, L_CODE_CAPTION, BANNER_NEUTRAL, 2, 0};
+static const kind_t K_LINKED    = {L_LINKED_LABEL, L_LINKED_TEXT, L_LINKED_CAPTION, BANNER_HAPPY, 3, 0};
+static const kind_t K_WHOAMI    = {L_WHOAMI_LABEL, L_WHOAMI_TEXT, L_WHOAMI_CAPTION, BANNER_HAPPY, 4, 0};
+static const kind_t K_NOTLINKED = {L_NOTLINKED_LABEL, L_NOTLINKED_TEXT, NONE, BANNER_NEUTRAL, 5, 0};
+static const kind_t K_UNLINKED  = {L_UNLINKED_LABEL, L_UNLINKED_TEXT, NONE, BANNER_NEUTRAL, 6, 0};
+static const kind_t K_NOTHING   = {L_NOTHING_LABEL, L_NOTHING_TEXT, NONE, BANNER_NEUTRAL, 7, 0};
+static const kind_t K_BADCODE   = {L_BADCODE_LABEL, L_BADCODE_TEXT, NONE, BANNER_SAD, 8, 0};
+static const kind_t K_SLOWDOWN  = {L_SLOWDOWN_LABEL, L_SLOWDOWN_TEXT, NONE, BANNER_SAD, 9, 0};
+static const kind_t K_MOVED     = {L_MOVED_LABEL, L_MOVED_TEXT, NONE, BANNER_SAD, 10, 0};
+static const kind_t K_DROPPED   = {L_DROPPED_LABEL, L_DROPPED_TEXT, NONE, BANNER_NEUTRAL, 11, 0};
+static const kind_t K_MAP       = {L_MAP_LABEL, L_MAP_TEXT, NONE, BANNER_HAPPY, 12, 1};
+
+/* A button that opens [url] as a Mini App, labelled [text]: a reply_markup. */
+static void web_app_button(char *out, unsigned cap, const char *text, const char *url)
+{
+    out[0] = 0;
+    append(out, "{\"inline_keyboard\":[[{\"text\":\"", cap);
+    append_json(out, text, cap);
+    append(out, "\",\"web_app\":{\"url\":\"", cap);
+    append_json(out, url, cap);
+    append(out, "\"}}]]}", cap);
+}
 
 /* [tpl] with {me}, {call} and {code} filled in. */
 static void fill(char *out, unsigned cap, const char *tpl, const char *call, const char *code)
@@ -396,7 +418,8 @@ static void fill(char *out, unsigned cap, const char *tpl, const char *call, con
     }
 }
 
-static void tg_say_html(const char *chat, const char *html)
+/* [markup]: a reply_markup (JSON) to send with it, or "". */
+static void tg_say_html(const char *chat, const char *html, const char *markup)
 {
     if (!token[0] || !chat[0]) return;
     static char url[4000];
@@ -408,6 +431,10 @@ static void tg_say_html(const char *chat, const char *html)
     url_add(url, chat, sizeof url);
     append(url, "&text=", sizeof url);
     url_add(url, html, sizeof url);
+    if (markup[0]) {
+        append(url, "&reply_markup=", sizeof url);
+        url_add(url, markup, sizeof url);
+    }
     if (http_get(url, sent, 0) != 0) bot_log("telegram: no free slot to send");
 }
 
@@ -416,7 +443,9 @@ static void tg_say_html(const char *chat, const char *html)
  * that tells two people (a link that moved) never draws two in one call;
  * a call has a budget, and a banner is most of it. */
 #define QUEUED 8
-typedef struct { char chat[32]; char label[96]; char text[600]; char caption[1100]; int mood; } banner_job;
+typedef struct {
+    char chat[32]; char label[96]; char text[600]; char caption[1100]; char markup[300]; int mood;
+} banner_job;
 static banner_job queue[QUEUED];
 static int q_head, q_count, q_busy;
 
@@ -441,7 +470,7 @@ static void photo_sent(int status, const char *body, int len, void *ctx)
         bot_log(l);
         static char words[1800];
         words_of(b, words, sizeof words);
-        tg_say_html(b->chat, words);
+        tg_say_html(b->chat, words, b->markup);
     }
     q_head = (q_head + 1) % QUEUED;
     q_count--;
@@ -505,6 +534,7 @@ static void pump(void)
                 mp_field(body, &n, cap, "caption", b->caption);
                 mp_field(body, &n, cap, "parse_mode", "HTML");
             }
+            if (b->markup[0]) mp_field(body, &n, cap, "reply_markup", b->markup);
             part(body, &n, cap, "--karma-banner\r\nContent-Disposition: form-data; name=\"photo\"; "
                                 "filename=\"karma.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n");
             memcpy(body + n, jpg, (size_t)jn);
@@ -528,7 +558,7 @@ static void pump(void)
         bot_log("telegram: no banner, said in words");
         static char words[1800];
         words_of(b, words, sizeof words);
-        tg_say_html(b->chat, words);
+        tg_say_html(b->chat, words, b->markup);
         q_head = (q_head + 1) % QUEUED;
         q_count--;
     }
@@ -556,11 +586,13 @@ static void tg_banner(const char *chat, int lang, const kind_t *kind, const char
     else b->caption[0] = 0;
     bot__cpy(b->chat, chat, sizeof b->chat);
     b->mood = kind->mood;
+    if (kind->map) web_app_button(b->markup, sizeof b->markup, t[L_MAP_BUTTON], map_url);
+    else b->markup[0] = 0;
     if (b == &one) {
         /* A full queue: the words at once. */
         static char words[1800];
         words_of(b, words, sizeof words);
-        tg_say_html(chat, words);
+        tg_say_html(chat, words, b->markup);
         return;
     }
     q_count++;
@@ -572,8 +604,8 @@ static const char *help_x =
     "Hi, I am Karma! I look after things here on the XPRS network, and I keep "
     "learning new tricks. If you are on other networks too, send /link and I "
     "will connect them to your callsign. Send /whoami any time to see what is "
-    "connected, or /unlink to undo it. Just write to me whenever you need "
-    "something.";
+    "connected, or /unlink to undo it. Send /map for the map of stations "
+    "around the world. Just write to me whenever you need something.";
 
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
 static void make_link(const char *tg, const char *tguser, const char *x1)
@@ -624,6 +656,8 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
         new_code(code);
         keep_code(code, "t", tg, tguser);
         tg_banner(chat, lang, &K_CODE, "", code);
+    } else if (same(cmd, "/map") || starts(cmd, "/map@")) {
+        tg_banner(chat, lang, &K_MAP, "", "");
     } else if (same(cmd, "/whoami") || starts(cmd, "/whoami@")) {
         if (link_of("tg", tg, ttg, sizeof ttg, tu, sizeof tu, tx, sizeof tx)) {
             tg_banner(chat, lang, &K_WHOAMI, tx, "");
@@ -715,6 +749,48 @@ static void poll_telegram(void)
     if (http_get(url, polled, 0) == 0) polling = 1;
 }
 
+static void set_answered(int status, const char *body, int len, void *ctx)
+{
+    (void)body; (void)len;
+    if (status == 200) return;
+    char l[96] = "telegram: ";
+    append(l, (const char *)ctx, sizeof l);
+    append(l, " answered ", sizeof l);
+    number(l, status, sizeof l);
+    bot_log(l);
+}
+
+/* Once a start: her menu button opens the map, and her commands are listed
+ * where Telegram offers them. Both are hers for every chat. */
+static void tg_set_up(void)
+{
+    if (!token[0]) return;
+    static char url[900], json[500];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/setChatMenuButton?menu_button=", sizeof url);
+    json[0] = 0;
+    append(json, "{\"type\":\"web_app\",\"text\":\"", sizeof json);
+    append_json(json, kl_text[0][L_MAP_MENU], sizeof json);
+    append(json, "\",\"web_app\":{\"url\":\"", sizeof json);
+    append_json(json, map_url, sizeof json);
+    append(json, "\"}}", sizeof json);
+    url_add(url, json, sizeof url);
+    http_get(url, set_answered, (void *)"setChatMenuButton");
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/setMyCommands?commands=", sizeof url);
+    url_add(url, "[{\"command\":\"map\",\"description\":\"The map of XPRS stations\"},"
+                 "{\"command\":\"link\",\"description\":\"Link your XPRS callsign\"},"
+                 "{\"command\":\"whoami\",\"description\":\"See your link\"},"
+                 "{\"command\":\"unlink\",\"description\":\"Remove your link\"}]", sizeof url);
+    http_get(url, set_answered, (void *)"setMyCommands");
+}
+
 /* ── the XPRS door ────────────────────────────────────────────────────── */
 
 void setup(void)
@@ -723,7 +799,9 @@ void setup(void)
     kv_get("telegram_token", token, sizeof token);
     char a[128];
     if (kv_get("telegram_api", a, sizeof a) > 0) bot__cpy(api, a, sizeof api);
+    if (kv_get("map_url", a, sizeof a) > 0) bot__cpy(map_url, a, sizeof map_url);
     bot_log(token[0] ? "Karma: up, Telegram door open" : "Karma: up, no Telegram token");
+    tg_set_up();
     warm();
     poll_telegram();
 }
@@ -737,7 +815,11 @@ void on_message(msg_t *m)
     /* "/link <code>" finishes a link started on Telegram; a code pasted on
      * its own works too. */
     const char *code_in = starts(cmd, "/link ") ? j_ws(cmd + 6) : cmd;
-    if (same(cmd, "/link")) {
+    if (same(cmd, "/map")) {
+        char t[300] = "Here is the map of stations around the world: ";
+        append(t, map_url, sizeof t);
+        reply(m, t);
+    } else if (same(cmd, "/link")) {
         char code[CODE_LEN + 1], t[300] = "Here you go: open https://t.me/XPRSkarmabot?start=";
         new_code(code);
         keep_code(code, "x", x1, "");

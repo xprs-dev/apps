@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "¡Hola, soy Karma! Vinculo tu cuenta de Telegram con tu indicativo XPRS, para que tus amigos te encuentren en ambos lados.",
-  "hello.caption": "/link  recibe un código para vincular tu indicativo XPRS\n/whoami  mira tu vínculo\n/unlink  elimínalo\n\nEn XPRS soy <code>{me}</code>. ¿Ya estás en la app XPRS? Envíame /link allí.",
+  "hello.caption": "/map  el mapa de las estaciones XPRS del mundo\n/link  recibe un código para vincular tu indicativo XPRS\n/whoami  mira tu vínculo\n/unlink  elimínalo\n\nEn XPRS soy <code>{me}</code>. ¿Ya estás en la app XPRS? Envíame /link allí.",
   "code.label": "CÓDIGO",
   "code.text": "¡Aquí tienes tu código! Envíamelo en el Chat de la app XPRS, tal como está escrito abajo, en los próximos 10 minutos.",
   "code.caption": "<code>/link {code}</code>\n\nEn XPRS soy <code>{me}</code>.",
@@ -24,5 +24,8 @@
   "moved.label": "AVISO",
   "moved.text": "Para que lo sepas: tu indicativo XPRS ahora está vinculado a otra cuenta de Telegram, así que esta ya no lo está.",
   "dropped.label": "AVISO",
-  "dropped.text": "Para que lo sepas: tu indicativo XPRS ya no está vinculado a esta cuenta."
+  "dropped.text": "Para que lo sepas: tu indicativo XPRS ya no está vinculado a esta cuenta.",
+  "map.label": "MAPA",
+  "map.text": "Aquí tienes el mapa de las estaciones XPRS del mundo. Toca una estación para ver quién es y escribirle.",
+  "map.button": "Abrir el mapa"
 }
