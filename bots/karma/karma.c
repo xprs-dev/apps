@@ -331,18 +331,33 @@ static void tg_say(const char *chat, const char *text)
     if (http_get(url, sent, 0) != 0) bot_log("telegram: no free slot to send");
 }
 
-static const char *help_tg =
-    "I am Karma, the official XPRS network bot.\n"
-    "/link gives a code to link this Telegram account to your XPRS callsign: "
-    "send it to Karma in the Chat of the XPRS app.\n"
-    "Or write link to Karma in the XPRS app and open the link she gives.\n"
-    "/whoami shows the link, /unlink removes it.";
+/* Help, written for people: what she does, how to start, what else. */
+static void tg_help(const char *chat)
+{
+    static char t[900];
+    t[0] = 0;
+    append(t, "Hello, I am Karma, the bot of the XPRS network.\n\n"
+              "I connect your Telegram account with your XPRS callsign, so the "
+              "people you know can find you on both sides.\n\n"
+              "To start, send /link. I will give you a short code: write it to "
+              "me in the Chat of the XPRS app, where I am ", sizeof t);
+    append(t, me(), sizeof t);
+    append(t, ".\n\nAlready in the XPRS app? Write link to me there and open "
+              "the link I send you.\n\n"
+              "/whoami shows your link and /unlink removes it. "
+              "More services are on the way.", sizeof t);
+    tg_say(chat, t);
+}
 
 static const char *help_x =
-    "I am Karma, the official XPRS network bot. "
-    "Write link to link your Telegram account, then open the link I send in Telegram. "
-    "Or send /link to @XPRSkarmabot on Telegram and write the code here. "
-    "whoami shows the link, unlink removes it.";
+    "Hello, I am Karma, the bot of the XPRS network. "
+    "I connect your callsign with your Telegram account, so the people you "
+    "know can find you on both sides. "
+    "To start, write link and I will send you a short code with a link to "
+    "open in Telegram. Already started in Telegram? Just write the code you "
+    "got there. "
+    "Write whoami to see your link, or unlink to remove it. "
+    "More services are on the way.";
 
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
 static void make_link(const char *tg, const char *tguser, const char *x1)
@@ -415,7 +430,7 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
             tg_say(chat, "This Telegram account is not linked.");
         }
     } else {
-        tg_say(chat, help_tg);
+        tg_help(chat);
     }
 }
 
