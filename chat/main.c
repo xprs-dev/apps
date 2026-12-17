@@ -2351,7 +2351,7 @@ static void handover(const char *arg) {
   for (unsigned i = 0; i < n; i++) gid[i] = arg[i];
   gid[n] = 0;
   if (!xgroup_is(gid) || hal_xprs_group_handover(gid + 1, s_len(gid + 1), bar + 1, s_len(bar + 1)) != 0) {
-    notify("warning", wtr("msg.ho_refused", "Only the group's admin can hand it over"));
+    notify("warning", wtr("msg.ho_refused", "Only the admin of the group can hand it over"));
     return;
   }
   char who[48]; mp_label(bar + 1, who, sizeof(who));
