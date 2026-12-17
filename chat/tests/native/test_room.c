@@ -2095,26 +2095,50 @@ TEST(new_group_asks_for_a_name_and_opens_the_room_the_core_minted) {
   mock_set_groups("[]");
 }
 
-TEST(new_group_turns_through_offered_callsigns_and_creates_the_pick) {
+TEST(new_group_has_no_callsign_to_pick_the_founding_names_it) {
   fresh();
-  /* The prompt carries the callsigns the core offered, for the dialog to
-   * turn through (next, and back to the one before). */
   inbox_set("{\"type\":\"action\",\"action\":\"rooms_newgroup\"}");
   module_handle_event();
   /* It asks which kind first; a group with members is the second choice. */
   inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgkind:\",\"prompt_value\":\"members\"}");
   module_handle_event();
-  CHECK(cap_contains("\"cycle\":{"));
-  CHECK(cap_contains("\"values\":[\"X5AAA1\",\"X5BBB2\",\"X5CCC3\"]"));
-  /* The callsign shown when Create was tapped is the group's. */
+  CHECK(!cap_contains("\"cycle\":{"));
   cap_clear();
-  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgnew:\",\"prompt_input\":\"Relay\",\"prompt_cycle\":\"X5BBB2\"}");
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgnew:\",\"prompt_input\":\"Relay\"}");
   module_handle_event();
-  CHECK(strcmp(mock_created_as(), "X5BBB2") == 0);
   CHECK(strcmp(mock_created_nick(), "Relay") == 0);
-  CHECK(room_known("#X5BBB2"));
-  CHECK(strcmp(room_open_id(), "#X5BBB2") == 0);
+  CHECK(room_known("#X5NEWG"));
+  CHECK(strcmp(room_open_id(), "#X5NEWG") == 0);
   CHECK(cap_contains("Group created"));
+  mock_set_groups("[]");
+}
+
+const char* mock_handed(void);
+void mock_set_handover_rc(int32_t rc);
+TEST(the_admin_hands_the_group_over_and_the_one_named_takes_it) {
+  fresh();
+  mock_set_groups(
+    "[{\"call\":\"X5MINE\",\"nick\":\"mine\",\"role\":\"admin\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  /* The confirm step names the next admin; the core signs the handover. */
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgmem:#X5MINE|X1BOBB\",\"prompt_value\":\"adm\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"id\":\"xgho:#X5MINE|X1BOBB\""));
+  cap_clear();
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgho:#X5MINE|X1BOBB\",\"prompt_value\":\"\"}");
+  module_handle_event();
+  CHECK(strcmp(mock_handed(), "X5MINE:X1BOBB") == 0);
+  CHECK(cap_contains("Handover offered to"));
+  /* The one named is asked once, and Accept signs accept:admin. */
+  fresh();
+  mock_set_groups(
+    "[{\"call\":\"X5MINE\",\"nick\":\"mine\",\"role\":\"member\",\"offer\":\"admin\"}]");
+  cap_clear();
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(cap_contains("\"id\":\"xgadm:#X5MINE\""));
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgadm:#X5MINE\",\"prompt_value\":\"\"}");
+  module_handle_event();
+  CHECK(cap_contains("You are now the admin of this group"));
   mock_set_groups("[]");
 }
 
@@ -3740,7 +3764,8 @@ int main(void) {
   run_a_big_group_is_paged_and_searched_by_the_wapp();
   run_a_group_we_belong_to_gets_a_room_the_moment_it_exists();
   run_new_group_asks_for_a_name_and_opens_the_room_the_core_minted();
-  run_new_group_turns_through_offered_callsigns_and_creates_the_pick();
+  run_new_group_has_no_callsign_to_pick_the_founding_names_it();
+  run_the_admin_hands_the_group_over_and_the_one_named_takes_it();
   run_the_admin_invites_from_the_member_panel_and_the_core_signs();
   run_a_group_that_becomes_ours_goes_to_the_top_of_the_rail();
   run_an_invitation_gets_a_room_and_a_join_prompt_and_the_core_signs();

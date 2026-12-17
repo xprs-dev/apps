@@ -2057,40 +2057,21 @@ __attribute__((import_module("hal"), import_name("xprs_group_roster")))
 int32_t hal_xprs_group_roster(const char *group, uint32_t group_len,
                               char *out, uint32_t out_cap);
 
-/* Mint a closed group (section 26.1) named `nick` (may be empty) and write its
- * X5 callsign into `out`. The core generates and keeps the group's key, records
- * this station as a member, and announces the group; the wapp never sees the
- * key. The callsign is written before anything is aired, so the caller can
+/* Found a closed group (XPRS.md 10.1) named `nick` (may be empty) and write
+ * its X5 callsign into `out`. The core signs the founding with the profile
+ * key, naming this station's chosen archivers as the group's witnesses, and
+ * this person is its admin until they hand it over; a group has no key of
+ * its own. The callsign is written before anything is aired, so the caller can
  * open the group's room at once. Bytes written, -1 when no group could be
  * minted (no profile open). */
 __attribute__((import_module("hal"), import_name("xprs_group_create")))
 int32_t hal_xprs_group_create(const char *nick, uint32_t nick_len,
                               char *out, uint32_t out_cap);
 
-/* Callsigns a new group could have (section 26.1), comma separated, `count`
- * of them (1..64). The callsign derives from the group's key, so the core
- * mints a key for each and holds it in memory until hal_xprs_group_create_as
- * picks one; the wapp never sees the keys. A negative `count` asks for that
- * many MORE, keeping the ones already offered (so a dialog can turn through
- * callsigns without end and still create any shown before); only the new ones
- * are written. Bytes written, negated size if `out` is small, -1 with no
- * profile open. */
-__attribute__((import_module("hal"), import_name("xprs_group_candidates")))
-int32_t hal_xprs_group_candidates(int32_t count, char *out, uint32_t out_cap);
-
-/* hal_xprs_group_create with the callsign `call` the person picked among
- * hal_xprs_group_candidates. One not offered (or empty) mints a fresh key,
- * so `out` holds the group's callsign either way. Bytes written, -1 when no
- * group could be minted. */
-__attribute__((import_module("hal"), import_name("xprs_group_create_as")))
-int32_t hal_xprs_group_create_as(const char *nick, uint32_t nick_len,
-                                 const char *call, uint32_t call_len,
-                                 char *out, uint32_t out_cap);
-
 /* Offer membership of closed group `group` ("X5..." or "#X5...") to station
  * `call` (section 26.3, a grant with role member), or to several stations
  * separated by commas, which the core grants in as few packets as fit. The
- * core signs it with the group's key, which only the admin holds; the station
+ * core signs it as the admin, with the profile key (10.6); the station
  * is listed as invited until it accepts (26.3.1). 0 = offered, -1 = refused
  * (not the admin). */
 __attribute__((import_module("hal"), import_name("xprs_group_invite")))
@@ -2098,7 +2079,7 @@ int32_t hal_xprs_group_invite(const char *group, uint32_t group_len,
                               const char *call, uint32_t call_len);
 
 /* Take `call`'s place in closed group `group` away (section 26.3, a revoke).
- * Signed with the group's key, so only the admin; it needs no acceptance
+ * Signed by the admin with the profile key; it needs no acceptance
  * (26.3.1). 0 = removed, -1 = refused (not the admin). */
 __attribute__((import_module("hal"), import_name("xprs_group_remove")))
 int32_t hal_xprs_group_remove(const char *group, uint32_t group_len,
@@ -2184,7 +2165,7 @@ int32_t hal_xprs_group_folder(const char *parent, uint32_t parent_len,
                               char *out, uint32_t out_cap);
 
 /* Set closed group `group`'s picture (XPRS.md 6.3.2 on the group's own
- * t:identity, 10.1), signed with the group's key, so only its admin can.
+ * t:identity, 10.1), signed by its admin with the profile key.
  * `token` is the `file:` reference the host's `ui.pick.picture` answered
  * with (a small square thumbnail); empty takes the picture back. The host
  * draws a group's picture wherever it draws the group. 0 = announced,
@@ -2214,7 +2195,7 @@ __attribute__((import_module("hal"), import_name("xprs_group_closed")))
 int32_t hal_xprs_group_closed(const char *group, uint32_t group_len, int32_t on);
 
 /* Rename closed group `group` (a folder is one, XPRS.md 10.2): the nick: of
- * its own t:identity (6.3.2, 10.1), signed with the group's key, so only its
+ * its own t:identity (6.3.2, 10.1), signed by its admin with the profile key, so only its
  * admin can. hal_xprs_groups reports the new name. 0 = announced,
  * -1 = refused (not the admin, or no name). */
 __attribute__((import_module("hal"), import_name("xprs_group_rename")))
@@ -2222,11 +2203,22 @@ int32_t hal_xprs_group_rename(const char *group, uint32_t group_len,
                               const char *nick, uint32_t nick_len);
 
 /* Accept the membership of closed group `group` ("X5..." or "#X5...") that
- * this station was offered (section 26.3.1). The core finds the offer and
- * signs the acceptance with the profile key. 0 = joined, -1 = refused (no
- * offer for this station, or it was withdrawn). */
+ * this station was offered (section 26.3.1), or the group itself when its
+ * admin handed it to this station (XPRS.md 10.6; hal_xprs_groups reports
+ * `"offer":"admin"`). The core finds the offer and signs the acceptance with
+ * the profile key. 0 = accepted, -1 = refused (no offer for this station, or
+ * it was withdrawn). */
 __attribute__((import_module("hal"), import_name("xprs_group_accept")))
 int32_t hal_xprs_group_accept(const char *group, uint32_t group_len);
+
+/* The admin hands closed group `group` to `call` (XPRS.md 10.6), signed with
+ * the profile key. It is theirs once they accept with hal_xprs_group_accept;
+ * until then this station stays the admin, and hal_xprs_groups reports the
+ * waiting handover as `"handover":"<call>"`. 0 = offered, -1 = refused (not
+ * the admin). */
+__attribute__((import_module("hal"), import_name("xprs_group_handover")))
+int32_t hal_xprs_group_handover(const char *group, uint32_t group_len,
+                                const char *call, uint32_t call_len);
 
 /* Set a spool tunable "key=value": archive (0/1), archiveMaxMb,
  * archiveMaxDays, serveHistory (0/1 — answer cmd:history and say

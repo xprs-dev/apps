@@ -310,14 +310,14 @@ int room_tree(const char *id, char *parent, unsigned cap) {
   s_cpy(parent, "#", cap); s_cat(parent, g_xgroup[i].parent, cap);
   return xgroup_depth(id + 1) - 1;
 }
-/* Do we hold this group's key? The core's answer (hal_xprs_groups `role`),
+/* Are we this group's admin (10.6)? The core's answer (hal_xprs_groups `role`),
  * remembered; the wapp only uses it to decide what to OFFER on screen. */
 static int xgroup_is_admin(const char *call) {
   int i = xgroup_find(call);
   return i >= 0 && s_eq(g_xgroup[i].role, "admin");
 }
 /* room.h: may this station add a folder below room [id]? A folder is listed
- * with the group key (10.2), so only the admin can, public or private, and
+ * by the admin (10.2), so only the admin can, public or private, and
  * the tree stops at the fifth level because every client ignores deeper. */
 int room_has_page(const char *id) { return xgroup_is(id); }
 
@@ -393,10 +393,11 @@ static void join_quiet(const char *call) {
   for (int i = 0; i < XGROUP_MAX; i++)
     if (!g_join_asked[i][0]) { s_cpy(g_join_asked[i], call, sizeof(g_join_asked[i])); return; }
 }
-/* The admin asked us to moderate (10.3): once per session, like an
- * invitation; we stay a member whatever the answer. */
+/* The admin asked us to moderate (10.3), or to take the group over (10.6,
+ * `admin`): once per session, like an invitation; we stay a member whatever
+ * the answer. */
 static char g_mod_asked[XGROUP_MAX][8];
-static void mod_offer(const char *call) {
+static void mod_offer(const char *call, int admin) {
   if (!hal_ui_attached()) return;
   int slot = -1;
   for (int i = 0; i < XGROUP_MAX; i++) {
@@ -406,13 +407,17 @@ static void mod_offer(const char *call) {
   if (slot >= 0) s_cpy(g_mod_asked[slot], call, sizeof(g_mod_asked[slot]));
   char id[10] = "#"; s_cat(id, call, sizeof(id));
   char t[48]; room_title(id, t, sizeof(t));
-  char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"xgmod:";
+  char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"";
+  s_cat(m, admin ? "xgadm:" : "xgmod:", sizeof(m));
   jesc(m, sizeof(m), id);
   s_cat(m, "\",\"title\":\"", sizeof(m));
-  jesc(m, sizeof(m), wtr("prompt.mod_title", "Moderate "));
+  jesc(m, sizeof(m), admin ? wtr("prompt.adm_title", "Take over ")
+                           : wtr("prompt.mod_title", "Moderate "));
   jesc(m, sizeof(m), t); s_cat(m, "?", sizeof(m));
   s_cat(m, "\",\"body\":\"", sizeof(m));
-  jesc(m, sizeof(m), wtr("prompt.mod_body", "The admin asks you to moderate this group: accept people who ask to join, remove members and correct or remove posts. You stay a member either way."));
+  jesc(m, sizeof(m), admin
+    ? wtr("prompt.adm_body", "The admin hands this group over to you. Once you accept, you are its admin and the previous admin keeps no rights over it.")
+    : wtr("prompt.mod_body", "The admin asks you to moderate this group: accept people who ask to join, remove members and correct or remove posts. You stay a member either way."));
   s_cat(m, "\",\"confirm\":\"", sizeof(m));
   jesc(m, sizeof(m), wtr("prompt.mod_accept", "Accept"));
   s_cat(m, "\",\"cancel\":\"", sizeof(m));
@@ -461,7 +466,8 @@ static void xgroups_refresh(void) {
       g_xgroup[k].parent[0] = 0;
     g_xgroup[k].pub = jbool(obj, "public");
     g_xgroup[k].closed = jbool(obj, "closed");
-    { char of[8] = ""; jstr(obj, "offer", of, sizeof(of)); g_xgroup[k].mod_offer = s_eq(of, "mod"); }
+    { char of[8] = ""; jstr(obj, "offer", of, sizeof(of));
+      g_xgroup[k].mod_offer = s_eq(of, "mod") ? 1 : s_eq(of, "admin") ? 2 : 0; }
     if (!g_xgroup[k].call[0]) continue;
     g_xgroup_n++;
   }
@@ -530,8 +536,10 @@ static void xgroups_refresh(void) {
     return;
   }
   if (ask) join_offer(g_xgroup[ask - 1].call, 0);
-  else for (int k = 0; k < g_xgroup_n; k++)
-    if (g_xgroup[k].mod_offer && s_eq(g_xgroup[k].role, "member")) { mod_offer(g_xgroup[k].call); break; }
+  else for (int k = 0; k < g_xgroup_n; k++) {
+    if (g_xgroup[k].mod_offer == 2 && !s_eq(g_xgroup[k].role, "admin")) { mod_offer(g_xgroup[k].call, 1); break; }
+    if (g_xgroup[k].mod_offer == 1 && s_eq(g_xgroup[k].role, "member")) { mod_offer(g_xgroup[k].call, 0); break; }
+  }
 }
 
 /* ── Read receipts (13.7): the one half a wapp owns ─────────────────────
@@ -1720,7 +1728,7 @@ static void push_members_page(int offset, int header, int reset) {
                                            : wtr("label.private_suffix", " - private: members read"), sizeof(sub));
     s_cat(o, ",\"subtitle\":\"", sz); s_cat(o, sub, sz); s_cat(o, "\"", sz);
     /* Only the admin can offer membership (26.3), and the group's own things
-     * are signed with the group key: its picture (6.3.2, 10.1) and listing a
+     * are signed by the admin: its picture (6.3.2, 10.1) and listing a
      * folder (10.2), which stops at the fifth level because every client
      * ignores deeper. A member gets the list alone. */
     s_cat(o, ",\"actions\":[", sz);
@@ -1867,39 +1875,20 @@ static void group_rename(const char *gid, const char *nick) {
   notify("info", wtr("msg.renamed", "Renamed"));
 }
 
-static int group_call_values(int count, int more, char *out, unsigned cap);
-/* The dialog for a group with members (26.1): its name, the callsign it will
- * wear, and whether it is private. */
+/* The dialog for a group with members (XPRS.md 10.1): its name and whether
+ * it is private. Its callsign comes from the founding (the founder's key and
+ * the moment), so there is nothing to pick. */
 static void newgroup_members_ask(void) {
     static char pm[1400];
     s_cpy(pm, "{\"type\":\"ui.prompt\",\"id\":\"xgnew:\",\"title\":\"", sizeof(pm));
     jesc(pm, sizeof(pm), wtr("prompt.newgroup_title", "New group"));
     s_cat(pm, "\",\"body\":\"", sizeof(pm));
-    jesc(pm, sizeof(pm), wtr("prompt.newgroup_body", "Public: anyone can read it; only members post, and people ask to join. Private: only members read it, sealed. The name is a label; turn the arrows for another callsign, or search for letters you like."));
+    jesc(pm, sizeof(pm), wtr("prompt.newgroup_body", "Public: anyone can read it; only members post, and people ask to join. Private: only members read it, sealed."));
     s_cat(pm, "\",\"confirm\":\"", sizeof(pm));
     jesc(pm, sizeof(pm), wtr("prompt.create", "Create"));
     s_cat(pm, "\",\"toggle\":{\"label\":\"", sizeof(pm));
     jesc(pm, sizeof(pm), wtr("prompt.private_toggle", "Private: only members read (sealed)"));
     s_cat(pm, "\",\"value\":false}", sizeof(pm));
-    /* The callsign it will wear, picked before it exists: the core offers
-     * some (each from its own key, 26.1) and the dialog turns through them,
-     * with a way back to the one shown before. `more`: the list has no end;
-     * near its end the host asks for more (prompt_more, below). */
-    char vals[400] = "";
-    if (group_call_values(8, 0, vals, sizeof(vals))) {
-      s_cat(pm, ",\"cycle\":{\"label\":\"", sizeof(pm));
-      jesc(pm, sizeof(pm), wtr("prompt.group_call", "Callsign"));
-      s_cat(pm, "\",\"next\":\"", sizeof(pm));
-      jesc(pm, sizeof(pm), wtr("prompt.group_call_next", "Another callsign"));
-      s_cat(pm, "\",\"back\":\"", sizeof(pm));
-      jesc(pm, sizeof(pm), wtr("prompt.group_call_back", "The previous one"));
-      /* search: the app's callsign picker beside the arrows, for letters
-       * the person likes; its keys come from the same core pool, so the
-       * one chosen is created like any other offered here. */
-      s_cat(pm, "\",\"more\":true,\"search\":\"X5\",\"values\":[", sizeof(pm));
-      s_cat(pm, vals, sizeof(pm));
-      s_cat(pm, "]}", sizeof(pm));
-    }
     s_cat(pm, ",\"input\":{\"hint\":\"", sizeof(pm));
     jesc(pm, sizeof(pm), wtr("prompt.group_name_hint", "group name"));
     s_cat(pm, "\",\"max\":24}}", sizeof(pm));
@@ -2114,39 +2103,9 @@ static void members_open(const char *gid) {
  * that callsign at once, as the admin's own; core.groups follows and finds
  * it already there. Inviting people is the member panel's business
  * (invite_open). */
-/* `count` callsigns a new group could wear, as JSON strings ("X5..","X5..")
- * into `out`; with `more`, added to the ones the core already offered
- * (hal_xprs_group_candidates: a negative count). 0 when the core had none. */
-static int group_call_values(int count, int more, char *out, unsigned cap) {
-  char offer[400];
-  int on = hal_xprs_group_candidates(more ? -count : count, offer, sizeof(offer) - 1);
-  if (on <= 0 || on >= (int)sizeof(offer)) return 0;
-  offer[on] = 0;
-  out[0] = 0;
-  const char *c = offer;
-  int first = 1;
-  while (*c) {
-    const char *e = c;
-    while (*e && *e != ',') e++;
-    char one[16]; int k = (int)(e - c);
-    if (k > 0 && k < (int)sizeof(one)) {
-      for (int i = 0; i < k; i++) one[i] = c[i];
-      one[k] = 0;
-      s_cat(out, first ? "\"" : ",\"", cap);
-      jesc(out, cap, one);
-      s_cat(out, "\"", cap);
-      first = 0;
-    }
-    c = *e ? e + 1 : e;
-  }
-  return !first;
-}
-
-static void group_create(const char *nick, const char *pick, int private_) {
+static void group_create(const char *nick, int private_) {
   char call[16] = "";
-  int n = pick && pick[0]
-    ? hal_xprs_group_create_as(nick, s_len(nick), pick, s_len(pick), call, sizeof(call) - 1)
-    : hal_xprs_group_create(nick, s_len(nick), call, sizeof(call) - 1);
+  int n = hal_xprs_group_create(nick, s_len(nick), call, sizeof(call) - 1);
   if (n <= 0 || n >= (int)sizeof(call)) {
     notify("warning", wtr("msg.group_failed", "Could not create the group"));
     return;
@@ -2209,7 +2168,7 @@ static void folder_create(const char *gid, const char *nick) {
 }
 
 /* A group's or a folder's picture. The host picks it and makes the
- * thumbnail (ui.pick.picture); the core signs it with the group key and
+ * thumbnail (ui.pick.picture); the core signs it as the admin and
  * announces it (6.3.2). The host draws it wherever it draws the group. */
 static void picture_set(const char *gid, const char *token) {
   if (!xgroup_is(gid) || !token[0]) return;
@@ -2228,6 +2187,17 @@ static void mod_accept(const char *gid) {
     return;
   }
   notify("info", wtr("msg.mod_now", "You are now a moderator of this group"));
+  xgroups_refresh();
+}
+/* The answer to a handover (10.6): `accept:admin`, signed by us. From then
+ * on we are the admin, and the one before is a member. */
+static void admin_accept(const char *gid) {
+  if (!xgroup_is(gid)) return;
+  if (hal_xprs_group_accept(gid + 1, s_len(gid + 1)) != 0) {
+    notify("warning", wtr("msg.adm_closed", "The handover is no longer open"));
+    return;
+  }
+  notify("info", wtr("msg.adm_now", "You are now the admin of this group"));
   xgroups_refresh();
 }
 /* The answer to join_offer: the core signs our acceptance, and the roster
@@ -2258,7 +2228,7 @@ static void group_join(const char *gid) {
 
 /* Inviting (26.3). The member panel's Invite row opens a station picker for
  * the group it names; a tap there asks the core to offer membership. The
- * core signs with the group key and refuses if we are not the admin. */
+ * core signs as the admin and refuses if we are not the admin. */
 static char g_invite_gid[12];
 static char g_invite_q[24];
 /* A picker opens with an empty search box: the host keeps the box's text
@@ -2347,8 +2317,48 @@ static void member_menu(const char *call) {
     jesc(m, sizeof(m), wtr("label.make_mod", "Make moderator"));
     s_cat(m, "\",\"value\":\"mod\"}", sizeof(m));
   }
+  /* 10.6: the admin hands the group to a member or a moderator. */
+  if (xgroup_is_admin(g_mp_gid + 1) && (s_eq(role, "member") || s_eq(role, "mod"))) {
+    s_cat(m, ",{\"label\":\"", sizeof(m));
+    jesc(m, sizeof(m), wtr("label.hand_over", "Hand over the group"));
+    s_cat(m, "\",\"value\":\"adm\"}", sizeof(m));
+  }
   s_cat(m, "]}", sizeof(m));
   hal_msg_send(m, s_len(m));
+}
+/* "#X5...|CALL": confirm before handing the group over (10.6). */
+static void handover_ask(const char *arg) {
+  const char *bar = s_find(arg, "|");
+  if (!bar || !bar[1]) return;
+  char who[48]; mp_label(bar + 1, who, sizeof(who));
+  char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"xgho:";
+  jesc(m, sizeof(m), arg);
+  s_cat(m, "\",\"title\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("prompt.ho_title", "Hand over to "));
+  jesc(m, sizeof(m), who); s_cat(m, "?", sizeof(m));
+  s_cat(m, "\",\"body\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("prompt.ho_body", "Once they accept, they are the admin of this group and you keep no rights over it. You stay a member. Until they accept, you can still run the group."));
+  s_cat(m, "\",\"confirm\":\"", sizeof(m));
+  jesc(m, sizeof(m), wtr("prompt.ho_confirm", "Hand over"));
+  s_cat(m, "\"}", sizeof(m));
+  hal_msg_send(m, s_len(m));
+}
+static void handover(const char *arg) {
+  const char *bar = s_find(arg, "|");
+  if (!bar || !bar[1]) return;
+  char gid[12] = ""; unsigned n = (unsigned)(bar - arg);
+  if (n >= sizeof(gid)) return;
+  for (unsigned i = 0; i < n; i++) gid[i] = arg[i];
+  gid[n] = 0;
+  if (!xgroup_is(gid) || hal_xprs_group_handover(gid + 1, s_len(gid + 1), bar + 1, s_len(bar + 1)) != 0) {
+    notify("warning", wtr("msg.ho_refused", "Only the group's admin can hand it over"));
+    return;
+  }
+  char who[48]; mp_label(bar + 1, who, sizeof(who));
+  char m[160];
+  s_cpy(m, wtr("msg.ho_asked", "Handover offered to "), sizeof(m));
+  s_cat(m, who, sizeof(m));
+  notify("info", m);
 }
 /* "#X5...|CALL", on=1 appoint, 0 take the role back. */
 static void appoint(const char *arg, int on) {
@@ -3168,19 +3178,6 @@ void module_handle_event(void) {
     char mid[24] = ""; jstr(buf, "reveal_mid", mid, sizeof(mid));
     if (mid[0]) hal_xprs_unlock(mid, s_len(mid), "", 0);
   }
-  else if (s_eq(cmd, "prompt_more")) {
-    /* The new-group dialog reached the end of its callsigns: more, added to
-     * the ones offered (any shown before can still be created). */
-    char pid[56] = ""; jstr(buf, "prompt_id", pid, sizeof(pid));
-    char vals[400] = "";
-    if (s_eq(pid, "xgnew:") && group_call_values(8, 1, vals, sizeof(vals))) {
-      static char m[520];
-      s_cpy(m, "{\"type\":\"ui.prompt.cycle\",\"id\":\"xgnew:\",\"values\":[", sizeof(m));
-      s_cat(m, vals, sizeof(m));
-      s_cat(m, "]}", sizeof(m));
-      hal_msg_send(m, s_len(m));
-    }
-  }
   else if (s_eq(cmd, "prompt")) {
     char pid[56] = "", val[24] = "";
     jstr(buf, "prompt_id", pid, sizeof(pid));
@@ -3212,10 +3209,13 @@ void module_handle_event(void) {
     else if (s_pre(pid, "ogd:")) { if (s_eq(val, "yes")) ogmods_dismiss(pid + 4); }
     else if (s_pre(pid, "xgjoin:")) group_join(pid + 7);
     else if (s_pre(pid, "xgmod:")) mod_accept(pid + 6);
+    else if (s_pre(pid, "xgadm:")) admin_accept(pid + 6);
+    else if (s_pre(pid, "xgho:")) handover(pid + 5);
     else if (s_pre(pid, "xgmem:")) {
       if (s_eq(val, "rm")) remove_ask(pid + 6);
       else if (s_eq(val, "mod")) appoint(pid + 6, 1);
       else if (s_eq(val, "unmod")) appoint(pid + 6, 0);
+      else if (s_eq(val, "adm")) handover_ask(pid + 6);
       else if (s_eq(val, "msg")) {
         const char *call = s_find(pid + 6, "|");
         if (call && room_renderable(call + 1)) {
@@ -3254,8 +3254,7 @@ void module_handle_event(void) {
     else if (s_pre(pid, "xgleave:")) group_leave(pid + 8);
     else if (s_eq(pid, "xgnew:")) {
       char nick[64] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
-      char pick[16] = ""; jstr(buf, "prompt_cycle", pick, sizeof(pick));
-      group_create(nick, pick, jbool(buf, "prompt_toggle"));
+      group_create(nick, jbool(buf, "prompt_toggle"));
     }
     else if (s_pre(pid, "xgfold:")) {
       char nick[64] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
