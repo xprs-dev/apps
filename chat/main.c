@@ -1725,7 +1725,7 @@ static void push_members_page(int offset, int header, int reset) {
     s_cat(o, ",\"title\":\"", sz); jesc(o, sz, t); s_cat(o, "\"", sz);
     char sub[48] = ""; char nb[12];
     u_lltoa((unsigned long long)n_all, nb); s_cat(sub, nb, sizeof(sub));
-    s_cat(sub, n_all == 1 ? " member" : " members", sizeof(sub));
+    s_cat(sub, n_all == 1 ? wtr("rank.member", " member") : wtr("rank.members", " members"), sizeof(sub));
     s_cat(sub, xgroup_public(g_mp_gid + 1) ? wtr("label.public_suffix", " - public: anyone reads")
                                            : wtr("label.private_suffix", " - private: members read"), sizeof(sub));
     s_cat(o, ",\"subtitle\":\"", sz); s_cat(o, sub, sz); s_cat(o, "\"", sz);
