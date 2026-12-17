@@ -535,11 +535,13 @@ static void xgroups_refresh(void) {
     group_join(gid);
     return;
   }
+  /* A group handed to us comes first: until we take it, nobody runs it
+   * (10.6). An open invitation waits for its turn. */
+  for (int k = 0; k < g_xgroup_n; k++)
+    if (g_xgroup[k].mod_offer == 2 && !s_eq(g_xgroup[k].role, "admin")) { mod_offer(g_xgroup[k].call, 1); return; }
   if (ask) join_offer(g_xgroup[ask - 1].call, 0);
-  else for (int k = 0; k < g_xgroup_n; k++) {
-    if (g_xgroup[k].mod_offer == 2 && !s_eq(g_xgroup[k].role, "admin")) { mod_offer(g_xgroup[k].call, 1); break; }
+  else for (int k = 0; k < g_xgroup_n; k++)
     if (g_xgroup[k].mod_offer == 1 && s_eq(g_xgroup[k].role, "member")) { mod_offer(g_xgroup[k].call, 0); break; }
-  }
 }
 
 /* ── Read receipts (13.7): the one half a wapp owns ─────────────────────

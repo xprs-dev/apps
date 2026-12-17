@@ -2139,6 +2139,15 @@ TEST(the_admin_hands_the_group_over_and_the_one_named_takes_it) {
   inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"xgadm:#X5MINE\",\"prompt_value\":\"\"}");
   module_handle_event();
   CHECK(cap_contains("You are now the admin of this group"));
+  /* An open invitation elsewhere does not hide it: the group handed over
+   * is asked first (the desktop/TANK2 round, 2026-12-17). */
+  fresh();
+  mock_set_groups(
+    "[{\"call\":\"X5OLDI\",\"nick\":\"old\",\"role\":\"invited\"},"
+    " {\"call\":\"X5HAND\",\"nick\":\"hand\",\"role\":\"member\",\"offer\":\"admin\"}]");
+  cap_clear();
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(cap_contains("\"id\":\"xgadm:#X5HAND\""));
   mock_set_groups("[]");
 }
 
