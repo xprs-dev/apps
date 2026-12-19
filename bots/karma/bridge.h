@@ -122,24 +122,12 @@ static void bridge_name(const char *tgcall, const char *name)
 }
 
 /* [x1] let into [x5] and every folder she made in it for a topic. */
+/* A person let into the group. Its topic folders keep their messages with
+ * the archivers the group chose, so a member reads them there: nobody is
+ * added folder by folder. */
 static int bridge_add(const char *x5, const char *x1)
 {
-    if (!group_add(x5, x1)) return 0;
-    char p[96];
-    static char rows[2048];
-    params1(p, sizeof p, x5);
-    db_query("SELECT t.folder AS f FROM topics t JOIN bridges b ON t.chat=b.chat WHERE b.x5=?", p, rows, sizeof rows);
-    const char *at = rows;
-    char f[16];
-    while ((at = strstr(at, "\"f\":\"")) != 0) {
-        at += 5;
-        unsigned k = 0;
-        while (at[k] && at[k] != '"' && k + 1 < sizeof f) { f[k] = at[k]; k++; }
-        f[k] = 0;
-        if (f[0]) group_add(f, x1);
-        at += k;
-    }
-    return 1;
+    return group_add(x5, x1);
 }
 
 /* A sender with a linked X1 is let into the group, once. */
