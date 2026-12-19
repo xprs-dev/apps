@@ -679,6 +679,9 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
     }
 }
 
+/* Telegram groups and their XPRS groups (bridge.h). */
+#include "bridge.h"
+
 static void poll_telegram(void);
 
 static void polled(int status, const char *body, int len, void *ctx)
@@ -714,11 +717,15 @@ static void polled(int status, const char *body, int len, void *ctx)
             j_text(from ? j_get(from, "is_bot") : 0, bot, sizeof bot);
             j_text(from ? j_get(from, "language_code") : 0, lc, sizeof lc);
             j_text(j_get(m, "text"), text, sizeof text);
-            /* Private chats only, with people: groups wait for later. */
+            /* Private chats with people are hers; groups go over the bridge. */
             if (same(type, "private") && tg[0] && !same(bot, "true") && text[0]) {
                 on_telegram(chat_id, tg, user, text, lang_index(lc));
+            } else if (same(type, "group") || same(type, "supergroup")) {
+                bridge_from_tg(m);
             }
         }
+        const char *cm = j_get(u, "my_chat_member");
+        if (cm) bridge_member(cm);
         if (*p != ',') break;
         p++;
     }
@@ -741,7 +748,7 @@ static void poll_telegram(void)
     append(url, api, sizeof url);
     append(url, "/bot", sizeof url);
     append(url, token, sizeof url);
-    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%5D", sizeof url);
+    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%2C%22my_chat_member%22%5D", sizeof url);
     if (kv_get("telegram_offset", off, sizeof off) > 0) {
         append(url, "&offset=", sizeof url);
         append(url, off, sizeof url);
@@ -796,6 +803,7 @@ static void tg_set_up(void)
 void setup(void)
 {
     db_setup();
+    bridge_setup();
     kv_get("telegram_token", token, sizeof token);
     char a[128];
     if (kv_get("telegram_api", a, sizeof a) > 0) bot__cpy(api, a, sizeof api);

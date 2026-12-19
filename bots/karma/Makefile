@@ -19,7 +19,7 @@ lang.h: lang/gen_lang.py lang/*.json
 banner_assets.h: banner/gen_assets.py banner/*.png banner/*.ttf
 	python3 banner/gen_assets.py > $@
 
-karma.o: karma.c ../../sdk/bot.h banner/banner.h lang.h
+karma.o: karma.c bridge.h ../../sdk/bot.h banner/banner.h lang.h
 	$(CC) $(BASE) $(STRICT) -c -o $@ karma.c
 
 banner.o: banner/banner.c banner/banner.h banner_assets.h

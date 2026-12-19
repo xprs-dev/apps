@@ -439,6 +439,7 @@ typedef struct {
 
 typedef void (*post_fn)(post_t *p);
 static post_fn bot__on_post;
+static int bot__owner_posts;  /* the owner's posts too (bridge_groups) */
 
 /* From now on [fn] is called with every post this phone reads in its
  * groups (not the owner's own, not the bot's). Usually called in setup. */
@@ -447,6 +448,15 @@ static void watch_groups(post_fn fn)
     static const char t[] = "xprs.message";
     if (!bot__on_post) hal_event_subscribe(t, sizeof t - 1);
     bot__on_post = fn;
+}
+
+/* As watch_groups, and the owner's own posts too: what a bridge needs, which
+ * carries everybody's words elsewhere (watch_groups leaves the owner's out,
+ * as a moderator has no reason to read them). */
+static void bridge_groups(post_fn fn)
+{
+    watch_groups(fn);
+    bot__owner_posts = 1;
 }
 
 /* Hide a post from the group (XPRS.md 10.4.1 removal; for an open group,
@@ -558,6 +568,23 @@ static int carry_post(const char *group, const char *from, const char *mid,
     return k == 0;
 }
 
+/* The name somebody of another network goes by there ([from] "TG<id>"),
+ * carried in beside their words so readers see a name (9.11.5). Send it
+ * once in a while, not with every post. 1 when it went out. */
+static int carry_name(const char *from, const char *nick)
+{
+    char n[64];
+    bot__line(n, sizeof n, nick, 48);
+    for (unsigned i = 0; n[i]; i++) if (n[i] == ' ') n[i] = '-';  /* a name is one word */
+    if (!n[0]) return 0;
+    bot__w[0] = 0;
+    pkt_put(bot__w, sizeof bot__w, "t", "identity");
+    pkt_put(bot__w, sizeof bot__w, "f", from);
+    pkt_put(bot__w, sizeof bot__w, "nick", n);
+    unsigned k = pkt_end(bot__w, sizeof bot__w);
+    return k && hal_bot_say(bot__w, k) == 0;
+}
+
 /* A group's name: a closed group's X5 callsign, or an open group's name
  * (letters, never a person's or a station's callsign X1.. X4..). */
 static int bot__is_group(const char *to)
@@ -576,7 +603,8 @@ static void bot__post(const char *row)
     const char *g = to[0] == '#' ? to + 1 : to;
     if (!bot__is_group(g)) return;
     if (!bot__get(row, "call", from, sizeof from) || !from[0]) bot__get(row, "from", from, sizeof from);
-    if (!from[0] || bot__eq(from, bot__owner) || bot__eq(from, bot__me)) return;
+    if (!from[0] || bot__eq(from, bot__me)) return;
+    if (bot__eq(from, bot__owner) && !bot__owner_posts) return;
     /* Words this bot carried in from another network never go back. */
     {
         char via[64];
