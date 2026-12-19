@@ -24,6 +24,8 @@ static void bridge_setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS bridges(chat TEXT PRIMARY KEY, x5 TEXT, title TEXT)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS named(tg TEXT PRIMARY KEY, day INTEGER)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS joined(x5 TEXT, x1 TEXT, PRIMARY KEY(x5, x1))", 0);
+    /* The groups she was removed from: their X5 kept, no longer stated. */
+    db_exec("CREATE TABLE IF NOT EXISTS gone(chat TEXT PRIMARY KEY)", 0);
     bridge_groups(bridge_post);
 }
 
@@ -59,6 +61,16 @@ static int bridge_of(const char *col, const char *value, char *out, unsigned cap
     else db_query("SELECT chat AS v FROM bridges WHERE x5=?", p, rows, sizeof rows);
     json_get(rows, "v", out, cap);
     return out[0] != 0;
+}
+
+/* 1 when she was removed from Telegram group [chat]. */
+static int bridge_gone(const char *chat)
+{
+    char p[96], rows[128], v[32] = "";
+    params1(p, sizeof p, chat);
+    db_query("SELECT chat AS v FROM gone WHERE chat=?", p, rows, sizeof rows);
+    json_get(rows, "v", v, sizeof v);
+    return v[0] != 0;
 }
 
 /* The X5 of a Telegram group: the one known, the one some group already
@@ -128,7 +140,9 @@ static void bridge_from_tg(const char *m)
     j_text(from ? j_get(from, "first_name") : 0, first, sizeof first);
     j_text(from ? j_get(from, "last_name") : 0, last, sizeof last);
     j_text(from ? j_get(from, "is_bot") : 0, bot, sizeof bot);
+    char date[24];
     j_text(j_get(m, "message_id"), mid, sizeof mid);
+    j_text(j_get(m, "date"), date, sizeof date);
     j_text(j_get(m, "text"), text, sizeof text);
     if (!tg[0] || same(bot, "true") || !text[0]) return;
     char x5[16];
@@ -139,11 +153,17 @@ static void bridge_from_tg(const char *m)
     if (last[0]) { append(name, " ", sizeof name); append(name, last, sizeof name); }
     bridge_name(who, name);
     bridge_join(x5, tg);
-    /* Telegram's own id of the message, so two gateways write one packet. */
-    bot__cpy(zmid, chat_id[0] == '-' ? chat_id + 1 : chat_id, sizeof zmid);
+    /* Telegram's own id of the message, the chat's number and the
+     * message's (9.11.5), and when it was said there: every copy of it,
+     * whoever carries it, is then the same packet. */
+    const char *num = chat_id[0] == '-' ? chat_id + 1 : chat_id;
+    if (starts(chat_id, "-100")) num = chat_id + 4;
+    bot__cpy(zmid, num, sizeof zmid);
     append(zmid, "-", sizeof zmid);
     append(zmid, mid, sizeof zmid);
-    carry_post(x5, who, zmid, 0, text);
+    long long at = 0;
+    for (const char *d = date; *d >= '0' && *d <= '9'; d += 1) at = at * 10 + (*d - '0');
+    carry_post(x5, who, zmid, at, 0, text);
 }
 
 /* She was added to a group, or her place there changed. */
@@ -155,19 +175,27 @@ static void bridge_member(const char *cm)
     j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
     j_text(chat ? j_get(chat, "title") : 0, title, sizeof title);
     j_text(now ? j_get(now, "status") : 0, status, sizeof status);
+    char p[96], x5[16], had[16];
+    params1(p, sizeof p, chat_id);
+    int known = bridge_of("chat", chat_id, had, sizeof had);
     if (same(status, "left") || same(status, "kicked")) {
-        /* Out of the group: she can neither read nor write there, so she
-         * bridges nothing until she is added again. The X5 keeps stating
-         * the group, so the same X5 comes back then. */
-        char p[96];
-        params1(p, sizeof p, chat_id);
-        db_exec("DELETE FROM bridges WHERE chat=?", p);
+        /* Out of the group: she can neither read nor write there, so
+         * nothing is bridged. The X5 stops stating the group, so the
+         * people there who are on XPRS write in it with their own
+         * accounts again; she keeps the X5 for when she is back. */
+        db_exec("INSERT OR REPLACE INTO gone(chat) VALUES(?)", p);
+        if (known) group_state(had, "telegram", "-");
         return;
     }
     if (!same(status, "member") && !same(status, "administrator")) return;
-    char x5[16], had[16];
-    int known = bridge_of("chat", chat_id, had, sizeof had);
-    if (!bridge_open(chat_id, type, title, x5, sizeof x5) || known) return;
+    int back = bridge_gone(chat_id);
+    if (back) {
+        db_exec("DELETE FROM gone WHERE chat=?", p);
+        char addr[40];
+        if (known && bridge_addr(chat_id, type, addr, sizeof addr))
+            group_state(had, "telegram", addr);
+    }
+    if (!bridge_open(chat_id, type, title, x5, sizeof x5) || (known && !back)) return;
     char html[200] = "Hi! This group is now on XPRS too, as <b>";
     append(html, x5, sizeof html);
     append(html, "</b>. I carry what is said here to XPRS and back.", sizeof html);
@@ -191,7 +219,7 @@ static void bridge_html(char *out, unsigned cap, const char *in)
 static void bridge_post(post_t *p)
 {
     char chat[32];
-    if (!bridge_of("x5", p->group, chat, sizeof chat)) return;
+    if (!bridge_of("x5", p->group, chat, sizeof chat) || bridge_gone(chat)) return;
     if (starts(p->from, "TG")) return; /* Telegram words never go back */
     static char html[1600];
     char words[1300];
@@ -227,7 +255,7 @@ static int bridge_command(msg_t *m, const char *cmd, const char *x1)
     x5[k] = 0;
     if (!x5[0]) {
         reply(m, "Send /join with the group, for example /join X5ABCD.");
-    } else if (!bridge_of("x5", x5, chat, sizeof chat)) {
+    } else if (!bridge_of("x5", x5, chat, sizeof chat) || bridge_gone(chat)) {
         reply(m, "I do not bridge that group, so I cannot let you in.");
     } else if (group_add(x5, x1)) {
         char t[200] = "Done, I invited you to ";

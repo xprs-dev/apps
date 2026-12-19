@@ -102,10 +102,10 @@ int main(void)
 
     /* Words from another network, carried in: f: is their callsign there. */
     g_said_n = 0;
-    CHECK(carry_post("X5BRG0", "TG512345678", "6022650135-41", 0, "the field test starts at nine") &&
+    CHECK(carry_post("X5BRG0", "TG512345678", "6022650135-41", 1797666600, 0, "the field test starts at nine") &&
               g_said_n == 1 &&
               !strcmp(g_said[0], "{\"t\":\"message\",\"f\":\"TG512345678\",\"d\":\"X5BRG0\","
-                                 "\"zmid\":\"6022650135-41\",\"m\":\"the field test starts at nine\"}"),
+                                 "\"ts\":\"2026-12-19_07:50:00\",\"zmid\":\"6022650135-41\",\"m\":\"the field test starts at nine\"}"),
           "carry_post hands the core the other network's words for the group");
     before = g_posts;
     event("xprs.message", "{\"id\":\"b7b7b7\",\"type\":\"message\",\"from\":\"TG512345678\",\"to\":\"#X5BRG0\","

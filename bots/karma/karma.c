@@ -204,7 +204,8 @@ static void j_text(const char *v, char *out, unsigned cap)
         c = *++v;
         if (!c) break;
         switch (c) {
-        case 'n': case 'r': case 't': if (o + 1 < cap) out[o++] = ' '; break;
+        case 'n': if (o + 1 < cap) out[o++] = '\n'; break;
+        case 'r': case 't': if (o + 1 < cap) out[o++] = ' '; break;
         case 'u': {
             unsigned cp = hex4(v + 1);
             v += 4;

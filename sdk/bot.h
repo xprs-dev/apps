@@ -207,6 +207,31 @@ static void bot__line(char *out, unsigned cap, const char *text, unsigned max)
     out[o] = 0;
 }
 
+/* Unix seconds [t] as an XPRS time, "2026-12-19_08:10:00" (UTC). */
+static void bot_ts(long long t, char *out, unsigned cap)
+{
+    long long days = t / 86400, sec = t % 86400;
+    if (sec < 0) { sec += 86400; days -= 1; }
+    long long z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
+    long long doe = z - era * 146097;
+    long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long y = yoe + era * 400, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long long mp = (5 * doy + 2) / 153, d = doy - (153 * mp + 2) / 5 + 1;
+    long long mo = mp < 10 ? mp + 3 : mp - 9;
+    if (mo <= 2) y += 1;
+    long long v[6] = { y, mo, d, sec / 3600, sec / 60 % 60, sec % 60 };
+    const char sep[6] = { '-', '-', '_', ':', ':', 0 };
+    unsigned o = 0;
+    for (int i = 0; i < 6 && o + 6 < cap; i++) {
+        long long x = v[i];
+        int w = i ? 2 : 4;
+        for (int k = w - 1; k >= 0; k--) { out[o + (unsigned)k] = (char)('0' + x % 10); x /= 10; }
+        o += (unsigned)w;
+        if (sep[i]) out[o++] = sep[i];
+    }
+    out[o] = 0;
+}
+
 /* The packet a bot says, in its JSON form: the core puts it on the wire
  * (t: first; m:, sig:, via: last), signs and airs it. */
 static char bot__w[1600];
@@ -546,19 +571,27 @@ static int group_stating(const char *idtype, const char *data, char *out, unsign
 
 /* Words of somebody on another network carried into [group] (9.11.5): the
  * bot is the gateway. [from] is their callsign there ("TG<user id>"),
- * [mid] that network's own id of the message (so two gateways write the same
- * packet), [r] the id of the post answered or 0. The group must state that
- * network's group and take posts from the bot. 1 when it went out. */
+ * [mid] that network's own id of the message ("<chat>-<message>", so every
+ * copy of it is the same packet), [at] when it was said there (Unix
+ * seconds, 0 for now), [r] the id of the post answered or 0, [text] the
+ * words as written (the core puts the line breaks in XPRS form, 7.6). The
+ * group must state that network's group and take posts from the bot.
+ * 1 when it went out. */
 static int carry_post(const char *group, const char *from, const char *mid,
-                      const char *r, const char *text)
+                      long long at, const char *r, const char *text)
 {
-    char m[700];
-    bot__line(m, sizeof m, text, 600);
+    char m[900], ts[24] = "";
+    unsigned o = 0;
+    for (; text && text[o] && o + 1 < sizeof m; o++) m[o] = text[o];
+    while (o && text[o] && ((unsigned char)text[o] & 0xC0) == 0x80) o--;
+    m[o] = 0;
     if (!m[0]) return 0;
+    if (at > 0) bot_ts(at, ts, sizeof ts);
     bot__w[0] = 0;
     pkt_put(bot__w, sizeof bot__w, "t", "message");
     pkt_put(bot__w, sizeof bot__w, "f", from);
     pkt_put(bot__w, sizeof bot__w, "d", group);
+    pkt_put(bot__w, sizeof bot__w, "ts", ts);
     pkt_put(bot__w, sizeof bot__w, "r", r);
     pkt_put(bot__w, sizeof bot__w, "zmid", mid);
     pkt_put(bot__w, sizeof bot__w, "m", m);
