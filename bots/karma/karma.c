@@ -823,7 +823,9 @@ void on_message(msg_t *m)
     /* "/link <code>" finishes a link started on Telegram; a code pasted on
      * its own works too. */
     const char *code_in = starts(cmd, "/link ") ? j_ws(cmd + 6) : cmd;
-    if (same(cmd, "/map")) {
+    if (bridge_command(m, cmd, x1)) {
+        /* a bridged group (bridge.h) */
+    } else if (same(cmd, "/map")) {
         char t[300] = "Here is the map of stations around the world: ";
         append(t, map_url, sizeof t);
         reply(m, t);

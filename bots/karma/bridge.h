@@ -194,3 +194,32 @@ static void bridge_post(post_t *p)
     append(html, words, sizeof html);
     tg_say_html(chat, html, "");
 }
+
+/* On XPRS: "/join X5..." asks her into one of her bridged groups. She
+ * invites the sender; the Chat offers them the invitation. 1 when the
+ * message was this. */
+static int bridge_command(msg_t *m, const char *cmd, const char *x1)
+{
+    if (!starts(cmd, "/join")) return 0;
+    char x5[16] = "", chat[32];
+    const char *a = j_ws(cmd + 5);
+    unsigned k = 0;
+    while (a[k] && a[k] != ' ' && k + 1 < sizeof x5) {
+        char c = a[k];
+        x5[k++] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+    }
+    x5[k] = 0;
+    if (!x5[0]) {
+        reply(m, "Send /join with the group, for example /join X5ABCD.");
+    } else if (!bridge_of("x5", x5, chat, sizeof chat)) {
+        reply(m, "I do not bridge that group, so I cannot let you in.");
+    } else if (group_add(x5, x1)) {
+        char t[200] = "Done, I invited you to ";
+        append(t, x5, sizeof t);
+        append(t, ". Accept the invitation in the Chat and write away: I carry it to Telegram.", sizeof t);
+        reply(m, t);
+    } else {
+        reply(m, "Something went wrong on my side. Try again in a minute.");
+    }
+    return 1;
+}
