@@ -201,11 +201,42 @@ int room_no_post(const char *id) {
   return i >= 0 && g_xgroup[i].closed && s_eq(g_xgroup[i].role, "member");
 }
 
+/* Our own role in group [i] lets us post there. */
+static int xgroup_role_posts(int i) {
+  return s_eq(g_xgroup[i].role, "member") || s_eq(g_xgroup[i].role, "mod") ||
+         s_eq(g_xgroup[i].role, "admin");
+}
+/* No role of our own in group [i] (not invited to it either). */
+static int xgroup_no_role(int i) {
+  return !g_xgroup[i].role[0] || s_eq(g_xgroup[i].role, "none");
+}
+/* The nearest group above folder [i] where we hold a role, or -1. A folder
+ * is kept with its group's archives and belongs to the group's people (the
+ * core's same rule): nobody is let into a folder one by one. */
+static int xgroup_holder_above(int i) {
+  int hops = 0;
+  if (!xgroup_no_role(i)) return -1;
+  while (g_xgroup[i].parent[0] && hops++ < XGROUP_MAX) {
+    i = xgroup_find(g_xgroup[i].parent);
+    if (i < 0) return -1;
+    if (!xgroup_no_role(i)) return i;
+  }
+  return -1;
+}
+/* May we post in [call]: by our role in it, or in the group above a folder. */
 static int xgroup_may_post(const char *call) {
   int i = xgroup_find(call);
   if (i < 0) return 0;
-  return s_eq(g_xgroup[i].role, "member") || s_eq(g_xgroup[i].role, "mod") ||
-         s_eq(g_xgroup[i].role, "admin");
+  if (xgroup_role_posts(i)) return 1;
+  int up = xgroup_holder_above(i);
+  return up >= 0 && xgroup_role_posts(up);
+}
+/* A folder below a group we are invited to: read like that group. */
+static int xgroup_folder_of_invited(const char *call) {
+  int i = xgroup_find(call);
+  if (i < 0) return 0;
+  int up = xgroup_holder_above(i);
+  return up >= 0 && s_eq(g_xgroup[up].role, "invited");
 }
 static int xgroup_invited(const char *call) {
   int i = xgroup_find(call);
@@ -543,6 +574,9 @@ static void xgroups_refresh(void) {
      * here; an existing one is renamed when the group's name arrives after
      * the room was made (room_set_title redraws only on a change). */
     if (xgroup_may_post(g_xgroup[k].call)) {
+      xgroup_room(id, t);
+    }
+    else if (xgroup_folder_of_invited(g_xgroup[k].call)) {
       xgroup_room(id, t);
     }
     /* Only a closed group (X5) invites anybody: a station's open rooms
@@ -2723,7 +2757,8 @@ static void group_leave(const char *gid) {
   /* Its folders too, and their conversations go with the group's. */
   for (int i = 0; i < g_xgroup_n; i++)
     if (xgroup_below(g_xgroup[i].call, gid + 1)) {
-      if (xgroup_may_post(g_xgroup[i].call))
+      int fi = xgroup_find(g_xgroup[i].call);
+      if (fi >= 0 && xgroup_role_posts(fi))
         hal_xprs_group_leave(g_xgroup[i].call, s_len(g_xgroup[i].call));
       char fid[10] = "#"; s_cat(fid, g_xgroup[i].call, sizeof(fid));
       room_delete(fid);

@@ -2772,6 +2772,31 @@ TEST(a_folder_names_its_group_and_an_invitation_says_so) {
   CHECK(cap_contains("Invitation: tap to answer"));
 }
 
+/* A folder is kept with its group's archives and belongs to the group's
+ * people: nobody holds a role in it one by one. Its room is there for a
+ * member of the group, who may post in it, and for somebody invited to the
+ * group, who reads it like the group; an outsider's folder gets no room. */
+TEST(a_folder_belongs_to_the_people_of_its_group) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5FAMY\",\"nick\":\"Family\",\"role\":\"member\"},"
+                  " {\"call\":\"X5TRVL\",\"nick\":\"Travel\",\"role\":\"none\",\"parent\":\"X5FAMY\"},"
+                  " {\"call\":\"X5CHOR\",\"nick\":\"Choir\",\"role\":\"invited\"},"
+                  " {\"call\":\"X5SONG\",\"nick\":\"Songs\",\"role\":\"none\",\"parent\":\"X5CHOR\"},"
+                  " {\"call\":\"X5STRA\",\"nick\":\"Club\",\"role\":\"none\"},"
+                  " {\"call\":\"X5NEWS\",\"nick\":\"News\",\"role\":\"none\",\"parent\":\"X5STRA\"}]");
+  event_push("core.groups", "{}");
+  module_handle_event();
+  CHECK(room_known("#X5TRVL"));
+  CHECK(room_known("#X5SONG"));
+  CHECK(!room_known("#X5NEWS"));
+  /* Its words land there. */
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"tr0001\",\"type\":\"message\",\"from\":\"X1BEA\",\"to\":\"X5SONG\",\"fields\":[[\"t\",\"message\"],[\"f\",\"X1BEA\"],[\"d\",\"X5SONG\"],[\"m\",\"rehearsal moved to friday\"]],\"sig\":\"verified\"}");
+  module_handle_event();
+  CHECK(cap_contains("rehearsal moved to friday"));
+}
+
 TEST(a_heart_that_came_before_its_message_shows_when_the_message_lands) {
   fresh();
   member_of("X5ROOM");
@@ -3966,6 +3991,7 @@ int main(void) {
   run_a_member_leaves_and_the_group_goes_from_the_list();
   run_a_removed_member_is_told_and_reads_only_what_is_public();
   run_a_folder_names_its_group_and_an_invitation_says_so();
+  run_a_folder_belongs_to_the_people_of_its_group();
   run_a_heart_that_came_before_its_message_shows_when_the_message_lands();
   run_joining_an_open_group_follows_it_and_deleting_it_lets_go();
   run_a_reply_in_an_open_group_names_its_parent_in_r_and_keeps_every_word();
