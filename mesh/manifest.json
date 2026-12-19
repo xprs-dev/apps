@@ -4,7 +4,7 @@
   "kind": "app",
   "title": "Mesh",
   "description": "Every station on a map and in a list you can search: message it, browse what it shares, see how it is reached.",
-  "summary": "Every XPRS station known, on a map like the xprs.dev portal's: those heard nearby over Bluetooth, WiFi and LAN, regionally over LoRa and radio, globally over Reticulum, and those the archives know of. Pull up the drawer for the whole list, freshest first, with a search box and chips to find archivers, solar stations or the ones that can be messaged, even among thousands in one area. Tap a station to message it, see how a message gets to it hop by hop, or browse what it shares: galleries, music and files, including private rooms you are a member of. The Mesh tab keeps the live picture of nodes, hubs and links.",
+  "summary": "Every XPRS station known, on a map like the xprs.dev portal's: those heard nearby over Bluetooth, WiFi and LAN, regionally over LoRa and radio, globally over Reticulum, and those the archives know of. Pull up the drawer for the whole list, freshest first, with a search box and chips to find archives, solar stations or the ones that can be messaged, even among thousands in one area. Tap a station to message it, see how a message gets to it hop by hop, or browse what it shares: galleries, music and files, including private rooms you are a member of. The Mesh tab keeps the live picture of nodes, hubs and links.",
   "icon": "media/icons/mesh.svg",
   "tags": [
     "mesh",
