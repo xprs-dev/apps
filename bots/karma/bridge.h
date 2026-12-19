@@ -121,6 +121,27 @@ static void bridge_name(const char *tgcall, const char *name)
     db_exec("INSERT OR REPLACE INTO named(tg, day) VALUES(?,?)", p);
 }
 
+/* [x1] let into [x5] and every folder she made in it for a topic. */
+static int bridge_add(const char *x5, const char *x1)
+{
+    if (!group_add(x5, x1)) return 0;
+    char p[96];
+    static char rows[2048];
+    params1(p, sizeof p, x5);
+    db_query("SELECT t.folder AS f FROM topics t JOIN bridges b ON t.chat=b.chat WHERE b.x5=?", p, rows, sizeof rows);
+    const char *at = rows;
+    char f[16];
+    while ((at = strstr(at, "\"f\":\"")) != 0) {
+        at += 5;
+        unsigned k = 0;
+        while (at[k] && at[k] != '"' && k + 1 < sizeof f) { f[k] = at[k]; k++; }
+        f[k] = 0;
+        if (f[0]) group_add(f, x1);
+        at += k;
+    }
+    return 1;
+}
+
 /* A sender with a linked X1 is let into the group, once. */
 static void bridge_join(const char *x5, const char *tg)
 {
@@ -129,7 +150,7 @@ static void bridge_join(const char *x5, const char *tg)
     params2(p, sizeof p, x5, x1);
     db_query("SELECT x1 FROM joined WHERE x5=? AND x1=?", p, rows, sizeof rows);
     json_get(rows, "x1", have, sizeof have);
-    if (have[0] || !group_add(x5, x1)) return;
+    if (have[0] || !bridge_add(x5, x1)) return;
     db_exec("INSERT OR REPLACE INTO joined(x5, x1) VALUES(?,?)", p);
 }
 
@@ -355,6 +376,16 @@ static void bridge_post(post_t *p)
         params2(q, sizeof q, chat, r);
         db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
         json_get(rows, "msg", msg, sizeof msg);
+        if (!msg[0]) {
+            /* Words carried from Telegram: Telegram's own id of them. */
+            char zmid[64], num[32];
+            const char *n = chat[0] == '-' ? chat + 1 : chat;
+            if (starts(chat, "-100")) n = chat + 4;
+            bot__cpy(num, n, sizeof num);
+            append(num, "-", sizeof num);
+            if (group_held(p->group, r, "zmid", zmid, sizeof zmid) && starts(zmid, num))
+                bot__cpy(msg, zmid + len_of(num), sizeof msg);
+        }
         if (msg[0]) {
             append(url, "&reply_to_message_id=", sizeof url);
             url_add(url, msg, sizeof url);
@@ -394,7 +425,7 @@ static int bridge_command(msg_t *m, const char *cmd, const char *x1)
         reply(m, "Send /join with the group, for example /join X5ABCD.");
     } else if (!bridge_of("x5", x5, chat, sizeof chat) || bridge_gone(chat)) {
         reply(m, "I do not bridge that group, so I cannot let you in.");
-    } else if (group_add(x5, x1)) {
+    } else if (bridge_add(x5, x1)) {
         char t[200] = "Done, I invited you to ";
         append(t, x5, sizeof t);
         append(t, ". Accept the invitation in the Chat and write away: I carry it to Telegram.", sizeof t);

@@ -547,6 +547,19 @@ static int group_folder(const char *group, const char *nick, char *out, unsigned
     return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
 }
 
+/* Field [key] of message [id] of group [group] (one the bot administers),
+ * as this station holds it, in [out]. 1 when there is such a message with
+ * that field. */
+static int group_held(const char *group, const char *id, const char *key, char *out, unsigned cap)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "held");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "id", id);
+    out[0] = 0;
+    return bot__group(q, sizeof q) && bot__get(bot__ga, key, out, cap) && out[0];
+}
+
 /* Say what else group [group] is (6.3.3): [idtype] a kind such as
  * "telegram", [data] its identities, comma separated ("-" withdraws).
  * Only the admin can. 1 when said. */

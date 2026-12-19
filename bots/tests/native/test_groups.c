@@ -104,6 +104,11 @@ int main(void)
     CHECK(group_folder("X5BRG0", "Antennas", g, sizeof g) && !strcmp(g, "X5FLD0") &&
               !strcmp(g_greq, "{\"op\":\"folder\",\"group\":\"X5BRG0\",\"nick\":\"Antennas\"}"),
           "group_folder asks the core for a folder in the group");
+    g_gans = "{\"ok\":true,\"zmid\":\"6022650135-41\"}";
+    { char z[32];
+      CHECK(group_held("X5BRG0", "abc123", "zmid", z, sizeof z) && !strcmp(z, "6022650135-41") &&
+                !strcmp(g_greq, "{\"op\":\"held\",\"group\":\"X5BRG0\",\"id\":\"abc123\"}"),
+            "group_held reads one field of a message the group holds"); }
     g_said_n = 0;
     CHECK(carry_post("X5FLD0", "TG512345679", "6022650135-42", 1797666600, "6022650135-41", "agreed") &&
               strstr(g_said[0], "\"ts\":\"2026-12-19_07:50:00\",\"r\":\"6022650135-41\",\"zmid\""),
