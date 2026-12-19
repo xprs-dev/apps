@@ -23,6 +23,17 @@ int32_t hal_bot_say(const char *w, uint32_t n)
     if (g_said_n < 16) snprintf(g_said[g_said_n++], sizeof g_said[0], "%.*s", (int)n, w);
     return 0;
 }
+/* The last group request, and the answer the test set (ok by default). */
+static char g_greq[512];
+static const char *g_gans = "{\"ok\":true,\"group\":\"X5BRG0\"}";
+int32_t hal_bot_group(const char *q, uint32_t n, char *o, uint32_t cap)
+{
+    snprintf(g_greq, sizeof g_greq, "%.*s", (int)n, q);
+    uint32_t l = (uint32_t)strlen(g_gans);
+    if (l > cap) return -(int32_t)l;
+    memcpy(o, g_gans, l);
+    return (int32_t)l;
+}
 void hal_log(int32_t level, const char *m, uint32_t n)
 {
     (void)level;

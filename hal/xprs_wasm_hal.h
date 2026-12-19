@@ -1656,11 +1656,28 @@ int32_t hal_xprs_names(const char *query, uint32_t query_len,
  * how it travels. A wire string is refused (-1). A `t:result` is
  * remembered for its command; the answer to a sealed message leaves sealed.
  * 0 queued, -1 not a packet's JSON form, -2 not a running bot of this wapp,
- * -3 not a bot's to say, -4 could not be sealed. */
+ * -3 not a bot's to say, -4 could not be sealed.
+ *
+ * A bot is also a gateway (XPRS.md 9.11.5): when `f` is somebody of another
+ * network (a "TG.." callsign) and `d` a closed group, the words go out
+ * unsigned with `via:` the bot, only where the group states that network's
+ * group and takes posts from the bot (-5 otherwise).
+ *
+ * hal_bot_group asks something of closed groups for the running bot, with
+ * its own key. The request is JSON with an "op":
+ *   {"op":"found","nick":".."}                          -> "group":"X5.."
+ *   {"op":"state","group":"X5..","idtype":"telegram","data":"TG..H"}
+ *   {"op":"add","group":"X5..","calls":"X1..,X1.."}
+ *   {"op":"stating","idtype":"telegram","data":"TG..H"} -> "group" or ""
+ *   {"op":"mine"}                                       -> "groups":[..]
+ * The answer is JSON with "ok" (and "error" when false); its length, -1 when
+ * this engine runs no bot, minus the needed size when out_cap is short. */
 __attribute__((import_module("hal"), import_name("bots")))
 int32_t hal_bots(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
 __attribute__((import_module("hal"), import_name("bot_say")))
 int32_t hal_bot_say(const char *json, uint32_t json_len);
+__attribute__((import_module("hal"), import_name("bot_group")))
+int32_t hal_bot_group(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
 
 /* ── Collections (docs/plan-collections.md; permission `collections.share`)
  *

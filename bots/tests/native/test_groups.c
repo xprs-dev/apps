@@ -83,6 +83,38 @@ int main(void)
     CHECK(!strcmp(g_logs[g_logs_n - 1], "hide_post: you are not a moderator of LISBOA"),
           "where the owner does not moderate, the Log says so");
 
+    /* Founding, stating, adding and finding a group: one request each. */
+    char g[16];
+    CHECK(group_found("Bridge test", g, sizeof g) && !strcmp(g, "X5BRG0") &&
+              !strcmp(g_greq, "{\"op\":\"found\",\"nick\":\"Bridge test\"}"),
+          "group_found asks the core and names the new group");
+    CHECK(group_state("X5BRG0", "telegram", "TG6022650135H") &&
+              !strcmp(g_greq, "{\"op\":\"state\",\"group\":\"X5BRG0\",\"idtype\":\"telegram\","
+                              "\"data\":\"TG6022650135H\"}"),
+          "group_state says what else the group is");
+    CHECK(group_add("X5BRG0", "X1ANA0") && strstr(g_greq, "\"calls\":\"X1ANA0\""), "group_add lets one in");
+    g_gans = "{\"ok\":true,\"group\":\"\"}";
+    CHECK(!group_stating("telegram", "TG1H", g, sizeof g) && !g[0], "group_stating with no group says none");
+    g_gans = "{\"ok\":false,\"error\":\"only the admin of X5BRG0 can do that\"}";
+    CHECK(!group_state("X5BRG0", "telegram", "-") &&
+              !strcmp(g_logs[g_logs_n - 1], "group: only the admin of X5BRG0 can do that"),
+          "a refusal is said in the Log with the reason");
+
+    /* Words from another network, carried in: f: is their callsign there. */
+    g_said_n = 0;
+    CHECK(carry_post("X5BRG0", "TG512345678", "6022650135-41", 0, "the field test starts at nine") &&
+              g_said_n == 1 &&
+              !strcmp(g_said[0], "{\"t\":\"message\",\"f\":\"TG512345678\",\"d\":\"X5BRG0\","
+                                 "\"zmid\":\"6022650135-41\",\"m\":\"the field test starts at nine\"}"),
+          "carry_post hands the core the other network's words for the group");
+    before = g_posts;
+    event("xprs.message", "{\"id\":\"b7b7b7\",\"type\":\"message\",\"from\":\"TG512345678\",\"to\":\"#X5BRG0\","
+                          "\"packet\":{\"f\":\"TG512345678\",\"m\":\"the field test\",\"via\":\"X2ME00\"}}");
+    CHECK(g_posts == before, "what the bot carried in is not handed back to it");
+    event("xprs.message", "{\"id\":\"b8b8b8\",\"type\":\"message\",\"from\":\"TG980007125\",\"to\":\"#X5BRG0\","
+                          "\"packet\":{\"f\":\"TG980007125\",\"m\":\"other gateway\",\"via\":\"X2OTH0,X3ST00\"}}");
+    CHECK(g_posts == before + 1, "what another gateway carried in is");
+
     printf(g_fail ? "\n%d FAILED\n" : "\nall passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

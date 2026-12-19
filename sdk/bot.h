@@ -464,6 +464,100 @@ static int hide_post(post_t *p)
     return r == 0;
 }
 
+/* ── Closed groups the bot runs, with its own key (XPRS.md 10) ────────── */
+/* One request to the core (hal_bot_group): [req] is built with pkt_put, the
+ * answer lands in bot__ga. 1 when the core said ok. */
+static char bot__ga[1024];
+
+static int bot__group(char *req, unsigned cap)
+{
+    unsigned n = pkt_end(req, cap);
+    bot__ga[0] = 0;
+    if (!n) return 0;
+    int32_t r = hal_bot_group(req, n, bot__ga, sizeof bot__ga - 1);
+    bot__ga[r > 0 && r < (int32_t)sizeof bot__ga ? r : 0] = 0;
+    char ok[8];
+    bot__get(bot__ga, "ok", ok, sizeof ok);
+    if (!bot__eq(ok, "true")) {
+        char l[160] = "group: ", why[120];
+        bot__get(bot__ga, "error", why, sizeof why);
+        bot__cat(l, why[0] ? why : "refused", sizeof l);
+        bot_log(l);
+        return 0;
+    }
+    return 1;
+}
+
+/* Found a closed group named [nick]; the bot is its admin. Its X5 callsign
+ * goes in [out]. 1 when founded. */
+static int group_found(const char *nick, char *out, unsigned cap)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "found");
+    pkt_put(q, sizeof q, "nick", nick);
+    out[0] = 0;
+    return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
+}
+
+/* Say what else group [group] is (6.3.3): [idtype] a kind such as
+ * "telegram", [data] its identities, comma separated ("-" withdraws).
+ * Only the admin can. 1 when said. */
+static int group_state(const char *group, const char *idtype, const char *data)
+{
+    char q[384] = "";
+    pkt_put(q, sizeof q, "op", "state");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "idtype", idtype);
+    pkt_put(q, sizeof q, "data", data);
+    return bot__group(q, sizeof q);
+}
+
+/* Let [call] (one callsign, or several comma separated) into [group]. */
+static int group_add(const char *group, const char *call)
+{
+    char q[384] = "";
+    pkt_put(q, sizeof q, "op", "add");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "calls", call);
+    return bot__group(q, sizeof q);
+}
+
+/* The group that states [data] of kind [idtype] (the oldest founding, so
+ * every station names the same one), in [out]. 1 when there is one. */
+static int group_stating(const char *idtype, const char *data, char *out, unsigned cap)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "stating");
+    pkt_put(q, sizeof q, "idtype", idtype);
+    pkt_put(q, sizeof q, "data", data);
+    out[0] = 0;
+    return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
+}
+
+/* Words of somebody on another network carried into [group] (9.11.5): the
+ * bot is the gateway. [from] is their callsign there ("TG<user id>"),
+ * [mid] that network's own id of the message (so two gateways write the same
+ * packet), [r] the id of the post answered or 0. The group must state that
+ * network's group and take posts from the bot. 1 when it went out. */
+static int carry_post(const char *group, const char *from, const char *mid,
+                      const char *r, const char *text)
+{
+    char m[700];
+    bot__line(m, sizeof m, text, 600);
+    if (!m[0]) return 0;
+    bot__w[0] = 0;
+    pkt_put(bot__w, sizeof bot__w, "t", "message");
+    pkt_put(bot__w, sizeof bot__w, "f", from);
+    pkt_put(bot__w, sizeof bot__w, "d", group);
+    pkt_put(bot__w, sizeof bot__w, "r", r);
+    pkt_put(bot__w, sizeof bot__w, "zmid", mid);
+    pkt_put(bot__w, sizeof bot__w, "m", m);
+    unsigned n = pkt_end(bot__w, sizeof bot__w);
+    int32_t k = n ? hal_bot_say(bot__w, n) : -1;
+    if (k == -5) bot_log("carry_post: the group does not take these words from this bot");
+    return k == 0;
+}
+
 /* A group's name: a closed group's X5 callsign, or an open group's name
  * (letters, never a person's or a station's callsign X1.. X4..). */
 static int bot__is_group(const char *to)
@@ -483,6 +577,15 @@ static void bot__post(const char *row)
     if (!bot__is_group(g)) return;
     if (!bot__get(row, "call", from, sizeof from) || !from[0]) bot__get(row, "from", from, sizeof from);
     if (!from[0] || bot__eq(from, bot__owner) || bot__eq(from, bot__me)) return;
+    /* Words this bot carried in from another network never go back. */
+    {
+        char via[64];
+        field(row, "via", via, sizeof via);
+        unsigned k = 0;
+        while (via[k] && via[k] != ',') k++;
+        via[k] = 0;
+        if (via[0] && bot__eq(via, bot__me)) return;
+    }
     bot__get(row, "id", id, sizeof id);
     if (!id[0]) return;
     for (unsigned i = 0; i < 16; i++) if (bot__eq(seen[i], id)) return;  /* heard twice */
