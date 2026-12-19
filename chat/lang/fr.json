@@ -265,5 +265,19 @@
   "prompt.ho_body": "Dès qu'elle accepte, cette personne est administratrice du groupe et vous ne gardez aucun droit dessus. Vous restez membre. En attendant, vous gérez toujours le groupe.",
   "prompt.ho_confirm": "Céder",
   "msg.ho_refused": "Seul l'administrateur du groupe peut le céder",
-  "msg.ho_asked": "Cession proposée à "
+  "msg.ho_asked": "Cession proposée à ",
+  "label.tg_chat_id": "ID du chat Telegram",
+  "label.tg_topic_id": "ID du sujet",
+  "label.xprs_address": "Adresse XPRS",
+  "label.xprs_group": "Groupe XPRS",
+  "label.not_mapped": "Non relié à un groupe XPRS",
+  "label.tg_topic": "Sujet ",
+  "label.tg_kind_topic": "Sujet d un groupe Telegram",
+  "label.tg_kind_forum": "Groupe Telegram avec sujets",
+  "label.tg_kind_group": "Groupe Telegram",
+  "label.tg_one_topic": " sujet",
+  "label.tg_topics": " sujets",
+  "label.group_id": "ID du groupe",
+  "label.copy": "Copier",
+  "label.tg_mapped": "Relié à un groupe Telegram"
 }

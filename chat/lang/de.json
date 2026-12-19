@@ -265,5 +265,19 @@
   "prompt.ho_body": "Sobald die Person annimmt, ist sie Admin dieser Gruppe, und du behältst keine Rechte daran. Du bleibst Mitglied. Bis dahin leitest du die Gruppe weiter.",
   "prompt.ho_confirm": "Übergeben",
   "msg.ho_refused": "Nur der Admin der Gruppe kann sie übergeben",
-  "msg.ho_asked": "Übergabe angeboten an "
+  "msg.ho_asked": "Übergabe angeboten an ",
+  "label.tg_chat_id": "Telegram-Chat-ID",
+  "label.tg_topic_id": "Themen-ID",
+  "label.xprs_address": "XPRS-Adresse",
+  "label.xprs_group": "XPRS-Gruppe",
+  "label.not_mapped": "Mit keiner XPRS-Gruppe verbunden",
+  "label.tg_topic": "Thema ",
+  "label.tg_kind_topic": "Thema einer Telegram-Gruppe",
+  "label.tg_kind_forum": "Telegram-Gruppe mit Themen",
+  "label.tg_kind_group": "Telegram-Gruppe",
+  "label.tg_one_topic": " Thema",
+  "label.tg_topics": " Themen",
+  "label.group_id": "Gruppen-ID",
+  "label.copy": "Kopieren",
+  "label.tg_mapped": "Mit einer Telegram-Gruppe verbunden"
 }

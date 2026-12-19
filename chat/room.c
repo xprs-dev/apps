@@ -2094,6 +2094,14 @@ void room_joinreq_del(const char *gid, const char *call) {
   pj_t p; pj_init(&p); pj_str(&p, gid); pj_str(&p, call);
   db_exec(g_idx, "DELETE FROM jreq WHERE gid=? AND call=?", pj_done(&p));
 }
+/* The folders filed under [parent] (a Telegram group's topics), by name:
+ * [{"id","title"}], at most 60. */
+int room_kids_list(const char *parent, char *out, unsigned cap) {
+  pj_t p; pj_init(&p); pj_str(&p, parent);
+  return db_query(g_idx, "SELECT id,title FROM rooms WHERE parent=? ORDER BY title LIMIT 60",
+                  pj_done(&p), out, cap);
+}
+
 int room_joinreq_list(const char *gid, char *out, unsigned cap) {
   pj_t p; pj_init(&p); pj_str(&p, gid);
   return db_query(g_idx, "SELECT call,body FROM jreq WHERE gid=? ORDER BY mts DESC LIMIT 20",

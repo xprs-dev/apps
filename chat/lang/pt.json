@@ -265,5 +265,19 @@
   "prompt.ho_body": "Quando aceitar, essa pessoa passa a administrar o grupo e não fica com nenhum direito sobre ele. Continua a ser membro. Até aceitar, continua a gerir o grupo.",
   "prompt.ho_confirm": "Passar",
   "msg.ho_refused": "Só o administrador do grupo o pode passar",
-  "msg.ho_asked": "Passagem oferecida a "
+  "msg.ho_asked": "Passagem oferecida a ",
+  "label.tg_chat_id": "ID do chat no Telegram",
+  "label.tg_topic_id": "ID do tópico",
+  "label.xprs_address": "Endereço XPRS",
+  "label.xprs_group": "Grupo XPRS",
+  "label.not_mapped": "Não ligado a um grupo XPRS",
+  "label.tg_topic": "Tópico ",
+  "label.tg_kind_topic": "Tópico de um grupo do Telegram",
+  "label.tg_kind_forum": "Grupo do Telegram com tópicos",
+  "label.tg_kind_group": "Grupo do Telegram",
+  "label.tg_one_topic": " tópico",
+  "label.tg_topics": " tópicos",
+  "label.group_id": "ID do grupo",
+  "label.copy": "Copiar",
+  "label.tg_mapped": "Ligado a um grupo do Telegram"
 }

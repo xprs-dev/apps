@@ -265,5 +265,19 @@
   "prompt.ho_body": "Cuando acepte, será el administrador de este grupo y no conservarás ningún derecho sobre él. Sigues siendo miembro. Hasta que acepte, puedes seguir administrándolo.",
   "prompt.ho_confirm": "Ceder",
   "msg.ho_refused": "Solo el administrador del grupo puede cederlo",
-  "msg.ho_asked": "Cesión ofrecida a "
+  "msg.ho_asked": "Cesión ofrecida a ",
+  "label.tg_chat_id": "ID del chat de Telegram",
+  "label.tg_topic_id": "ID del tema",
+  "label.xprs_address": "Dirección XPRS",
+  "label.xprs_group": "Grupo XPRS",
+  "label.not_mapped": "No vinculado a un grupo XPRS",
+  "label.tg_topic": "Tema ",
+  "label.tg_kind_topic": "Tema de un grupo de Telegram",
+  "label.tg_kind_forum": "Grupo de Telegram con temas",
+  "label.tg_kind_group": "Grupo de Telegram",
+  "label.tg_one_topic": " tema",
+  "label.tg_topics": " temas",
+  "label.group_id": "ID del grupo",
+  "label.copy": "Copiar",
+  "label.tg_mapped": "Vinculado a un grupo de Telegram"
 }

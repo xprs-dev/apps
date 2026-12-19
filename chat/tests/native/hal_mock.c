@@ -198,7 +198,9 @@ int32_t hal_xprs_kind(const char* a,uint32_t l,char* o,uint32_t cap){
   /* TG<5-12 digits>[G|H]: a Telegram chat (core xprsNetworkOf). */
   int tg = l>=7 && a[0]=='T' && a[1]=='G';
   if(tg){ uint32_t d=2; while(d<l && a[d]>='0'&&a[d]<='9') d++;
-    tg = d-2>=5 && d-2<=12 && (d==l || (d==l-1 && (a[d]=='G'||a[d]=='H'))); }
+    /* and a topic of a supergroup: TG<id>H<topic> */
+    uint32_t e=d+1; if(d<l && a[d]=='H') while(e<l && a[e]>='0'&&a[e]<='9') e++;
+    tg = d-2>=5 && d-2<=12 && (d==l || (d==l-1 && (a[d]=='G'||a[d]=='H')) || (a[d]=='H' && e==l)); }
   if(tg) k = "foreign:telegram";
   else if(mock_is_foreign(a,l)) k = a[1]=='T' ? "foreign:meshtastic" : "foreign:meshcore";
   else if((l>=6 && a[0]=='X' && a[1]>='1' && a[1]<='5') || dash || digit)

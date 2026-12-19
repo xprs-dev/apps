@@ -151,6 +151,7 @@ int room_joinreq_add(const char *gid, const char *call, const char *body,
                      long long mts);
 void room_joinreq_del(const char *gid, const char *call);
 int room_joinreq_list(const char *gid, char *out, unsigned cap);
+int room_kids_list(const char *parent, char *out, unsigned cap);
 /* The Archived screen's list (people field "archived"). */
 void room_archived_publish(void);
 /* The conversations whose id or title contains [q], as one people-field

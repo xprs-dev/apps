@@ -178,7 +178,7 @@ static void pics_say(void) {
 /* `parent`: the group that lists this one as a folder (10.2), "" for a root.
  * The tree is the core's answer (hal_xprs_groups), five levels and no cycles
  * already applied; this wapp only draws it. */
-static struct { char call[8]; char nick[24]; char role[8]; char parent[8]; int pub; int mod_offer; int closed; } g_xgroup[XGROUP_MAX];
+static struct { char call[8]; char nick[24]; char role[8]; char parent[8]; char tg[24]; int pub; int mod_offer; int closed; } g_xgroup[XGROUP_MAX];
 static void members_state_action(char *o, unsigned sz);
 static int g_rank_open;
 static void rank_publish(void);
@@ -319,7 +319,31 @@ static int xgroup_is_admin(const char *call) {
 /* room.h: may this station add a folder below room [id]? A folder is listed
  * by the admin (10.2), so only the admin can, public or private, and
  * the tree stops at the fifth level because every client ignores deeper. */
-int room_has_page(const char *id) { return xgroup_is(id); }
+/* A Telegram address (telegram_ids.dart): 0 none, 1 a person, 2 a basic
+ * group (TG<n>G), 3 a supergroup (TG<n>H), 4 one of its topics (TG<n>H<t>).
+ * [num] gets the chat number, [topic] the topic number, when given. */
+static int tg_kind(const char *id, char *num, unsigned ncap, char *topic, unsigned tcap) {
+  if (!id || id[0] != 'T' || id[1] != 'G') return 0;
+  unsigned i = 2;
+  while (id[i] >= '0' && id[i] <= '9') i += 1;
+  unsigned n = i - 2;
+  if (n < 5 || n > 12) return 0;
+  if (num && ncap > n) { for (unsigned k = 0; k < n; k += 1) num[k] = id[2 + k]; num[n] = 0; }
+  if (!id[i]) return 1;
+  if (id[i] == 'G') return id[i + 1] ? 0 : 2;
+  if (id[i] != 'H') return 0;
+  unsigned j = i + 1;
+  while (id[j] >= '0' && id[j] <= '9') j += 1;
+  if (id[j]) return 0;
+  if (j == i + 1) return 3;
+  if (topic && tcap > j - i - 1) {
+    unsigned k = 0;
+    for (; k < j - i - 1; k += 1) topic[k] = id[i + 1 + k];
+    topic[k] = 0;
+  }
+  return 4;
+}
+int room_has_page(const char *id) { return xgroup_is(id) || tg_kind(id, 0, 0, 0, 0) >= 2; }
 
 int room_may_nest(const char *id) {
   return xgroup_is(id) && xgroup_is_admin(id + 1) && xgroup_depth(id + 1) < 5;
@@ -464,6 +488,8 @@ static void xgroups_refresh(void) {
     jstr(obj, "role", g_xgroup[k].role, sizeof(g_xgroup[k].role));
     if (!jstr(obj, "parent", g_xgroup[k].parent, sizeof(g_xgroup[k].parent)))
       g_xgroup[k].parent[0] = 0;
+    /* The Telegram group it is, as its admin stated (6.3.3, 10.1). */
+    if (!jstr(obj, "telegram", g_xgroup[k].tg, sizeof(g_xgroup[k].tg))) g_xgroup[k].tg[0] = 0;
     g_xgroup[k].pub = jbool(obj, "public");
     g_xgroup[k].closed = jbool(obj, "closed");
     { char of[8] = ""; jstr(obj, "offer", of, sizeof(of));
@@ -1655,8 +1681,24 @@ static void push_members_page(int offset, int header, int reset) {
   { char nb[12]; u_lltoa((unsigned long long)offset, nb); s_cat(o, nb, sz); }
   if (reset) s_cat(o, ",\"reset\":true", sz);
   static char rows[4608]; rows[0] = 0;
-  /* People asking to join, first, for whoever may let them in (10.3). */
+  /* The group's own ID first, to copy (the X5 callsign, 10.1). */
   int n_req = 0;
+  if (offset == 0 && !g_mp_q[0] && !g_mp_filter[0]) {
+    s_cat(rows, "{\"id\":\"copy:", sizeof(rows)); jesc(rows, sizeof(rows), g_mp_gid + 1);
+    s_cat(rows, "\",\"title\":\"", sizeof(rows)); jesc(rows, sizeof(rows), wtr("label.group_id", "Group ID"));
+    s_cat(rows, "\",\"subtitle\":\"", sizeof(rows)); jesc(rows, sizeof(rows), g_mp_gid + 1);
+    s_cat(rows, "\",\"icon\":\"tag\"}", sizeof(rows));
+    n_req += 1;
+    int k = xgroup_find(g_mp_gid + 1);
+    if (k >= 0 && g_xgroup[k].tg[0]) {
+      s_cat(rows, ",{\"id\":\"open:", sizeof(rows)); jesc(rows, sizeof(rows), g_xgroup[k].tg);
+      s_cat(rows, "\",\"title\":\"", sizeof(rows)); jesc(rows, sizeof(rows), wtr("label.tg_mapped", "Mapped to a Telegram group"));
+      s_cat(rows, "\",\"subtitle\":\"", sizeof(rows)); jesc(rows, sizeof(rows), g_xgroup[k].tg);
+      s_cat(rows, "\",\"icon\":\"link\"}", sizeof(rows));
+      n_req += 1;
+    }
+  }
+  /* People asking to join, first, for whoever may let them in (10.3). */
   if (offset == 0 && xgroup_can_moderate(g_mp_gid + 1)) {
     static char rq[3000];
     if (room_joinreq_list(g_mp_gid, rq, sizeof(rq)) > 0) {
@@ -2090,7 +2132,143 @@ static void opengroup_open(const char *typed) {
   room_start(gid, title);
 }
 
+/* THE PAGE OF A TELEGRAM GROUP (the same `members` screen as a closed
+ * group's): what says it is a Telegram group and which one, its topics, and
+ * whether an XPRS group is mapped to it. A row's value is copied on a tap;
+ * a topic opens. Telegram's own member list is not ours to show. */
+static char g_tp_id[32];
+
+static void tp_row(char *rows, unsigned cap, int *n, const char *id, const char *title,
+                   const char *sub, const char *icon) {
+  if (*n) s_cat(rows, ",", cap);
+  *n += 1;
+  s_cat(rows, "{\"id\":\"", cap); jesc(rows, cap, id);
+  s_cat(rows, "\",\"title\":\"", cap); jesc(rows, cap, title);
+  s_cat(rows, "\",\"subtitle\":\"", cap); jesc(rows, cap, sub);
+  s_cat(rows, "\",\"icon\":\"", cap); s_cat(rows, icon, cap); s_cat(rows, "\"}", cap);
+}
+
+/* A topic's own name: its room is titled "Group › Topic". */
+static const char *tp_leaf(const char *t) {
+  const char *leaf = t;
+  for (const char *c = t; *c; c += 1)
+    if ((unsigned char)c[0] == 0xE2 && (unsigned char)c[1] == 0x80 && (unsigned char)c[2] == 0xBA) {
+      leaf = c + 3;
+      while (*leaf == ' ') leaf += 1;
+    }
+  return leaf;
+}
+
+static void tgpage_push(void) {
+  if (!g_tp_id[0]) return;
+  char num[16] = "", topic[12] = "";
+  int kind = tg_kind(g_tp_id, num, sizeof(num), topic, sizeof(topic));
+  /* A topic's group: the address up to and including its H. */
+  char group[32]; s_cpy(group, g_tp_id, sizeof(group));
+  if (kind == 4) { char *h = group + 2; while (*h >= '0' && *h <= '9') h += 1; h[1] = 0; }
+  static char rows[4096]; rows[0] = 0; int n = 0;
+  /* What the bridge knows of the group: its name and its topics, also
+   * those that have not spoken on this device yet. */
+  static char st[3072]; st[0] = 0;
+  { int32_t k = hal_xprs_station(group, s_len(group), st, sizeof(st) - 1);
+    st[k > 0 && k < (int32_t)sizeof(st) ? k : 0] = 0; }
+  /* The chat number as Telegram's own tools write it (bots, links). */
+  char chat[20] = "-";
+  if (kind != 2) s_cat(chat, "100", sizeof(chat));
+  s_cat(chat, num, sizeof(chat));
+  char cp[40];
+  s_cpy(cp, "copy:", sizeof(cp)); s_cat(cp, chat, sizeof(cp));
+  tp_row(rows, sizeof(rows), &n, cp, wtr("label.tg_chat_id", "Telegram chat ID"), chat, "tag");
+  if (kind == 4) {
+    s_cpy(cp, "copy:", sizeof(cp)); s_cat(cp, topic, sizeof(cp));
+    tp_row(rows, sizeof(rows), &n, cp, wtr("label.tg_topic_id", "Topic ID"), topic, "tag");
+  }
+  s_cpy(cp, "copy:", sizeof(cp)); s_cat(cp, g_tp_id, sizeof(cp));
+  tp_row(rows, sizeof(rows), &n, cp, wtr("label.xprs_address", "XPRS address"), g_tp_id, "alternate_email");
+  { int m = -1;
+    for (int i = 0; i < g_xgroup_n && m < 0; i += 1)
+      if (g_xgroup[i].tg[0] && s_eq(g_xgroup[i].tg, g_tp_id)) m = i;
+    if (m >= 0) {
+      char go[16] = "open:#"; s_cat(go, g_xgroup[m].call, sizeof(go));
+      char sub[48]; s_cpy(sub, g_xgroup[m].call, sizeof(sub));
+      if (g_xgroup[m].nick[0]) { s_cat(sub, " - ", sizeof(sub)); s_cat(sub, g_xgroup[m].nick, sizeof(sub)); }
+      tp_row(rows, sizeof(rows), &n, go, wtr("label.xprs_group", "XPRS group"), sub, "link");
+    } else {
+      tp_row(rows, sizeof(rows), &n, "none", wtr("label.xprs_group", "XPRS group"),
+             wtr("label.not_mapped", "Not mapped to an XPRS group"), "link_off");
+    } }
+  /* The topics, each opening its own conversation. */
+  int topics = 0;
+  if (kind == 3) {
+    /* The bridge's list when it has one, else the folders held here. */
+    static char kb[4096]; kb[0] = 0;
+    const char *f = s_find(st, "\"folders\":[");
+    int from_core = f != 0;
+    if (from_core) s_cpy(kb, f + 10, sizeof(kb));
+    else if (room_kids_list(group, kb, sizeof(kb)) <= 0) kb[0] = 0;
+    if (kb[0]) {
+      const char *cur = kb; char obj[200];
+      while (next_object(&cur, obj, sizeof(obj))) {
+        char id[32] = "", t[96] = "", tn[12] = "";
+        jstr(obj, from_core ? "call" : "id", id, sizeof(id));
+        jstr(obj, from_core ? "name" : "title", t, sizeof(t));
+        if (tg_kind(id, 0, 0, tn, sizeof(tn)) != 4) continue;
+        char go[40] = "open:"; s_cat(go, id, sizeof(go));
+        char sub[40]; s_cpy(sub, wtr("label.tg_topic", "Topic "), sizeof(sub)); s_cat(sub, tn, sizeof(sub));
+        tp_row(rows, sizeof(rows), &n, go, tp_leaf(t), sub, "folder");
+        topics += 1;
+      }
+    }
+  }
+  static char o[6144]; const unsigned sz = sizeof(o);
+  s_cpy(o, "{\"type\":\"ui.members.set\",\"field\":\"members\",\"offset\":0,\"reset\":true,\"total\":", sz);
+  { char nb[12]; u_lltoa((unsigned long long)n, nb); s_cat(o, nb, sz); }
+  char t[96]; room_title(g_tp_id, t, sizeof(t));
+  /* Its name on Telegram, as the bridge knows it (the room may only have
+   * its address yet). A topic's page says "Group - Topic". */
+  { char nm[64] = "";
+    if (jstr(st, "name", nm, sizeof(nm)) && nm[0]) {
+      if (kind != 4) s_cpy(t, nm, sizeof(t));
+      else if (tp_leaf(t) == t) {      /* no "Group › Topic" title yet */
+        s_cat(nm, " - ", sizeof(nm)); s_cat(nm, wtr("label.tg_topic", "Topic "), sizeof(nm));
+        s_cat(nm, topic, sizeof(nm)); s_cpy(t, nm, sizeof(t));
+      }
+    } }
+  s_cat(o, ",\"title\":\"", sz); jesc(o, sz, t);
+  char sub[64];
+  s_cpy(sub, kind == 4 ? wtr("label.tg_kind_topic", "Topic of a Telegram group")
+            : topics ? wtr("label.tg_kind_forum", "Telegram group with topics")
+                     : wtr("label.tg_kind_group", "Telegram group"), sizeof(sub));
+  if (topics) {
+    char nb[12]; u_lltoa((unsigned long long)topics, nb);
+    s_cat(sub, " - ", sizeof(sub)); s_cat(sub, nb, sizeof(sub));
+    s_cat(sub, topics == 1 ? wtr("label.tg_one_topic", " topic") : wtr("label.tg_topics", " topics"), sizeof(sub));
+  }
+  s_cat(o, "\",\"subtitle\":\"", sz); jesc(o, sz, sub);
+  s_cat(o, "\",\"actions\":[],\"filters\":[],\"rows\":[", sz); s_cat(o, rows, sz); s_cat(o, "]}", sz);
+  hal_msg_send(o, s_len(o));
+}
+
+/* A detail tapped: its value, with Copy. */
+static void copy_prompt(const char *title, const char *value) {
+  char m[400] = "{\"type\":\"ui.prompt\",\"id\":\"copy\",\"title\":\"";
+  jesc(m, sizeof(m), title);
+  s_cat(m, "\",\"body\":\"", sizeof(m)); jesc(m, sizeof(m), value);
+  s_cat(m, "\",\"copy\":\"", sizeof(m)); jesc(m, sizeof(m), value);
+  s_cat(m, "\",\"confirm\":\"", sizeof(m)); jesc(m, sizeof(m), wtr("prompt.done", "Done"));
+  s_cat(m, "\"}", sizeof(m));
+  hal_msg_send(m, s_len(m));
+}
+
 static void members_open(const char *gid) {
+  g_tp_id[0] = 0;
+  if (tg_kind(gid, 0, 0, 0, 0) >= 2) {
+    s_cpy(g_tp_id, gid, sizeof(g_tp_id));
+    g_mp_gid[0] = 0;
+    tgpage_push();
+    screen_open("@screen.group");
+    return;
+  }
   if (open_group_is(gid)) { ogmods_open(gid); return; }
   if (!xgroup_is(gid)) return;
   s_cpy(g_mp_gid, gid, sizeof(g_mp_gid));
@@ -2593,6 +2771,21 @@ static void rank_publish(void) {
   hal_msg_send(o, s_len(o));
 }
 
+/* A conversation on another network (a bridge): reading it is the core's
+ * cue to bring its recent messages (XPRS.md 12.6's fetch; the bridge answers
+ * for its own network, and opening a group there is choosing it). They
+ * arrive as history. Every way into a room says it: the list, search, a
+ * link on a page. */
+static void bridge_cue(const char *convo) {
+  if (convo[0] == '#') return;
+  const char *net = xprs_network_name(convo);
+  if (!net || !net[0]) return;
+  char q[96] = "{\"only\":\"";
+  s_cat(q, convo, sizeof(q));
+  s_cat(q, "\",\"types\":[\"message\"],\"limit\":1}", sizeof(q));
+  (void)hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
+}
+
 static void go_tap(const char *buf, const char *key) {
   char id[64] = "";
   jstr(buf, key, id, sizeof(id));
@@ -2611,6 +2804,7 @@ static void go_tap(const char *buf, const char *key) {
   char title[48]; room_title(target, title, sizeof(title));
   open_group_follow(target, 1);
   room_start(target, title);
+  bridge_cue(target);
   screen_close();
 }
 
@@ -2672,18 +2866,7 @@ static void do_open(const char *buf) {
   if (xgroup_is(convo) || pubroom_is(convo) || open_group_is(convo)) room_moderation_sync(convo);
   open_group_follow(convo, 1);
   room_open(convo);
-  /* A conversation on another network (a bridge): reading it is the core's
-   * cue to bring its recent messages (XPRS.md 12.6's fetch; the bridge
-   * answers for its own network). They arrive as history. */
-  if (convo[0] != '#') {
-    const char *net = xprs_network_name(convo);
-    if (net && net[0]) {
-      char q[96] = "{\"only\":\"";
-      s_cat(q, convo, sizeof(q));
-      s_cat(q, "\",\"types\":[\"message\"],\"limit\":1}", sizeof(q));
-      (void)hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
-    }
-  }
+  bridge_cue(convo);
   /* Opening the room is the one moment somebody is asking to SEE it. The
    * guard is a memory of the last refill, not a schedule. */
   if (xroom_is(convo)) {
@@ -3075,6 +3258,9 @@ void module_handle_event(void) {
     char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
     members_open(id);
   }
+  else if (s_eq(cmd, "members_page") && g_tp_id[0]) {
+    if (jint(buf, "members_offset") == 0) tgpage_push();
+  }
   else if (s_eq(cmd, "members_page")) {
     jstr(buf, "members_query", g_mp_q, sizeof(g_mp_q));
     jstr(buf, "members_filter", g_mp_filter, sizeof(g_mp_filter));
@@ -3082,6 +3268,20 @@ void module_handle_event(void) {
   }
   else if (s_eq(cmd, "members_tap")) {
     char id[48] = ""; jstr(buf, "members_id", id, sizeof(id));
+    /* A detail of the group: its value, to copy. */
+    if (s_pre(id, "copy:")) {
+      copy_prompt(wtr("label.copy", "Copy"), id + 5);
+      return;
+    }
+    if (s_eq(id, "none")) return;
+    /* A conversation the page names (a topic, the mapped group): open it. */
+    if (s_pre(id, "open:") && room_renderable(id + 5)) {
+      char title[48]; room_title(id + 5, title, sizeof(title));
+      room_start(id + 5, title);
+      bridge_cue(id + 5);
+      screen_close();
+      return;
+    }
     /* Somebody asking to join: let them in, or decline. */
     if (s_pre(id, "req:") && xgroup_is(g_mp_gid) && xgroup_can_moderate(g_mp_gid + 1)) {
       req_prompt(g_mp_gid, id + 4);

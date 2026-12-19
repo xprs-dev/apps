@@ -3273,6 +3273,21 @@ TEST(opening_a_telegram_room_cues_its_history) {
   CHECK(strstr(mock_history_only(), "TG19315837G") != 0);
 }
 
+/* A Telegram group found by search, never opened before: opening it is the
+ * cue too (the bridge then switches it on and brings its words), or the room
+ * is dropped as a group not carried. */
+TEST(a_telegram_group_opened_from_search_cues_its_history) {
+  fresh();
+  mock_history_only_clear();
+  inbox_set("{\"command\":\"searchall_tap\",\"searchall_id\":\"go:TG6022650135H\"}");
+  module_handle_event();
+  CHECK(strstr(mock_history_only(), "TG6022650135H") != 0);
+  mock_history_only_clear();
+  inbox_set("{\"command\":\"members_tap\",\"members_id\":\"open:TG6022650135H2\"}");
+  module_handle_event();
+  CHECK(strstr(mock_history_only(), "TG6022650135H2") != 0);
+}
+
 /* A bridged group switched off is taken off the rail when the names change;
  * one still carried, and one the core says nothing about, stay. */
 TEST(a_telegram_group_switched_off_leaves_the_rail) {
@@ -3685,6 +3700,81 @@ TEST(a_held_group_post_from_a_non_member_is_handed_back_as_an_ask) {
   CHECK(strstr(mock_last_post(), "my held words") != 0);
 }
 
+/* A Telegram group's page: tapping its name says which chat it is, that no
+ * XPRS group is mapped yet, and lists its topics, each opening its own
+ * conversation. A detail is copied on a tap. */
+TEST(a_telegram_group_page_shows_its_ids_and_topics) {
+  fresh();
+  room_ensure("TG1234567890H", "Bridge test");
+  room_ensure("TG1234567890H57", "Bridge test \xe2\x80\xba Releases");
+  room_set_parent("TG1234567890H57", "TG1234567890H");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"TG1234567890H\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"ui.screen.open\",\"name\":\"@screen.group\""));
+  const char *m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"subtitle\":\"-1001234567890\""));
+  CHECK(m && strstr(m, "\"subtitle\":\"TG1234567890H\""));
+  CHECK(m && strstr(m, "Not mapped to an XPRS group"));
+  CHECK(m && strstr(m, "\"id\":\"open:TG1234567890H57\",\"title\":\"Releases\",\"subtitle\":\"Topic 57\""));
+  CHECK(m && strstr(m, "Telegram group with topics - 1 topic"));
+  /* What the bridge knows wins: the group's name, and topics that have not
+   * spoken here yet. */
+  mock_station_clear();
+  mock_station_set("TG1234567890H", "{\"call\":\"TG1234567890H\",\"kind\":\"foreign:telegram\",\"name\":\"Bridge test\",\"carried\":true,\"folders\":[{\"call\":\"TG1234567890H57\",\"name\":\"Releases\"},{\"call\":\"TG1234567890H58\",\"name\":\"Field tests\"}]}");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"TG1234567890H\"}");
+  module_handle_event();
+  m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"title\":\"Bridge test\",\"subtitle\":\"Telegram group with topics - 2 topics\""));
+  CHECK(m && strstr(m, "\"id\":\"open:TG1234567890H58\",\"title\":\"Field tests\""));
+  mock_station_clear();
+  /* Another page asked for is the same page. */
+  cap_clear();
+  inbox_set("{\"command\":\"members_page\",\"members_query\":\"\",\"members_filter\":\"\",\"members_offset\":0}");
+  module_handle_event();
+  CHECK(cap_find("ui.members.set") && strstr(cap_find("ui.members.set"), "-1001234567890"));
+  cap_clear();
+  inbox_set("{\"command\":\"members_tap\",\"members_id\":\"copy:-1001234567890\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"copy\":\"-1001234567890\""));
+  /* A topic's own page names the topic; a person has no page. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"TG1234567890H57\"}");
+  module_handle_event();
+  m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"subtitle\":\"57\"") && strstr(m, "Topic of a Telegram group"));
+  CHECK(!room_has_page("TG98000712") && room_has_page("TG4512345678G") && room_has_page("#X5ROOM"));
+  /* A closed group's page starts with its ID. */
+  cap_clear();
+  mock_set_roster("[{\"call\":\"X1ARKL\",\"role\":\"admin\",\"state\":\"member\"}]");
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"#X5ROOM\"}");
+  module_handle_event();
+  m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"id\":\"copy:X5ROOM\",\"title\":\"Group ID\""));
+  mock_set_roster("[]");
+  /* Mapped: the X5 states the Telegram group (6.3.3), and each page names
+   * the other, opening it on a tap. */
+  mock_set_groups("[{\"call\":\"X5BRDG\",\"nick\":\"Bridge test\",\"role\":\"member\",\"telegram\":\"TG1234567890H\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"TG1234567890H\"}");
+  module_handle_event();
+  m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"id\":\"open:#X5BRDG\"") && strstr(m, "X5BRDG - Bridge test"));
+  CHECK(m && !strstr(m, "Not mapped"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_members\",\"rooms_convo\":\"#X5BRDG\"}");
+  module_handle_event();
+  m = cap_find("ui.members.set");
+  CHECK(m && strstr(m, "\"id\":\"open:TG1234567890H\",\"title\":\"Mapped to a Telegram group\""));
+  cap_clear();
+  inbox_set("{\"command\":\"members_tap\",\"members_id\":\"open:TG1234567890H\"}");
+  module_handle_event();
+  CHECK(cap_contains("ui.screen.close"));
+  mock_set_groups("[]");
+}
+
 int main(void) {
   run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
@@ -3712,6 +3802,7 @@ int main(void) {
   run_telegram_history_is_filed_without_ringing();
   run_a_telegram_notification_says_whom_it_is_from();
   run_opening_a_telegram_room_cues_its_history();
+  run_a_telegram_group_opened_from_search_cues_its_history();
   run_a_telegram_group_switched_off_leaves_the_rail();
   run_a_store_that_fails_at_start_never_empties_the_chat();
   run_a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead();
@@ -3810,8 +3901,10 @@ int main(void) {
   run_a_new_group_is_public_unless_the_toggle_says_private();
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
   run_a_repeat_hands_the_core_the_packet_it_parsed();
+  run_a_telegram_group_page_shows_its_ids_and_topics();
   bubbles_write();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
 }
+
 
