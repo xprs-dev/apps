@@ -1251,7 +1251,12 @@ static void on_core_packet(const char *topic, const char *row) {
   { char n[8]; if (pkt_get(row, "n", n, sizeof(n))) return; }
   if (jbool(row, "sealed")) return;
   if (!id[0]) return;   /* no identifier, no dedup, no bubble */
-  const char *auth = s_eq(sigv, "verified") ? "verified" : "";
+  /* Carried in by a gateway from another network (the core names it): the
+   * other network vouched for the author, so it is drawn as trusted from
+   * there, never as an unsigned stranger. */
+  char carried[32] = "carried:";
+  jstr(row, "carried", carried + 8, sizeof(carried) - 8);
+  const char *auth = s_eq(sigv, "verified") ? "verified" : carried[8] ? carried : "";
 
   char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
   char rbuf[24];

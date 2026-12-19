@@ -1651,7 +1651,7 @@ int room_info(const char *room, const char *mid, char *out, unsigned cap) {
 /* One stored row of room [id] (selected with ROW_COLS) as a bubble, drawn as
  * it stands now. */
 static void emit_stored(const char *id, int h, const char *row) {
-  char mid[40], dir[8], sender[24], parent[40], via[16], auth[16], rid[40], status[16];
+  char mid[40], dir[8], sender[24], parent[40], via[16], auth[32], rid[40], status[16];
   static char body[BODY_MAX + 1];
   jstr(row, "mid", mid, sizeof(mid)); jstr(row, "dir", dir, sizeof(dir));
   jstr(row, "sender", sender, sizeof(sender)); jstr(row, "body", body, sizeof(body));

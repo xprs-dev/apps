@@ -3284,10 +3284,11 @@ TEST(carried_words_of_a_mapped_person_are_drawn_as_that_person) {
   event_push("xprs.message",
     "{\"id\":\"ddd444\",\"type\":\"message\",\"from\":\"TG512345678\",\"person\":\"X1ANA0\",\"to\":\"\","
     "\"fields\":[[\"t\",\"message\"],[\"f\",\"TG512345678\"],[\"m\",\"from telegram\"]],\"scope\":\"local\","
-    "\"via\":\"X2KARMA\",\"bearer\":\"rns\",\"sealed\":false,\"sig\":\"unsigned\"}");
+    "\"via\":\"X2KARMA\",\"carried\":\"telegram\",\"bearer\":\"rns\",\"sealed\":false,\"sig\":\"unsigned\"}");
   module_handle_event();
   const char *m = cap_find("ui.convo.msg");
   CHECK(m && strstr(m, "X1ANA0") && !strstr(m, "TG512345678"));
+  CHECK(m && strstr(m, "\"auth\":\"carried:telegram\""));
   cap_clear();
   /* Mapped to this station's own callsign: still shown, as carried. */
   event_push("xprs.message",
