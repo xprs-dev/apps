@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "room.h"
 #include "db.h"
+#include "../../../sdk/wapp_utf8.h"
 
 /* What the core was asked to air, read as the JSON form it now takes: never
  * wire text (2026-12-08). */
@@ -1254,6 +1255,43 @@ TEST(no_wapp_source_composes_a_message_or_a_reaction) {
       CHECK(has == 0);
       if (has) printf("  %s composes %s\n", files[i], forms[k]);
     }
+}
+
+/* 7.3, 7.5.3: an open group is named in any script, and the group is the
+ * name in uppercase: `русский` and `#РУССКИЙ` are one room. */
+TEST(an_open_group_is_named_in_any_script) {
+  char u[64];
+  wu_upper("русский ελλάδα ﬀ ñandú ı", u, sizeof(u));
+  CHECK(strcmp(u, "РУССКИЙ ΕΛΛΆΔΑ ﬀ ÑANDÚ I") == 0);
+  CHECK(wu_group_name("#русский", u, sizeof(u)) && strcmp(u, "РУССКИЙ") == 0);
+  CHECK(wu_group_name("東京", u, sizeof(u)) && strcmp(u, "東京") == 0);
+  CHECK(wu_group_name("ДДДДДДДДДДДДДДДД", u, sizeof(u)));           /* 16, 32 bytes */
+  CHECK(!wu_group_name("ДДДДДДДДДДДДДДДДД", u, sizeof(u)));          /* 17 */
+  CHECK(!wu_group_name("東京東京東京東京東京東", u, sizeof(u)));      /* 33 bytes */
+  CHECK(!wu_group_name("привет!", u, sizeof(u)));
+  CHECK(!wu_group_name("😀", u, sizeof(u)));
+  CHECK(!wu_group_name("-рус", u, sizeof(u)));
+
+  fresh();
+  mock_og_reset(0);
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"ognew:\",\"prompt_input\":\"русский\"}");
+  module_handle_event();
+  CHECK(room_known("#РУССКИЙ"));
+  CHECK(strstr(mock_follow(), "РУССКИЙ:1") != 0);
+  CHECK(room_shares("#РУССКИЙ"));
+  /* Heard, written uppercase as the wire has it, or lowercase by an older
+   * client: the same room. */
+  group_packet("X1PEER", "ru1111", "РУССКИЙ", "привет всем");
+  group_packet("X1PEER", "ru2222", "русский", "ещё раз");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#РУССКИЙ\"}");
+  module_handle_event();
+  CHECK(cap_contains("привет всем") && cap_contains("ещё раз"));
+  /* Posting to it addresses the group by its name. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#РУССКИЙ\",\"rooms_input\":\"здравствуйте\"}");
+  module_handle_event();
+  CHECK(strstr(mock_last_post(), "РУССКИЙ") != 0);
 }
 
 TEST(an_open_group_is_made_by_naming_it_and_looks_after_itself) {
@@ -3950,6 +3988,7 @@ int main(void) {
   run_a_moderators_edit_replaces_the_text_and_says_who();
   run_a_public_rooms_moderator_removes_and_everybody_sees_it_go();
   run_a_group_is_one_room_in_any_case_and_its_link_is_xprs_dev_name();
+  run_an_open_group_is_named_in_any_script();
   run_a_like_and_a_reply_are_asked_for_one_way_in_every_room();
   run_a_like_in_an_open_group_counts_wherever_it_came_from();
   run_no_wapp_source_composes_a_message_or_a_reaction();

@@ -315,6 +315,12 @@ pattern; the board a station does not announce is kept per station in kv
   `#` word (`ui.chat.suggest`): the room's recent writers, the person's own chats and
   groups, then `hal_xprs_names`. Another wapp with a chat view answers `<field>_suggest`
   the same way.
+- **`wu_upper(in, out, cap)`** / **`wu_group_name(typed, out, cap)`** (`sdk/wapp_utf8.h`,
+  2026-12-19): UTF-8 uppercase for the cased scripts (Latin, Greek, Cyrillic, Armenian;
+  in place too), and an open group name as 7.3 reads it in any script (`русский` ->
+  `РУССКИЙ`, 16 characters, 32 bytes). Any wapp that takes a typed group name or
+  compares names a person typed uses these, never an ASCII-only `toupper`. A room file
+  name keeps such a name as `_x` + hex per byte (`room_file`).
 
 ## A list stated whole is stated only from a read that worked
 

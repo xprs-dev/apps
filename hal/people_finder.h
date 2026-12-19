@@ -36,6 +36,7 @@
 
 #include <stdint.h>
 #include "xprs_wasm_hal.h"
+#include "../sdk/wapp_utf8.h"
 
 /* ── small self-contained helpers ──────────────────────────────────────── */
 
@@ -365,9 +366,11 @@ static __attribute__((unused)) void pf_render(const char *field, const char *q, 
 static __attribute__((unused)) void pf_render_ex(const char *field, const char *q, int allow_group,
                                                  const char *first_sections) {
   static char o[32768]; const unsigned sz = sizeof o;
-  char want[24] = ""; int j = 0;
-  for (int i = 0; q[i] && j < 23; i++) if (q[i] != ' ') want[j++] = pf_up(q[i]);
+  char want[40] = ""; int j = 0;
+  for (int i = 0; q[i] && j < 39; i++) if (q[i] != ' ') want[j++] = q[i];
   want[j] = 0;
+  /* Uppercase in any cased script: `#русский` opens `#РУССКИЙ` (7.3). */
+  wu_upper(want, want, sizeof want);
   pf_skip = first_sections;
   pf_collect(q);
   if (pf_names_on) pf_collect_names(q, 1);

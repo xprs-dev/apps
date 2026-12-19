@@ -66,6 +66,8 @@ int room_shares(const char *id) {
   if (s_eq(id, "#LOCAL") || s_eq(id, "#REGIONAL") || s_eq(id, "#GLOBAL")) return 0;
   for (const char *p = id + 1; *p; p += 1) {
     char ch = *p;
+    /* Another script's letters too (7.3): bytes of UTF-8. */
+    if ((unsigned char)ch >= 0x80) continue;
     if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')) return 0;
   }
   return 1;
@@ -85,8 +87,11 @@ static const char *room_icon(const char *id) {
   return "person";
 }
 /* Injective, never reversed, never renamed: an encrypted profile derives the
- * database key from the relative path, so a renamed file is unreadable. */
+ * database key from the relative path, so a renamed file is unreadable. A
+ * byte of another script (an open group named `#РУССКИЙ`, 7.3) is `_x` and
+ * its two hex digits; every older name keeps its file. */
 static int room_file(const char *id, char *out, unsigned cap) {
+  static const char hx[] = "0123456789abcdef";
   s_cpy(out, "rooms/", cap);
   unsigned l = s_len(out);
   for (const char *p = id; *p; p++) {
@@ -96,6 +101,13 @@ static int room_file(const char *id, char *out, unsigned cap) {
     else if (c == '*') rep = "_s";
     else if (c == '-') rep = "_d";
     else if (c == '_') rep = "__";
+    else if ((unsigned char)c >= 0x80) {
+      if (l + 5 >= cap) return 0;
+      out[l++] = '_'; out[l++] = 'x';
+      out[l++] = hx[(unsigned char)c >> 4]; out[l++] = hx[(unsigned char)c & 15];
+      out[l] = 0;
+      continue;
+    }
     else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
                (c >= '0' && c <= '9'))) return 0;
     if (l + 3 >= cap) return 0;
@@ -172,7 +184,7 @@ static int room_handle(const char *id) {
     if (g_rh[i].h < 0) { if (free_i < 0) free_i = i; }
     else if (g_rh[i].used < g_rh[lru].used) lru = i;
   }
-  char file[80];
+  char file[160];
   if (!room_file(id, file, sizeof(file))) return -1;
   int h = db_open(file);
   if (h < 0) return -1;
@@ -1046,7 +1058,7 @@ int room_known(const char *id) {
 
 int room_ensure(const char *id, const char *title) {
   if (g_idx < 0 || !room_renderable(id)) return -1;
-  char file[80];
+  char file[160];
   if (!room_file(id, file, sizeof(file))) return -1;
   pj_t p; pj_init(&p); pj_str(&p, id); pj_str(&p, file);
   pj_str(&p, (title && title[0]) ? title : id);
@@ -2281,7 +2293,7 @@ int mention_mute_set(const char *call, int on) {
  * rooms by range the person has. A row matches when it starts with what is
  * typed, or its name holds it. */
 #define SUG_MAX 12
-static struct { char v[24]; char l[40]; } g_sug[SUG_MAX];
+static struct { char v[40]; char l[40]; } g_sug[SUG_MAX];
 static int g_sugn;
 
 static int contains_ci(const char *hay, const char *needle) {
@@ -2331,7 +2343,7 @@ void room_suggest(const char *room, const char *q) {
                       "ORDER BY activity_ts DESC LIMIT 64", 0, rows, sizeof(rows)) > 0) {
     const char *cur = rows; char row[200];
     while (g_sugn < SUG_MAX && next_object(&cur, row, sizeof(row))) {
-      char id[48], title[64], v[24];
+      char id[48], title[64], v[40];
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       int x5 = is_xgroup(id);

@@ -41,6 +41,7 @@
 #include <stdint.h>
 #include "xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
+#include "../sdk/wapp_utf8.h"
 #include "db.h"
 #include "room.h"
 #include "thread.h"
@@ -1253,9 +1254,8 @@ static void body_add_file(char *body, unsigned cap, const char *ref) {
 }
 
 /* ASCII letters to uppercase, in place: callsigns and group names. */
-static void upcase(char *s) {
-  for (; *s; s += 1) if (*s >= 'a' && *s <= 'z') *s = (char)(*s - 32);
-}
+/* In place, any cased script (an open group `#русский` is `#РУССКИЙ`, 7.3). */
+static void upcase(char *s) { wu_upper(s, s, s_len(s) + 1); }
 
 /* THE ROOM a packet belongs to, from whom it was said to: nobody (undirected,
  * the room its scope names, 9.11, when heard in range), this station (the
@@ -1314,7 +1314,7 @@ static void on_core_packet(const char *topic, const char *row) {
   const char *auth = s_eq(sigv, "verified") ? "verified" : carried[8] ? carried : "";
 
   char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
-  char rbuf[24];
+  char rbuf[40];
   const char *room = room_for(to, scope, jbool_def(row, "inRange", 1), from, rbuf, sizeof(rbuf));
   /* A group of the person's own Telegram account that an XPRS group states
    * comes in addressed to that group (the core files it so): its room is
@@ -1519,7 +1519,7 @@ static void on_core_event(const char *topic, const char *row) {
   /* The same answer the packet shape gets (room_for): a closed group's post
    * to the group's room, a 1:1 to the conversation with its sender. A group's
    * words opened by the core reach its members only (26.7). */
-  char rbuf[24];
+  char rbuf[40];
   const char *room = room_for(title[0] == '#' ? title + 1 : g_call, "", 1, call, rbuf, sizeof(rbuf));
   if (!room || (title[0] == '#' && !(xgroup_is(room) && xgroup_may_post(room + 1)))) return;
   char mid[24];
@@ -2176,7 +2176,7 @@ static void ogmods_dismiss_ask(const char *gid, const char *call) {
 static void ogmods_dismiss(const char *arg) {
   const char *bar = s_find(arg, "|");
   if (!bar || !bar[1]) return;
-  char gid[24]; unsigned gn = (unsigned)(bar - arg);
+  char gid[40]; unsigned gn = (unsigned)(bar - arg);
   if (gn >= sizeof(gid)) return;
   for (unsigned i = 0; i < gn; i += 1) gid[i] = arg[i];
   gid[gn] = 0;
@@ -2220,21 +2220,15 @@ static void opengroup_ask(void) {
   s_cat(m, "\",\"max\":17}}", sizeof(m));
   hal_msg_send(m, s_len(m));
 }
+/* Any script, in uppercase (7.3): `русский` opens `#РУССКИЙ`. */
 static void opengroup_open(const char *typed) {
-  char gid[24] = "#"; unsigned n = 1;
-  for (const char *t = typed; *t && n < 17; t += 1) {
-    char ch = *t;
-    if (ch == '#' || ch == ' ') continue;
-    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-    if (!((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ((ch == '-' || ch == '_') && n > 1))) {
-      notify("warning", wtr("msg.og_bad_name", "A group's name is letters and digits, up to 16"));
-      return;
-    }
-    gid[n] = ch; n += 1;
+  char gid[40] = "#";
+  if (!wu_group_name(typed, gid + 1, sizeof(gid) - 1)) {
+    notify("warning", wtr("msg.og_bad_name", "A group's name is letters and digits, up to 16"));
+    return;
   }
-  gid[n] = 0;
   /* A callsign is a person or a station, never a group's name (7.3). */
-  if (n < 2 || xprs_is_station(gid + 1) || !open_group_is(gid) || !room_renderable(gid)) {
+  if (xprs_is_station(gid + 1) || !open_group_is(gid) || !room_renderable(gid)) {
     notify("warning", wtr("msg.og_bad_name", "A group's name is letters and digits, up to 16"));
     return;
   }
@@ -2914,7 +2908,7 @@ static void go_tap(const char *buf, const char *key) {
    * a post gated by membership (26.7) and an ungated direct message: a
    * non-member who finds a group must land in the group room, where the send
    * path refuses their post, not in a private thread that lets it out. */
-  char gid[24];
+  char gid[40];
   if (target[0] == 'X' && target[1] == '5') {
     gid[0] = '#'; s_cpy(gid + 1, target, sizeof(gid) - 1); target = gid;
   }
@@ -3220,7 +3214,7 @@ void module_handle_event(void) {
   /* The composer is typing an `@` or `#` word (XPRS.md 7.5.2, 7.5.3): what
    * it could be. An empty word clears nothing; the host stops showing. */
   else if (s_eq(cmd, "rooms_suggest")) {
-    char id[48] = "", q[24] = "";
+    char id[48] = "", q[40] = "";
     cmd_field(buf, "convo", id, sizeof(id));
     cmd_field(buf, "q", q, sizeof(q));
     if (q[0] == '@' || q[0] == '#') { upcase(q); room_suggest(id, q); }
@@ -3520,7 +3514,7 @@ void module_handle_event(void) {
       }
     }
     else if (s_eq(pid, "ognew:")) {
-      char name[40] = ""; jstr(buf, "prompt_input", name, sizeof(name));
+      char name[80] = ""; jstr(buf, "prompt_input", name, sizeof(name));
       opengroup_open(name);
     }
     else if (s_pre(pid, "ogm:")) {
