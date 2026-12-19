@@ -155,6 +155,15 @@ static void bridge_member(const char *cm)
     j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
     j_text(chat ? j_get(chat, "title") : 0, title, sizeof title);
     j_text(now ? j_get(now, "status") : 0, status, sizeof status);
+    if (same(status, "left") || same(status, "kicked")) {
+        /* Out of the group: she can neither read nor write there, so she
+         * bridges nothing until she is added again. The X5 keeps stating
+         * the group, so the same X5 comes back then. */
+        char p[96];
+        params1(p, sizeof p, chat_id);
+        db_exec("DELETE FROM bridges WHERE chat=?", p);
+        return;
+    }
     if (!same(status, "member") && !same(status, "administrator")) return;
     char x5[16], had[16];
     int known = bridge_of("chat", chat_id, had, sizeof had);
