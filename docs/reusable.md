@@ -120,7 +120,7 @@
   counts; `wst_online_now`/`wst_active_day` give its two numbers). The map: `wst_draw` /
   `wst_draw_f(filter)` (one marker per station, the freshest 1500, with
   `kind` archive/person/station, `tags`, and the actions Visit (every
-  station), Message (a key) and Keep my messages here (an archiver not yet
+  station), Message (a key) and Keep my messages here (an archive not yet
   keeping them; `wst_mine` takes `hal_xprs_archivers`' answer, `wst_is_mine`
   asks); the host groups and fans them out), `wst_kinds` (the filter over
   the map, `ui.map.filter`, with counts) and `wst_status`. The list: `wst_filter_t` with `q`, `area` and tags
@@ -335,7 +335,7 @@ pattern; the board a station does not announce is kept per station in kv
 - **Sections that fold by how a station is reached** (mesh/browse.c `group_of`, `push_list`, 2026-12-07): a people field with `"layout":"headers"`, one section per group with `"collapsed":true|false`; the host folds it and sends `<field>_fold` with `<field>_id` = the section title, which the wapp keeps. Reuse for any grouped list (e.g. people by distance).
 - **Open the drawer half way on start**: declare `"drawer-state": "half"` on the map group (mesh 1.11.12). Not `ui.drawer` on `ready`: only HTML pages send `ready`, and a wapp whose engine keeps running is not told when its page opens again.
 - **Drawn pictures off** (chat `pics_apply`, 2026-12-07): `{"type":"ui.pictures","drawn":false}` tells the host to draw no generated picture on that page (pictures people set stay). Any wapp may send it; keep the choice in KV and say it again on start.
-- **wst_who(out, cap, nick, call)** (sdk/wapp_stations.c): a station as every list shows it, "Archiver (X3PTZM)", or the callsign alone when it has no name. Use it for any station title in any wapp instead of `nick[0] ? nick : call`; Check-in's place_name and About title go through it.
+- **wst_who(out, cap, nick, call)** (sdk/wapp_stations.c): a station as every list shows it, "Archive (X3PTZM)", or the callsign alone when it has no name. Use it for any station title in any wapp instead of `nick[0] ? nick : call`; Check-in's place_name and About title go through it.
 - **near_spans / secs_near** (checkin/main.c): time near any station as merged clock spans (visits closed and open), so stations heard together are not counted twice. Reuse for any "time spent" total across several sources.
 - **Open the map where it was left** (mesh/browse.c `browse_viewport`, 2026-12-07): keep the host's `setViewport` ("lat,lon,zoom") in KV only when it changed, and say it back as `ui.map.viewport` the first time the map is drawn; fall back to the phone's position, then the screen's default. Reuse for any wapp map.
 - **Reading a packet in a wapp**: `pkt_get` on the row's `"packet"` (see

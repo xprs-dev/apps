@@ -237,7 +237,7 @@ icon {
 
 **A screen's `"icon"` is a NAME, and an unknown one is silent.** Screen and tab
 icons resolve through `geoUiResolveIcon` in the Flutter host, which is a fixed
-switch: a name it does not carry falls back to `Icons.menu`. The Archiver
+switch: a name it does not carry falls back to `Icons.menu`. The Archive
 shipped with `inventory_2`, `hub` and `cloud_upload` and wore the hamburger on
 three of its four tabs, which reads as a wapp with duplicate tabs rather than
 as a typo. Use a name the resolver has, or add it there — there is no warning
