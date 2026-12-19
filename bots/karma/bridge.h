@@ -336,6 +336,15 @@ static void bridge_post(post_t *p)
     }
     if (bridge_gone(chat)) return;
     if (starts(p->from, "TG")) return; /* Telegram words never go back */
+    /* Said there already: the server hands a group's posts again when it
+     * starts, and a message goes to Telegram once. */
+    if (p->id && p->id[0]) {
+        char q[96], rows[128], had[24] = "";
+        params2(q, sizeof q, chat, p->id);
+        db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
+        json_get(rows, "msg", had, sizeof had);
+        if (had[0]) return;
+    }
     static char html[1600];
     char words[1300];
     bridge_html(words, sizeof words, p->text);
