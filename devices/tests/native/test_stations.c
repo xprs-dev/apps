@@ -587,7 +587,7 @@ static void test_stats_from_the_core(void)
     deliver("xprs.observation", row_to("observation", g_st[g_sel].call, "verified", 1, w));
     const char *po = cap_last("\"field\":\"st_policy\"");
     CHECK(po && strstr(po, "\"label\":\"Administrators\",\"value\":\"X1ME77\"")
-          && strstr(po, "\"label\":\"Keeps their messages\",\"value\":\"yes, it is an archiver\"")
+          && strstr(po, "\"label\":\"Keeps their messages\",\"value\":\"yes, it keeps an archive\"")
           && strstr(po, "\"label\":\"May send through it\",\"value\":\"anybody\""),
           "the policy, in words: %s", po ? po : "-");
     CHECK(cap_count("\"field\":\"room_stop__hidden\",\"value\":false") >= 1, "its owner may stop it taking new people");
@@ -1320,7 +1320,7 @@ static void test_this_device_is_listed_as_yours(void)
               strstr(t, "\"label\":\"Room for more\",\"value\":\"5.3M\",\"hint\":\"2GB free\"") &&
               strstr(t, "\"label\":\"Up for\",\"value\":\"3 h\""), "and shows them: %s", t ? t : "-");
         const char *po = cap_last("\"field\":\"st_policy\"");
-        CHECK(po && strstr(po, "yes, it is an archiver") && strstr(po, "\"label\":\"New people\",\"value\":\"taken\""),
+        CHECK(po && strstr(po, "yes, it keeps an archive") && strstr(po, "\"label\":\"New people\",\"value\":\"taken\""),
               "with what it does for others: %s", po ? po : "-");
     }
 }

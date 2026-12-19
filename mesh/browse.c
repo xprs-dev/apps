@@ -407,7 +407,7 @@ static void push_list(void)
     if (!listed && g_f.q[0]) {
         if (shown) al_cat(g_out, ",", sizeof g_out);
         al_cat(g_out, "{\"id\":\"none\",\"icon\":\"travel_explore\",\"title\":\"No station matches\",\"subtitle\":\"", sizeof g_out);
-        al_cat(g_out, g_names_q ? "Asking the archivers\xe2\x80\xa6" : "Enter asks the archivers", sizeof g_out);
+        al_cat(g_out, g_names_q ? "Asking the archives\xe2\x80\xa6" : "Enter asks the archives", sizeof g_out);
         al_cat(g_out, "\"}", sizeof g_out);
     }
     al_cat(g_out, "]}]}", sizeof g_out);
@@ -717,8 +717,8 @@ static void push_station(void)
             for (const char *q = sv; *q && !arch; q++) arch = al_starts(q, ",archive,");
             if (arch) {
                 read_mine();
-                if (wst_is_mine(g_call)) one_row("kept", "inventory_2", "Keeps your messages", "One of the archivers that hold your mail");
-                else one_row("keep", "inventory_2", "Keep my messages here", "Add it to the archivers that hold your mail");
+                if (wst_is_mine(g_call)) one_row("kept", "inventory_2", "Keeps your messages", "One of the archives that hold your mail");
+                else one_row("keep", "inventory_2", "Keep my messages here", "Add it to the archives that hold your mail");
                 al_cat(g_out, ",", sizeof g_out);
             }
         }

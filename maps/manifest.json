@@ -1,11 +1,11 @@
 {
   "id":              "tools.xprs.maps",
-  "version":         "1.0.6",
+  "version":         "1.0.7",
   "launcher":        false,
   "kind":            "app",
   "title":           "Maps",
   "description":     "A map that also works offline.",
-  "summary":         "Browse the map and zoom in anywhere. It comes from an archiver near you and is kept on the device, so places you already visited stay available without a network.",
+  "summary":         "Browse the map and zoom in anywhere. It comes from an archive near you and is kept on the device, so places you already visited stay available without a network.",
   "icon":            "media/icons/map.svg",
   "tags":            ["maps", "offline", "gps", "tools"],
   "entry_ui":        "screens/home.ui.json",

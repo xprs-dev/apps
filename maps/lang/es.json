@@ -4,7 +4,7 @@
     "reviewed": false
   },
   "screen.map": "Mapa",
-  "screen.map_tip": "El mapa de un archivador cercano. Arrastra para mover, pellizca o usa la rueda para acercar.",
+  "screen.map_tip": "El mapa de un archivo cercano. Arrastra para mover, pellizca o usa la rueda para acercar.",
   "group.controls": "Controles",
   "action.zoom_in_tip": "Acercar",
   "action.zoom_out_tip": "Alejar"

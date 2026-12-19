@@ -1,6 +1,6 @@
 {
   "screen.map": "Mapa",
-  "screen.map_tip": "O mapa de um arquivador perto de si. Arraste para mover, aproxime com dois dedos ou a roda.",
+  "screen.map_tip": "O mapa de um arquivo perto de si. Arraste para mover, aproxime com dois dedos ou a roda.",
   "group.controls": "Controlos",
   "action.zoom_in_tip": "Ampliar",
   "action.zoom_out_tip": "Reduzir"

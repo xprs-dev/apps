@@ -1,6 +1,6 @@
 {
   "screen.map": "Karte",
-  "screen.map_tip": "Die Karte von einem Archiver in deiner Nähe. Ziehen zum Verschieben, mit zwei Fingern oder dem Mausrad zoomen.",
+  "screen.map_tip": "Die Karte von einem Archiv in deiner Nähe. Ziehen zum Verschieben, mit zwei Fingern oder dem Mausrad zoomen.",
   "group.controls": "Steuerung",
   "action.zoom_in_tip": "Vergrößern",
   "action.zoom_out_tip": "Verkleinern"

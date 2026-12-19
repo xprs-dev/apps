@@ -131,7 +131,7 @@
     "icon": "block",
     "confirm": true,
     "confirm-label": "Stop taking new people?",
-    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archiver. Every station that hears it learns this from its next announcement."
+    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archive. Every station that hears it learns this from its next announcement."
    },
    {
     "$": "action",
@@ -229,7 +229,7 @@
     "icon": "block",
     "confirm": true,
     "confirm-label": "Stop taking new people?",
-    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archiver."
+    "confirm-text": "The people it already keeps messages for stay. Newcomers choose another archive."
    },
    {
     "$": "action",

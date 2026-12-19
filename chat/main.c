@@ -858,7 +858,7 @@ static void key_wait_offer(const char *room) {
   s_cat(pm, "\",\"title\":\"", sizeof(pm));
   jesc(pm, sizeof(pm), wtr("prompt.key_wait_title", "Waiting for the key"));
   s_cat(pm, "\",\"body\":\"", sizeof(pm));
-  jesc(pm, sizeof(pm), wtr("prompt.key_wait_body", "Your message is in the outbox. It will be sealed and sent as soon as this contact's key arrives; the archivers have been asked for it. You can also send it now unsealed: it is still signed by you, but anyone who carries it can read it."));
+  jesc(pm, sizeof(pm), wtr("prompt.key_wait_body", "Your message is in the outbox. It will be sealed and sent as soon as this contact's key arrives; the archives have been asked for it. You can also send it now unsealed: it is still signed by you, but anyone who carries it can read it."));
   s_cat(pm, "\",\"chips\":[{\"label\":\"", sizeof(pm));
   jesc(pm, sizeof(pm), wtr("label.send_plain", "Send now, unsealed"));
   s_cat(pm, "\",\"value\":\"plain\"},{\"label\":\"", sizeof(pm));

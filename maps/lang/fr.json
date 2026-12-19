@@ -4,7 +4,7 @@
     "reviewed": false
   },
   "screen.map": "Carte",
-  "screen.map_tip": "La carte d'un archiveur proche. Glissez pour déplacer, pincez ou utilisez la molette pour zoomer.",
+  "screen.map_tip": "La carte d'une archive proche. Glissez pour déplacer, pincez ou utilisez la molette pour zoomer.",
   "group.controls": "Commandes",
   "action.zoom_in_tip": "Zoom avant",
   "action.zoom_out_tip": "Zoom arrière"

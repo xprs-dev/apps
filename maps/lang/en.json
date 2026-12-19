@@ -1,6 +1,6 @@
 {
   "screen.map": "Map",
-  "screen.map_tip": "The map from an archiver near you. Drag to pan, pinch or scroll to zoom.",
+  "screen.map_tip": "The map from an archive near you. Drag to pan, pinch or scroll to zoom.",
   "group.controls": "Controls",
   "action.zoom_in_tip": "Zoom in",
   "action.zoom_out_tip": "Zoom out"

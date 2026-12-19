@@ -970,7 +970,7 @@ static void push_hub(void)
     int closed = dv_eq(s->pol_room, "no");
     det_begin("st_policy");
     det_section("For other people");
-    det_row("Keeps their messages", serve[0] ? (arch ? "yes, it is an archiver" : "no") : "");
+    det_row("Keeps their messages", serve[0] ? (arch ? "yes, it keeps an archive" : "no") : "");
     if (arch) det_row("New people", closed ? "not taken: full or closed" : "taken");
     if (has_word(serve, "relay")) det_row("Relays", "yes");
     det_row("May send through it",
@@ -1170,7 +1170,7 @@ const char *st_sections(int part)
                 if (!dv_eq(hw, "all up")) tag(tags, sizeof tags, "", hw);
             }
             if (pass == 1 && s->crash[0]) tag(tags, sizeof tags, "", "crashed");
-            if (has_word(serve, "archive")) tag(tags, sizeof tags, "", dv_eq(s->pol_room, "no") ? "archiver, full" : "archiver");
+            if (has_word(serve, "archive")) tag(tags, sizeof tags, "", dv_eq(s->pol_room, "no") ? "archive, full" : "archive");
             tag(tags, sizeof tags, "XPRS ", fw);
             /* What machine it is, in the title, and the board's picture
              * from the catalogue the Firmware screen shows: a callsign
@@ -2186,7 +2186,7 @@ static void push_tile(const char *id)
                 : s->mine ? (s->asking ? "asking..." : "not reported") : "only its owners are told");
         det_row("Takes new people", !arch ? "no: it keeps nobody's messages" : closed ? "no" : "yes");
         det_section("What it does for others");
-        det_row("Keeps their messages", serve[0] ? (arch ? "yes, it is an archiver" : "no") : "not said yet");
+        det_row("Keeps their messages", serve[0] ? (arch ? "yes, it keeps an archive" : "no") : "not said yet");
         det_row("Serves", serve[0] ? serve : "");
         row_num("Records it holds", "count", s->count);
         row_num("Mail waiting for people", "mail", s->mail);

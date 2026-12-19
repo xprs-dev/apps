@@ -221,7 +221,7 @@ void wst_ago(char *out, unsigned cap, unsigned long long ts, unsigned long long 
 
 /* The portal's MAP_TAG_NAMES, plus how a station is heard. */
 static const char *const TAG_NAMES[][2] = {
-    {"serve:archive", "Archivers"}, {"serve:relay", "Relays"}, {"serve:internet", "Internet"},
+    {"serve:archive", "Archives"}, {"serve:relay", "Relays"}, {"serve:internet", "Internet"},
     {"serve:aprs", "APRS"}, {"serve:files", "Files"}, {"serve:meshtastic", "Meshtastic"},
     {"source:solar", "Solar"}, {"source:battery", "Battery"}, {"source:mains", "Mains power"},
     {"reach:local", "Nearby"}, {"reach:regional", "Regional"}, {"reach:global", "Global"},
@@ -803,7 +803,7 @@ void wst_draw_f(const wst_filter_t *f)
                 while (*t && !(t[0] == ' ' && (unsigned char)t[1] == 0xC2) && k + 1 < sizeof w) w[k++] = *t++;
                 w[k] = 0;
                 if (!k) continue;
-                if (al_eq(w, "Archivers")) al_cpy(w, "Archiver", sizeof w);
+                if (al_eq(w, "Archives")) al_cpy(w, "Archive", sizeof w);
                 else if (al_eq(w, "Relays")) al_cpy(w, "Relay", sizeof w);
                 if (al_len(tj) > 1) al_cat(tj, ",", sizeof tj);
                 al_cat(tj, "\"", sizeof tj);
@@ -1161,7 +1161,7 @@ static void chips_of_group(const char *sql, const char *col, const char *prefix,
 
 int wst_kinds(const wst_filter_t *f, char *out, unsigned cap)
 {
-    static const char *const K[4][2] = {{"", "All"}, {"archive", "Archivers"}, {"people", "People"}, {"other", "Other"}};
+    static const char *const K[4][2] = {{"", "All"}, {"archive", "Archives"}, {"people", "People"}, {"other", "Other"}};
     al_cpy(out, "[", cap);
     for (int i = 0; i < 4; i++) {
         wst_filter_t g = {0};

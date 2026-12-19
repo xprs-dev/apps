@@ -378,7 +378,7 @@ int main(void) {
               "a station at its point, offering Visit and Message (it published a key), never Open");
         check(cap_contains("\"heard\":"), "a marker says when it was heard, for the map's live ring and popup");
         check(cap_contains("{\"id\":\"keep\",\"label\":\"Keep my messages here\"}") &&
-              cap_contains("\"tags\":[\"Archiver\",\"Relay\",\"Solar\"]") && cap_contains("\"coords\":false"),
+              cap_contains("\"tags\":[\"Archive\",\"Relay\",\"Solar\"]") && cap_contains("\"coords\":false"),
               "an archiver offers to keep this phone's messages; its tags are chips in the popup");
         check(cap_contains("\"id\":\"pl:X3SQR1\"") && cap_contains("\"id\":\"pl:X3SQR2\"") &&
               cap_contains("\"lat\":38.5000,\"lon\":-9.5000") && cap_contains("Within 111 km") &&
@@ -392,17 +392,17 @@ int main(void) {
               "an archiver is marked as one, and offers Visit");
         check(cap_contains("\"title\":\"X3ARCH\"") && cap_contains("\"action\":\"st_visit\",\"actionLabel\":\"Visit\""),
               "its row's button is Visit too");
-        check(cap_contains("Hill \\u00b7 Archivers \\u00b7 Relays \\u00b7 Solar") ||
-              cap_contains("Hill \xc2\xb7 Archivers \xc2\xb7 Relays \xc2\xb7 Solar"),
+        check(cap_contains("Hill \\u00b7 Archives \\u00b7 Relays \\u00b7 Solar") ||
+              cap_contains("Hill \xc2\xb7 Archives \xc2\xb7 Relays \xc2\xb7 Solar"),
               "a row says what the station serves and runs on");
         check(cap_contains("\"title\":\"X1KEYD\"") && cap_contains("\"action\":\"st_msg\",\"actionLabel\":\"Message\""),
               "a person never placed is listed, with Message when they can be messaged");
         check(cap_contains("\"title\":\"X3SQR1\"") && !cap_contains("\"label\":\"Open\""),
               "no Open anywhere");
         check(cap_contains("\"type\":\"ui.map.filter\",\"items\":[{\"id\":\"all\",\"label\":\"All\"") &&
-              cap_contains("{\"id\":\"archive\",\"label\":\"Archivers\",\"count\":1,\"on\":false}") &&
+              cap_contains("{\"id\":\"archive\",\"label\":\"Archives\",\"count\":1,\"on\":false}") &&
               cap_contains("{\"id\":\"people\",\"label\":\"People\"") && cap_contains("{\"id\":\"other\",\"label\":\"Other\""),
-              "the filter over the map: All, Archivers, People, Other, with counts");
+              "the filter over the map: All, Archives, People, Other, with counts");
         check(!cap_contains("\"id\":\"serve:archive\",\"label\"") &&
               cap_contains("\"id\":\"reach:local\",\"label\":\"Nearby\",\"count\":2") &&
               cap_contains("\"id\":\"source:solar\",\"label\":\"Solar\",\"count\":1"),
@@ -412,8 +412,8 @@ int main(void) {
         inbox_set("{\"command\":\"map_filter\",\"id\":\"archive\"}");
         module_handle_event();
         check(cap_contains("\"title\":\"1 of 8 stations in the last 24 h\"") && cap_contains("\"title\":\"X3ARCH\"") &&
-              !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archivers\",\"count\":1,\"on\":true}"),
-              "Archivers: only the archivers in the list, the filter on");
+              !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archives\",\"count\":1,\"on\":true}"),
+              "Archives: only the archivers in the list, the filter on");
         cap_clear();
         module_tick();
         check(cap_contains("\"id\":\"pl:X3ARCH\"") && !cap_contains("\"id\":\"pl:X3SQR1\""), "and on the map");
