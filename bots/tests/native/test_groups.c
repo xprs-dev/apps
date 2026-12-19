@@ -111,8 +111,8 @@ int main(void)
     event("xprs.message", "{\"id\":\"b7b7b7\",\"type\":\"message\",\"from\":\"TG512345678\",\"to\":\"#X5BRG0\","
                           "\"packet\":{\"f\":\"TG512345678\",\"m\":\"the field test\",\"via\":\"X2ME00\"}}");
     CHECK(g_posts == before, "what the bot carried in is not handed back to it");
-    event("xprs.message", "{\"id\":\"b8b8b8\",\"type\":\"message\",\"from\":\"TG980007125\",\"to\":\"#X5BRG0\","
-                          "\"packet\":{\"f\":\"TG980007125\",\"m\":\"other gateway\",\"via\":\"X2OTH0,X3ST00\"}}");
+    event("xprs.message", "{\"id\":\"b8b8b8\",\"type\":\"message\",\"from\":\"TG512345679\",\"to\":\"#X5BRG0\","
+                          "\"packet\":{\"f\":\"TG512345679\",\"m\":\"other gateway\",\"via\":\"X2OTH0,X3ST00\"}}");
     CHECK(g_posts == before + 1, "what another gateway carried in is");
 
     printf(g_fail ? "\n%d FAILED\n" : "\nall passed\n", g_fail);
