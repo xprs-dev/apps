@@ -1240,6 +1240,12 @@ static void on_core_packet(const char *topic, const char *row) {
    * bubble renders tappable with a tip; the reveal itself is the core's. */
   int obf = jbool(row, "obfuscated");
   if (!from[0] || is_self_call(from)) return;
+  /* Somebody of another network whose XPRS callsign states that address
+   * (the core names them): shown as that person. Still carried (the via
+   * chain says by whom), never as this station's own words. */
+  { char person[24] = "";
+    if (jstr(row, "person", person, sizeof(person)) && person[0] && !is_self_call(person))
+      s_cpy(from, person, sizeof(from)); }
   /* A part is not a message (6.6) and a sealed body is not readable: both
    * are the core's to finish, and it re-delivers the result. */
   { char n[8]; if (pkt_get(row, "n", n, sizeof(n))) return; }

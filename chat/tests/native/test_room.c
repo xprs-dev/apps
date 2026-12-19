@@ -3276,6 +3276,28 @@ TEST(opening_a_telegram_room_cues_its_history) {
 /* A Telegram group found by search, never opened before: opening it is the
  * cue too (the bridge then switches it on and brings its words), or the room
  * is dropped as a group not carried. */
+/* Words a gateway carried in from somebody of another network who is also an
+ * XPRS person (the core names them in "person"): drawn as that person. */
+TEST(carried_words_of_a_mapped_person_are_drawn_as_that_person) {
+  fresh();
+  room_hydrate();
+  event_push("xprs.message",
+    "{\"id\":\"ddd444\",\"type\":\"message\",\"from\":\"TG512345678\",\"person\":\"X1ANA0\",\"to\":\"\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"TG512345678\"],[\"m\",\"from telegram\"]],\"scope\":\"local\","
+    "\"via\":\"X2KARMA\",\"bearer\":\"rns\",\"sealed\":false,\"sig\":\"unsigned\"}");
+  module_handle_event();
+  const char *m = cap_find("ui.convo.msg");
+  CHECK(m && strstr(m, "X1ANA0") && !strstr(m, "TG512345678"));
+  cap_clear();
+  /* Mapped to this station's own callsign: still shown, as carried. */
+  event_push("xprs.message",
+    "{\"id\":\"eee555\",\"type\":\"message\",\"from\":\"TG512345678\",\"person\":\"X1TEST\",\"to\":\"\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"TG512345678\"],[\"m\",\"mine on telegram\"]],\"scope\":\"local\","
+    "\"via\":\"X2KARMA\",\"bearer\":\"rns\",\"sealed\":false,\"sig\":\"unsigned\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 1);
+}
+
 TEST(a_telegram_group_opened_from_search_cues_its_history) {
   fresh();
   mock_history_only_clear();
@@ -3802,6 +3824,7 @@ int main(void) {
   run_telegram_history_is_filed_without_ringing();
   run_a_telegram_notification_says_whom_it_is_from();
   run_opening_a_telegram_room_cues_its_history();
+  run_carried_words_of_a_mapped_person_are_drawn_as_that_person();
   run_a_telegram_group_opened_from_search_cues_its_history();
   run_a_telegram_group_switched_off_leaves_the_rail();
   run_a_store_that_fails_at_start_never_empties_the_chat();
