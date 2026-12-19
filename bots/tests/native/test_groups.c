@@ -100,6 +100,15 @@ int main(void)
               !strcmp(g_logs[g_logs_n - 1], "group: only the admin of X5BRG0 can do that"),
           "a refusal is said in the Log with the reason");
 
+    g_gans = "{\"ok\":true,\"group\":\"X5FLD0\"}";
+    CHECK(group_folder("X5BRG0", "Antennas", g, sizeof g) && !strcmp(g, "X5FLD0") &&
+              !strcmp(g_greq, "{\"op\":\"folder\",\"group\":\"X5BRG0\",\"nick\":\"Antennas\"}"),
+          "group_folder asks the core for a folder in the group");
+    g_said_n = 0;
+    CHECK(carry_post("X5FLD0", "TG512345679", "6022650135-42", 1797666600, "6022650135-41", "agreed") &&
+              strstr(g_said[0], "\"ts\":\"2026-12-19_07:50:00\",\"r\":\"6022650135-41\",\"zmid\""),
+          "carry_post names what a reply answers, before its own id");
+
     /* Words from another network, carried in: f: is their callsign there. */
     g_said_n = 0;
     CHECK(carry_post("X5BRG0", "TG512345678", "6022650135-41", 1797666600, 0, "the field test starts at nine") &&

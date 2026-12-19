@@ -3808,8 +3808,14 @@ TEST(a_telegram_group_an_x5_states_folds_into_it) {
   CHECK(room_known("TG1234567890H"));
   mock_set_groups("[{\"call\":\"X5BRDG\",\"nick\":\"Bridge test\",\"role\":\"member\",\"telegram\":\"TG1234567890H\"}]");
   event_push("core.groups", "{}"); module_handle_event();
-  CHECK(room_folded("TG1234567890H") && room_folded("TG1234567890H57"));
+  CHECK(room_folded("TG1234567890H"));
   CHECK(!room_folded("TG4512345678G") && !room_folded("#X5BRDG"));
+  /* A topic stays a room of its own until a folder states it. */
+  CHECK(!room_folded("TG1234567890H57"));
+  mock_set_groups("[{\"call\":\"X5BRDG\",\"nick\":\"Bridge test\",\"role\":\"member\",\"telegram\":\"TG1234567890H\"},"
+                  "{\"call\":\"X5ANTN\",\"nick\":\"Antennas\",\"role\":\"member\",\"parent\":\"X5BRDG\",\"telegram\":\"TG1234567890H57\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(room_folded("TG1234567890H57"));
   cap_clear();
   room_rail();
   const char *rail = cap_find("ui.rooms.set");

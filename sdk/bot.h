@@ -534,6 +534,19 @@ static int group_found(const char *nick, char *out, unsigned cap)
     return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
 }
 
+/* Make a folder named [nick] inside group [group], which the bot
+ * administers (10.2); the group's members are offered a place in it. Its
+ * X5 callsign goes in [out]. 1 when made. */
+static int group_folder(const char *group, const char *nick, char *out, unsigned cap)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "folder");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "nick", nick);
+    out[0] = 0;
+    return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
+}
+
 /* Say what else group [group] is (6.3.3): [idtype] a kind such as
  * "telegram", [data] its identities, comma separated ("-" withdraws).
  * Only the admin can. 1 when said. */
@@ -572,7 +585,9 @@ static int group_stating(const char *idtype, const char *data, char *out, unsign
 /* Words of somebody on another network carried into [group] (9.11.5): the
  * bot is the gateway. [from] is their callsign there ("TG<user id>"),
  * [mid] that network's own id of the message ("<chat>-<message>", so every
- * copy of it is the same packet), [at] when it was said there (Unix
+ * copy of it is the same packet), [r] what it answers: that network's id
+ * of a message carried before ("<chat>-<message>"), or the identifier of an
+ * XPRS message, or 0; [at] when it was said there (Unix
  * seconds, 0 for now), [r] the id of the post answered or 0, [text] the
  * words as written (the core puts the line breaks in XPRS form, 7.6). The
  * group must state that network's group and take posts from the bot.

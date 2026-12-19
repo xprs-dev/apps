@@ -26,6 +26,11 @@ static void bridge_setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS joined(x5 TEXT, x1 TEXT, PRIMARY KEY(x5, x1))", 0);
     /* The groups she was removed from: their X5 kept, no longer stated. */
     db_exec("CREATE TABLE IF NOT EXISTS gone(chat TEXT PRIMARY KEY)", 0);
+    /* A topic of a Telegram group is a folder of its X5 (10.2). */
+    db_exec("CREATE TABLE IF NOT EXISTS topics(chat TEXT, thread TEXT, folder TEXT, PRIMARY KEY(chat, thread))", 0);
+    /* What she said on Telegram from XPRS: which XPRS message each was,
+     * so a reply to it there answers that message. */
+    db_exec("CREATE TABLE IF NOT EXISTS posted(chat TEXT, msg TEXT, pid TEXT, PRIMARY KEY(chat, msg))", 0);
     bridge_groups(bridge_post);
 }
 
@@ -128,6 +133,37 @@ static void bridge_join(const char *x5, const char *tg)
     db_exec("INSERT OR REPLACE INTO joined(x5, x1) VALUES(?,?)", p);
 }
 
+/* The folder of topic [thread] of Telegram group [chat] ([num] its
+ * number), made inside [x5] when there is none yet and named [name]. 1 with
+ * its callsign in [out]. */
+static int bridge_topic(const char *chat, const char *num, const char *thread,
+                        const char *name, const char *x5, char *out, unsigned cap)
+{
+    char p[128], rows[160];
+    params2(p, sizeof p, chat, thread);
+    db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "folder", out, cap);
+    if (out[0]) return 1;
+    char addr[48] = "TG";
+    append(addr, num, sizeof addr);
+    append(addr, "H", sizeof addr);
+    append(addr, thread, sizeof addr);
+    if (!group_stating("telegram", addr, out, cap)) {
+        char nick[64] = "";
+        if (name[0]) bot__cpy(nick, name, sizeof nick);
+        else { append(nick, "Topic ", sizeof nick); append(nick, thread, sizeof nick); }
+        if (!group_folder(x5, nick, out, cap)) return 0;
+        if (!group_state(out, "telegram", addr)) return 0;
+    }
+    char q[160];
+    q[0] = 0;
+    append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, out, sizeof q); append(q, "\"]", sizeof q);
+    db_exec("INSERT OR REPLACE INTO topics(chat, thread, folder) VALUES(?,?,?)", q);
+    return 1;
+}
+
 /* A message in a Telegram group she is in. */
 static void bridge_from_tg(const char *m)
 {
@@ -147,6 +183,46 @@ static void bridge_from_tg(const char *m)
     if (!tg[0] || same(bot, "true") || !text[0]) return;
     char x5[16];
     if (!bridge_open(chat_id, type, title, x5, sizeof x5)) return;
+    /* The number Telegram knows the group by, in its ids of messages. */
+    const char *num = chat_id[0] == '-' ? chat_id + 1 : chat_id;
+    if (starts(chat_id, "-100")) num = chat_id + 4;
+    /* What it answers. In a group split into topics a message that answers
+     * nothing still points at its topic's first message: that one is no
+     * message anybody wrote, and nothing is named. */
+    const char *re = j_get(m, "reply_to_message");
+    char rid[24] = "", r[64] = "", rbot[8] = "", topic_name[64] = "";
+    if (re) {
+        const char *made = j_get(re, "forum_topic_created");
+        if (made) j_text(j_get(made, "name"), topic_name, sizeof topic_name);
+        else {
+            const char *rfrom = j_get(re, "from");
+            j_text(j_get(re, "message_id"), rid, sizeof rid);
+            j_text(rfrom ? j_get(rfrom, "is_bot") : 0, rbot, sizeof rbot);
+        }
+    }
+    if (rid[0] && same(rbot, "true")) {
+        /* Hers, said from XPRS: the XPRS message it was. */
+        char p[96], rows[160];
+        params2(p, sizeof p, chat_id, rid);
+        db_query("SELECT pid FROM posted WHERE chat=? AND msg=?", p, rows, sizeof rows);
+        json_get(rows, "pid", r, sizeof r);
+    } else if (rid[0]) {
+        bot__cpy(r, num, sizeof r);
+        append(r, "-", sizeof r);
+        append(r, rid, sizeof r);
+    }
+    /* A topic other than General: its folder. */
+    char topic[16] = "", in[16];
+    bot__cpy(in, x5, sizeof in);
+    j_text(j_get(m, "is_topic_message"), topic, sizeof topic);
+    if (same(topic, "true")) {
+        char thread[24] = "";
+        j_text(j_get(m, "message_thread_id"), thread, sizeof thread);
+        if (thread[0] && !bridge_topic(chat_id, num, thread, topic_name, x5, in, sizeof in)) {
+            bot_log("bridge: a topic has no folder, its words stay in the group");
+            bot__cpy(in, x5, sizeof in);
+        }
+    }
     char who[40] = "TG", name[100], zmid[64];
     append(who, tg, sizeof who);
     bot__cpy(name, first, sizeof name);
@@ -156,14 +232,12 @@ static void bridge_from_tg(const char *m)
     /* Telegram's own id of the message, the chat's number and the
      * message's (9.11.5), and when it was said there: every copy of it,
      * whoever carries it, is then the same packet. */
-    const char *num = chat_id[0] == '-' ? chat_id + 1 : chat_id;
-    if (starts(chat_id, "-100")) num = chat_id + 4;
     bot__cpy(zmid, num, sizeof zmid);
     append(zmid, "-", sizeof zmid);
     append(zmid, mid, sizeof zmid);
     long long at = 0;
     for (const char *d = date; *d >= '0' && *d <= '9'; d += 1) at = at * 10 + (*d - '0');
-    carry_post(x5, who, zmid, at, 0, text);
+    carry_post(in, who, zmid, at, r[0] ? r : 0, text);
 }
 
 /* She was added to a group, or her place there changed. */
@@ -216,10 +290,42 @@ static void bridge_html(char *out, unsigned cap, const char *in)
 }
 
 /* A post in one of her X5 groups: said in its Telegram group. */
+/* What she just said on Telegram from XPRS, waiting for Telegram to name
+ * the message it became. */
+#define POSTED_MAX 8
+static struct { char chat[32]; char pid[24]; } posted_q[POSTED_MAX];
+static int posted_next;
+
+static void posted_sent(int status, const char *body, int len, void *ctx)
+{
+    (void)len;
+    int k = (int)(intptr_t)ctx;
+    if (status != 200 || k < 0 || k >= POSTED_MAX) { sent(status, body, len, 0); return; }
+    const char *res = j_get(body, "result");
+    char mid[24] = "";
+    j_text(res ? j_get(res, "message_id") : 0, mid, sizeof mid);
+    if (!mid[0] || !posted_q[k].pid[0]) return;
+    char q[160];
+    q[0] = 0;
+    append(q, "[\"", sizeof q); append_json(q, posted_q[k].chat, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, mid, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, posted_q[k].pid, sizeof q); append(q, "\"]", sizeof q);
+    db_exec("INSERT OR REPLACE INTO posted(chat, msg, pid) VALUES(?,?,?)", q);
+}
+
 static void bridge_post(post_t *p)
 {
-    char chat[32];
-    if (!bridge_of("x5", p->group, chat, sizeof chat) || bridge_gone(chat)) return;
+    char chat[32], thread[24] = "";
+    if (!bridge_of("x5", p->group, chat, sizeof chat)) {
+        /* A folder: the topic it states. */
+        char q[96], rows[160];
+        params1(q, sizeof q, p->group);
+        db_query("SELECT chat, thread FROM topics WHERE folder=?", q, rows, sizeof rows);
+        json_get(rows, "chat", chat, sizeof chat);
+        json_get(rows, "thread", thread, sizeof thread);
+        if (!chat[0]) return;
+    }
+    if (bridge_gone(chat)) return;
     if (starts(p->from, "TG")) return; /* Telegram words never go back */
     static char html[1600];
     char words[1300];
@@ -229,7 +335,38 @@ static void bridge_post(post_t *p)
     append(html, p->from, sizeof html);
     append(html, "</b>: ", sizeof html);
     append(html, words, sizeof html);
-    tg_say_html(chat, html, "");
+    if (!token[0]) return;
+    static char url[4000];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/sendMessage?parse_mode=HTML&chat_id=", sizeof url);
+    url_add(url, chat, sizeof url);
+    if (thread[0]) {
+        append(url, "&message_thread_id=", sizeof url);
+        url_add(url, thread, sizeof url);
+    }
+    /* An answer to something she said there: answered there too. */
+    char r[24] = "";
+    field(p->row, "r", r, sizeof r);
+    if (r[0]) {
+        char q[96], rows[160], msg[24] = "";
+        params2(q, sizeof q, chat, r);
+        db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
+        json_get(rows, "msg", msg, sizeof msg);
+        if (msg[0]) {
+            append(url, "&reply_to_message_id=", sizeof url);
+            url_add(url, msg, sizeof url);
+        }
+    }
+    append(url, "&text=", sizeof url);
+    url_add(url, html, sizeof url);
+    int k = posted_next;
+    posted_next = (posted_next + 1) % POSTED_MAX;
+    bot__cpy(posted_q[k].chat, chat, sizeof posted_q[k].chat);
+    bot__cpy(posted_q[k].pid, p->id ? p->id : "", sizeof posted_q[k].pid);
+    if (http_get(url, posted_sent, (void *)(intptr_t)k) != 0) bot_log("telegram: no free slot to send");
 }
 
 /* On XPRS: "/join X5..." asks her into one of her bridged groups. She

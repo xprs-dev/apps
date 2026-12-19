@@ -349,15 +349,15 @@ int room_has_page(const char *id) { return xgroup_is(id) || tg_kind(id, 0, 0, 0,
  * own (its `telegram`, 6.3.3), when this person has that group. Its words,
  * read with the person's own account or carried by the group's gateway, are
  * that one conversation (9.11.5), so the Telegram room of it is not shown
- * beside it. A topic folds with its group. [out] holds "#X5..."; 0 when the
- * room is no such group. */
+ * beside it. A topic folds into the folder stating it. [out] holds
+ * "#X5..."; 0 when the room is no such group. */
 static const char *tg_fold(const char *id, char *out, unsigned cap) {
   int k = tg_kind(id, 0, 0, 0, 0);
   if (k < 2) return 0;
-  char group[32]; s_cpy(group, id, sizeof(group));
-  if (k == 4) { char *h = group + 2; while (*h >= '0' && *h <= '9') h += 1; h[1] = 0; }
+  /* A topic folds into the folder that states it (10.2); until one does,
+   * it stays a room of its own. */
   for (int i = 0; i < g_xgroup_n; i += 1)
-    if (g_xgroup[i].tg[0] && s_eq(g_xgroup[i].tg, group)) {
+    if (g_xgroup[i].tg[0] && s_eq(g_xgroup[i].tg, id)) {
       s_cpy(out, "#", cap); s_cat(out, g_xgroup[i].call, cap);
       return out;
     }
