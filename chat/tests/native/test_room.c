@@ -3798,6 +3798,47 @@ TEST(a_telegram_group_page_shows_its_ids_and_topics) {
   mock_set_groups("[]");
 }
 
+/* A Telegram group an XPRS group states is that group's conversation: its
+ * Telegram room leaves the rail and search, a tap on it opens the group, and
+ * what the person's own session reads of it opens the group's room. */
+TEST(a_telegram_group_an_x5_states_folds_into_it) {
+  fresh();
+  room_hydrate();
+  tg_in("TG1234567890H", "tg0901", "said before the mapping", 1700000000, 0);
+  CHECK(room_known("TG1234567890H"));
+  mock_set_groups("[{\"call\":\"X5BRDG\",\"nick\":\"Bridge test\",\"role\":\"member\",\"telegram\":\"TG1234567890H\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(room_folded("TG1234567890H") && room_folded("TG1234567890H57"));
+  CHECK(!room_folded("TG4512345678G") && !room_folded("#X5BRDG"));
+  cap_clear();
+  room_rail();
+  const char *rail = cap_find("ui.rooms.set");
+  CHECK(rail && !strstr(rail, "\"id\":\"TG1234567890H\""));
+  /* What the person's own Telegram account read, filed to the group. */
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"fff666\",\"type\":\"message\",\"from\":\"TG42424242\",\"to\":\"X5BRDG\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"TG42424242\"],[\"d\",\"X5BRDG\"],[\"m\",\"read with my account\"]],"
+    "\"scope\":\"global\",\"via\":\"X3MINE\",\"carried\":\"telegram\",\"bearer\":\"telegram\",\"sealed\":false,\"sig\":\"unsigned\"}");
+  module_handle_event();
+  CHECK(room_known("#X5BRDG"));
+  const char *m = cap_find("ui.convo.msg");
+  CHECK(m && strstr(m, "read with my account") && strstr(m, "\"carried:telegram\""));
+  /* A stranger's gateway does not open a room nobody asked for. */
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"aaa777\",\"type\":\"message\",\"from\":\"TG42424242\",\"to\":\"X5OTHR\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"TG42424242\"],[\"d\",\"X5OTHR\"],[\"m\",\"elsewhere\"]],"
+    "\"scope\":\"global\",\"via\":\"X2GATE\",\"carried\":\"telegram\",\"bearer\":\"rns\",\"sealed\":false,\"sig\":\"unsigned\"}");
+  module_handle_event();
+  CHECK(!room_known("#X5OTHR"));
+  /* Found by words of its name typed with spaces; its Telegram room not. */
+  { static char out[4096];
+    room_search_section("bridge test", out, sizeof(out));
+    CHECK(strstr(out, "go:#X5BRDG") && !strstr(out, "go:TG1234567890H")); }
+  mock_set_groups("[]");
+}
+
 int main(void) {
   run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
@@ -3827,6 +3868,7 @@ int main(void) {
   run_opening_a_telegram_room_cues_its_history();
   run_carried_words_of_a_mapped_person_are_drawn_as_that_person();
   run_a_telegram_group_opened_from_search_cues_its_history();
+  run_a_telegram_group_an_x5_states_folds_into_it();
   run_a_telegram_group_switched_off_leaves_the_rail();
   run_a_store_that_fails_at_start_never_empties_the_chat();
   run_a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead();

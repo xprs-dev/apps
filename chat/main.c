@@ -345,6 +345,26 @@ static int tg_kind(const char *id, char *num, unsigned ncap, char *topic, unsign
 }
 int room_has_page(const char *id) { return xgroup_is(id) || tg_kind(id, 0, 0, 0, 0) >= 2; }
 
+/* THE ROOM A TELEGRAM GROUP FOLDS INTO: the XPRS group that states it as its
+ * own (its `telegram`, 6.3.3), when this person has that group. Its words,
+ * read with the person's own account or carried by the group's gateway, are
+ * that one conversation (9.11.5), so the Telegram room of it is not shown
+ * beside it. A topic folds with its group. [out] holds "#X5..."; 0 when the
+ * room is no such group. */
+static const char *tg_fold(const char *id, char *out, unsigned cap) {
+  int k = tg_kind(id, 0, 0, 0, 0);
+  if (k < 2) return 0;
+  char group[32]; s_cpy(group, id, sizeof(group));
+  if (k == 4) { char *h = group + 2; while (*h >= '0' && *h <= '9') h += 1; h[1] = 0; }
+  for (int i = 0; i < g_xgroup_n; i += 1)
+    if (g_xgroup[i].tg[0] && s_eq(g_xgroup[i].tg, group)) {
+      s_cpy(out, "#", cap); s_cat(out, g_xgroup[i].call, cap);
+      return out;
+    }
+  return 0;
+}
+int room_folded(const char *id) { char b[16]; return tg_fold(id, b, sizeof(b)) != 0; }
+
 int room_may_nest(const char *id) {
   return xgroup_is(id) && xgroup_is_admin(id + 1) && xgroup_depth(id + 1) < 5;
 }
@@ -1261,6 +1281,19 @@ static void on_core_packet(const char *topic, const char *row) {
   char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
   char rbuf[24];
   const char *room = room_for(to, scope, jbool_def(row, "inRange", 1), from, rbuf, sizeof(rbuf));
+  /* A group of the person's own Telegram account that an XPRS group states
+   * comes in addressed to that group (the core files it so): its room is
+   * opened here, as the Telegram room of it was. Only for what the person's
+   * own session read, never for a stranger's gateway. */
+  if (!room && carried[8] && s_eq(bearer, "telegram") && to[0] == 'X' && to[1] == '5') {
+    s_cpy(rbuf, "#", sizeof(rbuf)); s_cat(rbuf, to, sizeof(rbuf)); upcase(rbuf);
+    if (xgroup_is(rbuf) && room_renderable(rbuf)) {
+      char title[48]; room_title(rbuf, title, sizeof(title));
+      room_ensure(rbuf, title);
+      open_group_follow(rbuf, 1);
+      room = room_known(rbuf) ? rbuf : 0;
+    }
+  }
   if (s_eq(topic, "xprs.reaction")) {
     /* A like (7.5), in whichever room it was said: `r:` names the bubble's
      * section 5 id. Who may react in a group is the core's door, like a post. */
@@ -2788,6 +2821,12 @@ static void rank_publish(void) {
  * arrive as history. Every way into a room says it: the list, search, a
  * link on a page. */
 static void bridge_cue(const char *convo) {
+  /* An XPRS group that is a Telegram group too: that group's. */
+  if (xgroup_is(convo)) {
+    int k = xgroup_find(convo + 1);
+    if (k >= 0 && g_xgroup[k].tg[0]) bridge_cue(g_xgroup[k].tg);
+    return;
+  }
   if (convo[0] == '#') return;
   const char *net = xprs_network_name(convo);
   if (!net || !net[0]) return;
@@ -2811,6 +2850,8 @@ static void go_tap(const char *buf, const char *key) {
   if (target[0] == 'X' && target[1] == '5') {
     gid[0] = '#'; s_cpy(gid + 1, target, sizeof(gid) - 1); target = gid;
   }
+  /* A Telegram group an XPRS group states is that group's room. */
+  { const char *f = tg_fold(target, gid, sizeof(gid)); if (f) target = f; }
   if (!room_renderable(target)) return;
   char title[48]; room_title(target, title, sizeof(title));
   open_group_follow(target, 1);

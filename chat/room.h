@@ -206,6 +206,11 @@ int room_may_nest(const char *id);
  * and picture)? Stated on its rail entry as `page`. Defined in main.c. */
 int room_has_page(const char *id);
 
+/* Is [id] a Telegram group's room that folds into the XPRS group stating it
+ * (its words are that group's conversation)? Left off the rail and out of
+ * search. Defined in main.c. */
+int room_folded(const char *id);
+
 /* Shared with main.c */
 void fmt_time_at(char *b, unsigned long long epoch);
 /* YYYY-MM-DD in the reader's local time, for the host's day separators. */

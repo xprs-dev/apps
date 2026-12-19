@@ -818,6 +818,7 @@ void room_rail(void) {
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       if (!g_local_on && s_eq(id, LOCAL)) continue;
+      if (room_folded(id)) continue;
       if (!first) s_cat(rail, ",", sizeof(rail));
       if (first) s_cpy(g_top, id, sizeof(g_top));
       first = 0;
@@ -892,8 +893,12 @@ void room_search_section(const char *q, char *out, unsigned cap) {
   char like[32];
   if (!search_like(q, like, sizeof(like), 0)) return;
   pj_t p; pj_init(&p); pj_str(&p, like); pj_str(&p, like);
+  /* The query is matched without its spaces, so the title is too: "bridge
+   * test" finds "XPRS bridge test", and a name written with underscores
+   * (a group nick, XPRS_bridge_test) the same way. */
   int n = db_query(g_idx, "SELECT id,title FROM rooms WHERE closed=0 "
-                          "AND (upper(id) LIKE ? OR upper(title) LIKE ?) "
+                          "AND (upper(id) LIKE ? OR "
+                          "replace(replace(upper(title),' ',''),'_','') LIKE ?) "
                           "ORDER BY activity_ts DESC LIMIT 24", pj_done(&p), g_q, sizeof(g_q));
   if (n <= 0) return;
   /* Section titles are words a person reads; the `tab` values are the raw
@@ -908,6 +913,7 @@ void room_search_section(const char *q, char *out, unsigned cap) {
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       if (!id[0] || (!g_local_on && s_eq(id, LOCAL))) continue;
+      if (room_folded(id)) continue;
       if ((id[0] == '#') != (pass == 0)) continue;
       if (!any) {
         if (out[0]) s_cat(out, ",", cap);
