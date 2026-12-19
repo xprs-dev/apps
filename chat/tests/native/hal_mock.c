@@ -334,6 +334,10 @@ int32_t hal_xprs_history(const char* q,uint32_t ql,char* o,uint32_t cap){
   /* And the window: the core answers the newest `limit` rows and no more,
    * which is what makes a room that out-talks another able to hide it. */
   int limit=200; const char* lq=q?memmem(q,ql,"\"limit\":",8):0; if(lq) limit=atoi(lq+8);
+  /* And one addressee (`to:[X]`), as the core filters it; an empty one
+   * (the rooms by range) is left to the scope above. */
+  char to[16]=""; const char* tq=q?memmem(q,ql,"\"to\":[\"",7):0;
+  if(tq){ tq+=7; size_t i=0; while(i<sizeof(to)-1&&tq[i]&&tq[i]!='"'&&tq<q+ql){ to[i]=tq[i]; i++; } to[i]=0; }
   static char out[sizeof(g_history)]; size_t n=0; out[n++]='['; int taken=0;
   const char* p=g_history; int depth=0, instr=0; const char* start=0; int first=1;
   for(; *p; p++){
@@ -342,7 +346,9 @@ int32_t hal_xprs_history(const char* q,uint32_t ql,char* o,uint32_t cap){
     if(*p=='{'){ if(depth++==0) start=p; continue; }
     if(*p=='}'&&--depth==0&&start){
       size_t len=(size_t)(p-start)+1;
-      if(taken<limit&&(!scope[0]||strcmp(mock_row_scope(start,len),scope)==0)){
+      int to_ok=1;
+      if(to[0]){ char key[32]; snprintf(key,sizeof key,"\"to\":\"%s\"",to); to_ok=memmem(start,len,key,strlen(key))!=0; }
+      if(to_ok&&taken<limit&&(!scope[0]||strcmp(mock_row_scope(start,len),scope)==0)){
         taken++;
         if(!first) out[n++]=','; first=0;
         if(n+len>=sizeof(out)-2) break;

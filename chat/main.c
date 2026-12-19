@@ -500,9 +500,10 @@ static void mod_offer(const char *call, int admin) {
   s_cat(m, "\"}", sizeof(m));
   hal_msg_send(m, s_len(m));
 }
+static void group_refill(const char *id);
 static void xgroup_room(const char *id, const char *t) {
   int r = room_ensure(id, t);
-  if (r == 1) { room_bump(id); room_rail(); }
+  if (r == 1) { group_refill(id); room_bump(id); room_rail(); }
   else if (r == 0) { room_set_title(id, t); room_bump_idle(id); }
 }
 static void sysnote(const char *room, const char *text);
@@ -1391,6 +1392,38 @@ static void on_core_packet(const char *topic, const char *row) {
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
   admit(room, id, "in", from, m, parent, bearer, auth, 0, ts, "", "", 0, obf, path);
+}
+
+/* A group room made now (a folder found under one of our groups, a group
+ * we were let into) after its words already reached this station: what the
+ * core keeps of it is taken in once, through the same path a heard packet
+ * takes, oldest first. Anything already here collapses on its identifier. */
+static void group_refill(const char *id) {
+  if (!xgroup_is(id)) return;
+  char q[96] = "{\"to\":[\"";
+  s_cat(q, id + 1, sizeof(q));
+  s_cat(q, "\"],\"types\":[\"message\",\"reaction\"],\"limit\":30}", sizeof(q));
+  int32_t n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
+  if (n <= 0 || n >= (int)sizeof(g_hist)) return;
+  g_hist[n] = 0;
+  static const char *at[30]; int rows = 0;
+  { const char *cur = g_hist;
+    while (rows < 30) {
+      while (*cur && *cur != '{') cur++;
+      if (!*cur) break;
+      at[rows++] = cur;
+      static char skip[ROW_MAX]; const char *c2 = cur;
+      if (!next_object(&c2, skip, sizeof(skip))) break;
+      cur = c2;
+    } }
+  for (int k = rows - 1; k >= 0; k--) {
+    static char slice[ROW_MAX];
+    const char *c2 = at[k];
+    if (!next_object(&c2, slice, sizeof(slice))) continue;
+    char t[16] = "";
+    pkt_get(slice, "t", t, sizeof(t));
+    on_core_packet(s_eq(t, "reaction") ? "xprs.reaction" : "xprs.message", slice);
+  }
 }
 
 /* A group post that waited for the group's record, which then arrived and
@@ -2960,6 +2993,9 @@ static void do_open(const char *buf) {
     uint64_t now = hal_time_epoch();
     if (now - g_xroom_fill_at >= 60) { g_xroom_fill_at = now; xroom_backfill(); }
   }
+  /* A group's words that reached this station while its room was not
+   * there to take them (a folder found later, a room made before them). */
+  if (xgroup_is(convo)) group_refill(convo);
   /* A closed group's member panel is the roster, pushed now so it is ready
    * the moment the header's group button is tapped. */
   /* Moderation: whether the host offers it on other people's messages, and

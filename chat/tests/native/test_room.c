@@ -2784,9 +2784,17 @@ TEST(a_folder_belongs_to_the_people_of_its_group) {
                   " {\"call\":\"X5SONG\",\"nick\":\"Songs\",\"role\":\"none\",\"parent\":\"X5CHOR\"},"
                   " {\"call\":\"X5STRA\",\"nick\":\"Club\",\"role\":\"none\"},"
                   " {\"call\":\"X5NEWS\",\"nick\":\"News\",\"role\":\"none\",\"parent\":\"X5STRA\"}]");
+  /* A Telegram line carried into the folder before its room was made. */
+  mock_set_history(
+    "[{\"ts\":1700000000,\"bearer\":\"rns\",\"from\":\"TG512345678\",\"to\":\"X5TRVL\",\"type\":\"message\",\"id\":\"tg0001\",\"own\":false,\"sig\":\"unsigned\",\"carried\":\"telegram\",\"wire\":\"t:message f:TG512345678 d:X5TRVL ts:2026-12-19_10:00:00 m:train tickets booked\"}]");
   event_push("core.groups", "{}");
   module_handle_event();
   CHECK(room_known("#X5TRVL"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5TRVL\"}");
+  module_handle_event();
+  CHECK(cap_contains("train tickets booked"));
+  { const char *b = cap_find("ui.convo.msg"); CHECK(b && strstr(b, "train tickets booked") && strstr(b, "telegram")); }
   CHECK(room_known("#X5SONG"));
   CHECK(!room_known("#X5NEWS"));
   /* Its words land there. */

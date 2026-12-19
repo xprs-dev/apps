@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.chat",
-  "version": "0.10.80",
+  "version": "0.10.81",
   "background": true,
   "kind": "app",
   "title": "Chat",
