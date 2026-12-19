@@ -210,6 +210,13 @@ static void bridge_post(post_t *p)
 static int bridge_command(msg_t *m, const char *cmd, const char *x1)
 {
     if (!starts(cmd, "/join")) return 0;
+    char sig[16] = "";
+    field(m->row, "sig", sig, sizeof sig);
+    if (!same(sig, "verified")) {
+        /* Anybody can write a callsign; only its key proves it. */
+        reply(m, "I could not check that this came from you, so I cannot let you in. Your app has to sign it.");
+        return 1;
+    }
     char x5[16] = "", chat[32];
     const char *a = j_ws(cmd + 5);
     unsigned k = 0;
