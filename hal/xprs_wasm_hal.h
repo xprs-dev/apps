@@ -2255,6 +2255,12 @@ int32_t hal_xprs_set_pref(const char *kv, uint32_t kv_len);
  * Negated required size when [out_cap] is too small, as with the other reads. */
 __attribute__((import_module("hal"), import_name("xprs_archivers")))
 int32_t hal_xprs_archivers(char *out, uint32_t out_cap);
+/* The same, under the name it has since 2026-12-19 (the machine is an
+ * "archive"). Apps before that date do not know it, and a wapp that imports
+ * it does not load there: keep calling hal_xprs_archivers until about
+ * 2027-01-19 (app docs/renaming-archive.md), then switch. */
+__attribute__((import_module("hal"), import_name("xprs_archives")))
+int32_t hal_xprs_archives(char *out, uint32_t out_cap);
 
 /* What this station keeps, and for whom (XPRS.md 12's three tiers) -> JSON.
  *
