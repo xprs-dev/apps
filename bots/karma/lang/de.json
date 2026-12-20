@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "Hallo, ich bin Karma! Ich verbinde dein Telegram-Konto mit deinem XPRS-Rufzeichen, damit deine Freunde dich überall finden.",
-  "hello.caption": "/map  die Karte der XPRS-Stationen weltweit\n/link  hol dir einen Code, um dein XPRS-Rufzeichen zu verbinden\n/whoami  zeigt deine Verbindung\n/unlink  entfernt sie\n\nAuf XPRS bin ich <code>{me}</code>. Schon in der XPRS-App? Sende mir dort /link.",
+  "hello.caption": "/map  die Karte der XPRS-Stationen weltweit\n/link  hol dir einen Code, um dein XPRS-Rufzeichen zu verbinden\n/whoami  zeigt deine Verbindung\n/unlink  entfernt sie\n/games  spiel ein Spiel mit mir\n\nAuf XPRS bin ich <code>{me}</code>. Schon in der XPRS-App? Sende mir dort /link.",
   "code.label": "CODE",
   "code.text": "Hier ist dein Code! Sende ihn mir in den nächsten 10 Minuten im Chat der XPRS-App, so wie er unten steht.",
   "code.caption": "<code>/link {code}</code>\n\nAuf XPRS bin ich <code>{me}</code>.",
@@ -27,5 +27,20 @@
   "dropped.text": "Nur zur Info: Dein XPRS-Rufzeichen ist nicht mehr mit diesem Konto verbunden.",
   "map.label": "KARTE",
   "map.text": "Hier ist die Karte der XPRS-Stationen weltweit. Tippe auf eine Station, um zu sehen, wer sie ist, und ihr zu schreiben.",
-  "map.button": "Karte öffnen"
+  "map.button": "Karte öffnen",
+  "games.menu": "Lass uns spielen! Wähl unten ein Spiel.",
+  "games.menu_x": "Lass uns spielen! Schick 1 für Errate die Zahl.",
+  "games.guess": "Errate die Zahl",
+  "games.stopped": "Alles klar, wir hören hier auf. Schick /games, wenn du wieder spielen willst.",
+  "guess.start": "Ich denke an eine Zahl von 1 bis 100. Du hast {a} Versuche, sie zu finden, und ich sage dir, ob sie größer oder kleiner ist. Was ist dein erster Tipp? (/stop zum Beenden)",
+  "guess.higher": "Größer!",
+  "guess.lower": "Kleiner!",
+  "guess.left": "Noch {a} Versuche.",
+  "guess.last": "Letzter Versuch, mach was draus!",
+  "guess.notnum": "Schick mir eine Zahl von {a} bis {b}.",
+  "guess.outside": "Sie liegt zwischen {a} und {b}, weißt du noch? Versuch eine Zahl dazwischen.",
+  "guess.won": "Ja, es war {a}! Geschafft in {b} Versuchen. Noch eine Runde?",
+  "guess.won1": "Wow, {a} beim ersten Versuch! Noch eine Runde?",
+  "guess.lost": "Keine Versuche mehr! Die Zahl war {a}. Noch eine Runde?",
+  "guess.stopped": "Alles klar, wir hören hier auf. Die Zahl war {a}. Schick /games, wenn du wieder spielen willst."
 }

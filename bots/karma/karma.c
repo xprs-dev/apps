@@ -8,6 +8,7 @@
  *                /link <code>  finish a link started on Telegram with /link
  *                /unlink, /whoami, /help (the same words as on Telegram)
  *                /map      the address of the map of stations
+ *                /games    games to play with her (games.h)
  *   on Telegram  /start <code>  finish a link started on XPRS
  *                /link     a one-time code to send to Karma on XPRS
  *                /map      the map, opened inside Telegram (a Mini App)
@@ -606,7 +607,8 @@ static const char *help_x =
     "learning new tricks. If you are on other networks too, send /link and I "
     "will connect them to your callsign. Send /whoami any time to see what is "
     "connected, or /unlink to undo it. Send /map for the map of stations "
-    "around the world. Just write to me whenever you need something.";
+    "around the world, or /games to play a game with me. Just write to me "
+    "whenever you need something.";
 
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
 static void make_link(const char *tg, const char *tguser, const char *x1)
@@ -633,12 +635,19 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     bot_log(l);
 }
 
+/* Games, and the context a conversation is in (games.h). */
+#include "games.h"
+
 static void on_telegram(const char *chat, const char *tg, const char *tguser, const char *text,
                         int lang)
 {
     remember_lang(tg, lang);
     char cmd[300];
     lower_trim(cmd, sizeof cmd, text);
+    char who[40] = "t";
+    append(who, tg, sizeof who);
+    talk_t t = {chat, lang, 0};
+    if (games_take(who, &t, cmd)) return;
     char ttg[32], tu[TG_USER_MAX], tx[16];
     if (starts(cmd, "/start") && cmd[6] == ' ') {
         char who[32], unused[TG_USER_MAX];
@@ -795,7 +804,8 @@ static void tg_set_up(void)
     url_add(url, "[{\"command\":\"map\",\"description\":\"The map of XPRS stations\"},"
                  "{\"command\":\"link\",\"description\":\"Link your XPRS callsign\"},"
                  "{\"command\":\"whoami\",\"description\":\"See your link\"},"
-                 "{\"command\":\"unlink\",\"description\":\"Remove your link\"}]", sizeof url);
+                 "{\"command\":\"unlink\",\"description\":\"Remove your link\"},"
+                 "{\"command\":\"games\",\"description\":\"Play a game with me\"}]", sizeof url);
     http_get(url, set_answered, (void *)"setMyCommands");
 }
 
@@ -805,6 +815,7 @@ void setup(void)
 {
     db_setup();
     bridge_setup();
+    games_setup();
     kv_get("telegram_token", token, sizeof token);
     char a[128];
     if (kv_get("telegram_api", a, sizeof a) > 0) bot__cpy(api, a, sizeof api);
@@ -824,8 +835,13 @@ void on_message(msg_t *m)
     /* "/link <code>" finishes a link started on Telegram; a code pasted on
      * its own works too. */
     const char *code_in = starts(cmd, "/link ") ? j_ws(cmd + 6) : cmd;
+    char who[24] = "x";
+    append(who, x1, sizeof who);
+    talk_t t = {"", 0, m};
     if (bridge_command(m, cmd, x1)) {
         /* a bridged group (bridge.h) */
+    } else if (games_take(who, &t, cmd)) {
+        /* a game, or the list of them (games.h) */
     } else if (same(cmd, "/map")) {
         char t[300] = "Here is the map of stations around the world: ";
         append(t, map_url, sizeof t);
@@ -883,6 +899,7 @@ void every_minute(void)
     append(p, "[", sizeof p); append(p, m, sizeof p); append(p, "]", sizeof p);
     db_exec("DELETE FROM codes WHERE made < ?", p);
     if (minute % 60 == 0) db_exec("DELETE FROM tries", 0);
+    ctx_expire();
     pump();
     warm();
     poll_telegram();

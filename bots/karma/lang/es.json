@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "¡Hola, soy Karma! Vinculo tu cuenta de Telegram con tu indicativo XPRS, para que tus amigos te encuentren en ambos lados.",
-  "hello.caption": "/map  el mapa de las estaciones XPRS del mundo\n/link  recibe un código para vincular tu indicativo XPRS\n/whoami  mira tu vínculo\n/unlink  elimínalo\n\nEn XPRS soy <code>{me}</code>. ¿Ya estás en la app XPRS? Envíame /link allí.",
+  "hello.caption": "/map  el mapa de las estaciones XPRS del mundo\n/link  recibe un código para vincular tu indicativo XPRS\n/whoami  mira tu vínculo\n/unlink  elimínalo\n/games  juega a un juego conmigo\n\nEn XPRS soy <code>{me}</code>. ¿Ya estás en la app XPRS? Envíame /link allí.",
   "code.label": "CÓDIGO",
   "code.text": "¡Aquí tienes tu código! Envíamelo en el Chat de la app XPRS, tal como está escrito abajo, en los próximos 10 minutos.",
   "code.caption": "<code>/link {code}</code>\n\nEn XPRS soy <code>{me}</code>.",
@@ -27,5 +27,20 @@
   "dropped.text": "Para que lo sepas: tu indicativo XPRS ya no está vinculado a esta cuenta.",
   "map.label": "MAPA",
   "map.text": "Aquí tienes el mapa de las estaciones XPRS del mundo. Toca una estación para ver quién es y escribirle.",
-  "map.button": "Abrir el mapa"
+  "map.button": "Abrir el mapa",
+  "games.menu": "¡A jugar! Elige un juego aquí abajo.",
+  "games.menu_x": "¡A jugar! Envía 1 para Adivina el número.",
+  "games.guess": "Adivina el número",
+  "games.stopped": "Vale, lo dejamos aquí. Envía /games cuando quieras volver a jugar.",
+  "guess.start": "Estoy pensando en un número del 1 al 100. Tienes {a} intentos para encontrarlo, y te diré si es mayor o menor. ¿Cuál es tu primer intento? (/stop para salir)",
+  "guess.higher": "¡Mayor!",
+  "guess.lower": "¡Menor!",
+  "guess.left": "Te quedan {a} intentos.",
+  "guess.last": "¡Último intento, que cuente!",
+  "guess.notnum": "Envíame un número del {a} al {b}.",
+  "guess.outside": "Está entre {a} y {b}, ¿recuerdas? Prueba con un número ahí.",
+  "guess.won": "¡Sí, era {a}! Lo encontraste en {b} intentos. ¿Otra ronda?",
+  "guess.won1": "¡Vaya, {a} a la primera! ¿Otra ronda?",
+  "guess.lost": "¡Se acabaron los intentos! El número era {a}. ¿Otra ronda?",
+  "guess.stopped": "Vale, lo dejamos aquí. El número era {a}. Envía /games cuando quieras volver a jugar."
 }

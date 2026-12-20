@@ -515,3 +515,10 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
   `heavy_take`, `warm` decodes a blank card ahead when a turn is free).
   Measured on the server: a 576 x 736 JPEG about 130M instructions, a PNG
   decode about 75-115M, of the 200M a call may use.
+- `bots/karma/games.h`: the context a conversation is in (`ctx_set` /
+  `ctx_get` / `ctx_end` / `ctx_expire`, one row per person in the
+  script's own table). While someone is in an app, their lines go to it
+  first; a command ends it. A new game or chat mode in a bot is one more
+  app there: start, take a line, end. `talk_t` answers the same way on
+  Telegram (with a keyboard) and on XPRS (words), and `fill_ab` fills
+  `{a}`/`{b}` numbers into a translated line.

@@ -1,7 +1,7 @@
 {
   "hello.label": "INTRO",
   "hello.text": "Hi, I am Karma! I link your Telegram account with your XPRS callsign, so your friends can find you in both places.",
-  "hello.caption": "/map  the map of XPRS stations around the world\n/link  get a code to link your XPRS callsign\n/whoami  see your link\n/unlink  remove it\n\nOn XPRS I am <code>{me}</code>. Already in the XPRS app? Send /link to me there.",
+  "hello.caption": "/map  the map of XPRS stations around the world\n/link  get a code to link your XPRS callsign\n/whoami  see your link\n/unlink  remove it\n/games  play a game with me\n\nOn XPRS I am <code>{me}</code>. Already in the XPRS app? Send /link to me there.",
   "code.label": "CODE",
   "code.text": "Here is your code! Send it to me in the Chat of the XPRS app, as written below, within the next 10 minutes.",
   "code.caption": "<code>/link {code}</code>\n\nOn XPRS I am <code>{me}</code>.",
@@ -28,5 +28,20 @@
   "map.label": "MAP",
   "map.text": "Here is the map of XPRS stations around the world. Tap a station to see who it is and write to it.",
   "map.button": "Open the map",
-  "map.menu": "Map"
+  "map.menu": "Map",
+  "games.menu": "Let us play! Pick a game below.",
+  "games.menu_x": "Let us play! Send 1 for Guess the number.",
+  "games.guess": "Guess the number",
+  "games.stopped": "All right, we stop here. Send /games whenever you want to play again.",
+  "guess.start": "I am thinking of a number from 1 to 100. You have {a} guesses to find it, and I will tell you if it is higher or lower. What is your first guess? (/stop to quit)",
+  "guess.higher": "Higher!",
+  "guess.lower": "Lower!",
+  "guess.left": "{a} guesses left.",
+  "guess.last": "Last guess, make it count!",
+  "guess.notnum": "Send me a number from {a} to {b}.",
+  "guess.outside": "It is between {a} and {b}, remember? Try a number in there.",
+  "guess.won": "Yes, it was {a}! You got it in {b} guesses. Another round?",
+  "guess.won1": "Wow, {a} at the first try! Another round?",
+  "guess.lost": "Out of guesses! The number was {a}. Another round?",
+  "guess.stopped": "All right, we stop here. The number was {a}. Send /games whenever you want to play again."
 }
