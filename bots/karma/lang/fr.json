@@ -32,7 +32,7 @@
   "games.menu_x": "On joue ! Envoie 1 pour Devine le nombre.",
   "games.guess": "Devine le nombre",
   "games.stopped": "Très bien, on arrête là. Envoie /games quand tu veux rejouer.",
-  "guess.start": "Je pense à un nombre de 1 à 100. Tu as {a} essais pour le trouver, et je te dis si le nombre est plus grand ou plus petit. Quel est ton premier essai ? (/stop pour quitter)",
+  "guess.start": "Je pense à un nombre de 1 à 100. Tu as {a} essais pour le trouver, et je te dis si le nombre est plus grand ou plus petit. Quel est ton premier essai ? Envoie /stop pour quitter.",
   "guess.higher": "Plus grand !",
   "guess.lower": "Plus petit !",
   "guess.left": "Encore {a} essais.",
@@ -42,5 +42,6 @@
   "guess.won": "Oui, le nombre était {a} ! Trouvé en {b} essais. Une autre partie ?",
   "guess.won1": "Bravo, {a} du premier coup ! Une autre partie ?",
   "guess.lost": "Plus aucun essai ! Le nombre était {a}. Une autre partie ?",
-  "guess.stopped": "Très bien, on arrête là. Le nombre était {a}. Envoie /games quand tu veux rejouer."
+  "guess.stopped": "Très bien, on arrête là. Le nombre était {a}. Envoie /games quand tu veux rejouer.",
+  "games.again_x": "Envoie 1 pour rejouer."
 }

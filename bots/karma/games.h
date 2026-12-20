@@ -100,13 +100,15 @@ static void talk(const talk_t *t, const char *text, const char *markup)
     else tg_say_html(t->chat, text, markup);
 }
 
-/* A Telegram keyboard of one button per game, hidden once used. */
+/* Buttons under her message, one per game: a tap comes back as the line
+ * "/play <game>" (a callback_query, karma.c). A reply keyboard instead
+ * did not show on a phone (2026-12-20); buttons under a message always do. */
 static void games_keyboard(const talk_t *t, char *out, unsigned cap)
 {
     out[0] = 0;
-    append(out, "{\"keyboard\":[[{\"text\":\"", cap);
+    append(out, "{\"inline_keyboard\":[[{\"text\":\"", cap);
     append_json(out, words(t, L_GAMES_GUESS), cap);
-    append(out, "\"}]],\"resize_keyboard\":true,\"one_time_keyboard\":true}", cap);
+    append(out, "\",\"callback_data\":\"/play guess\"}]]}", cap);
 }
 
 /* A number from 1 to 100, each as likely (hal_crypto_random). */
@@ -150,12 +152,23 @@ static void guess_start(const char *who, const talk_t *t)
     guess_state(st, sizeof st, guess_pick(), 0, 1, 100);
     ctx_set(who, "guess", st);
     fill_ab(text, sizeof text, words(t, L_GUESS_START), GUESS_TRIES, 0);
-    talk(t, text, "{\"remove_keyboard\":true}");
+    talk(t, text, "");
 }
 
-/* A round over: [text] with the keyboard to play again. */
+/* A round over: [text], and the way to play again: on Telegram the
+ * button under it, on XPRS "send 1" (the list is open again). */
 static void guess_over(const char *who, const talk_t *t, const char *text)
 {
+    if (t->m) {
+        char line[500];
+        line[0] = 0;
+        append(line, text, sizeof line);
+        append(line, " ", sizeof line);
+        append(line, words(t, L_GAMES_AGAIN_X), sizeof line);
+        ctx_set(who, "games", "");
+        talk(t, line, "");
+        return;
+    }
     char kb[300];
     ctx_end(who);
     games_keyboard(t, kb, sizeof kb);
@@ -240,6 +253,10 @@ static int games_take(const char *who, const talk_t *t, const char *cmd)
         games_menu(who, t);
         return 1;
     }
+    if (same(cmd, "/play guess")) {   /* a button under her message */
+        guess_start(who, t);
+        return 1;
+    }
     if (cmd[0] == '/') {
         if (!app[0]) return 0;
         ctx_end(who);
@@ -252,7 +269,7 @@ static int games_take(const char *who, const talk_t *t, const char *cmd)
             text[0] = 0;
             append(text, words(t, L_GAMES_STOPPED), sizeof text);
         }
-        talk(t, text, "{\"remove_keyboard\":true}");
+        talk(t, text, "");
         return 1;
     }
     if (same(app, "guess")) {

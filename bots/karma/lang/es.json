@@ -32,7 +32,7 @@
   "games.menu_x": "¡A jugar! Envía 1 para Adivina el número.",
   "games.guess": "Adivina el número",
   "games.stopped": "Vale, lo dejamos aquí. Envía /games cuando quieras volver a jugar.",
-  "guess.start": "Estoy pensando en un número del 1 al 100. Tienes {a} intentos para encontrarlo, y te diré si es mayor o menor. ¿Cuál es tu primer intento? (/stop para salir)",
+  "guess.start": "Estoy pensando en un número del 1 al 100. Tienes {a} intentos para encontrarlo, y te diré si es mayor o menor. ¿Cuál es tu primer intento? Envía /stop para salir.",
   "guess.higher": "¡Mayor!",
   "guess.lower": "¡Menor!",
   "guess.left": "Te quedan {a} intentos.",
@@ -42,5 +42,6 @@
   "guess.won": "¡Sí, era {a}! Lo encontraste en {b} intentos. ¿Otra ronda?",
   "guess.won1": "¡Vaya, {a} a la primera! ¿Otra ronda?",
   "guess.lost": "¡Se acabaron los intentos! El número era {a}. ¿Otra ronda?",
-  "guess.stopped": "Vale, lo dejamos aquí. El número era {a}. Envía /games cuando quieras volver a jugar."
+  "guess.stopped": "Vale, lo dejamos aquí. El número era {a}. Envía /games cuando quieras volver a jugar.",
+  "games.again_x": "Envía 1 para jugar otra vez."
 }

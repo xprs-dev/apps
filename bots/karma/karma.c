@@ -734,6 +734,30 @@ static void polled(int status, const char *body, int len, void *ctx)
                 bridge_from_tg(m);
             }
         }
+        /* A tap on a button under her message: its data is a line, as
+         * if typed (games.h). Answered at once, or the button spins. */
+        const char *cq = j_get(u, "callback_query");
+        if (cq) {
+            const char *from = j_get(cq, "from"), *cm = j_get(cq, "message");
+            const char *chat = cm ? j_get(cm, "chat") : 0;
+            char qid[64], type[16], chat_id[32], tg[32], user[TG_USER_MAX], data[80], lc[16];
+            j_text(j_get(cq, "id"), qid, sizeof qid);
+            j_text(j_get(cq, "data"), data, sizeof data);
+            j_text(chat ? j_get(chat, "type") : 0, type, sizeof type);
+            j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
+            j_text(from ? j_get(from, "id") : 0, tg, sizeof tg);
+            j_text(from ? j_get(from, "username") : 0, user, sizeof user);
+            j_text(from ? j_get(from, "language_code") : 0, lc, sizeof lc);
+            static char url[400];
+            url[0] = 0;
+            append(url, api, sizeof url);
+            append(url, "/bot", sizeof url);
+            append(url, token, sizeof url);
+            append(url, "/answerCallbackQuery?callback_query_id=", sizeof url);
+            url_add(url, qid, sizeof url);
+            http_get(url, sent, 0);
+            if (same(type, "private") && tg[0] && data[0]) on_telegram(chat_id, tg, user, data, lang_index(lc));
+        }
         const char *cm = j_get(u, "my_chat_member");
         if (cm) bridge_member(cm);
         if (*p != ',') break;
@@ -758,7 +782,7 @@ static void poll_telegram(void)
     append(url, api, sizeof url);
     append(url, "/bot", sizeof url);
     append(url, token, sizeof url);
-    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%2C%22my_chat_member%22%5D", sizeof url);
+    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%2C%22my_chat_member%22%2C%22callback_query%22%5D", sizeof url);
     if (kv_get("telegram_offset", off, sizeof off) > 0) {
         append(url, "&offset=", sizeof url);
         append(url, off, sizeof url);

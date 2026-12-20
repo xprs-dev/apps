@@ -33,7 +33,7 @@
   "games.menu_x": "Let us play! Send 1 for Guess the number.",
   "games.guess": "Guess the number",
   "games.stopped": "All right, we stop here. Send /games whenever you want to play again.",
-  "guess.start": "I am thinking of a number from 1 to 100. You have {a} guesses to find it, and I will tell you if it is higher or lower. What is your first guess? (/stop to quit)",
+  "guess.start": "I am thinking of a number from 1 to 100. You have {a} guesses to find it, and I will tell you if it is higher or lower. What is your first guess? Send /stop to quit.",
   "guess.higher": "Higher!",
   "guess.lower": "Lower!",
   "guess.left": "{a} guesses left.",
@@ -43,5 +43,6 @@
   "guess.won": "Yes, it was {a}! You got it in {b} guesses. Another round?",
   "guess.won1": "Wow, {a} at the first try! Another round?",
   "guess.lost": "Out of guesses! The number was {a}. Another round?",
-  "guess.stopped": "All right, we stop here. The number was {a}. Send /games whenever you want to play again."
+  "guess.stopped": "All right, we stop here. The number was {a}. Send /games whenever you want to play again.",
+  "games.again_x": "Send 1 to play again."
 }
