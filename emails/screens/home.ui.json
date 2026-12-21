@@ -3,7 +3,7 @@
     "$": "screen",
     "name": "Emails",
     "icon": "mail",
-    "tip": "Your e-mail. Folders and your address are in the menu.",
+    "tip": "Your e-mail. Folders and your address are in the menu. Hold a message to select several.",
     "children": [
       {
         "$": "group",
@@ -15,26 +15,42 @@
             "name": "compose",
             "label": "Write",
             "icon": "edit"
+          }
+        ]
+      },
+      {
+        "$": "group",
+        "$type": "selection",
+        "children": [
+          {
+            "$": "action",
+            "name": "sel_read",
+            "label": "Mark as read",
+            "icon": "mark_read"
           },
           {
-            "$": "group",
-            "$type": "menu",
-            "icon": "more_vert",
-            "tip": "More",
-            "children": [
-              {
-                "$": "action",
-                "name": "folders",
-                "label": "Folders",
-                "icon": "folder"
-              },
-              {
-                "$": "action",
-                "name": "account",
-                "label": "Address and server",
-                "icon": "alternate_email"
-              }
-            ]
+            "$": "action",
+            "name": "sel_unread",
+            "label": "Mark as unread",
+            "icon": "mark_unread"
+          },
+          {
+            "$": "action",
+            "name": "sel_move",
+            "label": "Move to folder",
+            "icon": "move"
+          },
+          {
+            "$": "action",
+            "name": "sel_spam",
+            "label": "Mark as spam",
+            "icon": "spam"
+          },
+          {
+            "$": "action",
+            "name": "sel_delete",
+            "label": "Delete",
+            "icon": "delete"
           }
         ]
       },
@@ -46,7 +62,8 @@
         "empty_title": "No messages",
         "empty": "This folder is empty."
       }
-    ]
+    ],
+    "search": true
   },
   {
     "$": "screen",
@@ -146,7 +163,8 @@
         "name": "c_to",
         "$type": "string",
         "label": "To",
-        "hint": "name@example.org"
+        "hint": "name@example.org",
+        "suggest_field": "c_to_known"
       },
       {
         "$": "field",
@@ -157,10 +175,9 @@
       {
         "$": "field",
         "name": "c_body",
-        "$type": "string",
-        "label": "Message",
-        "multiline": true,
-        "lines": 8
+        "$type": "markdown",
+        "source": true,
+        "hint": "Message"
       },
       {
         "$": "field",

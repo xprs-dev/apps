@@ -267,6 +267,8 @@ static int g_watching;            /* subscribed to core.email */
 static char g_fetching[96];       /* the mail file asked for */
 static char g_att_file[96];       /* the attachment asked for */
 static char g_msg[16384];
+static char g_query[96];          /* the search box, "" for the folder */
+static char g_ids[6144];          /* mails picked on the list, comma joined */
 
 static const char *folder_title(const char *f)
 {
@@ -325,12 +327,29 @@ static void draw_list(void)
     if (!hal_ui_attached()) return;
     sb_t p = {0}, rows = {0}, b = {0}, t = {0};
     sb_putc(&p, '[');
-    sb_jsonz(&p, g_folder);
-    sb_putc(&p, ']');
-    db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
-             " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
+    if (g_query[0]) {
+        /* A search looks in every folder: who, the subject and the text. */
+        sb_t like = {0};
+        sb_putc(&like, '%');
+        sb_puts(&like, g_query);
+        sb_putc(&like, '%');
+        for (int i = 0; i < 3; i++) {
+            if (i) sb_putc(&p, ',');
+            sb_jsonz(&p, sb_str(&like));
+        }
+        sb_free(&like);
+        sb_putc(&p, ']');
+        db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
+                 " WHERE peer LIKE ? OR subject LIKE ? OR body LIKE ?"
+                 " ORDER BY ts DESC LIMIT 300", &p, &rows);
+    } else {
+        sb_jsonz(&p, g_folder);
+        sb_putc(&p, ']');
+        db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
+                 " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
+    }
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
-    sb_jsonz(&b, folder_title(g_folder));
+    sb_jsonz(&b, g_query[0] ? "Found" : folder_title(g_folder));
     sb_puts(&b, ",\"items\":[");
     const char *it = sb_str(&rows), *e = it + rows.n, *o;
     int first = 1, sent = eq(g_folder, "sent") || eq(g_folder, "outbox");
@@ -389,11 +408,100 @@ static void draw_list(void)
     sb_free(&t);
 }
 
+/* The options menu: the folders with what is unread in each, then what
+ * is done with folders, then the address. Said again whenever the list is
+ * drawn, so the counts and the folder in use stay true. */
+static void menu_item(sb_t *b, int *first, const char *label, const char *icon,
+                      const char *command, const char *id, const char *detail,
+                      int checked, int danger)
+{
+    if (!*first) sb_putc(b, ',');
+    *first = 0;
+    sb_puts(b, "{\"label\":");
+    sb_jsonz(b, label);
+    sb_puts(b, ",\"icon\":");
+    sb_jsonz(b, icon);
+    sb_puts(b, ",\"command\":");
+    sb_jsonz(b, command);
+    sb_puts(b, ",\"id\":");
+    sb_jsonz(b, id);
+    if (detail && detail[0]) {
+        sb_puts(b, ",\"detail\":");
+        sb_jsonz(b, detail);
+    }
+    if (checked) sb_puts(b, ",\"checked\":true");
+    if (danger) sb_puts(b, ",\"danger\":true");
+    sb_putc(b, '}');
+}
+
+static long long unread_in(const sb_t *counts, const char *folder)
+{
+    const char *it = sb_str(counts), *e = it + counts->n, *o;
+    sb_t f = {0};
+    long long n = 0;
+    while ((o = next_obj(&it, e)) != 0) {
+        get_s(o, e, "folder", &f);
+        if (eq(sb_str(&f), folder)) n = get_n(o, e, "n");
+    }
+    sb_free(&f);
+    return n;
+}
+
+static const char *FIXED[] = {"inbox", "sent", "outbox", "spam", "trash"};
+
+static void draw_menu(void)
+{
+    sb_t counts = {0}, own = {0}, b = {0}, t = {0}, id = {0}, num = {0};
+    db_query("SELECT folder, COUNT(*) AS n FROM mail WHERE unread = 1 GROUP BY folder", 0, &counts);
+    db_query("SELECT name FROM folders ORDER BY name", 0, &own);
+    sb_puts(&b, "{\"type\":\"ui.menu.set\",\"items\":[");
+    int first = 1;
+    for (unsigned i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++) {
+        sb_clear(&num);
+        long long n = unread_in(&counts, FIXED[i]);
+        if (n) put_num(&num, n);
+        menu_item(&b, &first, folder_title(FIXED[i]), folder_icon(FIXED[i]), "go_folder",
+                  FIXED[i], sb_str(&num), !g_query[0] && eq(g_folder, FIXED[i]), 0);
+    }
+    const char *it = sb_str(&own), *e = it + own.n, *o;
+    while ((o = next_obj(&it, e)) != 0) {
+        get_s(o, e, "name", &t);
+        sb_clear(&id);
+        sb_puts(&id, "f:");
+        sb_puts(&id, sb_str(&t));
+        sb_clear(&num);
+        long long n = unread_in(&counts, sb_str(&id));
+        if (n) put_num(&num, n);
+        menu_item(&b, &first, sb_str(&t), "folder", "go_folder", sb_str(&id), sb_str(&num),
+                  !g_query[0] && eq(g_folder, sb_str(&id)), 0);
+    }
+    sb_puts(&b, ",{\"divider\":true}");
+    menu_item(&b, &first, "New folder", "create_new_folder", "f_new", "", 0, 0, 0);
+    if (strncmp(g_folder, "f:", 2) == 0) {
+        sb_t l = {0};
+        sb_puts(&l, "Delete folder ");
+        sb_puts(&l, g_folder + 2);
+        menu_item(&b, &first, sb_str(&l), "folder_delete", "f_delete_here", g_folder, 0, 0, 1);
+        sb_free(&l);
+    }
+    sb_puts(&b, ",{\"divider\":true}");
+    menu_item(&b, &first, "Address and server", "alternate_email", "account", "", 0, 0, 0);
+    sb_puts(&b, "]}");
+    say(&b);
+    sb_free(&counts);
+    sb_free(&own);
+    sb_free(&b);
+    sb_free(&t);
+    sb_free(&id);
+    sb_free(&num);
+}
+
 static void show_list(void)
 {
     g_screen = SC_LIST;
     g_sel[0] = 0;
     draw_list();
+    if (hal_ui_attached()) draw_menu();
 }
 
 /* ── receiving ─────────────────────────────────────────────────────── */
@@ -805,6 +913,42 @@ static void move_to(const char *id, const char *folder)
 
 /* ── writing ───────────────────────────────────────────────────────── */
 
+/* The addresses mail came from or went to, newest first, for the To line
+ * to offer while typing. */
+static void known_addresses(void)
+{
+    sb_t rows = {0}, b = {0}, t = {0}, seen = {0};
+    db_query("SELECT peer FROM mail ORDER BY ts DESC LIMIT 500", 0, &rows);
+    sb_puts(&b, "{\"type\":\"ui.field.set\",\"field\":\"c_to_known\",\"value\":[");
+    sb_putc(&seen, '\n');
+    int first = 1, n = 0;
+    const char *it = sb_str(&rows), *e = it + rows.n, *o;
+    while ((o = next_obj(&it, e)) != 0 && n < 200) {
+        get_s(o, e, "peer", &t);
+        if (!strchr(sb_str(&t), '@')) continue;
+        sb_t key = {0};
+        sb_putc(&key, '\n');
+        sb_puts(&key, sb_str(&t));
+        sb_putc(&key, '\n');
+        int dup = strstr(sb_str(&seen), sb_str(&key)) != 0;
+        if (!dup) {
+            sb_puts(&seen, sb_str(&t));
+            sb_putc(&seen, '\n');
+            if (!first) sb_putc(&b, ',');
+            first = 0;
+            sb_jsonz(&b, sb_str(&t));
+            n++;
+        }
+        sb_free(&key);
+    }
+    sb_puts(&b, "]}");
+    say(&b);
+    sb_free(&rows);
+    sb_free(&b);
+    sb_free(&t);
+    sb_free(&seen);
+}
+
 static void open_write(const char *to, const char *subject, const char *body)
 {
     const char *title = g_write_from_mail ? "Reply" : g_outbox_id[0] ? "Send again" : "New message";
@@ -818,6 +962,7 @@ static void open_write(const char *to, const char *subject, const char *body)
     set_field("c_to", to);
     set_field("c_subject", subject);
     set_field("c_body", body);
+    known_addresses();
     if (!get_b(o, e, "enabled"))
         set_field("c_note", "E-mail is off. Turn it on in Settings, Bridges, E-mail.");
     else if (!get_b(o, e, "may_send"))
@@ -947,8 +1092,6 @@ static void reply(void)
 
 /* ── folders ───────────────────────────────────────────────────────── */
 
-static const char *FIXED[] = {"inbox", "sent", "outbox", "spam", "trash"};
-
 static void folder_row(sb_t *b, int *first, const char *id, const sb_t *counts, int custom)
 {
     /* Moving: not to the Outbox, and not where the mail already is. */
@@ -1035,7 +1178,17 @@ static void create_folder(void)
     sb_putc(&p, ']');
     db_exec("INSERT OR IGNORE INTO folders (name, ts) VALUES (?, ?)", &p);
     sb_free(&p);
-    open_folders(g_move);
+    if (g_move) { open_folders(1); return; }
+    /* From the menu: the new folder is the one shown. */
+    say_z("{\"type\":\"ui.screen.close\"}");
+    sb_t id = {0};
+    sb_puts(&id, "f:");
+    sb_puts(&id, s);
+    cpy(g_folder, sb_str(&id), sizeof g_folder);
+    sb_free(&id);
+    g_query[0] = 0;
+    snack("Folder created.");
+    show_list();
 }
 
 static void delete_folder(const char *id)
@@ -1118,6 +1271,69 @@ static void open_account(void)
     sb_free(&status);
 }
 
+/* ── several picked on the list ────────────────────────────────────── */
+
+/* Runs "[head] id IN (?, ...)" over the mails in g_ids, with [first] as the
+ * statement's first value when given. One statement, one commit, however
+ * many were picked. Returns how many ids there were. */
+static int on_picked(const char *head, const char *first)
+{
+    sb_t sql = {0}, p = {0};
+    sb_puts(&sql, head);
+    sb_puts(&sql, " id IN (");
+    sb_putc(&p, '[');
+    if (first) sb_jsonz(&p, first);
+    int n = 0;
+    const char *q = g_ids;
+    while (*q) {
+        size_t k = strcspn(q, ",");
+        if (k && k < 24) {
+            char one[24];
+            memcpy(one, q, k);
+            one[k] = 0;
+            if (n || first) sb_putc(&p, ',');
+            sb_jsonz(&p, one);
+            sb_puts(&sql, n ? ",?" : "?");
+            n++;
+        }
+        q += k;
+        if (*q == ',') q++;
+    }
+    sb_putc(&sql, ')');
+    sb_putc(&p, ']');
+    if (n) db_exec(sb_str(&sql), &p);
+    sb_free(&sql);
+    sb_free(&p);
+    return n;
+}
+
+static void picked(const char *cmd)
+{
+    field(g_msg, "mails_ids", g_ids, sizeof g_ids);
+    if (!g_ids[0]) return;
+    if (eq(cmd, "sel_move")) {
+        g_sel[0] = 0;
+        open_folders(1);
+        return;
+    }
+    if (eq(cmd, "sel_read")) {
+        on_picked("UPDATE mail SET unread = 0 WHERE", 0);
+    } else if (eq(cmd, "sel_unread")) {
+        on_picked("UPDATE mail SET unread = 1 WHERE", 0);
+    } else if (eq(cmd, "sel_spam")) {
+        int n = on_picked("UPDATE mail SET folder = ? WHERE", "spam");
+        snack(n == 1 ? "Moved to Spam." : "Moved to Spam, all of them.");
+    } else if (eq(cmd, "sel_delete")) {
+        /* What is in the Trash goes for good, the rest goes to the Trash. */
+        on_picked("DELETE FROM mail WHERE folder = 'trash' AND", 0);
+        int n = on_picked("UPDATE mail SET folder = ? WHERE", "trash");
+        snack(eq(g_folder, "trash") && !g_query[0] ? "Deleted."
+              : n == 1 ? "Moved to Trash." : "Moved to Trash, all of them.");
+    }
+    g_ids[0] = 0;
+    show_list();
+}
+
 /* ── commands ──────────────────────────────────────────────────────── */
 
 static void on_command(void)
@@ -1134,8 +1350,9 @@ static void on_command(void)
         if (eq(cmd, "back")) say_z("{\"type\":\"ui.screen.close\"}");
         if (g_screen == SC_WRITE && g_write_from_mail && g_sel[0]) { g_write_from_mail = 0; open_mail(g_sel); return; }
         if (g_screen == SC_FOLDERS && g_move && g_sel[0]) { g_move = 0; open_mail(g_sel); return; }
-        if (g_screen == SC_NEWFOLDER) { open_folders(g_move); return; }
+        if (g_screen == SC_NEWFOLDER && g_move) { open_folders(1); return; }
         g_outbox_id[0] = 0;
+        g_ids[0] = 0;
         g_move = 0;
         show_list();
         return;
@@ -1152,6 +1369,16 @@ static void on_command(void)
     if (eq(cmd, "folders_tap")) {
         field(g_msg, "folders_id", id, sizeof id);
         if (!id[0]) return;
+        if (g_move && g_ids[0]) {
+            /* Picked on the list: all of them in one statement. */
+            int n = on_picked("UPDATE mail SET folder = ? WHERE", id);
+            g_ids[0] = 0;
+            g_move = 0;
+            say_z("{\"type\":\"ui.screen.close\"}");
+            snack(n == 1 ? "Moved." : "Moved them.");
+            show_list();
+            return;
+        }
         if (g_move && g_sel[0]) {
             move_to(g_sel, id);
             g_move = 0;
@@ -1165,6 +1392,30 @@ static void on_command(void)
         show_list();
         return;
     }
+    if (eq(cmd, "go_folder")) {
+        field(g_msg, "menu_id", id, sizeof id);
+        if (!id[0]) return;
+        cpy(g_folder, id, sizeof g_folder);
+        g_query[0] = 0;
+        say_z("{\"type\":\"ui.field.set\",\"field\":\"mails_query\",\"value\":\"\"}");
+        if (g_screen != SC_LIST) say_z("{\"type\":\"ui.screen.close\"}");
+        g_move = 0;
+        show_list();
+        return;
+    }
+    if (eq(cmd, "f_delete_here")) {
+        field(g_msg, "menu_id", id, sizeof id);
+        delete_folder(id);
+        show_list();
+        return;
+    }
+    if (eq(cmd, "mails_search")) {
+        field(g_msg, "mails_query", g_query, sizeof g_query);
+        draw_list();
+        if (hal_ui_attached()) draw_menu();
+        return;
+    }
+    if (strncmp(cmd, "sel_", 4) == 0) { picked(cmd); return; }
     if (eq(cmd, "f_delete")) {
         field(g_msg, "folders_id", id, sizeof id);
         delete_folder(id);
