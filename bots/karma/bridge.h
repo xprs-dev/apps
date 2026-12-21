@@ -886,9 +886,50 @@ static void fetch_next(void)
     }
 }
 
+/* Message numbers her owner queued from the station's terminal (KV "sync",
+ * `bot kv <her> sync <file>`): a line per group or topic, "<chat> <topic>
+ * <numbers...>", topic 1 for General. Whoever runs the station needs no
+ * Telegram check. Taken once, then cleared. */
+static void bridge_owner_sync(void)
+{
+    static char list[8192];
+    if (kv_get("sync", list, sizeof list) <= 0 || !list[0]) return;
+    int n = 0;
+    for (const char *s = list; *s;) {
+        char chat[32] = "-", thread[24] = "", x5[16];
+        while (*s == ' ' || *s == '\n' || *s == '\r') s++;
+        if (*s == '-') s++;
+        s = digits(s, chat + 1, sizeof chat - 1);
+        while (*s == ' ') s++;
+        s = digits(s, thread, sizeof thread);
+        int ok = starts(chat, "-100") && bridge_of("chat", chat, x5, sizeof x5);
+        while (*s && *s != '\n') {
+            char msg[24];
+            while (*s == ' ' || *s == ',') s++;
+            s = digits(s, msg, sizeof msg);
+            if (!msg[0]) { while (*s && *s != ' ' && *s != '\n') s++; continue; }
+            if (!ok) continue;
+            char q[160];
+            q[0] = 0;
+            append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+            append(q, "\",\"", sizeof q); append_json(q, msg, sizeof q);
+            append(q, "\",\"", sizeof q); append_json(q, same(thread, "1") ? "" : thread, sizeof q);
+            append(q, "\"]", sizeof q);
+            db_exec("INSERT OR REPLACE INTO fetch(chat, msg, thread) VALUES(?,?,?)", q);
+            n++;
+        }
+    }
+    kv_set("sync", "");
+    char l[64] = "bridge: ";
+    number(l, n, sizeof l);
+    append(l, " messages queued from the terminal", sizeof l);
+    bot_log(l);
+}
+
 /* Each minute: a fresh allowance of fetches, and the posts to say again. */
 static void bridge_minute(void)
 {
+    bridge_owner_sync();
     fetch_budget = FETCH_PER_MINUTE;
     fetch_next();
     bridge_resend();
