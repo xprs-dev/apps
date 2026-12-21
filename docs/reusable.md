@@ -525,6 +525,16 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
   `offered` table until `offer_check` hears the account is in the group.
   Reuse the shape (keep, check, act on the answer) for anything a bot must
   learn from a person's account.
+- Fetching a Telegram message by number as a bot (`bridge_sync`,
+  `fetch_next` in `bots/karma/bridge.h`): `forwardMessage` into a private
+  channel the bot's owner gave it (KV `vault`), read the returned
+  `forward_origin` and words, delete the copy. A bot cannot read history,
+  but this hands back what Telegram holds, never what an asker claims.
+  Paced to 15 a minute. `bridge_words` gives a message's words with its
+  caption and media said as the app says them (`[photo]`, `[file]`).
+- `bridge_unsent` / `bridge_resend` in the same file: what a remote API did
+  not take is kept with what is needed to say it again, retried each
+  minute, five times at most, dropped on a 400.
 - `bots/karma/lang/<code>.json` + `gen_lang.py`: a script's words per
   language as a C table, English the fallback, picked from the language
   the other side names.

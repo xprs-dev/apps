@@ -32,7 +32,13 @@ static void bridge_setup(void)
     /* What she said on Telegram from XPRS: which XPRS message each was,
      * so a reply to it there answers that message. */
     db_exec("CREATE TABLE IF NOT EXISTS posted(chat TEXT, msg TEXT, pid TEXT, PRIMARY KEY(chat, msg))", 0);
+    /* Posts Telegram did not take yet (bridge_say). */
+    db_exec("CREATE TABLE IF NOT EXISTS unsent(pid TEXT PRIMARY KEY, grp TEXT, frm TEXT, words TEXT, r TEXT, tries INTEGER)", 0);
     bridge_offered_setup();
+    /* Messages a member said XPRS lacks, until Telegram says that member is
+     * in the group; then the numbers she fetches (bridge_sync). */
+    db_exec("CREATE TABLE IF NOT EXISTS wanted(chat TEXT, msg TEXT, thread TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
+    db_exec("CREATE TABLE IF NOT EXISTS fetch(chat TEXT, msg TEXT, thread TEXT, PRIMARY KEY(chat, msg))", 0);
     bridge_groups(bridge_post);
 }
 
@@ -175,6 +181,27 @@ static int bridge_topic(const char *chat, const char *num, const char *thread,
     return 1;
 }
 
+/* The words of Telegram message [m] as XPRS carries them: its text or
+ * caption, and words standing for what it holds (as the app writes them,
+ * telegram_bridge mediaWords). Empty for a service message (somebody joined,
+ * a pin) and anything else nobody wrote. */
+static void bridge_words(const char *m, char *out, unsigned cap)
+{
+    out[0] = 0;
+    j_text(j_get(m, "text"), out, cap);
+    if (!out[0]) j_text(j_get(m, "caption"), out, cap);
+    static const char *const files[] = {"document", "video", "audio", "voice", "animation",
+                                        "video_note", "sticker", 0};
+    static const char *const other[] = {"location", "venue", "contact", "poll", "dice", 0};
+    const char *media = 0;
+    if (j_get(m, "photo")) media = "[photo]";
+    for (int i = 0; !media && files[i]; i++) if (j_get(m, files[i])) media = "[file]";
+    for (int i = 0; !media && other[i]; i++) if (j_get(m, other[i])) media = "[attachment]";
+    if (!media) return;
+    if (out[0]) append(out, " ", cap);
+    append(out, media, cap);
+}
+
 /* A message in a Telegram group she is in. */
 static void bridge_from_tg(const char *m)
 {
@@ -190,7 +217,7 @@ static void bridge_from_tg(const char *m)
     char date[24];
     j_text(j_get(m, "message_id"), mid, sizeof mid);
     j_text(j_get(m, "date"), date, sizeof date);
-    j_text(j_get(m, "text"), text, sizeof text);
+    bridge_words(m, text, sizeof text);
     /* A topic opened there: its folder at once, before anybody writes in
      * it (a topic is only in a supergroup). */
     const char *opened = j_get(m, "forum_topic_created");
@@ -263,6 +290,8 @@ static void bridge_from_tg(const char *m)
     carry_post(in, who, zmid, at, r[0] ? r : 0, text);
 }
 
+static void bridge_vault(const char *cm, const char *chat_id, const char *status);
+
 /* She was added to a group, or her place there changed. */
 static void bridge_member(const char *cm)
 {
@@ -272,6 +301,10 @@ static void bridge_member(const char *cm)
     j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
     j_text(chat ? j_get(chat, "title") : 0, title, sizeof title);
     j_text(now ? j_get(now, "status") : 0, status, sizeof status);
+    if (same(type, "channel")) {
+        bridge_vault(cm, chat_id, status);
+        return;
+    }
     char p[96], x5[16], had[16];
     params1(p, sizeof p, chat_id);
     int known = bridge_of("chat", chat_id, had, sizeof had);
@@ -312,18 +345,52 @@ static void bridge_html(char *out, unsigned cap, const char *in)
     out[o] = 0;
 }
 
-/* A post in one of her X5 groups: said in its Telegram group. */
-/* What she just said on Telegram from XPRS, waiting for Telegram to name
- * the message it became. */
+/* A post in one of her X5 groups: said in its Telegram group. What she
+ * just said waits here for Telegram to name the message it became. A post
+ * Telegram did not take (busy, down, no free connection) is kept in
+ * "unsent" and said again each minute, five times at most: the server hands
+ * a group's posts again only when it starts. */
 #define POSTED_MAX 8
-static struct { char chat[32]; char pid[24]; } posted_q[POSTED_MAX];
+static struct { char chat[32]; char pid[24]; char group[16]; char from[24]; char r[24]; char text[1300]; } posted_q[POSTED_MAX];
 static int posted_next;
+
+/* Post [pid] of [group] did not reach Telegram ([failed]: keep it, with
+ * what bridge_say needs to say it again) or did ([failed] 0: forget it). */
+static void bridge_unsent(const char *pid, const char *group, const char *from,
+                          const char *text, const char *r, int failed)
+{
+    if (!pid[0]) return;
+    static char q[3000];
+    if (failed) {
+        q[0] = 0;
+        append(q, "[\"", sizeof q); append_json(q, pid, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, group, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, from, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, text, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, r, sizeof q); append(q, "\"]", sizeof q);
+        db_exec("INSERT OR IGNORE INTO unsent(pid, grp, frm, words, r, tries) VALUES(?,?,?,?,?,0)", q);
+        params1(q, sizeof q, pid);
+        db_exec("UPDATE unsent SET tries = tries + 1 WHERE pid=?", q);
+        db_exec("DELETE FROM unsent WHERE tries > 5", 0);
+    } else {
+        params1(q, sizeof q, pid);
+        db_exec("DELETE FROM unsent WHERE pid=?", q);
+    }
+}
 
 static void posted_sent(int status, const char *body, int len, void *ctx)
 {
-    (void)len;
     int k = (int)(intptr_t)ctx;
-    if (status != 200 || k < 0 || k >= POSTED_MAX) { sent(status, body, len, 0); return; }
+    if (k < 0 || k >= POSTED_MAX) return;
+    if (status != 200) {
+        sent(status, body, len, 0);
+        /* 400: Telegram will never take it (the topic is gone, the words
+         * are not HTML it reads). Anything else is worth another try. */
+        bridge_unsent(posted_q[k].pid, posted_q[k].group, posted_q[k].from, posted_q[k].text,
+                      posted_q[k].r, status != 400);
+        return;
+    }
+    bridge_unsent(posted_q[k].pid, "", "", "", "", 0);
     const char *res = j_get(body, "result");
     char mid[24] = "";
     j_text(res ? j_get(res, "message_id") : 0, mid, sizeof mid);
@@ -336,35 +403,38 @@ static void posted_sent(int status, const char *body, int len, void *ctx)
     db_exec("INSERT OR REPLACE INTO posted(chat, msg, pid) VALUES(?,?,?)", q);
 }
 
-static void bridge_post(post_t *p)
+/* Say post [id] of [group] (from [from], [text], answering [r] or "") in
+ * its Telegram group or topic. */
+static void bridge_say(const char *group, const char *id, const char *from, const char *text,
+                       const char *r)
 {
     char chat[32], thread[24] = "";
-    if (!bridge_of("x5", p->group, chat, sizeof chat)) {
+    if (!bridge_of("x5", group, chat, sizeof chat)) {
         /* A folder: the topic it states. */
         char q[96], rows[160];
-        params1(q, sizeof q, p->group);
+        params1(q, sizeof q, group);
         db_query("SELECT chat, thread FROM topics WHERE folder=?", q, rows, sizeof rows);
         json_get(rows, "chat", chat, sizeof chat);
         json_get(rows, "thread", thread, sizeof thread);
         if (!chat[0]) return;
     }
     if (bridge_gone(chat)) return;
-    if (starts(p->from, "TG")) return; /* Telegram words never go back */
+    if (starts(from, "TG")) return; /* Telegram words never go back */
     /* Said there already: the server hands a group's posts again when it
      * starts, and a message goes to Telegram once. */
-    if (p->id && p->id[0]) {
+    if (id[0]) {
         char q[96], rows[128], had[24] = "";
-        params2(q, sizeof q, chat, p->id);
+        params2(q, sizeof q, chat, id);
         db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
         json_get(rows, "msg", had, sizeof had);
         if (had[0]) return;
     }
     static char html[1600];
     char words[1300];
-    bridge_html(words, sizeof words, p->text);
+    bridge_html(words, sizeof words, text);
     html[0] = 0;
     append(html, "<b>", sizeof html);
-    append(html, p->from, sizeof html);
+    append(html, from, sizeof html);
     append(html, "</b>: ", sizeof html);
     append(html, words, sizeof html);
     if (!token[0]) return;
@@ -380,8 +450,6 @@ static void bridge_post(post_t *p)
         url_add(url, thread, sizeof url);
     }
     /* An answer to something she said there: answered there too. */
-    char r[24] = "";
-    field(p->row, "r", r, sizeof r);
     if (r[0]) {
         char q[96], rows[160], msg[24] = "";
         params2(q, sizeof q, chat, r);
@@ -394,7 +462,7 @@ static void bridge_post(post_t *p)
             if (starts(chat, "-100")) n = chat + 4;
             bot__cpy(num, n, sizeof num);
             append(num, "-", sizeof num);
-            if (group_held(p->group, r, "zmid", zmid, sizeof zmid) && starts(zmid, num))
+            if (group_held(group, r, "zmid", zmid, sizeof zmid) && starts(zmid, num))
                 bot__cpy(msg, zmid + len_of(num), sizeof msg);
         }
         if (msg[0]) {
@@ -407,8 +475,44 @@ static void bridge_post(post_t *p)
     int k = posted_next;
     posted_next = (posted_next + 1) % POSTED_MAX;
     bot__cpy(posted_q[k].chat, chat, sizeof posted_q[k].chat);
-    bot__cpy(posted_q[k].pid, p->id ? p->id : "", sizeof posted_q[k].pid);
-    if (http_get(url, posted_sent, (void *)(intptr_t)k) != 0) bot_log("telegram: no free slot to send");
+    bot__cpy(posted_q[k].pid, id, sizeof posted_q[k].pid);
+    bot__cpy(posted_q[k].group, group, sizeof posted_q[k].group);
+    bot__cpy(posted_q[k].from, from, sizeof posted_q[k].from);
+    bot__cpy(posted_q[k].r, r, sizeof posted_q[k].r);
+    bot__cpy(posted_q[k].text, text, sizeof posted_q[k].text);
+    if (http_get(url, posted_sent, (void *)(intptr_t)k) != 0) {
+        bot_log("telegram: no free slot to send, kept for the next minute");
+        bridge_unsent(id, group, from, text, r, 1);
+    }
+}
+
+static void bridge_post(post_t *p)
+{
+    char r[24] = "";
+    field(p->row, "r", r, sizeof r);
+    bridge_say(p->group, p->id ? p->id : "", p->from, p->text, r);
+}
+
+/* Each minute: the posts Telegram did not take, again, a few at a time. */
+static void bridge_resend(void)
+{
+    for (int i = 0; i < 3; i++) {
+        static char rows[2000];
+        char pid[24] = "", grp[16] = "", from[24] = "", r[24] = "", q[64];
+        static char words[1300];
+        q[0] = 0;
+        append(q, "[", sizeof q);
+        number(q, i, sizeof q);
+        append(q, "]", sizeof q);
+        db_query("SELECT pid, grp, frm, words, r FROM unsent LIMIT 1 OFFSET ?", q, rows, sizeof rows);
+        json_get(rows, "pid", pid, sizeof pid);
+        if (!pid[0]) break;
+        json_get(rows, "grp", grp, sizeof grp);
+        json_get(rows, "frm", from, sizeof from);
+        json_get(rows, "words", words, sizeof words);
+        json_get(rows, "r", r, sizeof r);
+        bridge_say(grp, pid, from, words, r);
+    }
 }
 
 /* The topics a group already had when she came. Telegram lists a group's
@@ -425,6 +529,8 @@ static void bridge_post(post_t *p)
  * Either way the topics wait in "offered" until Telegram says that
  * account is in the group; then each gets its folder, as a topic somebody
  * writes in does. */
+static void fetch_next(void);
+
 #define OFFER_MAX 8
 static struct { char chat[32]; char tg[32]; char reply[32]; } offer_q[OFFER_MAX];
 static int offer_next;
@@ -455,7 +561,7 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
     const char *res = status == 200 ? j_get(body, "result") : 0;
     j_text(res ? j_get(res, "status") : 0, st, sizeof st);
     params2(p, sizeof p, offer_q[k].chat, offer_q[k].tg);
-    int made = 0, in = same(st, "creator") || same(st, "administrator") || same(st, "member");
+    int made = 0, fetching = 0, in = same(st, "creator") || same(st, "administrator") || same(st, "member");
     char x5[16];
     if (!in) {
         bot_log("bridge: topics offered by somebody not in their group");
@@ -471,13 +577,36 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
             params2(d, sizeof d, offer_q[k].chat, thread);
             db_exec("DELETE FROM offered WHERE chat=? AND thread=?", d);
         }
+        /* The messages it said XPRS lacks: fetched from Telegram now. */
+        for (int i = 0; i < 200; i++) {
+            char rows[200], msg[24] = "", thread[24] = "", q[160];
+            db_query("SELECT msg, thread FROM wanted WHERE chat=? AND tg=? LIMIT 1", p, rows, sizeof rows);
+            json_get(rows, "msg", msg, sizeof msg);
+            json_get(rows, "thread", thread, sizeof thread);
+            if (!msg[0]) break;
+            q[0] = 0;
+            append(q, "[\"", sizeof q); append_json(q, offer_q[k].chat, sizeof q);
+            append(q, "\",\"", sizeof q); append_json(q, msg, sizeof q);
+            append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q); append(q, "\"]", sizeof q);
+            db_exec("INSERT OR REPLACE INTO fetch(chat, msg, thread) VALUES(?,?,?)", q);
+            char d[96];
+            params2(d, sizeof d, offer_q[k].chat, msg);
+            db_exec("DELETE FROM wanted WHERE chat=? AND msg=?", d);
+            fetching++;
+        }
+        fetch_next();
     }
+    db_exec("DELETE FROM wanted WHERE chat=? AND tg=?", p);
     db_exec("DELETE FROM offered WHERE chat=? AND tg=?", p);
     if (offer_q[k].reply[0]) {
         char t[160];
-        if (!in) bot__cpy(t, "Telegram says you are not in that group, so I made no folders.", sizeof t);
-        else {
-            t[0] = 0;
+        t[0] = 0;
+        if (!in) bot__cpy(t, "Telegram says you are not in that group, so I did nothing.", sizeof t);
+        else if (fetching) {
+            append(t, "Fetching ", sizeof t);
+            number(t, fetching, sizeof t);
+            append(t, fetching == 1 ? " message from Telegram." : " messages from Telegram.", sizeof t);
+        } else {
             append(t, "Done: ", sizeof t);
             number(t, made, sizeof t);
             append(t, made == 1 ? " folder made." : " folders made.", sizeof t);
@@ -594,6 +723,251 @@ static int bridge_offer(cmd_t *c)
         return 1;
     }
     result(c, 200, "Thanks, I will make its folder.");
+    return 1;
+}
+
+/* Messages of a bridged group XPRS does not have: said before she came, or
+ * while she was down longer than Telegram keeps her updates (a day). A bot
+ * cannot read a group's history, but it can forward any of its messages by
+ * number: she forwards each into her vault, a private channel her owner
+ * made her admin of, and Telegram hands back the message itself (author,
+ * date, words), which she carries as if she had heard it, then deletes the
+ * copy. What she carries comes from Telegram, never from whoever asked;
+ * the asker only names the numbers, from an account Telegram says is in
+ * the group (offer_check), on XPRS:
+ *
+ *   t:command d:<her> cmd:zsync arg:TG<group>H[<topic>] m:<numbers, spaces>
+ *
+ * Telegram allows a bot about twenty messages a minute into one chat. */
+#define FETCH_PER_MINUTE 15
+static int fetch_busy, fetch_budget = FETCH_PER_MINUTE;
+static struct { char chat[32]; char msg[24]; char thread[24]; } fetch_at;
+
+/* A channel made her its admin: her vault, when her owner made it so. */
+static void bridge_vault(const char *cm, const char *chat_id, const char *status)
+{
+    char had[32] = "";
+    kv_get("vault", had, sizeof had);
+    if (!same(status, "administrator")) {
+        if (same(had, chat_id)) {
+            kv_set("vault", "");
+            bot_log("bridge: my vault channel is gone, no messages are fetched");
+        }
+        return;
+    }
+    const char *by = j_get(cm, "from");
+    char tg[32] = "", t[32], tu[TG_USER_MAX], x1[16] = "";
+    j_text(by ? j_get(by, "id") : 0, tg, sizeof tg);
+    if (!tg[0] || !link_of("tg", tg, t, sizeof t, tu, sizeof tu, x1, sizeof x1) ||
+        !same(x1, owner())) {
+        char l[120] = "bridge: a channel made me its admin, not by my owner ";
+        append(l, owner(), sizeof l);
+        append(l, ": not used", sizeof l);
+        bot_log(l);
+        return;
+    }
+    kv_set("vault", chat_id);
+    bot_log("bridge: messages are fetched through my owner's channel now");
+}
+
+/* Message [msg] of [chat] (topic [thread]) as Telegram handed it back. */
+static void bridge_fetched(const char *res, const char *chat, const char *msg, const char *thread)
+{
+    const char *o = res ? j_get(res, "forward_origin") : 0;
+    const char *u = o ? j_get(o, "sender_user") : 0;
+    /* Somebody who hides their account, or a channel: no callsign to carry
+     * their words as. */
+    if (!u) return;
+    char tg[32], first[48], last[48], bot[8], date[24], text[1200], x5[16];
+    j_text(j_get(u, "id"), tg, sizeof tg);
+    j_text(j_get(u, "first_name"), first, sizeof first);
+    j_text(j_get(u, "last_name"), last, sizeof last);
+    j_text(j_get(u, "is_bot"), bot, sizeof bot);
+    j_text(j_get(o, "date"), date, sizeof date);
+    /* A bot's words: hers came from XPRS, and another bot is not carried
+     * live either. */
+    if (!tg[0] || same(bot, "true")) return;
+    bridge_words(res, text, sizeof text);
+    if (!text[0] || !bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) return;
+    const char *num = chat[0] == '-' ? chat + 1 : chat;
+    if (starts(chat, "-100")) num = chat + 4;
+    char in[16];
+    bot__cpy(in, x5, sizeof in);
+    if (thread[0] && !same(thread, "1") && !bridge_topic(chat, num, thread, "", x5, in, sizeof in))
+        bot__cpy(in, x5, sizeof in);
+    char who[40] = "TG", name[100], zmid[64];
+    append(who, tg, sizeof who);
+    bot__cpy(name, first, sizeof name);
+    if (last[0]) { append(name, " ", sizeof name); append(name, last, sizeof name); }
+    bridge_name(who, name);
+    bot__cpy(zmid, num, sizeof zmid);
+    append(zmid, "-", sizeof zmid);
+    append(zmid, msg, sizeof zmid);
+    long long at = 0;
+    for (const char *d = date; *d >= '0' && *d <= '9'; d++) at = at * 10 + (*d - '0');
+    carry_post(in, who, zmid, at, 0, text);
+}
+
+static void fetched(int status, const char *body, int len, void *ctx)
+{
+    (void)len; (void)ctx;
+    fetch_busy = 0;
+    if (status == 429) { fetch_budget = 0; return; } /* the next minute */
+    char p[96];
+    params2(p, sizeof p, fetch_at.chat, fetch_at.msg);
+    db_exec("DELETE FROM fetch WHERE chat=? AND msg=?", p);
+    if (status == 200) {
+        const char *res = j_get(body, "result");
+        bridge_fetched(res, fetch_at.chat, fetch_at.msg, fetch_at.thread);
+        /* The copy in the vault served its purpose. */
+        char vault[32] = "", vid[24] = "";
+        kv_get("vault", vault, sizeof vault);
+        j_text(res ? j_get(res, "message_id") : 0, vid, sizeof vid);
+        if (vault[0] && vid[0]) {
+            static char url[400];
+            url[0] = 0;
+            append(url, api, sizeof url);
+            append(url, "/bot", sizeof url);
+            append(url, token, sizeof url);
+            append(url, "/deleteMessage?chat_id=", sizeof url);
+            url_add(url, vault, sizeof url);
+            append(url, "&message_id=", sizeof url);
+            url_add(url, vid, sizeof url);
+            http_get(url, sent, 0);
+        }
+    }
+    /* 400: no such message (deleted, or a service message): nothing to carry. */
+    fetch_next();
+}
+
+/* The next message to fetch, while the minute allows. */
+static void fetch_next(void)
+{
+    if (fetch_busy || fetch_budget <= 0 || !token[0]) return;
+    char vault[32] = "";
+    if (kv_get("vault", vault, sizeof vault) <= 0 || !vault[0]) return;
+    char rows[200];
+    fetch_at.chat[0] = fetch_at.msg[0] = fetch_at.thread[0] = 0;
+    db_query("SELECT chat, msg, thread FROM fetch LIMIT 1", 0, rows, sizeof rows);
+    json_get(rows, "chat", fetch_at.chat, sizeof fetch_at.chat);
+    json_get(rows, "msg", fetch_at.msg, sizeof fetch_at.msg);
+    json_get(rows, "thread", fetch_at.thread, sizeof fetch_at.thread);
+    if (!fetch_at.chat[0] || !fetch_at.msg[0]) return;
+    static char url[400];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/forwardMessage?disable_notification=true&chat_id=", sizeof url);
+    url_add(url, vault, sizeof url);
+    append(url, "&from_chat_id=", sizeof url);
+    url_add(url, fetch_at.chat, sizeof url);
+    append(url, "&message_id=", sizeof url);
+    url_add(url, fetch_at.msg, sizeof url);
+    if (http_get(url, fetched, 0) == 0) {
+        fetch_busy = 1;
+        fetch_budget--;
+    }
+}
+
+/* Each minute: a fresh allowance of fetches, and the posts to say again. */
+static void bridge_minute(void)
+{
+    fetch_budget = FETCH_PER_MINUTE;
+    fetch_next();
+    bridge_resend();
+}
+
+/* Keep the message numbers in [list] (spaces or commas) of [chat], topic
+ * [thread], as wanted by Telegram account [tg]. How many. */
+static int bridge_want(const char *chat, const char *thread, const char *tg, const char *list)
+{
+    int n = 0;
+    for (const char *s = list ? list : ""; *s && n < 100;) {
+        char msg[24];
+        while (*s == ' ' || *s == ',' || *s == '\n' || *s == '\r') s++;
+        s = digits(s, msg, sizeof msg);
+        if (!msg[0]) { while (*s && *s != ' ' && *s != ',' && *s != '\n') s++; continue; }
+        char q[200];
+        q[0] = 0;
+        append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, msg, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, tg, sizeof q); append(q, "\"]", sizeof q);
+        db_exec("INSERT OR REPLACE INTO wanted(chat, msg, thread, tg) VALUES(?,?,?,?)", q);
+        n++;
+    }
+    return n;
+}
+
+/* "/zsync <chat> [topic]" and the numbers on the lines after, in her
+ * private chat on Telegram: as cmd:zsync, Telegram naming the sender. */
+static int bridge_tg_sync(const char *reply, const char *tg, const char *text)
+{
+    const char *s = text + 6; /* past "/zsync" */
+    while (*s == ' ') s++;
+    char chat[32] = "-", thread[24] = "", x5[16], vault[32] = "";
+    if (*s == '-') s++;
+    s = digits(s, chat + 1, sizeof chat - 1);
+    while (*s == ' ') s++;
+    s = digits(s, thread, sizeof thread);
+    if (!starts(chat, "-100") || !bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) {
+        tg_say_html(reply, "I do not bridge that group.", "");
+        return 1;
+    }
+    if (kv_get("vault", vault, sizeof vault) <= 0 || !vault[0]) {
+        tg_say_html(reply, "I cannot fetch messages yet: my owner has not given me a channel for it.", "");
+        return 1;
+    }
+    if (!bridge_want(chat, thread, tg, s))
+        tg_say_html(reply, "Send /zsync with the group, its topic if any, and then the message numbers.", "");
+    else if (!offer_check(chat, tg, reply)) tg_say_html(reply, "I am busy, ask again later.", "");
+    return 1;
+}
+
+/* "cmd:zsync": 1 when the command was this. */
+static int bridge_sync(cmd_t *c)
+{
+    if (!same(c->word, "zsync")) return 0;
+    char num[24] = "", thread[24] = "";
+    const char *a = c->arg;
+    int ok = 0;
+    if (starts(a, "TG")) {
+        const char *r = digits(a + 2, num, sizeof num);
+        if (*r == 'H') {
+            r = digits(r + 1, thread, sizeof thread);
+            ok = num[0] && !*r;
+        }
+    }
+    if (!ok) {
+        result(c, 400, "Name the group as TG<group>H, or a topic as TG<group>H<topic>.");
+        return 1;
+    }
+    char chat[32] = "-100", x5[16], vault[32] = "";
+    append(chat, num, sizeof chat);
+    if (!bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) {
+        result(c, 404, "I do not bridge that group.");
+        return 1;
+    }
+    if (kv_get("vault", vault, sizeof vault) <= 0 || !vault[0]) {
+        result(c, 503, "I cannot fetch messages yet: my owner has not given me a channel for it.");
+        return 1;
+    }
+    char tg[32], tu[TG_USER_MAX], x1[16];
+    if (!link_of("x1", c->from, tg, sizeof tg, tu, sizeof tu, x1, sizeof x1)) {
+        result(c, 403, "Link your Telegram account with me first: send me /link.");
+        return 1;
+    }
+    int n = bridge_want(chat, thread, tg, c->text);
+    if (!n) {
+        result(c, 400, "Name the messages by their numbers, separated by spaces.");
+        return 1;
+    }
+    if (!offer_check(chat, tg, "")) {
+        result(c, 429, "I am busy, ask again later.");
+        return 1;
+    }
+    result(c, 200, "Thanks, I will fetch them from Telegram.");
     return 1;
 }
 

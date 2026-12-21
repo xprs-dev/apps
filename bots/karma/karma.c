@@ -639,6 +639,7 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
 #include "games.h"
 
 static int bridge_tg_topics(const char *reply, const char *tg, const char *text);
+static int bridge_tg_sync(const char *reply, const char *tg, const char *text);
 
 static void on_telegram(const char *chat, const char *tg, const char *tguser, const char *text,
                         int lang)
@@ -652,6 +653,10 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
     /* The topics of a group she bridges, from somebody in it (bridge.h). */
     if (starts(cmd, "/ztopics")) {
         bridge_tg_topics(chat, tg, text);
+        return;
+    }
+    if (starts(cmd, "/zsync")) {
+        bridge_tg_sync(chat, tg, text);
         return;
     }
     if (games_take(who, &t, cmd)) return;
@@ -921,7 +926,7 @@ void on_message(msg_t *m)
 
 void on_command(cmd_t *c)
 {
-    if (bridge_offer(c)) return;
+    if (bridge_offer(c) || bridge_sync(c)) return;
     result(c, 404, "I prefer a chat: just write to me, or send /help."); }
 
 void every_minute(void)
@@ -934,6 +939,7 @@ void every_minute(void)
     db_exec("DELETE FROM codes WHERE made < ?", p);
     if (minute % 60 == 0) db_exec("DELETE FROM tries", 0);
     ctx_expire();
+    bridge_minute();
     pump();
     warm();
     poll_telegram();
