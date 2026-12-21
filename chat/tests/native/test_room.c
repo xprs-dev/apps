@@ -176,6 +176,71 @@ TEST(late_words_are_news_and_the_room_marks_them) {
   module_handle_event();
 }
 
+/* The marks are offered for one visit: leaving the room ends them whether
+ * or not their bubbles came on screen, and another room opened is a leave
+ * too. The owner saw five old "late" words offered on every visit to Global
+ * because their bubbles never reached the screen (2026-12-21). */
+TEST(late_marks_last_one_visit) {
+  fresh();
+  said_at("X1PEER", "lv01", "the newest", "2026-09-04_10:00:00");
+  said_at("X1OLD", "lv02", "said long ago", "2026-08-30_10:00:00");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  { const char *mk = cap_find("ui.convo.marks");
+    CHECK(mk && strstr(mk, "\"mid\":\"lv02\"")); }
+  /* Back to the list without the bubble on screen: the marks end. */
+  cap_clear();
+  inbox_set("{\"command\":\"nav_back\"}");
+  module_handle_event();
+  { const char *mk = cap_find("ui.convo.marks");
+    CHECK(mk && strstr(mk, "\"marks\":[]")); }
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  { const char *mk = cap_find("ui.convo.marks");
+    CHECK(mk && strstr(mk, "\"marks\":[]")); }
+  /* New late words while in it, then straight to another room. */
+  said_at("X1OLD", "lv03", "also long ago", "2026-08-31_10:00:00");
+  CHECK(cap_contains("lv03"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  { const char *mk = cap_find("\"type\":\"ui.convo.marks\",\"id\":\"#LOCAL\"");
+    CHECK(mk && strstr(mk, "\"marks\":[]")); }
+  inbox_set("{\"command\":\"nav_back\"}");
+  module_handle_event();
+}
+
+/* Leaving the chat's page (host.leave) is having seen what it showed: every
+ * room's unread goes to zero and the badge with it, the open room's marks
+ * end, and what arrives afterwards counts again. The launcher's chat badge
+ * otherwise came back after every visit with the rooms not opened. */
+TEST(leaving_the_page_reads_everything) {
+  fresh();
+  said_at("X1PEER", "pl01", "the newest", "2026-09-04_10:00:00");
+  said_at("X1PEER", "pl02", "and more", "2026-09-04_10:01:00");
+  CHECK(cap_contains("\"intent\":\"chat\""));
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  said_at("X1OLD", "pl03", "late in local", "2026-08-30_10:00:00");
+  cap_clear();
+  inbox_set("{\"type\":\"host.leave\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"type\":\"unread\",\"intent\":\"chat\",\"count\":0"));
+  CHECK(room_open_id()[0] == 0);
+  /* The rail shows no unread anywhere after the leave. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"nav_back\"}");
+  module_handle_event();
+  /* Something new after the leave counts again. */
+  cap_clear();
+  said_at("X1PEER", "pl04", "after you left", "2026-09-04_10:02:00");
+  CHECK(cap_contains("\"type\":\"unread\",\"intent\":\"chat\",\"count\":1"));
+}
+
 /* A mark far up the room, past the tail an open draws: the jump asks for the
  * rows from just above it down to the foot, and a tapped notification lands
  * there by itself. A catch-up refill is history and marks nothing. */
@@ -3955,6 +4020,8 @@ int main(void) {
   run_the_rooms_by_range_exist_by_default_and_nothing_else();
   run_a_local_message_is_stored_and_shown_once();
   run_late_words_are_news_and_the_room_marks_them();
+  run_late_marks_last_one_visit();
+  run_leaving_the_page_reads_everything();
   run_a_jump_to_late_words_draws_down_to_them();
   run_scrolling_up_to_the_oldest_bubble_draws_the_page_before_it();
   run_undirected_traffic_goes_to_the_room_its_scope_names();

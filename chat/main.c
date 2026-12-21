@@ -3124,6 +3124,9 @@ void module_handle_event(void) {
       else if (s_pre(v, "msg:")) room_jump_to(v + 4);   /* late words; the open follows */
       return;
     }
+    /* The person left this page (back to the launcher): what it showed
+     * was seen, so nothing it showed counts as unread any more. */
+    if (s_eq(typ, "host.leave")) { room_page_left(); return; }
     if (!s_eq(typ, "action") || !jstr(buf, "action", cmd, sizeof(cmd))) return;
   }
 

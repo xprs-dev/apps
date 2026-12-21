@@ -106,6 +106,8 @@ void room_reveal(const char *mid, const char *text);
 void room_open(const char *id);
 /* The user left the open conversation (nav_back). */
 void room_left(void);
+/* The person left the page: every room read, the open room's marks ended. */
+void room_page_left(void);
 const char *room_open_id(void);
 /* Late words (room_admit marks them): the marks of room [id] to the host as
  * ui.convo.marks; [mids] seen (comma separated) drop theirs; the rows from

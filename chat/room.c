@@ -1759,6 +1759,8 @@ static void room_flush_reads(int h) {
 
 void room_open(const char *id) {
   if (g_idx < 0 || !room_renderable(id)) return;
+  /* Moving to another room leaves this one: its visit is over. */
+  if (g_open[0] && !s_eq(g_open, id)) room_left();
   s_cpy(g_open, id, sizeof(g_open));
   int created = room_ensure(id, 0);
   if (created < 0) return;
@@ -1940,7 +1942,39 @@ void room_older(const char *id, const char *mid) {
   }
 }
 
-void room_left(void) { g_open[0] = 0; }
+/* The marks of late words are offered for one visit to the room: the
+ * button over the list shows them while the person is in it, and leaving
+ * the room ends them, whether each bubble came on screen or not. Kept until
+ * seen, a mark whose bubble the view could not reach (a row outside what
+ * the room drew, a jump that never landed) stayed on every visit (owner,
+ * 2026-12-21). Says the empty list, so the host drops them too. */
+static void room_marks_end(const char *id) {
+  if (!id || !id[0] || !room_renderable(id)) return;
+  int h = room_handle(id);
+  if (h < 0) return;
+  if (db_int(h, "SELECT COUNT(*) AS n FROM marks", 0, 0) <= 0) return;
+  db_exec(h, "DELETE FROM marks", 0);
+  room_marks_emit(id);
+}
+
+void room_left(void) {
+  if (!g_open[0]) return;
+  char id[48]; s_cpy(id, g_open, sizeof(id));
+  g_open[0] = 0;
+  room_marks_end(id);
+}
+
+/* The person left the chat's page (host.leave): what it showed has been
+ * seen. Every room's unread goes to zero and the open room ends its marks,
+ * so the badge on the launcher and the counts on the rows are gone, and
+ * only what arrives from now on counts again. */
+void room_page_left(void) {
+  room_left();
+  if (g_idx < 0) return;
+  if (db_int(g_idx, "SELECT COUNT(*) AS n FROM rooms WHERE unread>0", 0, 0) > 0)
+    db_exec(g_idx, "UPDATE rooms SET unread=0 WHERE unread>0", 0);
+  unread_publish();
+}
 const char *room_open_id(void) { return g_open; }
 
 void room_start(const char *id, const char *title) {

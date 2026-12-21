@@ -43,6 +43,7 @@
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1OLD","text":"also old","time":"10:00","date":"2026-08-31","key":"late04","mid":"late04","via":"Reticulum","auth":"verified","ts":1788170400,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"the newest","time":"10:00","date":"2026-09-04","key":"late01","mid":"late01","via":"Reticulum","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"on time","time":"10:01","date":"2026-09-04","key":"late02","mid":"late02","via":"Reticulum","auth":"verified","ts":1788516060,"backfill":true},
+{"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"after you left","time":"10:02","date":"2026-09-04","key":"pl04","mid":"pl04","via":"Reticulum","auth":"verified","ts":1788516120,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"line 21","time":"09:20","date":"2026-09-04","key":"j00021","mid":"j00021","via":"Reticulum","auth":"verified","ts":1788513600,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"line 22","time":"09:21","date":"2026-09-04","key":"j00022","mid":"j00022","via":"Reticulum","auth":"verified","ts":1788513660,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"line 23","time":"09:22","date":"2026-09-04","key":"j00023","mid":"j00023","via":"Reticulum","auth":"verified","ts":1788513720,"backfill":true},
