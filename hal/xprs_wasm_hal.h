@@ -1674,6 +1674,29 @@ int32_t hal_xprs_names(const char *query, uint32_t query_len,
  * this engine runs no bot, minus the needed size when out_cap is short. */
 __attribute__((import_module("hal"), import_name("bots")))
 int32_t hal_bots(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
+
+/*
+ * hal_email: the person's e-mail (app docs/plan-email.md). Mail arrives as
+ * ordinary messages on xprs.message with "network":"email" and, when it did
+ * not fit one packet, a "file" naming the mail and a "gateway". JSON request:
+ *   {"op":"state"}                      the bridge: address, enabled,
+ *                                       receive, send, may_send, domain,
+ *                                       gateway
+ *   {"op":"open","file","gateway","size"}         fetch and open a mail: 0
+ *   {"op":"mail","file"}                {state, mail}: state none|fetching|
+ *                                       opening|ready|failed; mail has
+ *                                       subject, from, to, cc, date, text,
+ *                                       html, attachments[name,size,file,
+ *                                       sha256,type]
+ *   {"op":"attachment","file","sha256","name","gateway","size"}
+ *                                       fetch, open and show a file: 0
+ *   {"op":"attachment_state","file"}    {state, path}
+ * core.email says when any of them moved. Sending is hal_xprs_post to the
+ * address. Needs the email.read permission. Returns bytes written, 0 queued,
+ * -1 malformed, or the negated size needed.
+ */
+__attribute__((import_module("hal"), import_name("email")))
+int32_t hal_email(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
 __attribute__((import_module("hal"), import_name("bot_say")))
 int32_t hal_bot_say(const char *json, uint32_t json_len);
 __attribute__((import_module("hal"), import_name("bot_group")))

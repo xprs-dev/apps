@@ -1,0 +1,242 @@
+[
+  {
+    "$": "screen",
+    "name": "Emails",
+    "icon": "mail",
+    "tip": "Your e-mail. Folders and your address are in the menu.",
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "compose",
+            "label": "Write",
+            "icon": "edit"
+          },
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "tip": "More",
+            "children": [
+              {
+                "$": "action",
+                "name": "folders",
+                "label": "Folders",
+                "icon": "folder"
+              },
+              {
+                "$": "action",
+                "name": "account",
+                "label": "Address and server",
+                "icon": "alternate_email"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "mails",
+        "$type": "people",
+        "layout": "headers",
+        "empty_title": "No messages",
+        "empty": "Mail you receive appears here."
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Mail",
+    "icon": "mail",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "m_reply",
+            "label": "Reply",
+            "icon": "reply"
+          },
+          {
+            "$": "action",
+            "name": "m_delete",
+            "label": "Delete",
+            "icon": "delete"
+          },
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "tip": "More",
+            "children": [
+              {
+                "$": "action",
+                "name": "m_move",
+                "label": "Move to folder",
+                "icon": "move"
+              },
+              {
+                "$": "action",
+                "name": "m_spam",
+                "label": "Mark as spam",
+                "icon": "spam"
+              },
+              {
+                "$": "action",
+                "name": "m_unread",
+                "label": "Mark as unread",
+                "icon": "mark_unread"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "m_files",
+        "$type": "people",
+        "inline": true
+      },
+      {
+        "$": "field",
+        "name": "m_body",
+        "$type": "markdown",
+        "readonly": true,
+        "title_field": "m_subject",
+        "meta_field": "m_meta"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Write",
+    "icon": "edit",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "c_send",
+            "label": "Send",
+            "icon": "send"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "c_from",
+        "$type": "string",
+        "label": "From",
+        "readonly": true
+      },
+      {
+        "$": "field",
+        "name": "c_to",
+        "$type": "string",
+        "label": "To",
+        "hint": "name@example.org"
+      },
+      {
+        "$": "field",
+        "name": "c_subject",
+        "$type": "string",
+        "label": "Subject"
+      },
+      {
+        "$": "field",
+        "name": "c_body",
+        "$type": "string",
+        "label": "Message",
+        "multiline": true,
+        "lines": 8
+      },
+      {
+        "$": "field",
+        "name": "c_note",
+        "$type": "string",
+        "label": "",
+        "readonly": true
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Folders",
+    "icon": "folder",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "f_new",
+            "label": "New folder",
+            "icon": "add"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "folders",
+        "$type": "people",
+        "layout": "headers"
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "New folder",
+    "icon": "folder",
+    "hidden": true,
+    "children": [
+      {
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "action",
+            "name": "f_create",
+            "label": "Create",
+            "icon": "check"
+          }
+        ]
+      },
+      {
+        "$": "field",
+        "name": "f_name",
+        "$type": "string",
+        "label": "Name",
+        "max": 24
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "Account",
+    "icon": "alternate_email",
+    "hidden": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "a_info",
+        "$type": "details"
+      }
+    ]
+  }
+]

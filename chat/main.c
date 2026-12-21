@@ -1479,6 +1479,12 @@ static void on_core_event(const char *topic, const char *row) {
   jstr(row, "id", id, sizeof(id));
   jstr(row, "call", call, sizeof(call));
   jstr(row, "sig", sigv, sizeof(sigv));
+  /* E-mail is the Emails wapp's: the core marks it, and it is not a chat. */
+  {
+    char net[12] = "";
+    jstr(row, "network", net, sizeof(net));
+    if (s_eq(net, "email")) return;
+  }
   /* The lane the core says it arrived on -- ble, lan, lora, rns. NOT a
    * literal: this branch used to hardcode "rns", so every 1:1 read
    * "Reticulum" whatever carried it. Empty = no tag, never a guess. */
