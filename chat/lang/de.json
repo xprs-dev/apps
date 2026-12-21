@@ -82,6 +82,7 @@
   "msg.blocked_hidden": "Blockiert - die Nachrichten sind ausgeblendet.",
   "msg.a_station": "Eine XPRS-Station.",
   "label.unblock": "Freigeben",
+  "label.keep_blocked": "Blockiert lassen",
   "label.block": "Blockieren",
   "msg.sealed_on": "Nachrichten an diese Station sind versiegelt",
   "msg.sealed_off": "Nachrichten an diese Station sind Klartext",

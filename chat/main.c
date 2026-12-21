@@ -2964,6 +2964,27 @@ static void foreign_prune(void) {
   for (int i = 0; i < nd; i++) room_forget(drop[i]);
 }
 
+/* A conversation with somebody blocked hides everything they say, answers
+ * to our own messages included, and the room itself showed no sign of it:
+ * a person who once tapped Block on a bubble saw only their own words and
+ * took it for a silent peer. Opening such a room says so and offers the
+ * undo where it is needed (the profile page is the only other place). */
+void blocked_offer(const char *room) {
+  char t[48]; room_title(room, t, sizeof(t));
+  char pm[600] = "{\"type\":\"ui.prompt\",\"id\":\"unblk:";
+  jesc(pm, sizeof(pm), room);
+  s_cat(pm, "\",\"title\":\"", sizeof(pm));
+  jesc(pm, sizeof(pm), t);
+  s_cat(pm, "\",\"body\":\"", sizeof(pm));
+  jesc(pm, sizeof(pm), wtr("msg.blocked_hidden", "Blocked - their messages are hidden."));
+  s_cat(pm, "\",\"chips\":[{\"label\":\"", sizeof(pm));
+  jesc(pm, sizeof(pm), wtr("label.unblock", "Unblock"));
+  s_cat(pm, "\",\"value\":\"unblock\"},{\"label\":\"", sizeof(pm));
+  jesc(pm, sizeof(pm), wtr("label.keep_blocked", "Keep blocked"));
+  s_cat(pm, "\",\"value\":\"keep\"}]}", sizeof(pm));
+  hal_msg_send(pm, s_len(pm));
+}
+
 static void do_open(const char *buf) {
   char convo[48] = ""; cmd_field(buf, "convo", convo, sizeof(convo));
   if (!convo[0]) return;
@@ -3506,6 +3527,9 @@ void module_handle_event(void) {
     jstr(buf, "prompt_value", val, sizeof(val));
     if (s_pre(pid, "keyplain:")) {
       if (s_eq(val, "plain")) send_room_plain(pid + 9);
+    }
+    else if (s_pre(pid, "unblk:")) {
+      if (s_eq(val, "unblock")) do_unblock(pid + 6);
     }
     else if (s_eq(pid, "xgkind:")) {
       if (s_eq(val, "open")) opengroup_ask();

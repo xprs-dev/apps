@@ -82,6 +82,7 @@
   "msg.blocked_hidden": "Bloqueado - as suas mensagens estão ocultas.",
   "msg.a_station": "Uma estação XPRS.",
   "label.unblock": "Desbloquear",
+  "label.keep_blocked": "Manter bloqueado",
   "label.block": "Bloquear",
   "msg.sealed_on": "As mensagens para esta estação são seladas",
   "msg.sealed_off": "As mensagens para esta estação são texto simples",

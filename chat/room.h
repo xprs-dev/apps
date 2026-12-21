@@ -177,6 +177,8 @@ void room_bump_idle(const char *id);
 unsigned long long room_max_ts(const char *id);
 
 int  is_blocked(const char *call);
+/* main.c: opening a 1:1 with somebody blocked says so and offers Unblock. */
+void blocked_offer(const char *room);
 int  block_add(const char *call);      /* 1 blocked now, 0 no change */
 int  block_remove(const char *call);
 void blocked_publish(void);

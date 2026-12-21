@@ -82,6 +82,7 @@
   "msg.blocked_hidden": "Bloqué - ses messages sont masqués.",
   "msg.a_station": "Une station XPRS.",
   "label.unblock": "Débloquer",
+  "label.keep_blocked": "Garder bloqué",
   "label.block": "Bloquer",
   "msg.sealed_on": "Les messages vers cette station sont scellés",
   "msg.sealed_off": "Les messages vers cette station sont en texte clair",

@@ -694,6 +694,44 @@ TEST(a_blocked_sender_never_enters) {
   CHECK(is_blocked("X1SPAM"));
 }
 
+/* Opening a 1:1 with somebody blocked says so and offers the undo: the
+ * room used to show only our own words, and a peer who answered every one
+ * looked silent. Unblocking from there lets their next message in. */
+TEST(a_blocked_conversation_says_so_and_unblocks) {
+  fresh();
+  event_push("xprs.message",
+    "{\"id\":\"kkk100\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X2KARMA\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"hello\",\"title\":\"X2KARMA\",\"ts\":1700000000,\"forUs\":true,\"bearer\":\"rns\"}");
+  module_handle_event();
+  inbox_set("{\"command\":\"profile_block\",\"profile_target\":\"X2KARMA\"}");
+  module_handle_event();
+  CHECK(is_blocked("X2KARMA"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"X2KARMA\"}");
+  module_handle_event();
+  CHECK(cap_contains("\"id\":\"unblk:X2KARMA\""));
+  CHECK(cap_contains("Blocked - their messages are hidden."));
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"kkk101\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X2KARMA\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"answer one\",\"title\":\"X2KARMA\",\"ts\":1700000100,\"forUs\":true,\"bearer\":\"rns\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 0);
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"unblk:X2KARMA\",\"prompt_value\":\"keep\"}");
+  module_handle_event();
+  CHECK(is_blocked("X2KARMA"));
+  inbox_set("{\"command\":\"prompt\",\"prompt_id\":\"unblk:X2KARMA\",\"prompt_value\":\"unblock\"}");
+  module_handle_event();
+  CHECK(!is_blocked("X2KARMA"));
+  cap_clear();
+  event_push("xprs.message",
+    "{\"id\":\"kkk102\",\"type\":\"message\",\"from\":\"9fe08ecd\",\"call\":\"X2KARMA\",\"sig\":\"verified\",\"to\":\"\",\"content\":\"answer two\",\"title\":\"X2KARMA\",\"ts\":1700000200,\"forUs\":true,\"bearer\":\"rns\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.msg") == 1);
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"X2KARMA\"}");
+  module_handle_event();
+  CHECK(!cap_contains("unblk:"));
+}
+
 TEST(hide_forgets_a_message_for_good) {
   fresh();
   local_packet("X1PEER", "ggg777", "ugly", "local");
@@ -4038,6 +4076,7 @@ int main(void) {
   run_a_busy_room_does_not_hide_a_quiet_one();
   run_a_backfilled_redaction_keeps_its_bars();
   run_a_blocked_sender_never_enters();
+  run_a_blocked_conversation_says_so_and_unblocks();
   run_hide_forgets_a_message_for_good();
   run_a_one_to_one_arrives_by_callsign_and_creates_its_room();
   run_own_words_from_elsewhere_are_on_my_side();

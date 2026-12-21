@@ -1783,6 +1783,8 @@ void room_open(const char *id) {
     /* Groups never earn read receipts (13.7.1); only a 1:1 flushes. */
     if (id[0] != '#') room_flush_reads(h);
     room_marks_emit(id);
+    /* Somebody blocked: their words are not here, and the room says so. */
+    if (id[0] != '#' && is_blocked(id)) blocked_offer(id);
     /* A tapped notification for late words: draw down to them, then say where. */
     if (g_jump[0]) {
       char mid[24]; s_cpy(mid, g_jump, sizeof(mid)); g_jump[0] = 0;

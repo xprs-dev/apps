@@ -50,6 +50,10 @@
   room), and the remembered "I asked to join this group", which makes the
   admin's invitation an automatic join. `room_unread_add` (`room.c`) badges a
   room for something that waits for an answer, like a message would.
+- **`blocked_offer` in `chat/main.c`, called from `room_open`**: a room
+  that hides something says so when it is opened, with the undo as a chip
+  (`ui.prompt`, Unblock / Keep blocked). Every way into a room goes through
+  `room_open`, so a state notice belongs there, not in one entry path.
 - **`upcase` in `chat/main.c`**: ASCII letters to uppercase in place, for
   callsigns and group names (uppercase on the wire, typed and linked in any
   case). The same loop is open-coded in chat's member search and prompts;
