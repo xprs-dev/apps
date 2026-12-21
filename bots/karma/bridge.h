@@ -558,7 +558,15 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
     int k = (int)(intptr_t)ctx;
     if (k < 0 || k >= OFFER_MAX || !offer_q[k].chat[0]) return;
     char st[24] = "", p[96];
-    const char *res = status == 200 ? j_get(body, "result") : 0;
+    if (status != 200) {
+        /* No answer is no verdict: what was offered waits for the next
+         * check of this account, and nothing is refused. */
+        bot_log("bridge: Telegram did not say who is in the group, kept for the next ask");
+        if (offer_q[k].reply[0]) tg_say_html(offer_q[k].reply, "Telegram did not answer me, send it again in a minute.", "");
+        offer_q[k].chat[0] = 0;
+        return;
+    }
+    const char *res = j_get(body, "result");
     j_text(res ? j_get(res, "status") : 0, st, sizeof st);
     params2(p, sizeof p, offer_q[k].chat, offer_q[k].tg);
     int made = 0, fetching = 0, in = same(st, "creator") || same(st, "administrator") || same(st, "member");
