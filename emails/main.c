@@ -64,7 +64,11 @@ static long long get_n(const char *o, const char *e, const char *k)
     if (!v) return 0;
     v = j_ws(v, e);
     if (v < e && *v == '"') v++;
-    return j_num(v, e);
+    /* 64 bits: a time in milliseconds does not fit j_num's long (32 bits
+     * in WebAssembly). */
+    long long n = 0;
+    while (v < e && *v >= '0' && *v <= '9') n = n * 10 + (*v++ - '0');
+    return n;
 }
 
 static int get_b(const char *o, const char *e, const char *k)
@@ -75,12 +79,15 @@ static int get_b(const char *o, const char *e, const char *k)
     return v + 4 <= e && memcmp(v, "true", 4) == 0;
 }
 
-/* A command's field value (what the person typed), cut at [cap]. */
+/* A command's field value (what the person typed), cut at [cap]. The host
+ * sends {"command":..,"fields":{name: value, ...}}. */
 static void field(const char *msg, const char *name, char *out, size_t cap)
 {
     sb_t t = {0};
+    const char *e = msg + strlen(msg);
+    const char *f = j_get(msg, e, "fields");
     out[0] = 0;
-    if (get_s(msg, msg + strlen(msg), name, &t)) cpy(out, sb_str(&t), cap);
+    if (get_s(f ? f : msg, e, name, &t)) cpy(out, sb_str(&t), cap);
     sb_free(&t);
 }
 
@@ -242,7 +249,7 @@ static void db_init(void)
     db_exec("CREATE TABLE IF NOT EXISTS mail (id TEXT PRIMARY KEY, folder TEXT,"
             " peer TEXT, me TEXT, subject TEXT, body TEXT, file TEXT,"
             " size INTEGER, gateway TEXT, ts INTEGER, unread INTEGER,"
-            " full INTEGER, atts TEXT)", 0);
+            " whole INTEGER, atts TEXT)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY, ts INTEGER)", 0);
 }
 
@@ -320,7 +327,7 @@ static void draw_list(void)
     sb_putc(&p, '[');
     sb_jsonz(&p, g_folder);
     sb_putc(&p, ']');
-    db_query("SELECT id, peer, subject, body, file, size, ts, unread, full FROM mail"
+    db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
              " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
     sb_jsonz(&b, folder_title(g_folder));
@@ -358,7 +365,7 @@ static void draw_list(void)
             has_file = get_s(o, e, "file", &f) && f.n > 0;
             sb_free(&f);
         }
-        if (!snip.n && has_file && !get_n(o, e, "full")) {
+        if (!snip.n && has_file && !get_n(o, e, "whole")) {
             sb_puts(&snip, "Message to download, ");
             size_text(&snip, get_n(o, e, "size"));
         }
@@ -453,7 +460,7 @@ static void take_row(const char *row, size_t n)
         put_num(&p, ts);
         sb_putc(&p, ']');
         db_exec("INSERT OR IGNORE INTO mail (id, folder, peer, subject, body, file,"
-                " size, gateway, ts, unread, full) VALUES"
+                " size, gateway, ts, unread, whole) VALUES"
                 " (?, 'inbox', ?, ?, ?, ?, ?, ?, ?, 1, 0)", &p);
         sb_free(&p);
         if (!get_b(row, e, "history")) {
@@ -527,7 +534,7 @@ static void draw_mail(void)
     sb_puts(&files, "{\"type\":\"ui.people.set\",\"field\":\"m_files\",\"sections\":[{\"title\":\"\",\"items\":[");
     sb_t file = {0};
     get_s(o, e, "file", &file);
-    if (file.n && !get_n(o, e, "full")) {
+    if (file.n && !get_n(o, e, "whole")) {
         int busy = eq(g_fetching, sb_str(&file));
         sb_puts(&files, "{\"id\":\"full\",\"icon\":\"download\",\"title\":\"Full message\",\"subtitle\":");
         sb_t s = {0};
@@ -754,7 +761,7 @@ static void on_email_event(void)
             sb_putc(&p, ',');
             sb_jsonz(&p, g_fetching);
             sb_putc(&p, ']');
-            db_exec("UPDATE mail SET body = ?, atts = ?, full = 1,"
+            db_exec("UPDATE mail SET body = ?, atts = ?, whole = 1,"
                     " subject = CASE WHEN ? = '' THEN subject ELSE ? END"
                     " WHERE file = ?", &p);
             sb_free(&p);
@@ -800,12 +807,13 @@ static void move_to(const char *id, const char *folder)
 
 static void open_write(const char *to, const char *subject, const char *body)
 {
+    const char *title = g_write_from_mail ? "Reply" : g_outbox_id[0] ? "Send again" : "New message";
     sb_t st = {0}, addr = {0};
     bridge_state(&st);
     const char *o = sb_str(&st), *e = o + st.n;
     get_s(o, e, "address", &addr);
     g_screen = SC_WRITE;
-    open_screen("Write", "New message");
+    open_screen("Write", title);
     set_field("c_from", sb_str(&addr));
     set_field("c_to", to);
     set_field("c_subject", subject);
@@ -864,7 +872,7 @@ static void keep_out(const char *id, const char *folder, const char *to,
     put_num(&p, (long long)hal_time_epoch());
     sb_putc(&p, ']');
     db_exec("INSERT OR REPLACE INTO mail (id, folder, peer, subject, body, file,"
-            " size, gateway, ts, unread, full) VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1)",
+            " size, gateway, ts, unread, whole) VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1)",
             &p);
     sb_free(&p);
 }
@@ -943,7 +951,8 @@ static const char *FIXED[] = {"inbox", "sent", "outbox", "spam", "trash"};
 
 static void folder_row(sb_t *b, int *first, const char *id, const sb_t *counts, int custom)
 {
-    if (g_move && eq(id, "outbox")) return;
+    /* Moving: not to the Outbox, and not where the mail already is. */
+    if (g_move && (eq(id, "outbox") || eq(id, g_folder))) return;
     if (!*first) sb_putc(b, ',');
     *first = 0;
     sb_puts(b, "{\"id\":");

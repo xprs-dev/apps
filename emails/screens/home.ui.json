@@ -44,7 +44,7 @@
         "$type": "people",
         "layout": "headers",
         "empty_title": "No messages",
-        "empty": "Mail you receive appears here."
+        "empty": "This folder is empty."
       }
     ]
   },
@@ -165,8 +165,7 @@
       {
         "$": "field",
         "name": "c_note",
-        "$type": "string",
-        "label": "",
+        "$type": "markdown",
         "readonly": true
       }
     ]
