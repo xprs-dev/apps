@@ -820,7 +820,15 @@ static void fetched(int status, const char *body, int len, void *ctx)
 {
     (void)len; (void)ctx;
     fetch_busy = 0;
-    if (status == 429) { fetch_budget = 0; return; } /* the next minute */
+    /* Too many, or no answer at all: kept for the next minute. */
+    if (status != 200 && status != 400) {
+        fetch_budget = 0;
+        char l[64] = "bridge: a fetch got ";
+        number(l, status, sizeof l);
+        append(l, ", again next minute", sizeof l);
+        bot_log(l);
+        return;
+    }
     char p[96];
     params2(p, sizeof p, fetch_at.chat, fetch_at.msg);
     db_exec("DELETE FROM fetch WHERE chat=? AND msg=?", p);
