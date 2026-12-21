@@ -39,6 +39,9 @@ static void bridge_setup(void)
      * in the group; then the numbers she fetches (bridge_sync). */
     db_exec("CREATE TABLE IF NOT EXISTS wanted(chat TEXT, msg TEXT, thread TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
     db_exec("CREATE TABLE IF NOT EXISTS fetch(chat TEXT, msg TEXT, thread TEXT, PRIMARY KEY(chat, msg))", 0);
+    /* Who wrote a queued message, as the station owner said it: for an
+     * author who hides their account in forwards (bridge_owner_sync). */
+    db_exec("CREATE TABLE IF NOT EXISTS authors(chat TEXT, msg TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
     bridge_groups(bridge_post);
 }
 
@@ -748,7 +751,8 @@ static int bridge_offer(cmd_t *c)
  *
  * Telegram allows a bot about twenty messages a minute into one chat. */
 #define FETCH_PER_MINUTE 15
-static int fetch_busy, fetch_budget = FETCH_PER_MINUTE;
+static int fetch_busy, fetch_budget = FETCH_PER_MINUTE, fetch_waited, fetch_done, fetch_gone;
+static char fetch_why[80];
 static struct { char chat[32]; char msg[24]; char thread[24]; } fetch_at;
 
 /* A channel made her its admin: her vault, when her owner made it so. */
@@ -783,20 +787,31 @@ static void bridge_fetched(const char *res, const char *chat, const char *msg, c
 {
     const char *o = res ? j_get(res, "forward_origin") : 0;
     const char *u = o ? j_get(o, "sender_user") : 0;
-    /* Somebody who hides their account, or a channel: no callsign to carry
-     * their words as. */
-    if (!u) return;
-    char tg[32], first[48], last[48], bot[8], date[24], text[1200], x5[16];
-    j_text(j_get(u, "id"), tg, sizeof tg);
-    j_text(j_get(u, "first_name"), first, sizeof first);
-    j_text(j_get(u, "last_name"), last, sizeof last);
-    j_text(j_get(u, "is_bot"), bot, sizeof bot);
+    char tg[32] = "", first[48] = "", last[48] = "", bot[8] = "", date[24], text[1200], x5[16];
+    if (u) {
+        j_text(j_get(u, "id"), tg, sizeof tg);
+        j_text(j_get(u, "first_name"), first, sizeof first);
+        j_text(j_get(u, "last_name"), last, sizeof last);
+        j_text(j_get(u, "is_bot"), bot, sizeof bot);
+    } else {
+        /* Somebody who hides their account in forwards: only the name they
+         * go by comes back. Carried as the account the station owner named
+         * for this message, never as one an asker claims. */
+        char p[96], rows[128];
+        params2(p, sizeof p, chat, msg);
+        db_query("SELECT tg FROM authors WHERE chat=? AND msg=?", p, rows, sizeof rows);
+        json_get(rows, "tg", tg, sizeof tg);
+        db_exec("DELETE FROM authors WHERE chat=? AND msg=?", p);
+        j_text(o ? j_get(o, "sender_user_name") : 0, first, sizeof first);
+        if (!tg[0]) return; /* nobody named, or a channel: not carried */
+    }
     j_text(j_get(o, "date"), date, sizeof date);
     /* A bot's words: hers came from XPRS, and another bot is not carried
      * live either. */
-    if (!tg[0] || same(bot, "true")) return;
+    if (!tg[0] || same(bot, "true")) { bot_log("bridge: fetched, a bot's words, not carried"); return; }
     bridge_words(res, text, sizeof text);
-    if (!text[0] || !bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) return;
+    if (!text[0]) { bot_log("bridge: fetched, no words"); return; }
+    if (!bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) { bot_log("bridge: fetched, not a bridged group"); return; }
     const char *num = chat[0] == '-' ? chat + 1 : chat;
     if (starts(chat, "-100")) num = chat + 4;
     char in[16];
@@ -813,13 +828,22 @@ static void bridge_fetched(const char *res, const char *chat, const char *msg, c
     append(zmid, msg, sizeof zmid);
     long long at = 0;
     for (const char *d = date; *d >= '0' && *d <= '9'; d++) at = at * 10 + (*d - '0');
-    carry_post(in, who, zmid, at, 0, text);
+    if (!carry_post(in, who, zmid, at, 0, text)) {
+        char l[120] = "bridge: fetched ";
+        append(l, zmid, sizeof l);
+        append(l, " not carried (", sizeof l);
+        append(l, in, sizeof l);
+        append(l, ")", sizeof l);
+        bot_log(l);
+    }
 }
 
 static void fetched(int status, const char *body, int len, void *ctx)
 {
     (void)len; (void)ctx;
     fetch_busy = 0;
+    fetch_waited = 0;
+    fetch_done++;
     /* Too many, or no answer at all: kept for the next minute. */
     if (status != 200 && status != 400) {
         fetch_budget = 0;
@@ -832,6 +856,10 @@ static void fetched(int status, const char *body, int len, void *ctx)
     char p[96];
     params2(p, sizeof p, fetch_at.chat, fetch_at.msg);
     db_exec("DELETE FROM fetch WHERE chat=? AND msg=?", p);
+    if (status == 400) {
+        fetch_gone++;
+        j_text(j_get(body, "description"), fetch_why, sizeof fetch_why);
+    }
     if (status == 200) {
         const char *res = j_get(body, "result");
         bridge_fetched(res, fetch_at.chat, fetch_at.msg, fetch_at.thread);
@@ -889,7 +917,8 @@ static void fetch_next(void)
 /* Message numbers her owner queued from the station's terminal (KV "sync",
  * `bot kv <her> sync <file>`): a line per group or topic, "<chat> <topic>
  * <numbers...>", topic 1 for General. Whoever runs the station needs no
- * Telegram check. Taken once, then cleared. */
+ * Telegram check. A number may name its author, "<number>:<account>", for
+ * somebody who hides their account in forwards. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
     static char list[8192];
@@ -907,8 +936,18 @@ static void bridge_owner_sync(void)
             char msg[24];
             while (*s == ' ' || *s == ',') s++;
             s = digits(s, msg, sizeof msg);
+            char author[24] = "";
+            if (*s == ':') s = digits(s + 1, author, sizeof author);
             if (!msg[0]) { while (*s && *s != ' ' && *s != '\n') s++; continue; }
             if (!ok) continue;
+            if (author[0]) {
+                char a[128];
+                a[0] = 0;
+                append(a, "[\"", sizeof a); append_json(a, chat, sizeof a);
+                append(a, "\",\"", sizeof a); append_json(a, msg, sizeof a);
+                append(a, "\",\"", sizeof a); append_json(a, author, sizeof a); append(a, "\"]", sizeof a);
+                db_exec("INSERT OR REPLACE INTO authors(chat, msg, tg) VALUES(?,?,?)", a);
+            }
             char q[160];
             q[0] = 0;
             append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
@@ -930,6 +969,31 @@ static void bridge_owner_sync(void)
 static void bridge_minute(void)
 {
     bridge_owner_sync();
+    /* An answer that never came (the host lost it): given up after two
+     * minutes, or the queue would wait for it forever. */
+    if (fetch_busy && ++fetch_waited >= 2) {
+        fetch_busy = 0;
+        fetch_waited = 0;
+        bot_log("bridge: a fetch got no answer in two minutes, going on");
+    }
+    if (fetch_done) {
+        char rows[64], left[16] = "0", l[128] = "bridge: fetched ";
+        db_query("SELECT COUNT(*) AS n FROM fetch", 0, rows, sizeof rows);
+        json_get(rows, "n", left, sizeof left);
+        number(l, fetch_done, sizeof l);
+        append(l, " in the last minute (", sizeof l);
+        number(l, fetch_gone, sizeof l);
+        append(l, " gone), ", sizeof l);
+        append(l, left, sizeof l);
+        append(l, " to go", sizeof l);
+        bot_log(l);
+        if (fetch_gone && fetch_why[0]) {
+            char w[120] = "bridge: Telegram says ";
+            append(w, fetch_why, sizeof w);
+            bot_log(w);
+        }
+        fetch_done = fetch_gone = 0;
+    }
     fetch_budget = FETCH_PER_MINUTE;
     fetch_next();
     bridge_resend();
