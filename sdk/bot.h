@@ -135,7 +135,23 @@ static int bot__get(const char *json, const char *key, char *out, unsigned cap)
  * the wire. */
 static int field(const char *row, const char *key, char *out, unsigned cap)
 {
-    return pkt_get(row, key, out, cap);
+    if (pkt_get(row, key, out, cap)) return 1;
+    /* A row the core hands a bot keeps the packet as pairs, in order:
+     * "fields":[["t","command"],["cmd","ztopic"],...]. */
+    const char *p = row ? pkt__member(row, "fields") : 0;
+    if (!p || *p != '[') return 0;
+    p = pkt__ws(p + 1);
+    while (*p == '[') {
+        const char *k = pkt__ws(p + 1);
+        const char *v = pkt__ws(pkt__skip(k));
+        char name[24];
+        if (*v == ',' && pkt__str(k, name, sizeof name) && bot__eq(name, key))
+            return pkt__str(pkt__ws(v + 1), out, cap);
+        p = pkt__ws(pkt__skip(p));
+        if (*p != ',') return 0;
+        p = pkt__ws(p + 1);
+    }
+    return 0;
 }
 
 /* ── JSON: a web API's answer, a database row ─────────────────────────── */

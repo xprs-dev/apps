@@ -511,6 +511,16 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
 - A call into a script has a budget: work that may come twice in one
   reply (two pictures) goes in a queue drained one per answer
   (`pump` / `photo_sent` in karma.c), never two in one call.
+- `field(row, key)` reads both row shapes: a `"packet"` object (posts) and
+  the `"fields"` pairs the core hands a bot for its own messages and
+  commands (`cmd`, `arg`, `m`). Before 2026-12-21 it read only the first,
+  so `on_command` saw no command word.
+- `bridge_offer` in `bots/karma/bridge.h`: a command a gateway bot takes
+  from the app of a person on the other network, checked there before it
+  acts (Telegram `getChatMember` for the account linked with the sender).
+  `cmd:ztopic arg:TG<group>H<topic> m:<title>`: a topic the bot could not
+  list itself gets its folder. Reuse the shape (queue, check, act on the
+  answer) for anything a bot must learn from a person's account.
 - `bots/karma/lang/<code>.json` + `gen_lang.py`: a script's words per
   language as a C table, English the fallback, picked from the language
   the other side names.

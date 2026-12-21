@@ -189,6 +189,18 @@ static void bridge_from_tg(const char *m)
     j_text(j_get(m, "message_id"), mid, sizeof mid);
     j_text(j_get(m, "date"), date, sizeof date);
     j_text(j_get(m, "text"), text, sizeof text);
+    /* A topic opened there: its folder at once, before anybody writes in
+     * it (a topic is only in a supergroup). */
+    const char *opened = j_get(m, "forum_topic_created");
+    if (opened) {
+        char thread[24] = "", tname[64] = "", x5o[16], folder[16];
+        j_text(j_get(m, "message_thread_id"), thread, sizeof thread);
+        j_text(j_get(opened, "name"), tname, sizeof tname);
+        if (thread[0] && starts(chat_id, "-100") &&
+            bridge_open(chat_id, type, title, x5o, sizeof x5o))
+            bridge_topic(chat_id, chat_id + 4, thread, tname, x5o, folder, sizeof folder);
+        return;
+    }
     if (!tg[0] || same(bot, "true") || !text[0]) return;
     char x5[16];
     if (!bridge_open(chat_id, type, title, x5, sizeof x5)) return;
@@ -395,6 +407,102 @@ static void bridge_post(post_t *p)
     bot__cpy(posted_q[k].chat, chat, sizeof posted_q[k].chat);
     bot__cpy(posted_q[k].pid, p->id ? p->id : "", sizeof posted_q[k].pid);
     if (http_get(url, posted_sent, (void *)(intptr_t)k) != 0) bot_log("telegram: no free slot to send");
+}
+
+/* The topics a group already had when she came. Telegram lists a group's
+ * topics to a person's account and never to a bot, so the XPRS app of
+ * somebody in the group, logged into Telegram there, says each topic that
+ * has no folder yet:
+ *
+ *   t:command d:<her> cmd:ztopic arg:TG<group>H<topic> m:<its name>
+ *
+ * The sender's Telegram account is the one linked with her, and Telegram
+ * has to say it is in the group: then the folder is made, as for a topic
+ * somebody writes in. */
+#define OFFER_MAX 8
+static struct { char chat[32]; char thread[24]; char name[64]; } offer_q[OFFER_MAX];
+static int offer_next;
+
+static void offer_checked(int status, const char *body, int len, void *ctx)
+{
+    (void)len;
+    int k = (int)(intptr_t)ctx;
+    if (k < 0 || k >= OFFER_MAX || !offer_q[k].chat[0]) return;
+    char st[24] = "";
+    const char *res = status == 200 ? j_get(body, "result") : 0;
+    j_text(res ? j_get(res, "status") : 0, st, sizeof st);
+    char x5[16], folder[16];
+    if (!same(st, "creator") && !same(st, "administrator") && !same(st, "member"))
+        bot_log("bridge: a topic was offered by somebody not in its group");
+    else if (bridge_of("chat", offer_q[k].chat, x5, sizeof x5) && !bridge_gone(offer_q[k].chat))
+        bridge_topic(offer_q[k].chat, offer_q[k].chat + 4, offer_q[k].thread,
+                     offer_q[k].name, x5, folder, sizeof folder);
+    offer_q[k].chat[0] = 0;
+}
+
+/* "cmd:ztopic": 1 when the command was this. */
+static int bridge_offer(cmd_t *c)
+{
+    if (!same(c->word, "ztopic")) return 0;
+    char num[24] = "", thread[24] = "";
+    const char *a = c->arg;
+    if (starts(a, "TG")) {
+        unsigned i = 2, n = 0;
+        while (a[i] >= '0' && a[i] <= '9' && n + 1 < sizeof num) num[n++] = a[i++];
+        num[n] = 0;
+        if (a[i] == 'H') {
+            i++;
+            n = 0;
+            while (a[i] >= '0' && a[i] <= '9' && n + 1 < sizeof thread) thread[n++] = a[i++];
+            thread[n] = 0;
+        }
+        if (a[i]) thread[0] = 0;
+    }
+    /* Topic 1 is General, which is the group itself. */
+    if (!num[0] || !thread[0] || same(thread, "1")) {
+        result(c, 400, "Name the topic as TG<group>H<topic>.");
+        return 1;
+    }
+    char chat[32] = "-100", x5[16];
+    append(chat, num, sizeof chat);
+    if (!bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) {
+        result(c, 404, "I do not bridge that group.");
+        return 1;
+    }
+    char p[96], rows[160], had[16] = "";
+    params2(p, sizeof p, chat, thread);
+    db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "folder", had, sizeof had);
+    if (had[0]) {
+        result(c, 200, "That topic has its folder already.");
+        return 1;
+    }
+    char tg[32], tu[TG_USER_MAX], x1[16];
+    if (!link_of("x1", c->from, tg, sizeof tg, tu, sizeof tu, x1, sizeof x1)) {
+        result(c, 403, "Link your Telegram account with me first: send me /link.");
+        return 1;
+    }
+    int k = offer_next;
+    offer_next = (offer_next + 1) % OFFER_MAX;
+    bot__cpy(offer_q[k].chat, chat, sizeof offer_q[k].chat);
+    bot__cpy(offer_q[k].thread, thread, sizeof offer_q[k].thread);
+    bot__cpy(offer_q[k].name, c->text ? c->text : "", sizeof offer_q[k].name);
+    static char url[400];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/getChatMember?chat_id=", sizeof url);
+    url_add(url, chat, sizeof url);
+    append(url, "&user_id=", sizeof url);
+    url_add(url, tg, sizeof url);
+    if (!token[0] || http_get(url, offer_checked, (void *)(intptr_t)k) != 0) {
+        offer_q[k].chat[0] = 0;
+        result(c, 429, "I am busy, ask again later.");
+        return 1;
+    }
+    result(c, 200, "Thanks, I will make its folder.");
+    return 1;
 }
 
 /* On XPRS: "/join X5..." asks her into one of her bridged groups. She

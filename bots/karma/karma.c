@@ -912,7 +912,10 @@ void on_message(msg_t *m)
     }
 }
 
-void on_command(cmd_t *c) { result(c, 404, "I prefer a chat: just write to me, or send /help."); }
+void on_command(cmd_t *c)
+{
+    if (bridge_offer(c)) return;
+    result(c, 404, "I prefer a chat: just write to me, or send /help."); }
 
 void every_minute(void)
 {
