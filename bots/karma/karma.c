@@ -638,6 +638,8 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
 /* Games, and the context a conversation is in (games.h). */
 #include "games.h"
 
+static int bridge_tg_topics(const char *reply, const char *tg, const char *text);
+
 static void on_telegram(const char *chat, const char *tg, const char *tguser, const char *text,
                         int lang)
 {
@@ -647,6 +649,11 @@ static void on_telegram(const char *chat, const char *tg, const char *tguser, co
     char who[40] = "t";
     append(who, tg, sizeof who);
     talk_t t = {chat, lang, 0};
+    /* The topics of a group she bridges, from somebody in it (bridge.h). */
+    if (starts(cmd, "/ztopics")) {
+        bridge_tg_topics(chat, tg, text);
+        return;
+    }
     if (games_take(who, &t, cmd)) return;
     char ttg[32], tu[TG_USER_MAX], tx[16];
     if (starts(cmd, "/start") && cmd[6] == ' ') {

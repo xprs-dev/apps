@@ -519,8 +519,12 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
   from the app of a person on the other network, checked there before it
   acts (Telegram `getChatMember` for the account linked with the sender).
   `cmd:ztopic arg:TG<group>H<topic> m:<title>`: a topic the bot could not
-  list itself gets its folder. Reuse the shape (queue, check, act on the
-  answer) for anything a bot must learn from a person's account.
+  list itself gets its folder. The same list also comes on Telegram, in
+  her private chat (`/ztopics <chat>` then `<topic> <name>` a line), where
+  Telegram names the sender and no XPRS link is needed. Both wait in the
+  `offered` table until `offer_check` hears the account is in the group.
+  Reuse the shape (keep, check, act on the answer) for anything a bot must
+  learn from a person's account.
 - `bots/karma/lang/<code>.json` + `gen_lang.py`: a script's words per
   language as a C table, English the fallback, picked from the language
   the other side names.

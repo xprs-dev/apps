@@ -18,6 +18,7 @@
  */
 
 static void bridge_post(post_t *p);
+static void bridge_offered_setup(void);
 
 static void bridge_setup(void)
 {
@@ -31,6 +32,7 @@ static void bridge_setup(void)
     /* What she said on Telegram from XPRS: which XPRS message each was,
      * so a reply to it there answers that message. */
     db_exec("CREATE TABLE IF NOT EXISTS posted(chat TEXT, msg TEXT, pid TEXT, PRIMARY KEY(chat, msg))", 0);
+    bridge_offered_setup();
     bridge_groups(bridge_post);
 }
 
@@ -410,34 +412,145 @@ static void bridge_post(post_t *p)
 }
 
 /* The topics a group already had when she came. Telegram lists a group's
- * topics to a person's account and never to a bot, so the XPRS app of
- * somebody in the group, logged into Telegram there, says each topic that
- * has no folder yet:
+ * topics to a person's account and never to a bot, so a person in the group
+ * hands them to her, from their own account, one of two ways:
  *
- *   t:command d:<her> cmd:ztopic arg:TG<group>H<topic> m:<its name>
+ *   on Telegram, in her private chat (Telegram says who sent it):
+ *     /ztopics <group chat id>
+ *     <topic id> <its name>
+ *     ...
+ *   on XPRS, from the app of somebody linked with her:
+ *     t:command d:<her> cmd:ztopic arg:TG<group>H<topic> m:<its name>
  *
- * The sender's Telegram account is the one linked with her, and Telegram
- * has to say it is in the group: then the folder is made, as for a topic
- * somebody writes in. */
+ * Either way the topics wait in "offered" until Telegram says that
+ * account is in the group; then each gets its folder, as a topic somebody
+ * writes in does. */
 #define OFFER_MAX 8
-static struct { char chat[32]; char thread[24]; char name[64]; } offer_q[OFFER_MAX];
+static struct { char chat[32]; char tg[32]; char reply[32]; } offer_q[OFFER_MAX];
 static int offer_next;
+
+static void bridge_offered_setup(void)
+{
+    db_exec("CREATE TABLE IF NOT EXISTS offered(chat TEXT, thread TEXT, name TEXT, tg TEXT, PRIMARY KEY(chat, thread))", 0);
+}
+
+/* Keep topic [thread] named [name] of [chat], said by Telegram account [tg]. */
+static void offer_keep(const char *chat, const char *thread, const char *name, const char *tg)
+{
+    char q[400];
+    q[0] = 0;
+    append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, name, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, tg, sizeof q); append(q, "\"]", sizeof q);
+    db_exec("INSERT OR REPLACE INTO offered(chat, thread, name, tg) VALUES(?,?,?,?)", q);
+}
 
 static void offer_checked(int status, const char *body, int len, void *ctx)
 {
     (void)len;
     int k = (int)(intptr_t)ctx;
     if (k < 0 || k >= OFFER_MAX || !offer_q[k].chat[0]) return;
-    char st[24] = "";
+    char st[24] = "", p[96];
     const char *res = status == 200 ? j_get(body, "result") : 0;
     j_text(res ? j_get(res, "status") : 0, st, sizeof st);
-    char x5[16], folder[16];
-    if (!same(st, "creator") && !same(st, "administrator") && !same(st, "member"))
-        bot_log("bridge: a topic was offered by somebody not in its group");
-    else if (bridge_of("chat", offer_q[k].chat, x5, sizeof x5) && !bridge_gone(offer_q[k].chat))
-        bridge_topic(offer_q[k].chat, offer_q[k].chat + 4, offer_q[k].thread,
-                     offer_q[k].name, x5, folder, sizeof folder);
+    params2(p, sizeof p, offer_q[k].chat, offer_q[k].tg);
+    int made = 0, in = same(st, "creator") || same(st, "administrator") || same(st, "member");
+    char x5[16];
+    if (!in) {
+        bot_log("bridge: topics offered by somebody not in their group");
+    } else if (bridge_of("chat", offer_q[k].chat, x5, sizeof x5) && !bridge_gone(offer_q[k].chat)) {
+        for (int i = 0; i < 100; i++) {
+            char rows[300], thread[24] = "", name[64] = "", folder[16];
+            db_query("SELECT thread, name FROM offered WHERE chat=? AND tg=? LIMIT 1", p, rows, sizeof rows);
+            json_get(rows, "thread", thread, sizeof thread);
+            json_get(rows, "name", name, sizeof name);
+            if (!thread[0]) break;
+            if (bridge_topic(offer_q[k].chat, offer_q[k].chat + 4, thread, name, x5, folder, sizeof folder)) made++;
+            char d[96];
+            params2(d, sizeof d, offer_q[k].chat, thread);
+            db_exec("DELETE FROM offered WHERE chat=? AND thread=?", d);
+        }
+    }
+    db_exec("DELETE FROM offered WHERE chat=? AND tg=?", p);
+    if (offer_q[k].reply[0]) {
+        char t[160];
+        if (!in) bot__cpy(t, "Telegram says you are not in that group, so I made no folders.", sizeof t);
+        else {
+            t[0] = 0;
+            append(t, "Done: ", sizeof t);
+            number(t, made, sizeof t);
+            append(t, made == 1 ? " folder made." : " folders made.", sizeof t);
+        }
+        tg_say_html(offer_q[k].reply, t, "");
+    }
     offer_q[k].chat[0] = 0;
+}
+
+/* Ask Telegram whether account [tg] is in [chat], then make the folders it
+ * offered. [reply]: her private chat with it, to say what was done, or "". */
+static int offer_check(const char *chat, const char *tg, const char *reply)
+{
+    int k = offer_next;
+    offer_next = (offer_next + 1) % OFFER_MAX;
+    bot__cpy(offer_q[k].chat, chat, sizeof offer_q[k].chat);
+    bot__cpy(offer_q[k].tg, tg, sizeof offer_q[k].tg);
+    bot__cpy(offer_q[k].reply, reply, sizeof offer_q[k].reply);
+    static char url[400];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/getChatMember?chat_id=", sizeof url);
+    url_add(url, chat, sizeof url);
+    append(url, "&user_id=", sizeof url);
+    url_add(url, tg, sizeof url);
+    if (!token[0] || http_get(url, offer_checked, (void *)(intptr_t)k) != 0) {
+        offer_q[k].chat[0] = 0;
+        return 0;
+    }
+    return 1;
+}
+
+/* Digits of [s] into [out]; the rest of [s] after them. */
+static const char *digits(const char *s, char *out, unsigned cap)
+{
+    unsigned n = 0;
+    while (*s >= '0' && *s <= '9' && n + 1 < cap) out[n++] = *s++;
+    out[n] = 0;
+    return s;
+}
+
+/* "/ztopics <chat>" and a topic a line, in her private chat on Telegram. */
+static int bridge_tg_topics(const char *reply, const char *tg, const char *text)
+{
+    const char *s = text + 8; /* past "/ztopics" */
+    while (*s == ' ') s++;
+    char chat[32] = "-", x5[16];
+    if (*s == '-') s++;
+    s = digits(s, chat + 1, sizeof chat - 1);
+    if (!starts(chat, "-100") || !bridge_of("chat", chat, x5, sizeof x5) || bridge_gone(chat)) {
+        tg_say_html(reply, "I do not bridge that group.", "");
+        return 1;
+    }
+    int n = 0;
+    while (*s) {
+        while (*s == '\n' || *s == '\r' || *s == ' ') s++;
+        char thread[24], name[64];
+        s = digits(s, thread, sizeof thread);
+        while (*s == ' ') s++;
+        unsigned k = 0;
+        while (*s && *s != '\n' && *s != '\r') {
+            if (k + 1 < sizeof name) name[k++] = *s;
+            s++;
+        }
+        name[k] = 0;
+        if (thread[0] && !same(thread, "1")) { offer_keep(chat, thread, name, tg); n++; }
+        else if (!thread[0]) while (*s && *s != '\n') s++;
+    }
+    if (!n) tg_say_html(reply, "Send /ztopics with the group and then one topic a line: its number and its name.", "");
+    else if (!offer_check(chat, tg, reply)) tg_say_html(reply, "I am busy, ask again later.", "");
+    return 1;
 }
 
 /* "cmd:ztopic": 1 when the command was this. */
@@ -447,16 +560,9 @@ static int bridge_offer(cmd_t *c)
     char num[24] = "", thread[24] = "";
     const char *a = c->arg;
     if (starts(a, "TG")) {
-        unsigned i = 2, n = 0;
-        while (a[i] >= '0' && a[i] <= '9' && n + 1 < sizeof num) num[n++] = a[i++];
-        num[n] = 0;
-        if (a[i] == 'H') {
-            i++;
-            n = 0;
-            while (a[i] >= '0' && a[i] <= '9' && n + 1 < sizeof thread) thread[n++] = a[i++];
-            thread[n] = 0;
-        }
-        if (a[i]) thread[0] = 0;
+        const char *r = digits(a + 2, num, sizeof num);
+        if (*r == 'H') r = digits(r + 1, thread, sizeof thread);
+        if (*r) thread[0] = 0;
     }
     /* Topic 1 is General, which is the group itself. */
     if (!num[0] || !thread[0] || same(thread, "1")) {
@@ -482,22 +588,8 @@ static int bridge_offer(cmd_t *c)
         result(c, 403, "Link your Telegram account with me first: send me /link.");
         return 1;
     }
-    int k = offer_next;
-    offer_next = (offer_next + 1) % OFFER_MAX;
-    bot__cpy(offer_q[k].chat, chat, sizeof offer_q[k].chat);
-    bot__cpy(offer_q[k].thread, thread, sizeof offer_q[k].thread);
-    bot__cpy(offer_q[k].name, c->text ? c->text : "", sizeof offer_q[k].name);
-    static char url[400];
-    url[0] = 0;
-    append(url, api, sizeof url);
-    append(url, "/bot", sizeof url);
-    append(url, token, sizeof url);
-    append(url, "/getChatMember?chat_id=", sizeof url);
-    url_add(url, chat, sizeof url);
-    append(url, "&user_id=", sizeof url);
-    url_add(url, tg, sizeof url);
-    if (!token[0] || http_get(url, offer_checked, (void *)(intptr_t)k) != 0) {
-        offer_q[k].chat[0] = 0;
+    offer_keep(chat, thread, c->text ? c->text : "", tg);
+    if (!offer_check(chat, tg, "")) {
         result(c, 429, "I am busy, ask again later.");
         return 1;
     }
