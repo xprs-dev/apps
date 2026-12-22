@@ -979,7 +979,8 @@ static void fetch_next(void)
  * Telegram check. A number may name its author, "<number>:<account>", for
  * somebody who hides their account in forwards. A line "name <chat> <topic>
  * <its name>" says what a topic is called now ("rename ..." even when it is
- * the name kept); "remake ..." makes its folder again. Taken once, then cleared. */
+ * the name kept); "remake ..." makes its folder again; "add <X5> <callsign>"
+ * lets somebody into a group she runs. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
     static char list[16384];
@@ -994,6 +995,27 @@ static void bridge_owner_sync(void)
          * old one out of the group and no longer the topic (a folder whose
          * founding was lost can be read by nobody). */
         /* "rename ...": said again even when the name is the one kept. */
+        /* "add <X5> <callsign>": somebody let into a group she runs, as a
+         * linked Telegram sender is (bridge_add). */
+        if (starts(s, "add ")) {
+            char g[16] = "", who[16] = "";
+            unsigned k = 0;
+            s += 4;
+            while (*s == ' ') s++;
+            while (*s && *s != ' ' && *s != '\n' && k + 1 < sizeof g) g[k++] = *s++;
+            g[k] = 0;
+            while (*s == ' ') s++;
+            k = 0;
+            while (*s && *s != ' ' && *s != '\n' && *s != '\r' && k + 1 < sizeof who) who[k++] = *s++;
+            who[k] = 0;
+            while (*s && *s != '\n') s++;
+            char l[64] = "bridge: ";
+            append(l, who, sizeof l);
+            append(l, g[0] && who[0] && bridge_add(g, who) ? " let into " : " not let into ", sizeof l);
+            append(l, g, sizeof l);
+            bot_log(l);
+            continue;
+        }
         int remake = starts(s, "remake ");
         int again = starts(s, "rename ");
         if (remake || again || starts(s, "name ")) {
