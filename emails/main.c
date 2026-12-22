@@ -283,6 +283,7 @@ static const char *folder_title(const char *f)
     if (eq(f, "inbox")) return "Inbox";
     if (eq(f, "sent")) return "Sent";
     if (eq(f, "outbox")) return "Outbox";
+    if (eq(f, "drafts")) return "Drafts";
     if (eq(f, "spam")) return "Spam";
     if (eq(f, "trash")) return "Trash";
     return strncmp(f, "f:", 2) == 0 ? f + 2 : f;
@@ -293,6 +294,7 @@ static const char *folder_icon(const char *f)
     if (eq(f, "inbox")) return "inbox";
     if (eq(f, "sent")) return "sent";
     if (eq(f, "outbox")) return "outbox";
+    if (eq(f, "drafts")) return "edit";
     if (eq(f, "spam")) return "spam";
     if (eq(f, "trash")) return "delete";
     return "folder";
@@ -370,7 +372,8 @@ static int is_ours(const char *o, const char *e)
     sb_t me = {0}, f = {0};
     get_s(o, e, "me", &me);
     get_s(o, e, "folder", &f);
-    int out = me.n > 0 || eq(sb_str(&f), "sent") || eq(sb_str(&f), "outbox");
+    int out = me.n > 0 || eq(sb_str(&f), "sent") ||
+              eq(sb_str(&f), "outbox") || eq(sb_str(&f), "drafts");
     sb_free(&me);
     sb_free(&f);
     return out;
@@ -502,7 +505,7 @@ static long long unread_in(const sb_t *counts, const char *folder)
     return n;
 }
 
-static const char *FIXED[] = {"inbox", "sent", "outbox", "spam", "trash"};
+static const char *FIXED[] = {"inbox", "drafts", "sent", "outbox", "spam", "trash"};
 
 static void draw_menu(void)
 {
@@ -793,8 +796,8 @@ static void open_mail(const char *id)
     cpy(g_sel, id, sizeof g_sel);
     sb_t folder = {0};
     column(id, "folder", &folder);
-    if (eq(sb_str(&folder), "outbox")) {
-        /* Not sent yet: it opens to be sent again. */
+    if (eq(sb_str(&folder), "outbox") || eq(sb_str(&folder), "drafts")) {
+        /* Not sent yet: it opens to be written on and sent. */
         sb_free(&folder);
         open_outbox(id);
         return;
@@ -1006,7 +1009,7 @@ static void known_addresses(void)
 
 static void open_write(const char *to, const char *subject, const char *body)
 {
-    const char *title = g_write_from_mail ? "Reply" : g_outbox_id[0] ? "Send again" : "New message";
+    const char *title = g_write_from_mail ? "Reply" : g_outbox_id[0] ? "Edit message" : "New message";
     sb_t st = {0}, addr = {0};
     bridge_state(&st);
     const char *o = sb_str(&st), *e = o + st.n;
@@ -1085,6 +1088,34 @@ static void keep_out(const char *id, const char *folder, const char *to,
     sb_free(&me);
 }
 
+/* A name of our own for a mail that has none yet. */
+static void own_id(char *out, unsigned max)
+{
+    sb_t t = {0};
+    sb_puts(&t, "o");
+    put_num(&t, (long long)hal_time_ms());
+    cpy(out, sb_str(&t), max);
+    sb_free(&t);
+}
+
+/* The Write screen is left without sending: what was written is kept in
+ * Drafts, under the name it was opened by. Nothing written, nothing kept;
+ * an Outbox mail or a draft emptied by its writer stays as it was. */
+static void keep_draft(void)
+{
+    static char to[128], subject[200], body[64 * 1024];
+    field(g_msg, "c_to", to, sizeof to);
+    field(g_msg, "c_subject", subject, sizeof subject);
+    field(g_msg, "c_body", body, sizeof body);
+    /* A reply opened and left has its address and subject from us. */
+    if (g_write_from_mail ? !body[0] : (!to[0] && !subject[0] && !body[0])) return;
+    char id[24];
+    if (g_outbox_id[0]) cpy(id, g_outbox_id, sizeof id);
+    else own_id(id, sizeof id);
+    keep_out(id, "drafts", to, subject, body);
+    snack("Saved in Drafts.");
+}
+
 static void send_mail(void)
 {
     /* The text is a mail now, kept as a file: no packet limit. */
@@ -1128,19 +1159,15 @@ static void send_mail(void)
         /* Kept to send later: sending is off or the server is not known. */
         char oid[24];
         if (g_outbox_id[0]) cpy(oid, g_outbox_id, sizeof oid);
-        else {
-            sb_t t = {0};
-            sb_puts(&t, "o");
-            put_num(&t, (long long)hal_time_ms());
-            cpy(oid, sb_str(&t), sizeof oid);
-            sb_free(&t);
-        }
+        else own_id(oid, sizeof oid);
         keep_out(oid, "outbox", to, subject, body);
         snack("Not sent: sending is off or the server is not reachable. Kept in Outbox.");
     } else {
         if (g_outbox_id[0]) set_one("DELETE FROM mail WHERE id = ?", g_outbox_id);
         keep_out(id[0] ? id : to, "sent", to, subject, body);
-        snack(r == 4 ? "Sent. It leaves when the server key is known." : "Sent.");
+        /* What is true now: it is written and signed; the server collects it
+         * when it is in reach, and says so if it cannot be delivered. */
+        snack("Message queued for delivery.");
     }
     g_outbox_id[0] = 0;
     say_z("{\"type\":\"ui.screen.close\"}");
@@ -1166,8 +1193,8 @@ static void reply(void)
 
 static void folder_row(sb_t *b, int *first, const char *id, const sb_t *counts, int custom)
 {
-    /* Moving: not to the Outbox, and not where the mail already is. */
-    if (g_move && (eq(id, "outbox") || eq(id, g_folder))) return;
+    /* Moving: not to the Outbox or Drafts, and not where the mail already is. */
+    if (g_move && (eq(id, "outbox") || eq(id, "drafts") || eq(id, g_folder))) return;
     if (!*first) sb_putc(b, ',');
     *first = 0;
     sb_puts(b, "{\"id\":");
@@ -1419,6 +1446,7 @@ static void on_command(void)
     char id[64];
 
     if (eq(cmd, "screen_closed") || eq(cmd, "back")) {
+        if (g_screen == SC_WRITE) { keep_draft(); }
         if (eq(cmd, "back")) say_z("{\"type\":\"ui.screen.close\"}");
         if (g_screen == SC_WRITE && g_write_from_mail && g_sel[0]) { g_write_from_mail = 0; open_mail(g_sel); return; }
         if (g_screen == SC_FOLDERS && g_move && g_sel[0]) { g_move = 0; open_mail(g_sel); return; }
