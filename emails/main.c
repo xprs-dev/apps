@@ -22,6 +22,9 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_json.h"
 
+/* The longest text the Write screen sends; more is refused, never cut. */
+#define BODY_MAX (64 * 1024)
+
 /* ── small helpers ─────────────────────────────────────────────────── */
 
 static int eq(const char *a, const char *b) { return strcmp(a, b) == 0; }
@@ -81,14 +84,20 @@ static int get_b(const char *o, const char *e, const char *k)
 
 /* A command's field value (what the person typed), cut at [cap]. The host
  * sends {"command":..,"fields":{name: value, ...}}. */
-static void field(const char *msg, const char *name, char *out, size_t cap)
+/* The field [name] into [out]; 0 when it did not fit (and was cut). */
+static int field(const char *msg, const char *name, char *out, size_t cap)
 {
+    int whole = 1;
     sb_t t = {0};
     const char *e = msg + strlen(msg);
     const char *f = j_get(msg, e, "fields");
     out[0] = 0;
-    if (get_s(f ? f : msg, e, name, &t)) cpy(out, sb_str(&t), cap);
+    if (get_s(f ? f : msg, e, name, &t)) {
+        whole = t.n < cap;
+        cpy(out, sb_str(&t), cap);
+    }
     sb_free(&t);
+    return whole;
 }
 
 static void snack(const char *text)
@@ -396,13 +405,13 @@ static void draw_list(void)
         }
         sb_free(&like);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole FROM mail"
                  " WHERE peer LIKE ? OR subject LIKE ? OR body LIKE ?"
                  " ORDER BY ts DESC LIMIT 300", &p, &rows);
     } else {
         sb_jsonz(&p, g_folder);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole FROM mail"
                  " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
     }
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
@@ -813,6 +822,8 @@ static void open_mail(const char *id)
 }
 
 /* The full mail, asked of the core. */
+static void on_email_event(void);
+
 static void download(void)
 {
     sb_t file = {0}, gw = {0}, size = {0}, b = {0};
@@ -830,6 +841,8 @@ static void download(void)
     sb_puts(&b, size.n ? sb_str(&size) : "0");
     sb_putc(&b, '}');
     hal_email(sb_str(&b), (uint32_t)b.n, 0, 0);
+    /* Already on this device: no event will say so. */
+    on_email_event();
     draw_mail();
 done:
     sb_free(&file);
@@ -899,8 +912,36 @@ static void ask_state(const char *op, const char *file, sb_t *out)
 }
 
 /* core.email: something asked for moved. */
+/* Mails the core could not send go back to the Outbox, and say why. */
+static void take_unsent(void)
+{
+    sb_t got = {0}, id = {0}, why = {0};
+    ask_state("unsent", "", &got);
+    const char *it = sb_str(&got), *e = it + got.n, *o;
+    int n = 0;
+    while ((o = next_obj(&it, e)) != 0) {
+        if (!get_s(o, e, "id", &id) || !id.n) continue;
+        get_s(o, e, "why", &why);
+        set_one("UPDATE mail SET folder = 'outbox' WHERE id = ?", sb_str(&id));
+        n++;
+    }
+    if (n) {
+        sb_t s = {0};
+        sb_puts(&s, "A message was not sent and is in the Outbox: ");
+        sb_puts(&s, sb_str(&why));
+        sb_putc(&s, '.');
+        snack(sb_str(&s));
+        sb_free(&s);
+        if (g_screen == SC_LIST) draw_list();
+    }
+    sb_free(&got);
+    sb_free(&id);
+    sb_free(&why);
+}
+
 static void on_email_event(void)
 {
+    take_unsent();
     sb_t st = {0}, s = {0};
     if (g_fetching[0]) {
         ask_state("mail", g_fetching, &st);
@@ -951,7 +992,6 @@ static void on_email_event(void)
             snack("The file could not be opened. Try again later.");
         }
     }
-    if (!g_fetching[0] && !g_att_file[0]) watch(0);
     if (g_screen == SC_MAIL) draw_mail();
     sb_free(&st);
     sb_free(&s);
@@ -1103,7 +1143,7 @@ static void own_id(char *out, unsigned max)
  * an Outbox mail or a draft emptied by its writer stays as it was. */
 static void keep_draft(void)
 {
-    static char to[128], subject[200], body[64 * 1024];
+    static char to[128], subject[400], body[BODY_MAX];
     field(g_msg, "c_to", to, sizeof to);
     field(g_msg, "c_subject", subject, sizeof subject);
     field(g_msg, "c_body", body, sizeof body);
@@ -1119,10 +1159,10 @@ static void keep_draft(void)
 static void send_mail(void)
 {
     /* The text is a mail now, kept as a file: no packet limit. */
-    static char to[128], subject[200], body[64 * 1024];
-    field(g_msg, "c_to", to, sizeof to);
-    field(g_msg, "c_subject", subject, sizeof subject);
-    field(g_msg, "c_body", body, sizeof body);
+    static char to[128], subject[400], body[BODY_MAX];
+    if (!field(g_msg, "c_to", to, sizeof to)) { snack("The address is too long."); return; }
+    if (!field(g_msg, "c_subject", subject, sizeof subject)) { snack("The subject is too long."); return; }
+    if (!field(g_msg, "c_body", body, sizeof body)) { snack("The message is too long. The limit is 64 KB of text."); return; }
     /* An address is written in lower case (XPRS.md 3.2) and has no spaces:
      * a phone keyboard puts one after a dot ("maria. lopes@..."). */
     {
@@ -1568,6 +1608,10 @@ void module_init(void)
     static const char t[] = "xprs.message";
     hal_event_subscribe(t, sizeof t - 1);
     show_list();
+    if (hal_ui_attached()) {
+        watch(1);
+        take_unsent();
+    }
 }
 
 void module_tick(void) {}
