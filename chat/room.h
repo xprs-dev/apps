@@ -16,6 +16,9 @@
  */
 #ifndef CHAT_ROOM_H
 #define CHAT_ROOM_H
+/* A room's title: a folder reads "Group › Folder", each name up to 64
+ * bytes (XPRS.md 4.3 name). */
+#define ROOM_TITLE_MAX 160
 
 /* How big one message can be, everywhere in this wapp. A message is at most
  * nine parts of one packet each (XPRS.md 6.6), so its words run to about

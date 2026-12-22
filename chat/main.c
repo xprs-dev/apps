@@ -175,11 +175,11 @@ static void pics_say(void) {
  * answer over and this wapp only renders it and refuses to compose where it
  * has no standing. It does NOT create a room per group: a room appears when
  * somebody speaks in it or the user opens it. */
-#define XGROUP_MAX 48
+#define XGROUP_MAX 160
 /* `parent`: the group that lists this one as a folder (10.2), "" for a root.
  * The tree is the core's answer (hal_xprs_groups), five levels and no cycles
  * already applied; this wapp only draws it. */
-static struct { char call[8]; char nick[24]; char role[8]; char parent[8]; char tg[24]; int pub; int mod_offer; int closed; } g_xgroup[XGROUP_MAX];
+static struct { char call[8]; char nick[72]; char role[8]; char parent[8]; char tg[24]; int pub; int mod_offer; int closed; } g_xgroup[XGROUP_MAX];
 static void members_state_action(char *o, unsigned sz);
 static int g_rank_open;
 static void rank_publish(void);
@@ -428,7 +428,7 @@ static void join_offer(const char *call, int force) {
   if (slot >= 0) s_cpy(g_join_asked[slot], call, sizeof(g_join_asked[slot]));
   char id[10] = "#"; s_cat(id, call, sizeof(id));
   /* Its name may not have arrived yet; the callsign alone is still a name. */
-  char t[48]; room_title(id, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(id, t, sizeof(t));
   /* Folders below it that we were offered too: one answer joins them all,
    * and the prompt says so, because consent is to what was named. */
   int folders = 0;
@@ -482,7 +482,7 @@ static void mod_offer(const char *call, int admin) {
   }
   if (slot >= 0) s_cpy(g_mod_asked[slot], call, sizeof(g_mod_asked[slot]));
   char id[10] = "#"; s_cat(id, call, sizeof(id));
-  char t[48]; room_title(id, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(id, t, sizeof(t));
   char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"";
   s_cat(m, admin ? "xgadm:" : "xgmod:", sizeof(m));
   jesc(m, sizeof(m), id);
@@ -510,7 +510,7 @@ static void xgroup_room(const char *id, const char *t) {
 static void sysnote(const char *room, const char *text);
 static void group_join(const char *gid);
 static void xgroups_refresh(void) {
-  static char gb[12288];
+  static char gb[49152];
   int ask = 0, let_in = 0;
   int n = hal_xprs_groups(gb, sizeof(gb) - 1);
   if (n <= 0 || n >= (int)sizeof(gb)) return;
@@ -571,7 +571,7 @@ static void xgroups_refresh(void) {
      * stranger's group is not ours to open: an existing room learns its name,
      * but none is created. */
     char id[10] = "#"; s_cat(id, g_xgroup[k].call, sizeof(id));
-    char t[48]; room_title(id, t, sizeof(t));
+    char t[ROOM_TITLE_MAX]; room_title(id, t, sizeof(t));
     /* room_ensure only writes the row, so a NEW room is drawn on the rail
      * here; an existing one is renamed when the group's name arrives after
      * the room was made (room_set_title redraws only on a change). */
@@ -636,7 +636,7 @@ static int admit(const char *room, const char *mid, const char *dir,
                  const char *via, const char *auth, int enc, uint64_t ts,
                  const char *rid, const char *status, int replay, int obf,
                  const char *path) {
-  char title[48]; room_title(room, title, sizeof(title));
+  char title[ROOM_TITLE_MAX]; room_title(room, title, sizeof(title));
   room_msg_t m = { room, title, mid, dir, sender, body, parent, via, auth,
                    rid, status, ts, enc, obf, 0, replay, 0 };
   m.path = path;
@@ -672,7 +672,7 @@ static void group_refused(const char *gid, const char *text) {
   /* Of the whole group, never of one folder: one request, one answer, and
    * the admin's yes lets them into every folder too (invite_into). */
   char top[10] = "#"; s_cat(top, xgroup_root(gid + 1), sizeof(top));
-  char t[48]; room_title(top, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(top, t, sizeof(t));
   char m[900] = "{\"type\":\"ui.prompt\",\"id\":\"xgask:";
   jesc(m, sizeof(m), top);
   s_cat(m, "\",\"title\":\"", sizeof(m));
@@ -1323,7 +1323,7 @@ static void on_core_packet(const char *topic, const char *row) {
   if (!room && carried[8] && s_eq(bearer, "telegram") && to[0] == 'X' && to[1] == '5') {
     s_cpy(rbuf, "#", sizeof(rbuf)); s_cat(rbuf, to, sizeof(rbuf)); upcase(rbuf);
     if (xgroup_is(rbuf) && room_renderable(rbuf)) {
-      char title[48]; room_title(rbuf, title, sizeof(title));
+      char title[ROOM_TITLE_MAX]; room_title(rbuf, title, sizeof(title));
       room_ensure(rbuf, title);
       open_group_follow(rbuf, 1);
       room = room_known(rbuf) ? rbuf : 0;
@@ -1880,7 +1880,7 @@ static void push_members_page(int offset, int header, int reset) {
   s_cat(o, ",\"total\":", sz);
   { char nb[12]; u_lltoa((unsigned long long)total, nb); s_cat(o, nb, sz); }
   if (header) {
-    char t[48]; room_title(g_mp_gid, t, sizeof(t));
+    char t[ROOM_TITLE_MAX]; room_title(g_mp_gid, t, sizeof(t));
     s_cat(o, ",\"title\":\"", sz); jesc(o, sz, t); s_cat(o, "\"", sz);
     char sub[48] = ""; char nb[12];
     u_lltoa((unsigned long long)n_all, nb); s_cat(sub, nb, sizeof(sub));
@@ -1993,7 +1993,7 @@ static void folder_ask(const char *gid) {
   jesc(pm, sizeof(pm), wtr("prompt.create", "Create"));
   s_cat(pm, "\",\"input\":{\"hint\":\"", sizeof(pm));
   jesc(pm, sizeof(pm), wtr("prompt.folder_name_hint", "folder name"));
-  s_cat(pm, "\",\"max\":24}}", sizeof(pm));
+  s_cat(pm, "\",\"max\":50}}", sizeof(pm));
   hal_msg_send(pm, s_len(pm));
 }
 
@@ -2018,7 +2018,7 @@ static void rename_ask(const char *gid) {
   jesc(pm, sizeof(pm), wtr("prompt.group_name_hint", "group name"));
   s_cat(pm, "\",\"value\":\"", sizeof(pm));
   if (k >= 0) jesc(pm, sizeof(pm), g_xgroup[k].nick);
-  s_cat(pm, "\",\"max\":24}}", sizeof(pm));
+  s_cat(pm, "\",\"max\":50}}", sizeof(pm));
   hal_msg_send(pm, s_len(pm));
 }
 
@@ -2052,7 +2052,7 @@ static void newgroup_members_ask(void) {
     s_cat(pm, "\",\"value\":false}", sizeof(pm));
     s_cat(pm, ",\"input\":{\"hint\":\"", sizeof(pm));
     jesc(pm, sizeof(pm), wtr("prompt.group_name_hint", "group name"));
-    s_cat(pm, "\",\"max\":24}}", sizeof(pm));
+    s_cat(pm, "\",\"max\":50}}", sizeof(pm));
     hal_msg_send(pm, s_len(pm));
   }
 
@@ -2238,7 +2238,7 @@ static void opengroup_open(const char *typed) {
     notify("warning", wtr("msg.og_bad_name", "A group's name is letters and digits, up to 16"));
     return;
   }
-  char title[48]; room_title(gid, title, sizeof(title));
+  char title[ROOM_TITLE_MAX]; room_title(gid, title, sizeof(title));
   open_group_follow(gid, 1);
   room_start(gid, title);
 }
@@ -2301,7 +2301,7 @@ static void tgpage_push(void) {
       if (g_xgroup[i].tg[0] && s_eq(g_xgroup[i].tg, g_tp_id)) m = i;
     if (m >= 0) {
       char go[16] = "open:#"; s_cat(go, g_xgroup[m].call, sizeof(go));
-      char sub[48]; s_cpy(sub, g_xgroup[m].call, sizeof(sub));
+      char sub[96]; s_cpy(sub, g_xgroup[m].call, sizeof(sub));
       if (g_xgroup[m].nick[0]) { s_cat(sub, " - ", sizeof(sub)); s_cat(sub, g_xgroup[m].nick, sizeof(sub)); }
       tp_row(rows, sizeof(rows), &n, go, wtr("label.xprs_group", "XPRS group"), sub, "link");
     } else {
@@ -2334,7 +2334,7 @@ static void tgpage_push(void) {
   static char o[6144]; const unsigned sz = sizeof(o);
   s_cpy(o, "{\"type\":\"ui.members.set\",\"field\":\"members\",\"offset\":0,\"reset\":true,\"total\":", sz);
   { char nb[12]; u_lltoa((unsigned long long)n, nb); s_cat(o, nb, sz); }
-  char t[96]; room_title(g_tp_id, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(g_tp_id, t, sizeof(t));
   /* Its name on Telegram, as the bridge knows it (the room may only have
    * its address yet). A topic's page says "Group - Topic". */
   { char nm[64] = "";
@@ -2406,7 +2406,7 @@ static void group_create(const char *nick, int private_) {
   if (private_) hal_xprs_group_private(call, s_len(call), 1);
   xgroups_refresh();
   char id[10] = "#"; s_cat(id, call, sizeof(id));
-  char title[48]; room_title(id, title, sizeof(title));
+  char title[ROOM_TITLE_MAX]; room_title(id, title, sizeof(title));
   room_start(id, title);
   push_group_members(id);
   notify("info", wtr("msg.group_created", "Group created"));
@@ -2452,7 +2452,7 @@ static void folder_create(const char *gid, const char *nick) {
   folder_offer_members(gid, call);
   xgroups_refresh();
   char id[10] = "#"; s_cat(id, call, sizeof(id));
-  char title[48]; room_title(id, title, sizeof(title));
+  char title[ROOM_TITLE_MAX]; room_title(id, title, sizeof(title));
   room_start(id, title);
   push_group_members(id);
   notify("info", wtr("msg.folder_created", "Folder created"));
@@ -2512,7 +2512,7 @@ static void group_join(const char *gid) {
    * top of the chat list, where somebody new to the app will look. */
   room_bump(gid); room_rail();
   if (s_eq(room_open_id(), gid)) push_group_members(gid);
-  char t[48]; room_title(gid, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(gid, t, sizeof(t));
   char m[80] = "Joined "; s_cat(m, t, sizeof(m));
   notify("info", m);
 }
@@ -2679,7 +2679,7 @@ static void remove_ask(const char *arg) {
   if (n >= sizeof(gid)) return;
   for (unsigned i = 0; i < n; i++) gid[i] = arg[i];
   gid[n] = 0;
-  char t[48]; room_title(gid, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(gid, t, sizeof(t));
   char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"xgrm:";
   jesc(m, sizeof(m), arg);
   s_cat(m, "\",\"title\":\"", sizeof(m));
@@ -2751,7 +2751,7 @@ static void group_link(const char *gid, char *out, unsigned osz) {
 static void share_link(const char *gid) {
   if (!gid[0]) return;
   char link[96]; group_link(gid, link, sizeof(link));
-  char t[48]; room_title(gid, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(gid, t, sizeof(t));
   char m[700] = "{\"type\":\"ui.prompt\",\"id\":\"xgshare:";
   jesc(m, sizeof(m), gid);
   s_cat(m, "\",\"title\":\"", sizeof(m));
@@ -2769,7 +2769,7 @@ static void share_link(const char *gid) {
   hal_msg_send(m, s_len(m));
 }
 static void leave_ask(const char *gid) {
-  char t[48]; room_title(gid, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(gid, t, sizeof(t));
   char m[600] = "{\"type\":\"ui.prompt\",\"id\":\"xgleave:";
   jesc(m, sizeof(m), gid);
   s_cat(m, "\",\"title\":\"", sizeof(m));
@@ -2796,7 +2796,7 @@ static void group_leave(const char *gid) {
       char fid[10] = "#"; s_cat(fid, g_xgroup[i].call, sizeof(fid));
       room_delete(fid);
     }
-  char t[48]; room_title(gid, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(gid, t, sizeof(t));
   room_delete(gid);
   screen_close();
   xgroups_refresh();
@@ -2921,7 +2921,7 @@ static void go_tap(const char *buf, const char *key) {
   /* A Telegram group an XPRS group states is that group's room. */
   { const char *f = tg_fold(target, gid, sizeof(gid)); if (f) target = f; }
   if (!room_renderable(target)) return;
-  char title[48]; room_title(target, title, sizeof(title));
+  char title[ROOM_TITLE_MAX]; room_title(target, title, sizeof(title));
   open_group_follow(target, 1);
   room_start(target, title);
   bridge_cue(target);
@@ -2976,7 +2976,7 @@ static void foreign_prune(void) {
  * took it for a silent peer. Opening such a room says so and offers the
  * undo where it is needed (the profile page is the only other place). */
 void blocked_offer(const char *room) {
-  char t[48]; room_title(room, t, sizeof(t));
+  char t[ROOM_TITLE_MAX]; room_title(room, t, sizeof(t));
   char pm[600] = "{\"type\":\"ui.prompt\",\"id\":\"unblk:";
   jesc(pm, sizeof(pm), room);
   s_cat(pm, "\",\"title\":\"", sizeof(pm));
@@ -3321,7 +3321,7 @@ void module_handle_event(void) {
     if (id[0]) {
       int on = room_set_notify(id, !room_notifies(id));
       if (on >= 0) {
-        char name[96]; room_title(id, name, sizeof(name));
+        char name[ROOM_TITLE_MAX]; room_title(id, name, sizeof(name));
         char m[200];
         s_cpy(m, on ? wtr("msg.notify_on", "Notifications on for ") : wtr("msg.notify_off", "Notifications off for "), sizeof(m));
         s_cat(m, name, sizeof(m));
@@ -3423,7 +3423,7 @@ void module_handle_event(void) {
     if (s_eq(id, "none")) return;
     /* A conversation the page names (a topic, the mapped group): open it. */
     if (s_pre(id, "open:") && room_renderable(id + 5)) {
-      char title[48]; room_title(id + 5, title, sizeof(title));
+      char title[ROOM_TITLE_MAX]; room_title(id + 5, title, sizeof(title));
       room_start(id + 5, title);
       bridge_cue(id + 5);
       screen_close();
@@ -3441,7 +3441,7 @@ void module_handle_event(void) {
        * just talks to them. */
       if (xgroup_is(g_mp_gid) && xgroup_can_moderate(g_mp_gid + 1)) member_menu(id + 3);
       else {
-        char title[48]; room_title(id + 3, title, sizeof(title));
+        char title[ROOM_TITLE_MAX]; room_title(id + 3, title, sizeof(title));
         room_start(id + 3, title);
         screen_close();
       }
@@ -3571,7 +3571,7 @@ void module_handle_event(void) {
       else if (s_eq(val, "msg")) {
         const char *call = s_find(pid + 6, "|");
         if (call && room_renderable(call + 1)) {
-          char title[48]; room_title(call + 1, title, sizeof(title));
+          char title[ROOM_TITLE_MAX]; room_title(call + 1, title, sizeof(title));
           room_start(call + 1, title);
           screen_close();
         }
@@ -3605,15 +3605,15 @@ void module_handle_event(void) {
     }
     else if (s_pre(pid, "xgleave:")) group_leave(pid + 8);
     else if (s_eq(pid, "xgnew:")) {
-      char nick[64] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
+      char nick[160] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
       group_create(nick, jbool(buf, "prompt_toggle"));
     }
     else if (s_pre(pid, "xgfold:")) {
-      char nick[64] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
+      char nick[160] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
       folder_create(pid + 7, nick);
     }
     else if (s_pre(pid, "xgren:")) {
-      char nick[64] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
+      char nick[160] = ""; jstr(buf, "prompt_input", nick, sizeof(nick));
       group_rename(pid + 6, nick);
     }
     else if (s_pre(pid, "xrpw:")) {

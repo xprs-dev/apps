@@ -298,7 +298,7 @@ static void emit_upsert(const char *id, int bump, int select) {
   if (db_query(g_idx, "SELECT title,unread,plain,last_line,activity_ts,kids_ts,kids_line," NOTIFY_ON " AS ntf "
                       "FROM rooms WHERE id=? LIMIT 1",
                pj_done(&p), row, sizeof(row)) <= 0) return;
-  char title[80], last[140], own[140];
+  char title[ROOM_TITLE_MAX], last[140], own[140];
   jstr(row, "title", title, sizeof(title));
   jstr(row, "last_line", last, sizeof(last));
   /* A conversation with folders reads, on the list, as its newest folder
@@ -826,7 +826,7 @@ void room_rail(void) {
   if (n > 0) {
     const char *cur = g_q; char row[400];
     while (next_object(&cur, row, sizeof(row))) {
-      char id[48], title[80];
+      char id[48], title[ROOM_TITLE_MAX];
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       if (!g_local_on && s_eq(id, LOCAL)) continue;
@@ -919,9 +919,9 @@ void room_search_section(const char *q, char *out, unsigned cap) {
   const char *head[2] = { wtr("label.groups", "Groups"), wtr("label.chats", "Chats") };
   static const char *tab[2] = { "Groups", "People" };
   for (int pass = 0; pass < 2; pass++) {
-    const char *cur = g_q; char row[200]; int any = 0;
+    const char *cur = g_q; char row[400]; int any = 0;
     while (next_object(&cur, row, sizeof(row))) {
-      char id[48], title[80];
+      char id[48], title[ROOM_TITLE_MAX];
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       if (!id[0] || (!g_local_on && s_eq(id, LOCAL))) continue;
@@ -960,12 +960,12 @@ void room_search_messages(const char *q, char *out, unsigned cap) {
   if (!q[0] || !q[1] || !q[2] || g_idx < 0) return;
   char like[48];
   if (!search_like(q, like, sizeof(like), 1)) return;
-  static char rid[ROOM_H_MAX][48], rtitle[ROOM_H_MAX][80];
+  static char rid[ROOM_H_MAX][48], rtitle[ROOM_H_MAX][ROOM_TITLE_MAX];
   int rooms = 0;
   { int n = db_query(g_idx, "SELECT id,title FROM rooms WHERE closed=0 "
                             "ORDER BY activity_ts DESC LIMIT 8", 0, g_q, sizeof(g_q));
     if (n <= 0) return;
-    const char *cur = g_q; char row[200];
+    const char *cur = g_q; char row[400];
     while (rooms < ROOM_H_MAX && next_object(&cur, row, sizeof(row))) {
       jstr(row, "id", rid[rooms], sizeof(rid[0]));
       jstr(row, "title", rtitle[rooms], sizeof(rtitle[0]));
@@ -2211,9 +2211,9 @@ void room_archived_publish(void) {
                    0, g_q, sizeof(g_q));
   if (n > 0) {
     s_cat(o, "{\"title\":\"Archived\",\"items\":[", sizeof(o));
-    const char *cur = g_q; char row[400]; int first = 1;
+    const char *cur = g_q; char row[600]; int first = 1;
     while (next_object(&cur, row, sizeof(row))) {
-      char id[48], title[80], last[140];
+      char id[48], title[ROOM_TITLE_MAX], last[140];
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       jstr(row, "last_line", last, sizeof(last));
@@ -2377,9 +2377,9 @@ void room_suggest(const char *room, const char *q) {
    * X5 callsign (both `@`), an open group or a room by range a `#` name. */
   if (db_query(g_idx, "SELECT id,title FROM rooms WHERE closed=0 "
                       "ORDER BY activity_ts DESC LIMIT 64", 0, rows, sizeof(rows)) > 0) {
-    const char *cur = rows; char row[200];
+    const char *cur = rows; char row[400];
     while (g_sugn < SUG_MAX && next_object(&cur, row, sizeof(row))) {
-      char id[48], title[64], v[40];
+      char id[48], title[ROOM_TITLE_MAX], v[40];
       jstr(row, "id", id, sizeof(id));
       jstr(row, "title", title, sizeof(title));
       int x5 = is_xgroup(id);
