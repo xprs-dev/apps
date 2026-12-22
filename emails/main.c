@@ -251,6 +251,13 @@ static void db_init(void)
             " size INTEGER, gateway TEXT, ts INTEGER, unread INTEGER,"
             " whole INTEGER, atts TEXT)", 0);
     db_exec("CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY, ts INTEGER)", 0);
+    /* A folder listed newest first, the unread counts, the To suggestions
+     * and a mail found by its file: keyed lookups, not scans
+     * (performance.md 8.7). */
+    db_exec("CREATE INDEX IF NOT EXISTS mail_folder_ts ON mail (folder, ts)", 0);
+    db_exec("CREATE INDEX IF NOT EXISTS mail_unread ON mail (unread, folder)", 0);
+    db_exec("CREATE INDEX IF NOT EXISTS mail_ts ON mail (ts)", 0);
+    db_exec("CREATE INDEX IF NOT EXISTS mail_file ON mail (file)", 0);
 }
 
 /* ── state ─────────────────────────────────────────────────────────── */
@@ -266,7 +273,8 @@ static char g_outbox_id[24];      /* the Outbox mail being written again */
 static int g_watching;            /* subscribed to core.email */
 static char g_fetching[96];       /* the mail file asked for */
 static char g_att_file[96];       /* the attachment asked for */
-static char g_msg[16384];
+/* A command carries the whole text being written (up to 64 KB, escaped). */
+static char g_msg[160 * 1024];
 static char g_query[96];          /* the search box, "" for the folder */
 static char g_ids[6144];          /* mails picked on the list, comma joined */
 
@@ -1015,7 +1023,7 @@ static void open_write(const char *to, const char *subject, const char *body)
     else if (!get_b(o, e, "may_send"))
         set_field("c_note", "Sending is not available: it is off, or the server has not answered yet.");
     else
-        set_field("c_note", "A message goes as one packet: keep the subject and the text short.");
+        set_field("c_note", "The message and its attachments stay on this device until the e-mail server collects them.");
     sb_free(&st);
     sb_free(&addr);
 }
@@ -1079,7 +1087,8 @@ static void keep_out(const char *id, const char *folder, const char *to,
 
 static void send_mail(void)
 {
-    static char to[128], subject[200], body[4096];
+    /* The text is a mail now, kept as a file: no packet limit. */
+    static char to[128], subject[200], body[64 * 1024];
     field(g_msg, "c_to", to, sizeof to);
     field(g_msg, "c_subject", subject, sizeof subject);
     field(g_msg, "c_body", body, sizeof body);
@@ -1112,7 +1121,7 @@ static void send_mail(void)
     sb_free(&text);
     sb_free(&j);
     if (r == 0) {
-        snack("Too long for one packet. Shorten the subject or the message.");
+        snack("Not sent. Check the address and try again.");
         return;
     }
     if (r < 0) {
