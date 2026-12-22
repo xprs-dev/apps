@@ -978,7 +978,8 @@ static void fetch_next(void)
  * <numbers...>", topic 1 for General. Whoever runs the station needs no
  * Telegram check. A number may name its author, "<number>:<account>", for
  * somebody who hides their account in forwards. A line "name <chat> <topic>
- * <its name>" says what a topic is called now. Taken once, then cleared. */
+ * <its name>" says what a topic is called now; "remake ..." makes its folder
+ * again. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
     static char list[16384];
@@ -989,8 +990,12 @@ static void bridge_owner_sync(void)
         while (*s == ' ' || *s == '\n' || *s == '\r') s++;
         /* "name <chat> <topic> <its name>": what a topic is called on
          * Telegram now, for its folder. */
-        if (starts(s, "name ")) {
-            s += 5;
+        /* "remake <chat> <topic> <its name>": its folder made again, the
+         * old one out of the group and no longer the topic (a folder whose
+         * founding was lost can be read by nobody). */
+        int remake = starts(s, "remake ");
+        if (remake || starts(s, "name ")) {
+            s += remake ? 7 : 5;
             while (*s == ' ') s++;
             if (*s == '-') s++;
             s = digits(s, chat + 1, sizeof chat - 1);
@@ -1007,7 +1012,23 @@ static void bridge_owner_sync(void)
             params2(p, sizeof p, chat, thread);
             db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
             json_get(rows, "folder", folder, sizeof folder);
-            bridge_topic_named(chat, thread, name, folder);
+            if (!remake) {
+                bridge_topic_named(chat, thread, name, folder);
+                continue;
+            }
+            char made[16] = "";
+            if (folder[0] && bridge_of("chat", chat, x5, sizeof x5)) {
+                group_state(folder, "telegram", "-");
+                group_remove(x5, folder);
+                db_exec("DELETE FROM topics WHERE chat=? AND thread=?", p);
+                db_exec("DELETE FROM topic_names WHERE chat=? AND thread=?", p);
+                bridge_topic(chat, chat + 4, thread, name, x5, made, sizeof made);
+            }
+            char l[80] = "bridge: folder ";
+            append(l, folder[0] ? folder : "?", sizeof l);
+            append(l, made[0] ? " made again as " : " not made again", sizeof l);
+            append(l, made, sizeof l);
+            bot_log(l);
             continue;
         }
         if (*s == '-') s++;

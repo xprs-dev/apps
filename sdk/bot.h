@@ -563,6 +563,17 @@ static int group_folder(const char *group, const char *nick, char *out, unsigned
     return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
 }
 
+/* Take [calls] (callsigns or folders, comma separated) out of [group], one
+ * the bot administers. 1 when said. */
+static int group_remove(const char *group, const char *calls)
+{
+    char q[384] = "";
+    pkt_put(q, sizeof q, "op", "remove");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "calls", calls);
+    return bot__group(q, sizeof q);
+}
+
 /* Rename group or folder [group], one the bot administers, to [nick]: the
  * words as people write them, accents kept, up to 50 characters (the core
  * keeps them within the format's bounds). 1 when said. */
