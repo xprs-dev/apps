@@ -595,7 +595,13 @@ static void take_row(const char *row, size_t n)
         int known = rows.n > 2;
         sb_free(&p);
         sb_free(&rows);
-        if (known) goto done;
+        if (known) {
+            /* The engine that runs without a screen files mail in the same
+             * database and may be first: what is on the screen is still
+             * without it. */
+            if (g_screen == SC_LIST && eq(g_folder, "inbox")) draw_list();
+            goto done;
+        }
     }
     {
         /* The gateway writes the subject first; words follow a blank line,
