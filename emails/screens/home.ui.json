@@ -164,6 +164,7 @@
         "$type": "string",
         "label": "To",
         "hint": "name@example.org",
+        "input": "email",
         "suggest_field": "c_to_known"
       },
       {

@@ -312,14 +312,60 @@ static void bridge_state(sb_t *out)
 /* ── the list ──────────────────────────────────────────────────────── */
 
 /* The first line of [s] that has words, cut to [max] bytes. */
+/* The first words of a message as plain text, the way a mail list shows
+ * them: lines joined by a space, Markdown's marks left out (emphasis,
+ * code, headings, quotes, list bullets), a link shown by its words. */
 static void first_words(sb_t *out, const char *s, size_t max)
 {
-    while (*s == '\n' || *s == ' ' || *s == '\r') s++;
-    size_t n = 0;
-    while (s[n] && s[n] != '\n' && n < max) n++;
-    /* not inside a UTF-8 character */
-    while (n && n < strlen(s) && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
-    sb_putn(out, s, n);
+    int line_start = 1, space = 0;
+    while (*s && out->n < max) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '\r' || c == '\n' || c == ' ' || c == '\t') {
+            if (c == '\n') line_start = 1;
+            space = out->n > 0;
+            s++;
+            continue;
+        }
+        if (line_start) {
+            while (*s == '#' || *s == '>') s++;
+            if ((*s == '-' || *s == '+') && s[1] == ' ') s++;
+            while (*s == ' ') s++;
+            line_start = 0;
+            continue;
+        }
+        if (c == '*' || c == '`' || (c == '~' && s[1] == '~') ||
+            (c == '_' && (s[1] == '_' || out->n == 0 || space ||
+                          !s[1] || strchr(" \n\r.,;:!?)", s[1])))) {
+            s += (c == '~') ? 2 : 1;
+            continue;
+        }
+        if (c == ']' && s[1] == '(') {
+            const char *e = strchr(s, ')');
+            if (e) { s = e + 1; continue; }
+        }
+        if (c == '[') { s++; continue; }
+        if (space) { sb_putc(out, ' '); space = 0; }
+        sb_putc(out, (char)c);
+        s++;
+    }
+    /* cut at max: never inside a UTF-8 character */
+    if (((unsigned char)*s & 0xC0) == 0x80) {
+        while (out->n && ((unsigned char)out->p[out->n - 1] & 0xC0) == 0x80)
+            out->n--;
+        if (out->n) out->n--;
+    }
+}
+
+/* A mail we wrote (our address in `me`; older rows only by the folder). */
+static int is_ours(const char *o, const char *e)
+{
+    sb_t me = {0}, f = {0};
+    get_s(o, e, "me", &me);
+    get_s(o, e, "folder", &f);
+    int out = me.n > 0 || eq(sb_str(&f), "sent") || eq(sb_str(&f), "outbox");
+    sb_free(&me);
+    sb_free(&f);
+    return out;
 }
 
 static void draw_list(void)
@@ -339,21 +385,22 @@ static void draw_list(void)
         }
         sb_free(&like);
         sb_putc(&p, ']');
-        db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, body, file, size, ts, unread, whole FROM mail"
                  " WHERE peer LIKE ? OR subject LIKE ? OR body LIKE ?"
                  " ORDER BY ts DESC LIMIT 300", &p, &rows);
     } else {
         sb_jsonz(&p, g_folder);
         sb_putc(&p, ']');
-        db_query("SELECT id, peer, subject, body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, body, file, size, ts, unread, whole FROM mail"
                  " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
     }
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
     sb_jsonz(&b, g_query[0] ? "Found" : folder_title(g_folder));
     sb_puts(&b, ",\"items\":[");
     const char *it = sb_str(&rows), *e = it + rows.n, *o;
-    int first = 1, sent = eq(g_folder, "sent") || eq(g_folder, "outbox");
+    int first = 1;
     while ((o = next_obj(&it, e)) != 0) {
+        int sent = is_ours(o, e);
         if (!first) sb_putc(&b, ',');
         first = 0;
         sb_puts(&b, "{\"id\":");
@@ -623,7 +670,7 @@ static void draw_mail(void)
     {
         sb_t folder = {0}, me = {0};
         get_s(o, e, "folder", &folder);
-        int out = eq(sb_str(&folder), "sent") || eq(sb_str(&folder), "outbox");
+        int out = is_ours(o, e);
         get_s(o, e, "peer", &t);
         sb_puts(&meta, out ? "To " : "From ");
         sb_puts(&meta, sb_str(&t));
@@ -1002,7 +1049,11 @@ static int looks_like_address(const char *a)
 static void keep_out(const char *id, const char *folder, const char *to,
                      const char *subject, const char *body)
 {
-    sb_t p = {0};
+    /* `me` holds our own address: a mail we wrote is shown as ours
+     * ("To: ...") in whatever folder it is moved to. */
+    sb_t p = {0}, st = {0}, me = {0};
+    bridge_state(&st);
+    get_s(sb_str(&st), sb_str(&st) + st.n, "address", &me);
     sb_putc(&p, '[');
     sb_jsonz(&p, id);
     sb_putc(&p, ',');
@@ -1015,11 +1066,15 @@ static void keep_out(const char *id, const char *folder, const char *to,
     sb_jsonz(&p, body);
     sb_putc(&p, ',');
     put_num(&p, (long long)hal_time_epoch());
+    sb_putc(&p, ',');
+    sb_jsonz(&p, me.n ? sb_str(&me) : "me");
     sb_putc(&p, ']');
     db_exec("INSERT OR REPLACE INTO mail (id, folder, peer, subject, body, file,"
-            " size, gateway, ts, unread, whole) VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1)",
+            " size, gateway, ts, unread, whole, me) VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1, ?)",
             &p);
     sb_free(&p);
+    sb_free(&st);
+    sb_free(&me);
 }
 
 static void send_mail(void)
@@ -1028,8 +1083,16 @@ static void send_mail(void)
     field(g_msg, "c_to", to, sizeof to);
     field(g_msg, "c_subject", subject, sizeof subject);
     field(g_msg, "c_body", body, sizeof body);
-    /* An address is written in lower case (XPRS.md 3.2). */
-    for (char *c = to; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+    /* An address is written in lower case (XPRS.md 3.2) and has no spaces:
+     * a phone keyboard puts one after a dot ("maria. lopes@..."). */
+    {
+        char *w = to;
+        for (const char *r = to; *r; r++) {
+            if (*r == ' ' || *r == '\t') continue;
+            *w++ = (*r >= 'A' && *r <= 'Z') ? (char)(*r + 32) : *r;
+        }
+        *w = 0;
+    }
     if (!looks_like_address(to)) { snack("Enter an e-mail address, such as name@example.org."); return; }
     if (!subject[0] && !body[0]) { snack("Write a subject or a message."); return; }
     for (char *c = subject; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
