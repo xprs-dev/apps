@@ -563,6 +563,18 @@ static int group_folder(const char *group, const char *nick, char *out, unsigned
     return bot__group(q, sizeof q) && bot__get(bot__ga, "group", out, cap) && out[0];
 }
 
+/* Rename group or folder [group], one the bot administers, to [nick]: the
+ * words as people write them, accents kept, up to 50 characters (the core
+ * keeps them within the format's bounds). 1 when said. */
+static int group_rename(const char *group, const char *nick)
+{
+    char q[384] = "";
+    pkt_put(q, sizeof q, "op", "rename");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "nick", nick);
+    return bot__group(q, sizeof q);
+}
+
 /* Field [key] of message [id] of group [group] (one the bot administers),
  * as this station holds it, in [out]. 1 when there is such a message with
  * that field. */

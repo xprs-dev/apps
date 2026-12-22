@@ -39,6 +39,8 @@ static void bridge_setup(void)
      * in the group; then the numbers she fetches (bridge_sync). */
     db_exec("CREATE TABLE IF NOT EXISTS wanted(chat TEXT, msg TEXT, thread TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
     db_exec("CREATE TABLE IF NOT EXISTS fetch(chat TEXT, msg TEXT, thread TEXT, PRIMARY KEY(chat, msg))", 0);
+    /* The name each topic folder was given, to follow a rename on Telegram. */
+    db_exec("CREATE TABLE IF NOT EXISTS topic_names(chat TEXT, thread TEXT, name TEXT, PRIMARY KEY(chat, thread))", 0);
     /* Who wrote a queued message, as the station owner said it: for an
      * author who hides their account in forwards (bridge_owner_sync). */
     db_exec("CREATE TABLE IF NOT EXISTS authors(chat TEXT, msg TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
@@ -153,6 +155,38 @@ static void bridge_join(const char *x5, const char *tg)
     db_exec("INSERT OR REPLACE INTO joined(x5, x1) VALUES(?,?)", p);
 }
 
+static void bridge_topic_remember(const char *chat, const char *thread, const char *name)
+{
+    char q[400];
+    q[0] = 0;
+    append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, name, sizeof q); append(q, "\"]", sizeof q);
+    db_exec("INSERT OR REPLACE INTO topic_names(chat, thread, name) VALUES(?,?,?)", q);
+}
+
+/* Topic [thread] of [chat] is called [name] on Telegram now: its folder
+ * [folder] is renamed when it was called something else. */
+static void bridge_topic_named(const char *chat, const char *thread, const char *name,
+                               const char *folder)
+{
+    if (!name || !name[0] || !folder[0]) return;
+    char p[128], rows[400], had[200] = "";
+    params2(p, sizeof p, chat, thread);
+    db_query("SELECT name FROM topic_names WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "name", had, sizeof had);
+    if (same(had, name)) return;
+    if (!group_rename(folder, name)) {
+        bot_log("bridge: a folder could not be renamed");
+        return;
+    }
+    bridge_topic_remember(chat, thread, name);
+    char l[64] = "bridge: folder ";
+    append(l, folder, sizeof l);
+    append(l, " renamed", sizeof l);
+    bot_log(l);
+}
+
 /* The folder of topic [thread] of Telegram group [chat] ([num] its
  * number), made inside [x5] when there is none yet and named [name]. 1 with
  * its callsign in [out]. */
@@ -163,17 +197,23 @@ static int bridge_topic(const char *chat, const char *num, const char *thread,
     params2(p, sizeof p, chat, thread);
     db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
     json_get(rows, "folder", out, cap);
-    if (out[0]) return 1;
+    if (out[0]) {
+        bridge_topic_named(chat, thread, name, out);
+        return 1;
+    }
     char addr[48] = "TG";
     append(addr, num, sizeof addr);
     append(addr, "H", sizeof addr);
     append(addr, thread, sizeof addr);
     if (!group_stating("telegram", addr, out, cap)) {
-        char nick[64] = "";
+        char nick[160] = "";
         if (name[0]) bot__cpy(nick, name, sizeof nick);
         else { append(nick, "Topic ", sizeof nick); append(nick, thread, sizeof nick); }
         if (!group_folder(x5, nick, out, cap)) return 0;
         if (!group_state(out, "telegram", addr)) return 0;
+        bridge_topic_remember(chat, thread, nick);
+    } else {
+        bridge_topic_named(chat, thread, name, out);
     }
     char q[160];
     q[0] = 0;
@@ -223,9 +263,22 @@ static void bridge_from_tg(const char *m)
     bridge_words(m, text, sizeof text);
     /* A topic opened there: its folder at once, before anybody writes in
      * it (a topic is only in a supergroup). */
+    /* A topic renamed there: its folder follows (only a name change says
+     * "name"; an icon change does not). */
+    const char *edited = j_get(m, "forum_topic_edited");
+    if (edited) {
+        char thread[24] = "", tname[160] = "", p[128], rows[160], folder[16] = "";
+        j_text(j_get(m, "message_thread_id"), thread, sizeof thread);
+        j_text(j_get(edited, "name"), tname, sizeof tname);
+        params2(p, sizeof p, chat_id, thread);
+        db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
+        json_get(rows, "folder", folder, sizeof folder);
+        if (thread[0] && tname[0]) bridge_topic_named(chat_id, thread, tname, folder);
+        return;
+    }
     const char *opened = j_get(m, "forum_topic_created");
     if (opened) {
-        char thread[24] = "", tname[64] = "", x5o[16], folder[16];
+        char thread[24] = "", tname[160] = "", x5o[16], folder[16];
         j_text(j_get(m, "message_thread_id"), thread, sizeof thread);
         j_text(j_get(opened, "name"), tname, sizeof tname);
         if (thread[0] && starts(chat_id, "-100") &&
@@ -243,7 +296,7 @@ static void bridge_from_tg(const char *m)
      * nothing still points at its topic's first message: that one is no
      * message anybody wrote, and nothing is named. */
     const char *re = j_get(m, "reply_to_message");
-    char rid[24] = "", r[64] = "", rbot[8] = "", topic_name[64] = "";
+    char rid[24] = "", r[64] = "", rbot[8] = "", topic_name[160] = "";
     if (re) {
         const char *made = j_get(re, "forum_topic_created");
         if (made) j_text(j_get(made, "name"), topic_name, sizeof topic_name);
@@ -578,7 +631,7 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
         bot_log("bridge: topics offered by somebody not in their group");
     } else if (bridge_of("chat", offer_q[k].chat, x5, sizeof x5) && !bridge_gone(offer_q[k].chat)) {
         for (int i = 0; i < 100; i++) {
-            char rows[300], thread[24] = "", name[64] = "", folder[16];
+            char rows[400], thread[24] = "", name[160] = "", folder[16];
             db_query("SELECT thread, name FROM offered WHERE chat=? AND tg=? LIMIT 1", p, rows, sizeof rows);
             json_get(rows, "thread", thread, sizeof thread);
             json_get(rows, "name", name, sizeof name);
@@ -676,7 +729,7 @@ static int bridge_tg_topics(const char *reply, const char *tg, const char *text)
     int n = 0;
     while (*s) {
         while (*s == '\n' || *s == '\r' || *s == ' ') s++;
-        char thread[24], name[64];
+        char thread[24], name[160];
         s = digits(s, thread, sizeof thread);
         while (*s == ' ') s++;
         unsigned k = 0;
@@ -720,8 +773,14 @@ static int bridge_offer(cmd_t *c)
     db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
     json_get(rows, "folder", had, sizeof had);
     if (had[0]) {
-        result(c, 200, "That topic has its folder already.");
-        return 1;
+        /* Named so already: nothing to check or do. */
+        char nrows[400], was[200] = "";
+        db_query("SELECT name FROM topic_names WHERE chat=? AND thread=?", p, nrows, sizeof nrows);
+        json_get(nrows, "name", was, sizeof was);
+        if (same(was, c->text ? c->text : "")) {
+            result(c, 200, "That topic has its folder already.");
+            return 1;
+        }
     }
     char tg[32], tu[TG_USER_MAX], x1[16];
     if (!link_of("x1", c->from, tg, sizeof tg, tu, sizeof tu, x1, sizeof x1)) {
@@ -733,7 +792,7 @@ static int bridge_offer(cmd_t *c)
         result(c, 429, "I am busy, ask again later.");
         return 1;
     }
-    result(c, 200, "Thanks, I will make its folder.");
+    result(c, 200, had[0] ? "Thanks, I will keep its folder named so." : "Thanks, I will make its folder.");
     return 1;
 }
 
@@ -918,15 +977,39 @@ static void fetch_next(void)
  * `bot kv <her> sync <file>`): a line per group or topic, "<chat> <topic>
  * <numbers...>", topic 1 for General. Whoever runs the station needs no
  * Telegram check. A number may name its author, "<number>:<account>", for
- * somebody who hides their account in forwards. Taken once, then cleared. */
+ * somebody who hides their account in forwards. A line "name <chat> <topic>
+ * <its name>" says what a topic is called now. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
-    static char list[8192];
+    static char list[16384];
     if (kv_get("sync", list, sizeof list) <= 0 || !list[0]) return;
     int n = 0;
     for (const char *s = list; *s;) {
         char chat[32] = "-", thread[24] = "", x5[16];
         while (*s == ' ' || *s == '\n' || *s == '\r') s++;
+        /* "name <chat> <topic> <its name>": what a topic is called on
+         * Telegram now, for its folder. */
+        if (starts(s, "name ")) {
+            s += 5;
+            while (*s == ' ') s++;
+            if (*s == '-') s++;
+            s = digits(s, chat + 1, sizeof chat - 1);
+            while (*s == ' ') s++;
+            s = digits(s, thread, sizeof thread);
+            while (*s == ' ') s++;
+            char name[160], p[128], rows[160], folder[16] = "";
+            unsigned k = 0;
+            while (*s && *s != '\n' && *s != '\r') {
+                if (k + 1 < sizeof name) name[k++] = *s;
+                s++;
+            }
+            name[k] = 0;
+            params2(p, sizeof p, chat, thread);
+            db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
+            json_get(rows, "folder", folder, sizeof folder);
+            bridge_topic_named(chat, thread, name, folder);
+            continue;
+        }
         if (*s == '-') s++;
         s = digits(s, chat + 1, sizeof chat - 1);
         while (*s == ' ') s++;
