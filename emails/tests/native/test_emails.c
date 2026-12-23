@@ -132,6 +132,8 @@ static const char READY[] =
 int main(void)
 {
     module_init();
+    /* Somebody is looking: the e-mail server is asked what is new. */
+    ok(asked("\"op\":\"check\""));
 
     /* A mail arrives: it is opened with nobody asking, and filed whole. */
     clear();

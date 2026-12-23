@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.emails",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "kind": "app",
   "background": true,
   "title": "Emails",

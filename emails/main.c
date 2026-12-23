@@ -375,6 +375,13 @@ static void bridge_state(sb_t *out)
     out->p[out->n] = 0;
 }
 
+/* A person is looking: the core asks the e-mail server what is new. */
+static void check_mail(void)
+{
+    static const char req[] = "{\"op\":\"check\"}";
+    hal_email(req, sizeof req - 1, 0, 0);
+}
+
 /* ── the list ──────────────────────────────────────────────────────── */
 
 /* The first line of [s] that has words, cut to [max] bytes. */
@@ -2005,6 +2012,7 @@ void module_init(void)
     if (hal_ui_attached()) {
         watch(1);
         take_unsent();
+        check_mail();
     }
     auto_next();
 }
