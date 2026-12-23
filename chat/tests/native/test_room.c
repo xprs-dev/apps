@@ -2930,6 +2930,14 @@ TEST(a_folder_names_its_group_and_an_invitation_says_so) {
   module_handle_event();
   CHECK(cap_contains("Family \xE2\x80\xBA Travel"));
   CHECK(cap_contains("Invitation: tap to answer"));
+  /* Joined, on another device or before a reinstall: the line goes. */
+  cap_clear();
+  mock_set_groups("[{\"call\":\"X5OTHR\",\"nick\":\"Choir\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}");
+  module_handle_event();
+  { const char *u = cap_find("\"id\":\"#X5OTHR\"");
+    CHECK(u && !strstr(u, "Invitation: tap to answer")); }
+  mock_set_groups("[]");
 }
 
 /* A folder is kept with its group's archives and belongs to the group's

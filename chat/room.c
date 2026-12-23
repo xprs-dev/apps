@@ -1128,6 +1128,12 @@ void room_set_title(const char *id, const char *title) {
 /* The line under a room's name when it has no words of its own yet: an
  * invitation says so, rather than looking like a group already joined. An
  * empty [line] clears it. Redrawn only on a change. */
+/* [line] off the row of [id], when that is what it says. */
+void room_unhint(const char *id, const char *line) {
+  pj_t p; pj_init(&p); pj_str(&p, id); pj_str(&p, line);
+  if (db_int(g_idx, "SELECT 1 AS n FROM rooms WHERE id=? AND last_line=? LIMIT 1", pj_done(&p), 0) == 1)
+    room_set_hint(id, "");
+}
 void room_set_hint(const char *id, const char *line) {
   if (!room_known(id)) return;
   const char *l = line ? line : "";

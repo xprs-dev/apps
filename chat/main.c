@@ -577,6 +577,9 @@ static void xgroups_refresh(void) {
      * the room was made (room_set_title redraws only on a change). */
     if (xgroup_may_post(g_xgroup[k].call)) {
       xgroup_room(id, t);
+      /* We are in: an invitation line left from before we were (accepted on
+       * another device, or before a reinstall) says nothing any more. */
+      room_unhint(id, wtr("room.invited_hint", "Invitation: tap to answer"));
     }
     else if (xgroup_folder_of_invited(g_xgroup[k].call)) {
       xgroup_room(id, t);
