@@ -67,6 +67,7 @@ int32_t hal_xprs_post(const char *j, uint32_t n, char *id, uint32_t cap)
     if (g_post_answer > 0) snprintf(id, cap, "abc123");
     return g_post_answer;
 }
+static const char *g_sending = "{\"writing\":[],\"waiting\":[],\"near\":false,\"sent\":[]}";
 int32_t hal_email(const char *req, uint32_t n, char *out, uint32_t cap)
 {
     static char r[8192];
@@ -76,6 +77,7 @@ int32_t hal_email(const char *req, uint32_t n, char *out, uint32_t cap)
     else if (strstr(r, "\"op\":\"mail\"")) a = g_mail_state;
     else if (strstr(r, "\"op\":\"attachment_state\"")) a = g_att_state;
     else if (strstr(r, "\"op\":\"unsent\"")) { a = g_unsent; g_unsent = "[]"; }
+    else if (strstr(r, "\"op\":\"sending\"")) a = g_sending;
     else {
         strncat(g_asked, r, sizeof g_asked - strlen(g_asked) - 2);
         strcat(g_asked, "\n");
@@ -198,7 +200,7 @@ int main(void)
     ok(posted("\"r\":\"<M1@Example.org>\""));
     ok(posted("Yes\\n\\nOn "));
     ok(posted("Ann Example wrote:\\n> Shall we meet?\\n>> older\\n> Ann\\n"));
-    ok(said("Message queued for delivery."));
+    ok(said("Sending. The message is in the Outbox"));
 
     /* Without the original, still the same conversation. */
     cmd("mails_tap", "\"mails_id\":\"m1\"");
@@ -243,6 +245,39 @@ int main(void)
     ok(said("\"field\":\"c_quote__hidden\",\"value\":true"));
     cmd("c_send", "\"c_to\":\"bob@example.org\",\"c_subject\":\"Hi\",\"c_body\":\"Hello\"");
     ok(posted("Hello\"") && !posted("\"r\":") && !posted("wrote:"));
+
+    /* On its way: in the Outbox, saying where it stands; opened, it is
+     * read, not written on. */
+    g_sending = "{\"writing\":[\"abc123\"],\"waiting\":[],\"near\":false,\"sent\":[]}";
+    event("core.email", "{}");
+    clear();
+    cmd("go_folder", "\"menu_id\":\"outbox\"");
+    ok(said("\"detail\":\"Sending\""));
+    g_sending = "{\"writing\":[],\"waiting\":[\"abc123\"],\"near\":false,\"sent\":[]}";
+    clear();
+    event("core.email", "{}");
+    ok(said("Waiting: the e-mail server is not in reach"));
+    g_sending = "{\"writing\":[],\"waiting\":[\"abc123\"],\"near\":true,\"sent\":[]}";
+    clear();
+    event("core.email", "{}");
+    ok(said("Sending: waiting for the e-mail server to collect it"));
+    clear();
+    cmd("mails_tap", "\"mails_id\":\"abc123\"");
+    ok(said("\"busy\":\"Sending: waiting for the e-mail server to collect it\""));
+    ok(!said("\"field\":\"c_to\""));
+    cmd("back", "");
+    /* The server says it is out: it moves to Sent and the writer is told. */
+    g_sending = "{\"writing\":[],\"waiting\":[],\"near\":true,\"sent\":[{\"id\":\"abc123\",\"ms\":5}]}";
+    clear();
+    event("core.email", "{}");
+    ok(said("Message sent to bob@example.org."));
+    g_sending = "{\"writing\":[],\"waiting\":[],\"near\":true,\"sent\":[]}";
+    clear();
+    cmd("go_folder", "\"menu_id\":\"outbox\"");
+    ok(!said("\"id\":\"abc123\""));
+    clear();
+    cmd("go_folder", "\"menu_id\":\"sent\"");
+    ok(said("\"id\":\"abc123\"") && said("To: bob@example.org"));
 
     /* The core could not send it: the Outbox says why, for as long as it
      * is there. */

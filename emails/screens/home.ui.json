@@ -154,7 +154,8 @@
         "name": "c_from",
         "$type": "string",
         "label": "From",
-        "readonly": true
+        "readonly": true,
+        "line": true
       },
       {
         "$": "field",
@@ -163,19 +164,20 @@
         "label": "To",
         "hint": "name@example.org",
         "input": "email",
-        "suggest_field": "c_to_known"
+        "suggest_field": "c_to_known",
+        "line": true
       },
       {
         "$": "field",
         "name": "c_subject",
         "$type": "string",
-        "label": "Subject"
+        "label": "Subject",
+        "line": true
       },
       {
         "$": "field",
         "name": "c_body",
         "$type": "markdown",
-        "source": true,
         "hint": "Message"
       },
       {

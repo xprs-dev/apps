@@ -307,6 +307,14 @@ static void db_init(void)
         }
         sb_free(&rows);
     }
+    /* Where a mail of ours stands: "sending" from Send until the e-mail
+     * server says it is out. */
+    {
+        sb_t rows = {0};
+        if (!db_query("SELECT state FROM mail LIMIT 1", 0, &rows))
+            db_exec("ALTER TABLE mail ADD COLUMN state TEXT NOT NULL DEFAULT ''", 0);
+        sb_free(&rows);
+    }
     db_exec("CREATE INDEX IF NOT EXISTS mail_whole ON mail (whole, ts)", 0);
     /* A new start may reach what the last one could not. */
     db_exec("UPDATE mail SET tries = 0 WHERE whole = 0 AND tries > 0", 0);
@@ -442,6 +450,35 @@ static int is_ours(const char *o, const char *e)
     return out;
 }
 
+/* Where the mails handed to the core stand (hal_email "sending"), as last
+ * said: {writing:[id], waiting:[id], near:bool, sent:[{id, ms}]}. */
+static sb_t g_standing;
+
+static int stands(const char *key, const char *id)
+{
+    const char *o = sb_str(&g_standing), *e = o + g_standing.n;
+    const char *v = g_standing.n ? j_get(o, e, key) : 0;
+    if (!v || *v != '[') return 0;
+    const char *end = memchr(v, ']', (size_t)(e - v));
+    size_t n = strlen(id);
+    for (const char *c = v; end && c + n + 2 <= end; c += 1)
+        if (*c == '"' && c[n + 1] == '"' && memcmp(c + 1, id, n) == 0) return 1;
+    return 0;
+}
+
+/* What is true of a mail on its way, in words. */
+static const char *standing_words(const char *id)
+{
+    if (stands("writing", id)) return "Sending";
+    if (stands("waiting", id)) {
+        const char *o = sb_str(&g_standing);
+        return get_b(o, o + g_standing.n, "near")
+            ? "Sending: waiting for the e-mail server to collect it"
+            : "Waiting: the e-mail server is not in reach. It is sent when it is.";
+    }
+    return "Handed over for sending";
+}
+
 static void draw_list(void)
 {
     if (!hal_ui_attached()) return;
@@ -459,13 +496,13 @@ static void draw_list(void)
         }
         sb_free(&like);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why, state FROM mail"
                  " WHERE peer LIKE ? OR subject LIKE ? OR body LIKE ?"
                  " ORDER BY ts DESC LIMIT 300", &p, &rows);
     } else {
         sb_jsonz(&p, g_folder);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why, state FROM mail"
                  " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
     }
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
@@ -509,6 +546,14 @@ static void draw_list(void)
             if (why.n && eq(sb_str(&f), "outbox")) {
                 sb_puts(&snip, "Not sent: ");
                 sb_puts(&snip, sb_str(&why));
+            } else if (eq(sb_str(&f), "outbox")) {
+                sb_t st = {0}, id = {0};
+                get_s(o, e, "state", &st);
+                get_s(o, e, "id", &id);
+                sb_puts(&snip, eq(sb_str(&st), "sending") ? standing_words(sb_str(&id))
+                                                         : "Not sent yet. Open it to send.");
+                sb_free(&st);
+                sb_free(&id);
             }
             sb_free(&why);
             sb_free(&f);
@@ -927,6 +972,15 @@ static void draw_mail(void)
             sb_putc(&b, '}');
         }
     }
+    {
+        sb_t st = {0};
+        get_s(o, e, "state", &st);
+        if (eq(sb_str(&st), "sending")) {
+            sb_puts(&b, ",\"busy\":");
+            sb_jsonz(&b, standing_words(g_sel));
+        }
+        sb_free(&st);
+    }
     get_s(o, e, "atts", &t);
     sb_puts(&b, ",\"files\":[");
     if (get_n(o, e, "whole")) put_files(&b, sb_str(&t), t.n);
@@ -991,7 +1045,12 @@ static void open_mail(const char *id)
     cpy(g_sel, id, sizeof g_sel);
     sb_t folder = {0};
     column(id, "folder", &folder);
-    if (eq(sb_str(&folder), "outbox") || eq(sb_str(&folder), "drafts")) {
+    sb_t state = {0};
+    column(id, "state", &state);
+    int on_its_way = eq(sb_str(&state), "sending");
+    sb_free(&state);
+    /* On its way: read, not written on (sending it again would send two). */
+    if (!on_its_way && (eq(sb_str(&folder), "outbox") || eq(sb_str(&folder), "drafts"))) {
         /* Not sent yet: it opens to be written on and sent. */
         sb_free(&folder);
         open_outbox(id);
@@ -1108,7 +1167,7 @@ static void take_unsent(void)
         sb_putc(&p, ',');
         sb_jsonz(&p, sb_str(&id));
         sb_putc(&p, ']');
-        db_exec("UPDATE mail SET folder = 'outbox', why = ? WHERE id = ?", &p);
+        db_exec("UPDATE mail SET folder = 'outbox', state = '', why = ? WHERE id = ?", &p);
         sb_free(&p);
         n++;
     }
@@ -1124,6 +1183,45 @@ static void take_unsent(void)
     sb_free(&got);
     sb_free(&id);
     sb_free(&why);
+}
+
+static void draw_menu(void);
+
+/* Where the mails on their way stand now. One the e-mail server said is
+ * out moves from the Outbox to Sent, and its writer is told. */
+static void take_sending(void)
+{
+    sb_t id = {0}, peer = {0};
+    ask_state("sending", "", &g_standing);
+    const char *o = sb_str(&g_standing), *e = o + g_standing.n;
+    const char *it = g_standing.n ? j_get(o, e, "sent") : 0, *m;
+    int n = 0;
+    while (it && (m = next_obj(&it, e)) != 0) {
+        if (!get_s(m, e, "id", &id) || !id.n) continue;
+        if (!n) column(sb_str(&id), "peer", &peer);
+        sb_t p = {0};
+        sb_putc(&p, '[');
+        put_num(&p, (long long)hal_time_epoch());
+        sb_putc(&p, ',');
+        sb_jsonz(&p, sb_str(&id));
+        sb_putc(&p, ']');
+        db_exec("UPDATE mail SET folder = 'sent', state = '', why = '', ts = ?"
+                " WHERE id = ? AND state = 'sending'", &p);
+        sb_free(&p);
+        n += 1;
+    }
+    if (n) {
+        sb_t s = {0};
+        sb_puts(&s, n > 1 ? "Messages sent." : "Message sent");
+        if (n == 1 && peer.n) { sb_puts(&s, " to "); sb_puts(&s, sb_str(&peer)); sb_putc(&s, '.'); }
+        else if (n == 1) sb_putc(&s, '.');
+        snack(sb_str(&s));
+        sb_free(&s);
+        draw_menu();
+    }
+    if (g_screen == SC_LIST) draw_list();
+    sb_free(&id);
+    sb_free(&peer);
 }
 
 /* The addresses of a JSON list, as a line. An address has no quotes. */
@@ -1236,7 +1334,7 @@ static void auto_next(void)
 
 static void on_email_event(void)
 {
-    if (hal_ui_attached()) take_unsent();
+    if (hal_ui_attached()) { take_unsent(); take_sending(); }
     int listed = 0;
     if (g_auto[0]) {
         int r = take_mail(g_auto);
@@ -1337,6 +1435,8 @@ static void open_write(const char *to, const char *subject, const char *body)
     /* The mail answered goes below the answer when it is sent, not into the
      * editor: it is somebody else's text, and the page stays the writer's. */
     int re = g_parent[0] == 'r', fw = g_parent[0] == 'f';
+    /* A line under the text only when there is something to say. */
+    int note = 1;
     set_flag("c_quote__hidden", !re);
     if (re) set_flag("c_quote", 1);
     if (fw) {
@@ -1351,7 +1451,8 @@ static void open_write(const char *to, const char *subject, const char *body)
     else if (!get_b(o, e, "may_send"))
         set_field("c_note", "Sending is not available: it is off, or the server has not answered yet.");
     else
-        set_field("c_note", "The message and its attachments stay on this device until the e-mail server collects them.");
+        note = 0;
+    set_flag("c_note__hidden", !note);
     sb_free(&st);
     sb_free(&addr);
 }
@@ -1568,10 +1669,11 @@ static void send_mail(void)
         snack("Not sent: sending is off or the server is not reachable. Kept in Outbox.");
     } else {
         if (g_outbox_id[0]) set_one("DELETE FROM mail WHERE id = ?", g_outbox_id);
-        keep_out(id[0] ? id : to, "sent", to, subject, body);
-        /* What is true now: it is written and signed; the server collects it
-         * when it is in reach, and says so if it cannot be delivered. */
-        snack("Message queued for delivery.");
+        /* In the Outbox, on its way, until the e-mail server says it is out:
+         * then it moves to Sent and its writer is told (take_sending). */
+        keep_out(id[0] ? id : to, "outbox", to, subject, body);
+        set_one("UPDATE mail SET state = 'sending', why = '' WHERE id = ?", id[0] ? id : to);
+        snack("Sending. The message is in the Outbox until the e-mail server has it.");
     }
     g_outbox_id[0] = 0;
     g_parent[0] = 0;
@@ -2012,6 +2114,7 @@ void module_init(void)
     if (hal_ui_attached()) {
         watch(1);
         take_unsent();
+        take_sending();
         check_mail();
     }
     auto_next();
