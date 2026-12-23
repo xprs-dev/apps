@@ -267,8 +267,6 @@
   "prompt.ho_confirm": "Hand over",
   "msg.ho_refused": "Only the admin of the group can hand it over",
   "msg.ho_asked": "Handover offered to ",
-  "cli.read": "read, or read 50: the last messages",
-  "cli.say": "say hello everybody; say alone writes line after line",
   "cli.reply": "reply 13:23:59 I agree; Tab shows the messages",
   "cli.like": "like 13:23:59, or like 2026-12-21 13:23:59",
   "cli.unlike": "unlike 13:23:59",

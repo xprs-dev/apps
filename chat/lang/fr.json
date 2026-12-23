@@ -281,8 +281,6 @@
   "label.group_id": "ID du groupe",
   "label.copy": "Copier",
   "label.tg_mapped": "Relié à un groupe Telegram",
-  "cli.read": "read, ou read 50 : les derniers messages",
-  "cli.say": "say bonjour à tous ; say seul écrit ligne après ligne",
   "cli.reply": "reply 13:23:59 je suis d’accord ; Tab montre les messages",
   "cli.like": "like 13:23:59, ou like 2026-12-21 13:23:59",
   "cli.unlike": "unlike 13:23:59",

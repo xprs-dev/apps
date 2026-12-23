@@ -201,14 +201,6 @@ static void run(const cli_t *c) {
   else if (s_eq(c->name, "like")) { if (find_said(c, 0, mid, sizeof(mid), &rest)) like_message(c->room, mid, 0); }
   else if (s_eq(c->name, "unlike")) { if (find_said(c, 0, mid, sizeof(mid), &rest)) like_message(c->room, mid, 1); }
   else if (s_eq(c->name, "delete")) { if (find_said(c, 1, mid, sizeof(mid), &rest)) unsend_message(c->room, mid); }
-  else if (s_eq(c->name, "read")) {
-    unsigned n = 0;
-    for (const char *p = c->args; *p >= '0' && *p <= '9' && n < 1000; p++) n = n * 10 + (unsigned)(*p - '0');
-    char m[140] = "{\"type\":\"ui.convo.show\",\"id\":\"", nb[12];
-    jesc(m, sizeof(m), c->room);
-    s_cat(m, "\",\"last\":", sizeof(m)); u_itoa(n ? n : 15, nb); s_cat(m, nb, sizeof(m)); s_cat(m, "}", sizeof(m));
-    hal_msg_send(m, s_len(m));
-  }
   else if (s_eq(c->name, "who")) {
     if (c->room[0] != '#') {
       char l[80]; s_cpy(l, wtr("cli.who_two", "You and "), sizeof(l)); s_cat(l, c->room, sizeof(l));
