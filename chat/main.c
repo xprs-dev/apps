@@ -1287,6 +1287,7 @@ static const char *room_for(const char *to, const char *scope, int in_range,
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
  * `content`, after the core has reassembled and unsealed them. */
+static int g_refilling;   /* group_refill */
 static void on_core_packet(const char *topic, const char *row) {
   char from[24] = "", to[40] = "", id[24] = "", bearer[12] = "", sigv[12] = "";
   jstr(row, "from", from, sizeof(from));
@@ -1302,7 +1303,10 @@ static void on_core_packet(const char *topic, const char *row) {
    * honest marker (bars in the text are not). It rides through to the row so a
    * bubble renders tappable with a tip; the reveal itself is the core's. */
   int obf = jbool(row, "obfuscated");
-  if (!from[0] || is_self_call(from)) return;
+  /* Our own words live are drawn as they are said; read back from what the core
+   * keeps they are part of the room like anybody's. */
+  int mine = is_self_call(from);
+  if (!from[0] || (mine && !g_refilling)) return;
   /* Somebody of another network whose XPRS callsign states that address
    * (the core names them): shown as that person. Still carried (the via
    * chain says by whom), never as this station's own words. */
@@ -1411,13 +1415,15 @@ static void on_core_packet(const char *topic, const char *row) {
   /* Somebody outside a closed group asking to join (10.3): the core hands it
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
-  admit(room, id, "in", from, m, parent, bearer, auth, 0, ts, "", "", 0, obf, path);
+  admit(room, id, mine ? "out" : "in", from, m, parent, bearer, auth, 0, ts, "", "", g_refilling, obf, path);
 }
 
 /* A group room made now (a folder found under one of our groups, a group
  * we were let into) after its words already reached this station: what the
  * core keeps of it is taken in once, through the same path a heard packet
  * takes, oldest first. Anything already here collapses on its identifier. */
+/* What is taken in now was said before and the room is on screen: history, not
+ * news. It rings nothing, counts nothing. */
 static void group_refill(const char *id) {
   if (!xgroup_is(id) && !open_group_is(id)) return;
   char q[96] = "{\"to\":[\"";
@@ -1442,7 +1448,9 @@ static void group_refill(const char *id) {
     if (!next_object(&c2, slice, sizeof(slice))) continue;
     char t[16] = "";
     pkt_get(slice, "t", t, sizeof(t));
+    g_refilling = s_eq(id, room_open_id());
     on_core_packet(s_eq(t, "reaction") ? "xprs.reaction" : "xprs.message", slice);
+    g_refilling = 0;
   }
 }
 
