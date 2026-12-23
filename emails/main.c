@@ -644,6 +644,14 @@ static void draw_menu(void)
     for (unsigned i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++) {
         sb_clear(&num);
         long long n = unread_in(&counts, FIXED[i]);
+        /* Everything in the Outbox waits for something: all of it counts. */
+        if (eq(FIXED[i], "outbox")) {
+            sb_t w = {0};
+            db_query("SELECT COUNT(*) AS n FROM mail WHERE folder = 'outbox'", 0, &w);
+            const char *wi = sb_str(&w), *we = wi + w.n, *wo = next_obj(&wi, we);
+            n = wo ? get_n(wo, we, "n") : 0;
+            sb_free(&w);
+        }
         if (n) put_num(&num, n);
         menu_item(&b, &first, folder_title(FIXED[i]), folder_icon(FIXED[i]), "go_folder",
                   FIXED[i], sb_str(&num), !g_query[0] && eq(g_folder, FIXED[i]), 0);
