@@ -22,6 +22,7 @@
       {
         "$": "action",
         "name": "rooms_newchat",
+        "terminal": false,
         "label": "@action.newchat",
         "icon": "person_add",
         "tip": "@action.newchat_tip"
@@ -39,6 +40,7 @@
       {
         "$": "action",
         "name": "rooms_newgroup",
+        "terminal": false,
         "label": "@action.newgroup",
         "icon": "group_add",
         "tip": "@action.newgroup_tip"
@@ -58,6 +60,7 @@
       {
         "$": "action",
         "name": "rooms_rank",
+        "terminal": false,
         "label": "@action.rank",
         "icon": "bar_chart",
         "tip": "@action.rank_tip"
@@ -77,6 +80,7 @@
       {
         "$": "action",
         "name": "rooms_search",
+        "terminal": false,
         "label": "@action.search",
         "icon": "search",
         "tip": "@action.search_tip"

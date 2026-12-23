@@ -263,7 +263,8 @@ static int hit(int n, const char *typed, const char *id, const char *name) {
 }
 
 /* Who or what [typed] names, into [id]: a callsign, a #group, or the name of a
- * person or a public group. 0, and said why, when it is nobody or several. */
+ * group. A person is named by callsign alone: anybody may wear any name. 0, and
+ * said why, when it is nothing or several. */
 static int find_target(const char *typed, char *id, unsigned m) {
   if (typed[0] == '#' || callsign(typed)) {
     s_cpy(id, typed, m);
@@ -278,7 +279,7 @@ static int find_target(const char *typed, char *id, unsigned m) {
     jstr(o, "g", g + s_len(g), sizeof(g) - 1); jstr(o, "name", name, sizeof(name));
     n = hit(n, typed, g, name);
   }
-  char q[160] = "{\"limit\":40,\"ask\":true,\"q\":\"";
+  char q[160] = "{\"limit\":40,\"ask\":true,\"kind\":\"group\",\"q\":\"";
   jesc(q, sizeof(q) - 4, typed); s_cat(q, "\"}", sizeof(q));
   int got = hal_xprs_names(q, s_len(q), rows, sizeof(rows) - 1);
   if (got > 0 && got < (int)sizeof(rows)) {
@@ -294,8 +295,8 @@ static int find_target(const char *typed, char *id, unsigned m) {
   if (n == 1) whole = 0;
   else if (many != 1) whole = -1;
   if (whole >= 0) { s_cpy(id, g_hit[whole].id, m); return 1; }
-  if (!n) { cli_print(wtr("cli.nobody", "No person or group is known by that name. Type find and a part of the name to search.")); return 0; }
-  cli_print(wtr("cli.which", "More than one has that name. Use the callsign:"));
+  if (!n) { cli_print(wtr("cli.nobody", "No group is known by that name. Type find and a part of the name to search.")); return 0; }
+  cli_print(wtr("cli.which", "More than one group has that name. Use the callsign:"));
   for (int i = 0; i < n; i++) {
     char l[140]; s_cpy(l, "  ", sizeof(l)); s_cat(l, g_hit[i].id, sizeof(l));
     s_cat(l, "  ", sizeof(l)); s_cat(l, g_hit[i].name, sizeof(l)); cli_print(l);
@@ -314,12 +315,13 @@ static void first_word(const char *args, char *out, unsigned m, const char **res
   *rest = args;
 }
 
-/* `msg anna hello`: into the conversation with her, and the words said there.
- * Without words the conversation alone. */
+/* `msg CALLSIGN hello`: into the conversation with them, and the words said
+ * there. Without words the conversation alone. */
 static void message_one(const char *args) {
   char who[64], id[48]; const char *words;
   first_word(args, who, sizeof(who), &words);
-  if (!who[0]) { cli_print(wtr("cli.msg_what", "Type a person and your message. Example: msg anna Good morning")); return; }
+  if (!who[0]) { cli_print(wtr("cli.msg_what", "Type a callsign and your message. Example: msg CALLSIGN hello")); return; }
+  if (who[0] != '#' && !callsign(who)) { cli_print(wtr("cli.msg_call", "Please use a callsign. Type find and a name to see the callsigns of people with that name.")); return; }
   if (!find_target(who, id, sizeof(id))) return;
   if (id[0] == '#' || (id[0] == 'X' && id[1] == '5')) {
     cli_print(wtr("cli.msg_group", "That is a group. Type open and its name to write there.")); return;
@@ -380,7 +382,7 @@ static void run(const cli_t *c) {
     if (c->args[0] == '"' || c->args[0] == '\'') first_word(c->args, t, sizeof(t), &rest);
     else s_cpy(t, c->args, sizeof(t));
     if (t[0]) { if (find_target(t, id, sizeof(id))) open_target(id); }
-    else cli_print(wtr("cli.open_what", "Type the name of a person or a group. Example: open portugal"));
+    else cli_print(wtr("cli.open_what", "Type the name of a group or a callsign. Example: open portugal"));
   }
 }
 
