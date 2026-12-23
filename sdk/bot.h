@@ -43,6 +43,7 @@
  *                            answer); of the first row, given db_query's
  *   append_json(dst, text, cap)  add text made safe inside "..." of JSON
  *                            (db_exec's params)
+ *   watch_likes(fn)          fn(like_t *l) for every like in those groups
  *   watch_groups(fn)         fn(post_t *p) for every post in the owner's
  *                            groups (p->group, from, id, text)
  *   hide_post(p)             hide that post, where the owner moderates
@@ -500,6 +501,27 @@ static void bridge_groups(post_fn fn)
     bot__owner_posts = 1;
 }
 
+/* A like (7.5), given or taken back, on a post of the owner's groups. */
+typedef struct {
+    const char *group;  /* where the post is */
+    const char *from;   /* who likes it */
+    const char *id;     /* the post's identifier */
+    int on;             /* 1 given, 0 taken back */
+    const char *row;
+} like_t;
+
+typedef void (*like_fn)(like_t *l);
+static like_fn bot__on_like;
+
+/* From now on [fn] is called with every like in the owner's groups, the
+ * owner's own too, never one this bot carried in. */
+static void watch_likes(like_fn fn)
+{
+    static const char t[] = "xprs.reaction";
+    if (!bot__on_like) hal_event_subscribe(t, sizeof t - 1);
+    bot__on_like = fn;
+}
+
 /* Hide a post from the group (XPRS.md 10.4.1 removal; for an open group,
  * 10.10.4). Works where the owner is a moderator or the admin; the act is
  * signed as the owner's station. 1 when it went out. */
@@ -658,6 +680,22 @@ static int group_held(const char *group, const char *id, const char *key, char *
     return bot__group(q, sizeof q) && bot__get(bot__ga, key, out, cap) && out[0];
 }
 
+/* Where a message of [group] or one of its folders is: by its identifier
+ * [id], or, when [mid] is given, by the other network's own id of a message
+ * the bot carried in. The group or folder goes in [where] (16), its
+ * identifier in [out] (24). 1 when this station holds it. */
+static int group_find(const char *group, const char *id, const char *mid, char *where, char *out)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "find");
+    pkt_put(q, sizeof q, "group", group);
+    pkt_put(q, sizeof q, "id", id);
+    pkt_put(q, sizeof q, "mid", mid);
+    where[0] = out[0] = 0;
+    return bot__group(q, sizeof q) && bot__get(bot__ga, "group", where, 16) &&
+           bot__get(bot__ga, "id", out, 24) && out[0];
+}
+
 /* Say what else group [group] is (6.3.3): [idtype] a kind such as
  * "telegram", [data] its identities, comma separated ("-" withdraws).
  * Only the admin can. 1 when said. */
@@ -727,6 +765,21 @@ static int carry_post(const char *group, const char *from, const char *mid,
     return k == 0;
 }
 
+/* A like somebody of another network ([from] "TG<id>") gave ([on]) or took
+ * back there, on message [id] of [group], carried in as their words are
+ * (9.11.5). 1 when it went out. */
+static int carry_like(const char *group, const char *from, const char *id, int on)
+{
+    bot__w[0] = 0;
+    pkt_put(bot__w, sizeof bot__w, "t", "reaction");
+    pkt_put(bot__w, sizeof bot__w, "f", from);
+    pkt_put(bot__w, sizeof bot__w, "d", group);
+    pkt_put(bot__w, sizeof bot__w, "r", id);
+    pkt_put(bot__w, sizeof bot__w, on ? "add" : "remove", "like");
+    unsigned n = pkt_end(bot__w, sizeof bot__w);
+    return n && hal_bot_say(bot__w, n) == 0;
+}
+
 /* The name somebody of another network goes by there ([from] "TG<id>"),
  * carried in beside their words so readers see a name (9.11.5). Send it
  * once in a while, not with every post. 1 when it went out. */
@@ -785,6 +838,27 @@ static void bot__post(const char *row)
     }
     post_t p = { g, from, id, text, row };
     bot__on_post(&p);
+}
+
+static void bot__like(const char *row)
+{
+    static char to[64], from[16], id[24], word[16], via[64];
+    bot__get(row, "to", to, sizeof to);
+    const char *g = to[0] == '#' ? to + 1 : to;
+    if (!bot__is_group(g)) return;
+    if (!bot__get(row, "from", from, sizeof from) || !from[0] || bot__eq(from, bot__me)) return;
+    field(row, "via", via, sizeof via);
+    unsigned k = 0;
+    while (via[k] && via[k] != ',') k++;
+    via[k] = 0;
+    if (via[0] && bot__eq(via, bot__me)) return;
+    field(row, "r", id, sizeof id);
+    field(row, "add", word, sizeof word);
+    int on = bot__eq(word, "like");
+    if (!on) field(row, "remove", word, sizeof word);
+    if (!id[0] || !bot__eq(word, "like")) return;
+    like_t l = { g, from, id, on, row };
+    bot__on_like(&l);
 }
 
 static void bot__packet(const char *row)
@@ -857,6 +931,7 @@ int32_t module_handle_event(void)
         bot__topic[sizeof bot__topic - 1] = 0;
         if (bot__eq(bot__topic, "xprs.bot")) bot__packet(bot__ev);
         else if (bot__eq(bot__topic, "xprs.message") && bot__on_post) bot__post(bot__ev);
+        else if (bot__eq(bot__topic, "xprs.reaction") && bot__on_like) bot__like(bot__ev);
     }
     return 0;
 }

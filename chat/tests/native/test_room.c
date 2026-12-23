@@ -1168,6 +1168,14 @@ TEST(a_link_from_telegram_gets_its_card_later) {
   cap_clear();
   carried_packet("TG1732480042", "dd1111", "something else", "aa1111", "X2KARM", "2026-09-04_10:07:00");
   CHECK(cap_contains("something else") && cap_contains("\"edited\":true"));
+  /* The card before its message (a page that came first): nothing until the
+   * message is here, then the message with it. */
+  cap_clear();
+  carried_packet("TG1732480042", "ab1111", CARD, "ab0000", "X2KARM", "2026-09-04_10:07:30");
+  CHECK(!cap_contains("Two held"));
+  carried_packet("TG1732480042", "ab0000", "https://a.example/x", "", "X2KARM,X3N5K5", "2026-09-04_09:00:00");
+  CHECK(cap_contains("Two held"));
+  CHECK(cap_count("ui.convo.msg") == 1);
   /* A message somebody signed is not a gateway's to change. */
   packet("X1PZ4Q", "ee1111", "X5GRPA", "my words", "", "", "", "verified", "2026-09-04_10:08:00");
   cap_clear();

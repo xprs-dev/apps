@@ -772,6 +772,8 @@ static void polled(int status, const char *body, int len, void *ctx)
         }
         const char *cm = j_get(u, "my_chat_member");
         if (cm) bridge_member(cm);
+        const char *mr = j_get(u, "message_reaction");
+        if (mr) bridge_reacted(mr);
         if (*p != ',') break;
         p++;
     }
@@ -794,7 +796,7 @@ static void poll_telegram(void)
     append(url, api, sizeof url);
     append(url, "/bot", sizeof url);
     append(url, token, sizeof url);
-    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%2C%22my_chat_member%22%2C%22callback_query%22%5D", sizeof url);
+    append(url, "/getUpdates?timeout=15&limit=5&allowed_updates=%5B%22message%22%2C%22my_chat_member%22%2C%22callback_query%22%2C%22message_reaction%22%5D", sizeof url);
     if (kv_get("telegram_offset", off, sizeof off) > 0) {
         append(url, "&offset=", sizeof url);
         append(url, off, sizeof url);

@@ -1367,8 +1367,12 @@ static void on_core_packet(const char *topic, const char *row) {
       /* Another network's words are never signed (9.11.5): the gateway that
        * carried a message may say it again corrected, as it does to add the
        * card of a link, and nobody else. Never a withdrawal. */
-      if (!s_eq(sigv, "verified") &&
-          !(carried[8] && ed[0] && !rm[0] && room_carried_by(room2, ed, path, ts2, from, sizeof(from)))) return;
+      int waits = 0;
+      if (!s_eq(sigv, "verified")) {
+        int may = carried[8] && ed[0] && !rm[0] ? room_carried_by(room2, ed, path, ts2, from, sizeof(from)) : 0;
+        if (!may) return;
+        waits = may == 2;
+      }
       if (s_eq(rm, "message")) {
         if (rr[0]) room_version_add(room2, rr, id, VER_WITHDRAW, from, ts2, "", 0, "", "", 0);
       } else {
@@ -1378,7 +1382,7 @@ static void on_core_packet(const char *topic, const char *row) {
           char f2[80] = ""; pkt_get(row, "file", f2, sizeof(f2));
           body_add_file(em, sizeof(em), f2);
         }
-        room_version_add(room2, ed, id, VER_EDIT, from, ts2, em, 0, "", "", 0);
+        room_version_add(room2, ed, id, VER_EDIT, from, ts2, em, 0, "", "", waits ? VER_WAITS : 0);
       }
       return;
     }

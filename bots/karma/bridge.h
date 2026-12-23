@@ -18,6 +18,7 @@
  */
 
 static void bridge_post(post_t *p);
+static void bridge_like(like_t *l);
 static void bridge_offered_setup(void);
 static void icon_next(void);
 
@@ -50,7 +51,13 @@ static void bridge_setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS authors(chat TEXT, msg TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
     /* The photo of every group she carries, looked at once a start. */
     db_exec("INSERT OR REPLACE INTO topic_icons(chat, thread, icon, done, tries) SELECT chat, '1', 'photo', 0, 0 FROM bridges", 0);
+    /* Who likes which message, on Telegram and on XPRS, and whether her own
+     * reaction stands there for those who have none of theirs. */
+    db_exec("CREATE TABLE IF NOT EXISTS likes_tg(chat TEXT, msg TEXT, tg TEXT, carried INTEGER, PRIMARY KEY(chat, msg, tg))", 0);
+    db_exec("CREATE TABLE IF NOT EXISTS likes_x(chat TEXT, msg TEXT, x1 TEXT, PRIMARY KEY(chat, msg, x1))", 0);
+    db_exec("CREATE TABLE IF NOT EXISTS likes_hers(chat TEXT, msg TEXT, want INTEGER, has INTEGER, tries INTEGER, PRIMARY KEY(chat, msg))", 0);
     bridge_groups(bridge_post);
+    watch_likes(bridge_like);
 }
 
 /* A group chat's XPRS address: "-100<id>" (a supergroup) is TG<id>H,
@@ -624,7 +631,15 @@ static void bridge_member(const char *cm)
         if (known && bridge_addr(chat_id, type, addr, sizeof addr))
             group_state(had, "telegram", addr);
     }
-    if (!bridge_open(chat_id, type, title, x5, sizeof x5) || (known && !back)) return;
+    if (!bridge_open(chat_id, type, title, x5, sizeof x5)) return;
+    /* Whoever put her there is let into the X5 at once, when their account
+     * is linked: waiting for their first words, the app of the one person
+     * who wants the bridge knew nothing of it and handed over no topics. */
+    const char *by = j_get(cm, "from");
+    char adder[32] = "";
+    j_text(by ? j_get(by, "id") : 0, adder, sizeof adder);
+    if (adder[0]) bridge_join(x5, adder);
+    if (known && !back) return;
     char html[200] = "Hi! This group is now on XPRS too, as <b>";
     append(html, x5, sizeof html);
     append(html, "</b>. I carry what is said here to XPRS and back.", sizeof html);
@@ -702,21 +717,44 @@ static void posted_sent(int status, const char *body, int len, void *ctx)
     db_exec("INSERT OR REPLACE INTO posted(chat, msg, pid) VALUES(?,?,?)", q);
 }
 
+/* The Telegram chat [chat] (32) and topic [thread] (24, "" for none) that
+ * [group], a bridged X5 or one of its folders, is. */
+static int bridge_chat(const char *group, char *chat, char *thread)
+{
+    thread[0] = 0;
+    if (bridge_of("x5", group, chat, 32)) return 1;
+    char q[96], rows[160];
+    params1(q, sizeof q, group);
+    db_query("SELECT chat, thread FROM topics WHERE folder=?", q, rows, sizeof rows);
+    json_get(rows, "chat", chat, 32);
+    json_get(rows, "thread", thread, 24);
+    return chat[0] != 0;
+}
+
+/* Telegram's number for XPRS message [id] of [group] in [chat], in [msg]
+ * (24): one she said there, or one carried from there. */
+static int bridge_there(const char *group, const char *chat, const char *id, char *msg)
+{
+    char q[96], rows[160], zmid[64], num[32];
+    msg[0] = 0;
+    params2(q, sizeof q, chat, id);
+    db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
+    json_get(rows, "msg", msg, 24);
+    if (msg[0]) return 1;
+    bot__cpy(num, starts(chat, "-100") ? chat + 4 : chat[0] == '-' ? chat + 1 : chat, sizeof num);
+    append(num, "-", sizeof num);
+    if (group_held(group, id, "zmid", zmid, sizeof zmid) && starts(zmid, num))
+        bot__cpy(msg, zmid + len_of(num), 24);
+    return msg[0] != 0;
+}
+
 /* Say post [id] of [group] (from [from], [text], answering [r] or "") in
  * its Telegram group or topic. */
 static void bridge_say(const char *group, const char *id, const char *from, const char *text,
                        const char *r)
 {
-    char chat[32], thread[24] = "";
-    if (!bridge_of("x5", group, chat, sizeof chat)) {
-        /* A folder: the topic it states. */
-        char q[96], rows[160];
-        params1(q, sizeof q, group);
-        db_query("SELECT chat, thread FROM topics WHERE folder=?", q, rows, sizeof rows);
-        json_get(rows, "chat", chat, sizeof chat);
-        json_get(rows, "thread", thread, sizeof thread);
-        if (!chat[0]) return;
-    }
+    char chat[32], thread[24];
+    if (!bridge_chat(group, chat, thread)) return;
     if (bridge_gone(chat)) return;
     if (starts(from, "TG")) return; /* Telegram words never go back */
     /* Said there already: the server hands a group's posts again when it
@@ -750,20 +788,8 @@ static void bridge_say(const char *group, const char *id, const char *from, cons
     }
     /* An answer to something she said there: answered there too. */
     if (r[0]) {
-        char q[96], rows[160], msg[24] = "";
-        params2(q, sizeof q, chat, r);
-        db_query("SELECT msg FROM posted WHERE chat=? AND pid=?", q, rows, sizeof rows);
-        json_get(rows, "msg", msg, sizeof msg);
-        if (!msg[0]) {
-            /* Words carried from Telegram: Telegram's own id of them. */
-            char zmid[64], num[32];
-            const char *n = chat[0] == '-' ? chat + 1 : chat;
-            if (starts(chat, "-100")) n = chat + 4;
-            bot__cpy(num, n, sizeof num);
-            append(num, "-", sizeof num);
-            if (group_held(group, r, "zmid", zmid, sizeof zmid) && starts(zmid, num))
-                bot__cpy(msg, zmid + len_of(num), sizeof msg);
-        }
+        char msg[24];
+        bridge_there(group, chat, r, msg);
         if (msg[0]) {
             append(url, "&reply_to_message_id=", sizeof url);
             url_add(url, msg, sizeof url);
@@ -790,6 +816,183 @@ static void bridge_post(post_t *p)
     char r[24] = "";
     field(p->row, "r", r, sizeof r);
     bridge_say(p->group, p->id ? p->id : "", p->from, p->text, r);
+}
+
+/* ── likes, both ways ─────────────────────────────────────────────────── */
+/* Any reaction on Telegram is a like here. A like here is the person's own
+ * reaction there when their app is connected to Telegram; for everybody else
+ * she puts one, and takes it back when nobody is left who needs it. */
+#define HERS_MAX 8
+static struct { char chat[32], msg[24]; int want; } hers_q[HERS_MAX];
+static int hers_next;
+
+static int like_count(const char *sql, const char *params)
+{
+    char rows[64], n[16] = "";
+    db_query(sql, params, rows, sizeof rows);
+    json_get(rows, "n", n, sizeof n);
+    int v = 0;
+    for (unsigned i = 0; n[i] >= '0' && n[i] <= '9'; i++) v = v * 10 + (n[i] - '0');
+    return v;
+}
+
+static void params3(char *q, unsigned cap, const char *a, const char *b, const char *c)
+{
+    q[0] = 0;
+    append(q, "[\"", cap); append_json(q, a, cap);
+    append(q, "\",\"", cap); append_json(q, b, cap);
+    append(q, "\",\"", cap); append_json(q, c, cap);
+    append(q, "\"]", cap);
+}
+
+static void hers_send(const char *chat, const char *msg, int want);
+
+static void hers_sent(int status, const char *body, int len, void *ctx)
+{
+    int k = (int)(intptr_t)ctx;
+    if (k < 0 || k >= HERS_MAX) return;
+    char q[96], chat[32], msg[24];
+    int want = hers_q[k].want;
+    bot__cpy(chat, hers_q[k].chat, sizeof chat);
+    bot__cpy(msg, hers_q[k].msg, sizeof msg);
+    hers_q[k].chat[0] = 0;
+    params2(q, sizeof q, chat, msg);
+    if (status != 200) {
+        sent(status, body, len, 0);
+        /* 400: the message is gone or takes no reactions. */
+        db_exec(status == 400 ? "UPDATE likes_hers SET tries=9 WHERE chat=? AND msg=?"
+                              : "UPDATE likes_hers SET tries=tries+1 WHERE chat=? AND msg=?", q);
+        return;
+    }
+    db_exec(want ? "UPDATE likes_hers SET has=1, tries=0 WHERE chat=? AND msg=?"
+                 : "UPDATE likes_hers SET has=0, tries=0 WHERE chat=? AND msg=?", q);
+    /* Changed while it was on its way. */
+    int now = like_count("SELECT want AS n FROM likes_hers WHERE chat=? AND msg=?", q);
+    if (now != want) hers_send(chat, msg, now);
+}
+
+static void hers_send(const char *chat, const char *msg, int want)
+{
+    if (!token[0]) return;
+    /* One on its way for this message: its answer looks again. */
+    for (int i = 0; i < HERS_MAX; i++)
+        if (same(hers_q[i].chat, chat) && same(hers_q[i].msg, msg)) return;
+    int k = hers_next;
+    if (hers_q[k].chat[0]) return; /* all busy: the next minute */
+    static char url[600];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/setMessageReaction?chat_id=", sizeof url);
+    url_add(url, chat, sizeof url);
+    append(url, "&message_id=", sizeof url);
+    url_add(url, msg, sizeof url);
+    append(url, "&reaction=", sizeof url);
+    url_add(url, want ? "[{\"type\":\"emoji\",\"emoji\":\"❤\"}]" : "[]", sizeof url);
+    bot__cpy(hers_q[k].chat, chat, sizeof hers_q[k].chat);
+    bot__cpy(hers_q[k].msg, msg, sizeof hers_q[k].msg);
+    hers_q[k].want = want;
+    if (http_get(url, hers_sent, (void *)(intptr_t)k) != 0) hers_q[k].chat[0] = 0;
+    else hers_next = (hers_next + 1) % HERS_MAX;
+}
+
+/* Her own reaction on [msg], as those who like it on XPRS need it now. */
+static void hers_settle(const char *chat, const char *msg)
+{
+    char q[160], four[256];
+    params2(q, sizeof q, chat, msg);
+    bot__cpy(four, q, sizeof four);
+    four[len_of(four) - 1] = ',';
+    append(four, q + 1, sizeof four);
+    int want = like_count("SELECT COUNT(*) AS n FROM likes_x WHERE chat=? AND msg=? AND x1 NOT IN "
+                          "(SELECT l.x1 FROM links l, likes_tg t WHERE t.tg=l.tg AND t.chat=? AND t.msg=?)",
+                          four) > 0;
+    db_exec("INSERT OR IGNORE INTO likes_hers(chat, msg, want, has, tries) VALUES(?,?,0,0,0)", q);
+    db_exec(want ? "UPDATE likes_hers SET want=1 WHERE chat=? AND msg=?"
+                 : "UPDATE likes_hers SET want=0 WHERE chat=? AND msg=?", q);
+    if (like_count("SELECT has AS n FROM likes_hers WHERE chat=? AND msg=?", q) != want)
+        hers_send(chat, msg, want);
+}
+
+/* Each minute: what Telegram did not take, again. */
+static void hers_again(void)
+{
+    static char rows[400];
+    char chat[32] = "", msg[24] = "", want[8] = "";
+    db_query("SELECT chat, msg, want FROM likes_hers WHERE want<>has AND tries<5 LIMIT 1", 0, rows, sizeof rows);
+    json_get(rows, "chat", chat, sizeof chat);
+    json_get(rows, "msg", msg, sizeof msg);
+    json_get(rows, "want", want, sizeof want);
+    if (chat[0]) hers_send(chat, msg, want[0] == '1');
+}
+
+/* A like on XPRS, given or taken back. */
+static void bridge_like(like_t *l)
+{
+    char chat[32], thread[24], msg[24], q[160];
+    if (starts(l->from, "TG")) return; /* Telegram's own never go back */
+    if (!bridge_chat(l->group, chat, thread) || bridge_gone(chat)) return;
+    if (!bridge_there(l->group, chat, l->id, msg)) return;
+    params3(q, sizeof q, chat, msg, l->from);
+    db_exec(l->on ? "INSERT OR IGNORE INTO likes_x(chat, msg, x1) VALUES(?,?,?)"
+                  : "DELETE FROM likes_x WHERE chat=? AND msg=? AND x1=?", q);
+    hers_settle(chat, msg);
+}
+
+/* Somebody's reactions on a Telegram message changed: the first one is
+ * their like, whatever the emoji, and the last one gone takes it back. */
+static void bridge_reacted(const char *mr)
+{
+    const char *chat = j_get(mr, "chat"), *user = j_get(mr, "user"), *now = j_get(mr, "new_reaction");
+    char chat_id[32], msg[24], tg[32], bot[8], first[48], last[48], x5[16], q[160];
+    j_text(chat ? j_get(chat, "id") : 0, chat_id, sizeof chat_id);
+    j_text(j_get(mr, "message_id"), msg, sizeof msg);
+    j_text(user ? j_get(user, "id") : 0, tg, sizeof tg); /* none: said as a channel */
+    j_text(user ? j_get(user, "is_bot") : 0, bot, sizeof bot);
+    if (!tg[0] || !msg[0] || !now || same(bot, "true")) return;
+    if (!bridge_of("chat", chat_id, x5, sizeof x5) || bridge_gone(chat_id)) return;
+    now = j_ws(now);
+    int on = *now == '[' && *j_ws(now + 1) != ']';
+    params3(q, sizeof q, chat_id, msg, tg);
+    int had = like_count("SELECT COUNT(*) AS n FROM likes_tg WHERE chat=? AND msg=? AND tg=?", q) > 0;
+    if (on == had) return; /* another emoji: still one like */
+    int carried = !on && like_count("SELECT carried AS n FROM likes_tg WHERE chat=? AND msg=? AND tg=?", q);
+    /* Liked on XPRS by the same person already: that one stands. */
+    int theirs = 0;
+    if (on) {
+        char ltg[32] = "", luser[TG_USER_MAX] = "", x1[16] = "", p[160];
+        if (link_of("tg", tg, ltg, sizeof ltg, luser, sizeof luser, x1, sizeof x1) && x1[0]) {
+            params3(p, sizeof p, chat_id, msg, x1);
+            theirs = like_count("SELECT COUNT(*) AS n FROM likes_x WHERE chat=? AND msg=? AND x1=?", p) > 0;
+        }
+    }
+    if ((on && !theirs) || carried) {
+        char p[96], rows[160], pid[24] = "", mid[64] = "", where[16], id[24], who[40] = "TG", name[100];
+        params2(p, sizeof p, chat_id, msg);
+        db_query("SELECT pid FROM posted WHERE chat=? AND msg=?", p, rows, sizeof rows);
+        json_get(rows, "pid", pid, sizeof pid);
+        if (!pid[0]) {
+            append(mid, starts(chat_id, "-100") ? chat_id + 4 : chat_id[0] == '-' ? chat_id + 1 : chat_id, sizeof mid);
+            append(mid, "-", sizeof mid);
+            append(mid, msg, sizeof mid);
+        }
+        append(who, tg, sizeof who);
+        if (group_find(x5, pid, mid, where, id)) {
+            if (on) {
+                j_text(j_get(user, "first_name"), first, sizeof first);
+                j_text(j_get(user, "last_name"), last, sizeof last);
+                bot__cpy(name, first, sizeof name);
+                if (last[0]) { append(name, " ", sizeof name); append(name, last, sizeof name); }
+                bridge_name(who, name);
+            }
+            carried = carry_like(where, who, id, on);
+        }
+    }
+    db_exec(!on ? "DELETE FROM likes_tg WHERE chat=? AND msg=? AND tg=?"
+            : carried ? "INSERT OR REPLACE INTO likes_tg(chat, msg, tg, carried) VALUES(?,?,?,1)"
+                      : "INSERT OR REPLACE INTO likes_tg(chat, msg, tg, carried) VALUES(?,?,?,0)", q);
+    hers_settle(chat_id, msg);
 }
 
 /* Each minute: the posts Telegram did not take, again, a few at a time. */
@@ -1446,6 +1649,7 @@ static void bridge_minute(void)
     if (icon_busy && ++icon_waited >= 2) icon_done(0);
     icon_next();
     bridge_resend();
+    hers_again();
 }
 
 /* Keep the message numbers in [list] (spaces or commas) of [chat], topic

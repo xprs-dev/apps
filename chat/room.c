@@ -1445,7 +1445,7 @@ int room_admit(const room_msg_t *m0) {
  * another network, and the gateway runs the group (its admin, or a
  * moderator, at [ts]). [from] then becomes the name the message is kept
  * under: the gateway vouches for its author, who may be shown by their XPRS
- * callsign since. A correction of words never seen shows nothing. */
+ * callsign since. 0 no, 1 yes, 2 yes and the message is not here yet. */
 int room_carried_by(const char *room, const char *mid, const char *path,
                     unsigned long long ts, char *from, unsigned cap) {
   int h = room_handle(room);
@@ -1456,7 +1456,9 @@ int room_carried_by(const char *room, const char *mid, const char *path,
   if (role_at(room, gw, ts) < 3) return 0;
   static char row[400];
   pj_t p; pj_init(&p); pj_str(&p, mid);
+  /* Not here yet (its page comes after): kept until it is, shown as nothing. */
   if (db_query(h, "SELECT sender,auth FROM messages WHERE mid=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return 0;
+  if (row[0] == '[' && row[1] == ']') return 2;
   char auth[32] = "", who[24] = "";
   jstr(row, "auth", auth, sizeof(auth)); jstr(row, "sender", who, sizeof(who));
   static const char c[] = "carried:";
@@ -1476,7 +1478,7 @@ int room_version_add(const char *room, const char *root, const char *vid, int ki
   { pj_t p; pj_init(&p); pj_str(&p, root);
     exists = db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) == 1; }
   int made = 0;
-  if (!exists && kind == VER_EDIT) {
+  if (!exists && kind == VER_EDIT && srole != VER_WAITS) {
     /* A correction for something we never heard (7.8.1): shown as what it is,
      * a correction of a message this station does not hold, and replaced by
      * the original if that arrives (room_admit). Only an edit has anything to
@@ -1494,7 +1496,7 @@ int room_version_add(const char *room, const char *root, const char *vid, int ki
   { pj_t p; pj_init(&p);
     pj_str(&p, vid); pj_str(&p, root); pj_int(&p, kind); pj_str(&p, sender);
     pj_int(&p, (long long)(ts ? ts : hal_time_epoch())); pj_str(&p, body ? body : "");
-    pj_int(&p, enc ? 1 : 0); pj_int(&p, srole); pj_str(&p, rid ? rid : ""); pj_str(&p, status ? status : "");
+    pj_int(&p, enc ? 1 : 0); pj_int(&p, srole == VER_WAITS ? 0 : srole); pj_str(&p, rid ? rid : ""); pj_str(&p, status ? status : "");
     if (db_exec(h, "INSERT OR IGNORE INTO versions(vid,root,kind,sender,ts,body,enc,srole,rid,status)"
                    " VALUES(?,?,?,?,?,?,?,?,?,?)", pj_done(&p)) != 0) return -1; }
   if (db_int(h, "SELECT changes() AS n", 0, 0) <= 0) return 0;
