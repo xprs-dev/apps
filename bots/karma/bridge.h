@@ -19,6 +19,7 @@
 
 static void bridge_post(post_t *p);
 static void bridge_offered_setup(void);
+static void icon_next(void);
 
 static void bridge_setup(void)
 {
@@ -41,9 +42,14 @@ static void bridge_setup(void)
     db_exec("CREATE TABLE IF NOT EXISTS fetch(chat TEXT, msg TEXT, thread TEXT, PRIMARY KEY(chat, msg))", 0);
     /* The name each topic folder was given, to follow a rename on Telegram. */
     db_exec("CREATE TABLE IF NOT EXISTS topic_names(chat TEXT, thread TEXT, name TEXT, PRIMARY KEY(chat, thread))", 0);
+    /* How Telegram draws each topic, "<colour>,<custom emoji id>", and
+     * whether its folder wears it yet; topic 1 is the group's own photo. */
+    db_exec("CREATE TABLE IF NOT EXISTS topic_icons(chat TEXT, thread TEXT, icon TEXT, done INTEGER, tries INTEGER, PRIMARY KEY(chat, thread))", 0);
     /* Who wrote a queued message, as the station owner said it: for an
      * author who hides their account in forwards (bridge_owner_sync). */
     db_exec("CREATE TABLE IF NOT EXISTS authors(chat TEXT, msg TEXT, tg TEXT, PRIMARY KEY(chat, msg))", 0);
+    /* The photo of every group she carries, looked at once a start. */
+    db_exec("INSERT OR REPLACE INTO topic_icons(chat, thread, icon, done, tries) SELECT chat, '1', 'photo', 0, 0 FROM bridges", 0);
     bridge_groups(bridge_post);
 }
 
@@ -109,6 +115,8 @@ static int bridge_open(const char *chat, const char *type, const char *title, ch
     append(p, "\",\"", sizeof p); append_json(p, title, sizeof p);
     append(p, "\"]", sizeof p);
     db_exec("INSERT OR REPLACE INTO bridges(chat, x5, title) VALUES(?,?,?)", p);
+    params1(p, sizeof p, chat);
+    db_exec("INSERT OR REPLACE INTO topic_icons(chat, thread, icon, done, tries) VALUES(?,'1','photo',0,0)", p);
     char l[96] = "bridge: ";
     append(l, addr, sizeof l);
     append(l, " is ", sizeof l);
@@ -165,6 +173,204 @@ static void bridge_topic_remember(const char *chat, const char *thread, const ch
     db_exec("INSERT OR REPLACE INTO topic_names(chat, thread, name) VALUES(?,?,?)", q);
 }
 
+/* ── The pictures of folders: the icons Telegram draws ────────────────── */
+/* Topic [thread] of [chat] wears [icon], "<colour>,<custom emoji id>" (0
+ * for none). [now]: said as it is now (an edit, a member's app); otherwise
+ * what the topic was MADE with, which every message in it carries for good
+ * and which stands only while nothing newer is known. */
+static void icon_seen(const char *chat, const char *thread, const char *icon, int now)
+{
+    char p[128], rows[160], had[64] = "", q[256];
+    if (!thread[0] || !icon[0]) return;
+    params2(p, sizeof p, chat, thread);
+    db_query("SELECT icon FROM topic_icons WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "icon", had, sizeof had);
+    if (had[0] && (!now || same(had, icon))) return;
+    q[0] = 0;
+    append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+    append(q, "\",\"", sizeof q); append_json(q, icon, sizeof q); append(q, "\"]", sizeof q);
+    db_exec("INSERT OR REPLACE INTO topic_icons(chat, thread, icon, done, tries) VALUES(?,?,?,0,0)", q);
+    icon_next();
+}
+
+/* Its folder's picture is made again: a drawn one carries the name's first
+ * letter. */
+static void icon_again(const char *chat, const char *thread)
+{
+    char p[128];
+    params2(p, sizeof p, chat, thread);
+    db_exec("UPDATE topic_icons SET done=0, tries=0 WHERE chat=? AND thread=?", p);
+}
+
+/* The icon in [made], a forum_topic_created. */
+static void icon_made(const char *chat, const char *thread, const char *made, int now)
+{
+    char color[16] = "", emoji[32] = "", icon[64] = "";
+    j_text(j_get(made, "icon_color"), color, sizeof color);
+    j_text(j_get(made, "icon_custom_emoji_id"), emoji, sizeof emoji);
+    if (!color[0] && !emoji[0]) return;
+    append(icon, color[0] ? color : "7322096", sizeof icon);
+    append(icon, ",", sizeof icon);
+    append(icon, emoji[0] ? emoji : "0", sizeof icon);
+    icon_seen(chat, thread, icon, now);
+}
+
+/* One picture at a time: which, and the custom emoji on its way. */
+static int icon_busy, icon_waited;
+static struct { char chat[32]; char thread[24]; char icon[64]; char folder[16]; } icon_at;
+
+static int icon_ask(const char *path, const char *arg, http_done_t done)
+{
+    static char url[700];
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, path, sizeof url);
+    url_add(url, arg, sizeof url);
+    return http_get(url, done, 0) == 0;
+}
+
+/* [ok]: its folder wears it. Otherwise it is tried again in a minute, five
+ * times, then left as it is until it changes or she starts again. */
+static void icon_done(int ok)
+{
+    char p[128];
+    params2(p, sizeof p, icon_at.chat, icon_at.thread);
+    if (ok) db_exec("UPDATE topic_icons SET done=1 WHERE chat=? AND thread=?", p);
+    else db_exec("UPDATE topic_icons SET tries=tries+1 WHERE chat=? AND thread=?", p);
+    char l[96] = "bridge: picture of ";
+    append(l, icon_at.folder, sizeof l);
+    append(l, ok ? " set" : " not set, tried again later", sizeof l);
+    bot_log(l);
+    icon_busy = 0;
+    if (ok) icon_next();
+}
+
+/* Drawn as Telegram draws a topic with no emoji. */
+static void icon_draw(void)
+{
+    char color[16] = "", p[128], rows[400], name[200] = "";
+    for (unsigned i = 0; icon_at.icon[i] >= '0' && icon_at.icon[i] <= '9' && i + 1 < sizeof color; i++) {
+        color[i] = icon_at.icon[i];
+        color[i + 1] = 0;
+    }
+    params2(p, sizeof p, icon_at.chat, icon_at.thread);
+    db_query("SELECT name FROM topic_names WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "name", name, sizeof name);
+    icon_done(group_drawn(icon_at.folder, color[0] ? color : "7322096", name));
+}
+
+static void icon_bytes(int status, const char *body, int len, void *ctx)
+{
+    (void)ctx;
+    /* A full buffer is a file cut short. */
+    icon_done(status == 200 && len > 0 && len < BOT_BODY_MAX - 1 &&
+              group_picture(icon_at.folder, body, len));
+}
+
+static void icon_file(int status, const char *body, int len, void *ctx)
+{
+    (void)len; (void)ctx;
+    char path[200] = "", tail[400] = "";
+    const char *r = status == 200 ? j_get(body, "result") : 0;
+    j_text(r ? j_get(r, "file_path") : 0, path, sizeof path);
+    static char url[700];
+    if (!path[0]) { icon_done(0); return; }
+    url[0] = 0;
+    append(url, api, sizeof url);
+    append(url, "/file/bot", sizeof url);
+    append(url, token, sizeof url);
+    append(url, "/", sizeof url);
+    append(tail, path, sizeof tail);
+    append(url, tail, sizeof url);
+    if (http_get(url, icon_bytes, 0) != 0) icon_done(0);
+}
+
+/* getCustomEmojiStickers: a still picture of it, its thumbnail when it
+ * moves. */
+static void icon_sticker(int status, const char *body, int len, void *ctx)
+{
+    (void)len; (void)ctx;
+    char id[160] = "", moves[8] = "", film[8] = "";
+    if (status != 200) { icon_done(0); return; }
+    const char *r = j_get(body, "result");
+    while (r && (*r == '[' || *r == ' ')) r++;
+    if (r && *r == '{') {
+        const char *th = j_get(r, "thumbnail");
+        if (!th) th = j_get(r, "thumb");
+        j_text(th ? j_get(th, "file_id") : 0, id, sizeof id);
+        j_text(j_get(r, "is_animated"), moves, sizeof moves);
+        j_text(j_get(r, "is_video"), film, sizeof film);
+        if (!id[0] && !same(moves, "true") && !same(film, "true"))
+            j_text(j_get(r, "file_id"), id, sizeof id);
+    }
+    if (!id[0]) { icon_draw(); return; }
+    if (!icon_ask("/getFile?file_id=", id, icon_file)) icon_done(0);
+}
+
+/* getChat: the group's own photo, the small one. */
+static void icon_chat(int status, const char *body, int len, void *ctx)
+{
+    (void)len; (void)ctx;
+    char id[160] = "";
+    if (status != 200) { icon_done(0); return; }
+    const char *r = j_get(body, "result");
+    const char *ph = r ? j_get(r, "photo") : 0;
+    j_text(ph ? j_get(ph, "small_file_id") : 0, id, sizeof id);
+    if (!id[0]) { icon_done(group_drawn(icon_at.folder, "", "")); return; }
+    if (!icon_ask("/getFile?file_id=", id, icon_file)) icon_done(0);
+}
+
+/* The next folder whose picture is not the topic's icon yet, begun. */
+static void icon_step(void)
+{
+    char rows[300], p[128];
+    icon_at.chat[0] = icon_at.thread[0] = icon_at.icon[0] = icon_at.folder[0] = 0;
+    db_query("SELECT i.chat AS chat, i.thread AS thread, i.icon AS icon FROM topic_icons i "
+             "WHERE i.done=0 AND i.tries<5 AND NOT EXISTS (SELECT 1 FROM gone g WHERE g.chat=i.chat) "
+             "AND (i.thread='1' OR EXISTS (SELECT 1 FROM topics t WHERE t.chat=i.chat AND t.thread=i.thread)) "
+             "ORDER BY i.tries LIMIT 1", 0, rows, sizeof rows);
+    json_get(rows, "chat", icon_at.chat, sizeof icon_at.chat);
+    json_get(rows, "thread", icon_at.thread, sizeof icon_at.thread);
+    json_get(rows, "icon", icon_at.icon, sizeof icon_at.icon);
+    if (!icon_at.chat[0]) return;
+    icon_busy = 1;
+    icon_waited = 0;
+    if (same(icon_at.thread, "1")) {
+        if (!bridge_of("chat", icon_at.chat, icon_at.folder, sizeof icon_at.folder) ||
+            !icon_ask("/getChat?chat_id=", icon_at.chat, icon_chat)) icon_done(0);
+        return;
+    }
+    params2(p, sizeof p, icon_at.chat, icon_at.thread);
+    db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "folder", icon_at.folder, sizeof icon_at.folder);
+    const char *emoji = icon_at.icon;
+    while (*emoji && *emoji != ',') emoji++;
+    if (*emoji == ',') emoji++;
+    if (!emoji[0] || same(emoji, "0")) { icon_draw(); return; }
+    char ids[64] = "[\"";
+    append(ids, emoji, sizeof ids);
+    append(ids, "\"]", sizeof ids);
+    if (!icon_ask("/getCustomEmojiStickers?custom_emoji_ids=", ids, icon_sticker)) icon_done(0);
+}
+
+/* A few drawn ones at once, or one whose image Telegram is asked for; the
+ * rest follow it, or wait for the minute. A loop, never one inside the
+ * other: a group can have a hundred topics. */
+static void icon_next(void)
+{
+    static int in;
+    if (in || !token[0]) return;
+    in = 1;
+    for (int i = 0; i < 5 && !icon_busy; i++) {
+        icon_step();
+        if (!icon_at.chat[0]) break;
+    }
+    in = 0;
+}
+
 /* Topic [thread] of [chat] is called [name] on Telegram now: its folder
  * [folder] is renamed when it was called something else. */
 static void bridge_topic_named(const char *chat, const char *thread, const char *name,
@@ -181,6 +387,7 @@ static void bridge_topic_named(const char *chat, const char *thread, const char 
         return;
     }
     bridge_topic_remember(chat, thread, name);
+    icon_again(chat, thread);
     char l[64] = "bridge: folder ";
     append(l, folder, sizeof l);
     append(l, " renamed", sizeof l);
@@ -289,6 +496,19 @@ static void bridge_from_tg(const char *m)
         db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
         json_get(rows, "folder", folder, sizeof folder);
         if (thread[0] && tname[0]) bridge_topic_named(chat_id, thread, tname, folder);
+        /* Its icon too, only when that changed; empty: it wears none now. */
+        const char *worn = j_get(edited, "icon_custom_emoji_id");
+        if (thread[0] && worn) {
+            char emoji[32] = "", had[64] = "", icon[64] = "";
+            j_text(worn, emoji, sizeof emoji);
+            db_query("SELECT icon FROM topic_icons WHERE chat=? AND thread=?", p, rows, sizeof rows);
+            json_get(rows, "icon", had, sizeof had);
+            for (unsigned i = 0; had[i]; i++) if (had[i] == ',') had[i] = 0;
+            append(icon, had[0] ? had : "7322096", sizeof icon);
+            append(icon, ",", sizeof icon);
+            append(icon, emoji[0] ? emoji : "0", sizeof icon);
+            icon_seen(chat_id, thread, icon, 1);
+        }
         return;
     }
     const char *opened = j_get(m, "forum_topic_created");
@@ -299,6 +519,13 @@ static void bridge_from_tg(const char *m)
         if (thread[0] && starts(chat_id, "-100") &&
             bridge_open(chat_id, type, title, x5o, sizeof x5o))
             bridge_topic(chat_id, chat_id + 4, thread, tname, x5o, folder, sizeof folder);
+        icon_made(chat_id, thread, opened, 1);
+        return;
+    }
+    /* The group's photo changed, or was taken away. */
+    if (j_get(m, "new_chat_photo") || j_get(m, "delete_chat_photo")) {
+        icon_again(chat_id, "1");
+        icon_next();
         return;
     }
     if (!tg[0] || same(bot, "true") || !text[0]) return;
@@ -312,8 +539,8 @@ static void bridge_from_tg(const char *m)
      * message anybody wrote, and nothing is named. */
     const char *re = j_get(m, "reply_to_message");
     char rid[24] = "", r[64] = "", rbot[8] = "", topic_name[160] = "";
+    const char *made = re ? j_get(re, "forum_topic_created") : 0;
     if (re) {
-        const char *made = j_get(re, "forum_topic_created");
         if (made) j_text(j_get(made, "name"), topic_name, sizeof topic_name);
         else {
             const char *rfrom = j_get(re, "from");
@@ -343,6 +570,7 @@ static void bridge_from_tg(const char *m)
             bot_log("bridge: a topic has no folder, its words stay in the group");
             bot__cpy(in, x5, sizeof in);
         }
+        if (made) icon_made(chat_id, thread, made, 0);
     }
     char who[40] = "TG", name[100], zmid[64];
     append(who, tg, sizeof who);
@@ -595,7 +823,8 @@ static void bridge_resend(void)
  *     <topic id> <its name>
  *     ...
  *   on XPRS, from the app of somebody linked with her:
- *     t:command d:<her> cmd:ztopic arg:TG<group>H<topic> m:<its name>
+ *     t:command d:<her> cmd:ztopic arg:TG<group>H<topic> zicon:<colour>,<emoji> m:<its name>
+ *     (zicon: how Telegram draws it, 0 for no custom emoji; may be left out)
  *
  * Either way the topics wait in "offered" until Telegram says that
  * account is in the group; then each gets its folder, as a topic somebody
@@ -609,6 +838,8 @@ static int offer_next;
 static void bridge_offered_setup(void)
 {
     db_exec("CREATE TABLE IF NOT EXISTS offered(chat TEXT, thread TEXT, name TEXT, tg TEXT, PRIMARY KEY(chat, thread))", 0);
+    /* The icon said with it, in a table of its own: "offered" is older. */
+    db_exec("CREATE TABLE IF NOT EXISTS offered_icons(chat TEXT, thread TEXT, icon TEXT, tg TEXT, PRIMARY KEY(chat, thread))", 0);
 }
 
 /* Keep topic [thread] named [name] of [chat], said by Telegram account [tg]. */
@@ -656,8 +887,12 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
                 bridge_topic_named(offer_q[k].chat, thread, name, folder);
                 made++;
             }
-            char d[96];
+            char d[96], icon[64] = "";
             params2(d, sizeof d, offer_q[k].chat, thread);
+            db_query("SELECT icon FROM offered_icons WHERE chat=? AND thread=?", d, rows, sizeof rows);
+            json_get(rows, "icon", icon, sizeof icon);
+            icon_seen(offer_q[k].chat, thread, icon, 1);
+            db_exec("DELETE FROM offered_icons WHERE chat=? AND thread=?", d);
             db_exec("DELETE FROM offered WHERE chat=? AND thread=?", d);
         }
         /* The messages it said XPRS lacks: fetched from Telegram now. */
@@ -681,6 +916,7 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
     }
     db_exec("DELETE FROM wanted WHERE chat=? AND tg=?", p);
     db_exec("DELETE FROM offered WHERE chat=? AND tg=?", p);
+    db_exec("DELETE FROM offered_icons WHERE chat=? AND tg=?", p);
     if (offer_q[k].reply[0]) {
         char t[160];
         t[0] = 0;
@@ -787,11 +1023,16 @@ static int bridge_offer(cmd_t *c)
         result(c, 404, "I do not bridge that group.");
         return 1;
     }
-    char p[96], rows[160], had[16] = "";
+    char p[96], rows[160], had[16] = "", icon[64] = "", worn[64] = "";
+    field(c->row, "zicon", icon, sizeof icon);
+    for (unsigned i = 0; icon[i]; i++)
+        if (icon[i] != ',' && (icon[i] < '0' || icon[i] > '9')) icon[0] = 0;
     params2(p, sizeof p, chat, thread);
+    db_query("SELECT icon FROM topic_icons WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "icon", worn, sizeof worn);
     db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
     json_get(rows, "folder", had, sizeof had);
-    if (had[0]) {
+    if (had[0] && (!icon[0] || same(icon, worn))) {
         /* Named so already: nothing to check or do. */
         char nrows[400], was[200] = "";
         db_query("SELECT name FROM topic_names WHERE chat=? AND thread=?", p, nrows, sizeof nrows);
@@ -807,6 +1048,15 @@ static int bridge_offer(cmd_t *c)
         return 1;
     }
     offer_keep(chat, thread, c->text ? c->text : "", tg);
+    if (icon[0]) {
+        char q[256];
+        q[0] = 0;
+        append(q, "[\"", sizeof q); append_json(q, chat, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, thread, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, icon, sizeof q);
+        append(q, "\",\"", sizeof q); append_json(q, tg, sizeof q); append(q, "\"]", sizeof q);
+        db_exec("INSERT OR REPLACE INTO offered_icons(chat, thread, icon, tg) VALUES(?,?,?,?)", q);
+    }
     if (!offer_check(chat, tg, "")) {
         result(c, 429, "I am busy, ask again later.");
         return 1;
@@ -998,7 +1248,8 @@ static void fetch_next(void)
  * Telegram check. A number may name its author, "<number>:<account>", for
  * somebody who hides their account in forwards. A line "name <chat> <topic>
  * <its name>" says what a topic is called now ("rename ..." even when it is
- * the name kept); "remake ..." makes its folder again; "add <X5> <callsign>"
+ * the name kept); "remake ..." makes its folder again; "icon <chat> <topic>
+ * <colour>,<emoji>" says how Telegram draws a topic; "add <X5> <callsign>"
  * lets somebody into a group she runs. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
@@ -1008,6 +1259,25 @@ static void bridge_owner_sync(void)
     for (const char *s = list; *s;) {
         char chat[32] = "-", thread[24] = "", x5[16];
         while (*s == ' ' || *s == '\n' || *s == '\r') s++;
+        /* "icon <chat> <topic> <colour>,<emoji>": how a topic is drawn. */
+        if (starts(s, "icon ")) {
+            char icon[64] = "";
+            unsigned k = 0;
+            s += 5;
+            while (*s == ' ') s++;
+            if (*s == '-') s++;
+            s = digits(s, chat + 1, sizeof chat - 1);
+            while (*s == ' ') s++;
+            s = digits(s, thread, sizeof thread);
+            while (*s == ' ') s++;
+            while (*s && *s != '\n' && *s != '\r') {
+                if (k + 1 < sizeof icon && (*s == ',' || (*s >= '0' && *s <= '9'))) icon[k++] = *s;
+                s++;
+            }
+            icon[k] = 0;
+            icon_seen(chat, thread, icon, 1);
+            continue;
+        }
         /* "name <chat> <topic> <its name>": what a topic is called on
          * Telegram now, for its folder. */
         /* "remake <chat> <topic> <its name>": its folder made again, the
@@ -1144,6 +1414,9 @@ static void bridge_minute(void)
     }
     fetch_budget = FETCH_PER_MINUTE;
     fetch_next();
+    /* A picture whose answer never came is given up the same way. */
+    if (icon_busy && ++icon_waited >= 2) icon_done(0);
+    icon_next();
     bridge_resend();
 }
 

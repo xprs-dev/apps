@@ -586,6 +586,52 @@ static int group_rename(const char *group, const char *nick)
     return bot__group(q, sizeof q);
 }
 
+/* The picture of group or folder [group], one the bot administers: an image
+ * of [len] bytes (PNG, JPEG or WebP, up to 16 KB; the core makes a larger
+ * one small). 1 when it is the group's picture now. */
+static int group_picture(const char *group, const void *image, int len)
+{
+    static const char abc[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    static char q[22400];
+    const unsigned char *d = (const unsigned char *)image;
+    if (len <= 0 || len > 16384) return 0;
+    q[0] = 0;
+    pkt_put(q, sizeof q, "op", "picture");
+    pkt_put(q, sizeof q, "group", group);
+    unsigned n = bot__len(q);
+    static const char key[] = ",\"data\":\"";
+    for (unsigned i = 0; key[i]; i++) q[n++] = key[i];
+    for (int i = 0; i < len; i += 3) {
+        unsigned v = (unsigned)d[i] << 16;
+        if (i + 1 < len) v |= (unsigned)d[i + 1] << 8;
+        if (i + 2 < len) v |= d[i + 2];
+        q[n++] = abc[v >> 18 & 63];
+        q[n++] = abc[v >> 12 & 63];
+        q[n++] = i + 1 < len ? abc[v >> 6 & 63] : '=';
+        q[n++] = i + 2 < len ? abc[v & 63] : '=';
+    }
+    q[n++] = '"';
+    q[n] = 0;
+    return bot__group(q, sizeof q);
+}
+
+/* The picture of [group] drawn: a disc in [color] (0xRRGGBB, in decimal
+ * words) with the first letter of [name], for a conversation on another
+ * network that has a colour and no image. [color] "" takes the picture
+ * back. 1 when it is so now. */
+static int group_drawn(const char *group, const char *color, const char *name)
+{
+    char q[384] = "";
+    pkt_put(q, sizeof q, "op", "picture");
+    pkt_put(q, sizeof q, "group", group);
+    if (color[0]) {
+        bot__cat(q, ",\"color\":", sizeof q);
+        bot__cat(q, color, sizeof q);
+        pkt_put(q, sizeof q, "name", name);
+    }
+    return bot__group(q, sizeof q);
+}
+
 /* Field [key] of message [id] of group [group] (one the bot administers),
  * as this station holds it, in [out]. 1 when there is such a message with
  * that field. */
