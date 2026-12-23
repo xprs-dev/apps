@@ -4158,6 +4158,84 @@ TEST(a_telegram_group_an_x5_states_folds_into_it) {
   mock_set_groups("[]");
 }
 
+/* EVERY SITUATION OF "MAY THIS ROOM ASK FOR ATTENTION", as one table: the
+ * room a message arrives in, the switches the person touched before it, and
+ * the three things that must agree: a notice (or none), the launcher's count,
+ * and how the row is stated. A new room kind or a new rule adds a line here. */
+TEST(the_table_of_who_may_ask_for_attention) {
+  enum { LOCAL_R, REGIONAL_R, GLOBAL_R, DIRECT_R, GROUP_R, FOLDER_R };
+  static const struct {
+    const char *what; int kind; const char *room;
+    const char *flip1, *flip2;      /* rooms whose switch is flipped first */
+    int loud;                       /* notice + counted + stated not muted */
+  } T[] = {
+    {"Local, untouched",                 LOCAL_R,    "#LOCAL",    0, 0, 1},
+    {"Regional, untouched",              REGIONAL_R, "#REGIONAL", 0, 0, 1},
+    {"Global, untouched: the one silent default", GLOBAL_R, "#GLOBAL", 0, 0, 0},
+    {"Global, turned on",                GLOBAL_R,   "#GLOBAL",   "#GLOBAL", 0, 1},
+    {"Local, muted",                     LOCAL_R,    "#LOCAL",    "#LOCAL", 0, 0},
+    {"Regional, muted",                  REGIONAL_R, "#REGIONAL", "#REGIONAL", 0, 0},
+    {"Local, muted and turned on again", LOCAL_R,    "#LOCAL",    "#LOCAL", "#LOCAL", 1},
+    {"a person, untouched",              DIRECT_R,   "X1PEER",    0, 0, 1},
+    {"a group, untouched",               GROUP_R,    "#X5FAMY",   0, 0, 1},
+    {"a group, muted",                   GROUP_R,    "#X5FAMY",   "#X5FAMY", 0, 0},
+    {"a folder, untouched",              FOLDER_R,   "#X5TRVL",   0, 0, 1},
+    {"a folder of a muted group",        FOLDER_R,   "#X5TRVL",   "#X5FAMY", 0, 0},
+    {"a folder turned on inside a muted group", FOLDER_R, "#X5TRVL", "#X5FAMY", "#X5TRVL", 1},
+    {"a folder muted inside a group that notifies", FOLDER_R, "#X5TRVL", "#X5TRVL", 0, 0},
+    {"a group that notifies beside its muted folder", GROUP_R, "#X5FAMY", "#X5TRVL", 0, 1},
+  };
+  for (unsigned t = 0; t < sizeof(T) / sizeof(T[0]); t++) {
+    fresh();
+    mock_set_groups("[{\"call\":\"X5FAMY\",\"nick\":\"Family\",\"role\":\"member\"},"
+                    " {\"call\":\"X5TRVL\",\"nick\":\"Travel\",\"role\":\"none\",\"parent\":\"X5FAMY\"}]");
+    event_push("core.groups", "{}");
+    module_handle_event();
+    const char *flips[2] = {T[t].flip1, T[t].flip2};
+    for (int f = 0; f < 2; f++) if (flips[f]) {
+      char cmd[120];
+      snprintf(cmd, sizeof(cmd), "{\"command\":\"rooms_notify\",\"rooms_convo\":\"%s\"}", flips[f]);
+      inbox_set(cmd);
+      module_handle_event();
+    }
+    cap_clear();
+    switch (T[t].kind) {
+      case LOCAL_R:    local_packet("X1BEA", "tbl001", "words", "local"); break;
+      case REGIONAL_R: local_packet("X1BEA", "tbl001", "words", "regional"); break;
+      case GLOBAL_R:   local_packet("X1BEA", "tbl001", "words", "global"); break;
+      case DIRECT_R:   dm_in("X1PEER", "tbl001", "words", 1, 0, ""); break;
+      case GROUP_R:    group_packet("X1BEA", "tbl001", "X5FAMY", "words"); break;
+      case FOLDER_R:   group_packet("X1BEA", "tbl001", "X5TRVL", "words"); break;
+    }
+    const char *count = 0, *row = 0;
+    for (int i = cap_n() - 1; i >= 0; i--) {
+      const char *c = cap_nth(i);
+      if (!count && strstr(c, "\"type\":\"unread\"")) count = c;
+      if (!row && strstr(c, "ui.convo.upsert") && strstr(c, T[t].room)) row = c;
+    }
+    int ok = cap_count("ui.convo.msg") == 1                       /* always kept and shown */
+          && cap_count("\"type\":\"notify\"") == (T[t].loud ? 1 : 0)
+          && count && strstr(count, T[t].loud ? "\"count\":1" : "\"count\":0")
+          && row && strstr(row, T[t].loud ? "\"muted\":false" : "\"muted\":true")
+          && strstr(row, "\"unread\":1")                          /* its own row counts it */
+          && room_notifies(T[t].room) == T[t].loud;
+    if (!ok) printf("    case: %s (notify %d, count %s)\n", T[t].what,
+                    cap_count("\"type\":\"notify\""), count ? count : "none");
+    CHECK(ok);
+  }
+  /* A Telegram group folded into an XPRS group answers as that group. */
+  fresh();
+  room_hydrate();
+  tg_in("TG1234567890H", "tbl900", "said before the mapping", 1700000000, 0);
+  mock_set_groups("[{\"call\":\"X5BRDG\",\"nick\":\"Bridge test\",\"role\":\"member\",\"telegram\":\"TG1234567890H\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(room_notifies("TG1234567890H") && room_notifies("#X5BRDG"));
+  inbox_set("{\"command\":\"rooms_notify\",\"rooms_convo\":\"#X5BRDG\"}");
+  module_handle_event();
+  CHECK(!room_notifies("#X5BRDG") && !room_notifies("TG1234567890H"));
+  mock_set_groups("[]");
+}
+
 int main(void) {
   run_a_sent_reply_in_a_sealed_one_to_one_shows_only_the_words();
   run_a_sent_reply_in_a_plain_one_to_one_shows_only_the_words();
@@ -4296,6 +4374,7 @@ int main(void) {
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
   run_a_repeat_hands_the_core_the_packet_it_parsed();
   run_a_telegram_group_page_shows_its_ids_and_topics();
+  run_the_table_of_who_may_ask_for_attention();
   bubbles_write();
   printf("%d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;
