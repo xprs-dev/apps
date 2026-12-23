@@ -1,11 +1,11 @@
 {
   "id": "tools.xprs.emails",
-  "version": "0.1.11",
+  "version": "0.2.0",
   "kind": "app",
   "background": true,
   "title": "Emails",
   "description": "Your e-mail: read, write and file messages.",
-  "summary": "Receive and send e-mail with your XPRS address (callsign@domain), through the XPRS server that hosts the domain. Short mails arrive as messages; longer ones and their attachments are downloaded when you open them. Set the domain and the server in Settings, Bridges, E-mail.",
+  "summary": "Receive and send e-mail with your XPRS address (callsign@domain), through the XPRS server that hosts the domain. Messages up to 1 MB are downloaded as they arrive; larger ones and attachments when you open them. Set the domain and the server in Settings, Bridges, E-mail.",
   "icon": "media/icons/emails.svg",
   "color": "#1E5BB8",
   "tags": [

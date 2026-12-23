@@ -6,13 +6,16 @@
  * "email" (an e-mail gateway carried it in, sealed to this person), and a
  * mail is sent with hal_xprs_post to the address. One packet each way: a
  * mail that did not fit one arrives as a notice naming the mail file
- * ("file"), which hal_email downloads and opens when the person asks, and
- * each attachment the same way, one at a time.
+ * ("file"), which hal_email downloads and opens: a mail up to AUTO_MAX as it
+ * arrives, a larger one when the person asks. A picture in an open mail is
+ * shown in it; any other attachment is fetched when it is tapped.
  *
  * This wapp keeps the mail it was handed in its own database (folders:
  * Inbox, Sent, Outbox, Spam, Trash and the person's own) and draws it. It
  * has no clock: it is told of new mail (xprs.message) and of a download
- * that moved (core.email, only while one is asked for).
+ * that moved (core.email, only while one is asked for). The mail page is the
+ * host's `letter` field: this file says what is in the letter, not how a
+ * letter looks.
  */
 
 #include <stdint.h>
@@ -24,6 +27,13 @@
 
 /* The longest text the Write screen sends; more is refused, never cut. */
 #define BODY_MAX (64 * 1024)
+
+/* Mail and pictures up to this size are fetched without asking (the owner,
+ * 2026-12-23). The core keeps the same bound and stays off a shared radio. */
+#define AUTO_MAX (1024 * 1024)
+
+/* How much of the mail answered goes below an answer. */
+#define QUOTE_MAX (16 * 1024)
 
 /* ── small helpers ─────────────────────────────────────────────────── */
 
@@ -118,6 +128,16 @@ static void set_field(const char *name, const char *value)
     sb_puts(&b, ",\"value\":");
     sb_jsonz(&b, value);
     sb_putc(&b, '}');
+    say(&b);
+    sb_free(&b);
+}
+
+static void set_flag(const char *name, int on)
+{
+    sb_t b = {0};
+    sb_puts(&b, "{\"type\":\"ui.field.set\",\"field\":");
+    sb_jsonz(&b, name);
+    sb_puts(&b, on ? ",\"value\":true}" : ",\"value\":false}");
     say(&b);
     sb_free(&b);
 }
@@ -267,6 +287,29 @@ static void db_init(void)
     db_exec("CREATE INDEX IF NOT EXISTS mail_unread ON mail (unread, folder)", 0);
     db_exec("CREATE INDEX IF NOT EXISTS mail_ts ON mail (ts)", 0);
     db_exec("CREATE INDEX IF NOT EXISTS mail_file ON mail (file)", 0);
+    /* Beside the first columns, for older tables too: the name of the writer,
+     * who it was written to, its Message-ID and where answers go; of ours,
+     * the mail it answers ("r:<id>") or passes on ("f:<id>") and why it did
+     * not go; and how often a mail was asked for. The first of them missing
+     * is a table without any. */
+    {
+        sb_t rows = {0};
+        if (!db_query("SELECT name FROM mail LIMIT 1", 0, &rows)) {
+            static const char *more[] = {"name", "rcpt", "mid", "answer", "parent", "why"};
+            char sql[80];
+            for (int i = 0; i < 6; i++) {
+                cpy(sql, "ALTER TABLE mail ADD COLUMN ", sizeof sql);
+                strncat(sql, more[i], sizeof sql - strlen(sql) - 1);
+                strncat(sql, " TEXT NOT NULL DEFAULT ''", sizeof sql - strlen(sql) - 1);
+                db_exec(sql, 0);
+            }
+            db_exec("ALTER TABLE mail ADD COLUMN tries INTEGER NOT NULL DEFAULT 0", 0);
+        }
+        sb_free(&rows);
+    }
+    db_exec("CREATE INDEX IF NOT EXISTS mail_whole ON mail (whole, ts)", 0);
+    /* A new start may reach what the last one could not. */
+    db_exec("UPDATE mail SET tries = 0 WHERE whole = 0 AND tries > 0", 0);
 }
 
 /* ── state ─────────────────────────────────────────────────────────── */
@@ -278,9 +321,13 @@ static char g_folder[40] = "inbox";
 static char g_sel[24];            /* the mail open on the Mail screen */
 static int g_move;                /* Folders opened to move g_sel */
 static int g_write_from_mail;     /* Write opened from a mail (a reply) */
+static char g_parent[32];         /* what is written answers "r:<id>" or
+                                   * passes on "f:<id>", "" for neither */
 static char g_outbox_id[24];      /* the Outbox mail being written again */
 static int g_watching;            /* subscribed to core.email */
-static char g_fetching[96];       /* the mail file asked for */
+static char g_fetching[96];       /* the mail file the person waits for */
+static char g_auto[96];           /* the mail file fetched unasked */
+static char g_failed[96];         /* the mail file that could not be had */
 static char g_att_file[96];       /* the attachment asked for */
 /* A command carries the whole text being written (up to 64 KB, escaped). */
 static char g_msg[160 * 1024];
@@ -405,13 +452,13 @@ static void draw_list(void)
         }
         sb_free(&like);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why FROM mail"
                  " WHERE peer LIKE ? OR subject LIKE ? OR body LIKE ?"
                  " ORDER BY ts DESC LIMIT 300", &p, &rows);
     } else {
         sb_jsonz(&p, g_folder);
         sb_putc(&p, ']');
-        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole FROM mail"
+        db_query("SELECT id, folder, me, peer, subject, substr(body, 1, 400) AS body, file, size, ts, unread, whole, name, why FROM mail"
                  " WHERE folder = ? ORDER BY ts DESC LIMIT 300", &p, &rows);
     }
     sb_puts(&b, "{\"type\":\"ui.people.set\",\"field\":\"mails\",\"sections\":[{\"title\":");
@@ -437,14 +484,29 @@ static void draw_list(void)
             sb_jsonz(&b, sb_str(&to));
             sb_free(&to);
         } else {
-            sb_jsonz(&b, sb_str(&t));
+            /* The name the writer goes by; the address is on the mail. */
+            sb_t nm = {0};
+            get_s(o, e, "name", &nm);
+            sb_jsonz(&b, nm.n ? sb_str(&nm) : sb_str(&t));
+            sb_free(&nm);
         }
         get_s(o, e, "subject", &t);
         sb_puts(&b, ",\"subtitle\":");
         sb_jsonz(&b, t.n ? sb_str(&t) : "(no subject)");
         get_s(o, e, "body", &t);
         sb_t snip = {0};
-        first_words(&snip, sb_str(&t), 160);
+        {
+            sb_t why = {0}, f = {0};
+            get_s(o, e, "why", &why);
+            get_s(o, e, "folder", &f);
+            if (why.n && eq(sb_str(&f), "outbox")) {
+                sb_puts(&snip, "Not sent: ");
+                sb_puts(&snip, sb_str(&why));
+            }
+            sb_free(&why);
+            sb_free(&f);
+        }
+        if (!snip.n) first_words(&snip, sb_str(&t), 160);
         int has_file = 0;
         {
             sb_t f = {0};
@@ -452,7 +514,11 @@ static void draw_list(void)
             sb_free(&f);
         }
         if (!snip.n && has_file && !get_n(o, e, "whole")) {
-            sb_puts(&snip, "Message to download, ");
+            sb_t f = {0};
+            get_s(o, e, "file", &f);
+            int now = eq(g_auto, sb_str(&f)) || eq(g_fetching, sb_str(&f));
+            sb_free(&f);
+            sb_puts(&snip, now ? "Downloading, " : "Not downloaded, ");
             size_text(&snip, get_n(o, e, "size"));
         }
         sb_puts(&b, ",\"detail\":");
@@ -574,6 +640,9 @@ static void show_list(void)
 /* ── receiving ─────────────────────────────────────────────────────── */
 
 /* A message the core handed over: kept if it is e-mail. */
+static void auto_next(void);
+static void column(const char *id, const char *col, sb_t *out);
+
 static void take_row(const char *row, size_t n)
 {
     const char *e = row + n;
@@ -608,6 +677,9 @@ static void take_row(const char *row, size_t n)
          * a notice lists the attachments on the next lines. One line with
          * no file is words without a subject. */
         const char *c = sb_str(&content);
+        /* Not opened yet (the key of the gateway was not known): what the
+         * core says instead of the words is not a subject. The mail has it. */
+        if (file.n && strncmp(c, "[sealed", 7) == 0) c = "";
         const char *nl = strchr(c, '\n');
         sb_t subject = {0}, body = {0};
         if (nl) {
@@ -660,6 +732,7 @@ static void take_row(const char *row, size_t n)
         sb_free(&subject);
         sb_free(&body);
     }
+    auto_next();
     if (g_screen == SC_LIST && eq(g_folder, "inbox")) draw_list();
 done:
     sb_free(&net);
@@ -682,10 +755,107 @@ static void as_markdown(sb_t *out, const char *s)
     }
 }
 
+static void ask_state(const char *op, const char *file, sb_t *out);
+
+static int ends_with(const char *s, const char *end)
+{
+    size_t n = strlen(s), k = strlen(end);
+    if (n < k) return 0;
+    for (size_t i = 0; i < k; i++) {
+        char c = s[n - k + i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != end[i]) return 0;
+    }
+    return 1;
+}
+
+/* An attachment shown in its mail: a picture the page can draw. */
+static int is_picture(const char *name, const char *type)
+{
+    return eq(type, "image/jpeg") || eq(type, "image/png") ||
+           (strncmp(type, "image/", 6) != 0 &&
+            (ends_with(name, ".jpg") || ends_with(name, ".jpeg") || ends_with(name, ".png")));
+}
+
+/* Asks the core for the attachment [a..ae]: to be seen ([view]), or only
+ * made readable, for a picture in the mail. */
+static void ask_attachment(const char *a, const char *ae, int view)
+{
+    sb_t b = {0}, v = {0}, gw = {0};
+    column(g_sel, "gateway", &gw);
+    static const char *keys[] = {"file", "sha256", "name", "type"};
+    sb_puts(&b, "{\"op\":\"attachment\"");
+    for (int i = 0; i < 4; i++) {
+        get_s(a, ae, keys[i], &v);
+        sb_putc(&b, ',');
+        sb_jsonz(&b, keys[i]);
+        sb_putc(&b, ':');
+        sb_jsonz(&b, sb_str(&v));
+    }
+    sb_puts(&b, ",\"gateway\":");
+    sb_jsonz(&b, sb_str(&gw));
+    sb_puts(&b, ",\"size\":");
+    put_num(&b, get_n(a, ae, "size"));
+    sb_puts(&b, view ? ",\"view\":true}" : ",\"view\":false}");
+    watch(1);
+    hal_email(sb_str(&b), (uint32_t)b.n, 0, 0);
+    sb_free(&b);
+    sb_free(&v);
+    sb_free(&gw);
+}
+
+/* The files of the mail, as the letter field takes them. */
+static void put_files(sb_t *b, const char *atts, size_t n)
+{
+    const char *ai = atts, *ae = atts + n, *a;
+    sb_t nm = {0}, af = {0}, ty = {0}, s = {0}, st = {0}, state = {0}, path = {0};
+    int i = 0;
+    while ((a = next_obj(&ai, ae)) != 0) {
+        get_s(a, ae, "name", &nm);
+        get_s(a, ae, "file", &af);
+        get_s(a, ae, "type", &ty);
+        long long size = get_n(a, ae, "size");
+        int picture = is_picture(sb_str(&nm), sb_str(&ty));
+        ask_state("attachment_state", sb_str(&af), &st);
+        get_s(sb_str(&st), sb_str(&st) + st.n, "state", &state);
+        if (picture && size <= AUTO_MAX && i < 20 && eq(sb_str(&state), "none")) {
+            ask_attachment(a, ae, 0);
+            ask_state("attachment_state", sb_str(&af), &st);
+            get_s(sb_str(&st), sb_str(&st) + st.n, "state", &state);
+        }
+        get_s(sb_str(&st), sb_str(&st) + st.n, "path", &path);
+        int busy = eq(sb_str(&state), "fetching") || eq(sb_str(&state), "opening");
+        if (i) sb_putc(b, ',');
+        sb_puts(b, "{\"id\":\"");
+        put_num(b, i);
+        sb_puts(b, "\",\"icon\":");
+        sb_jsonz(b, picture ? "image" : "attachment");
+        sb_puts(b, ",\"name\":");
+        sb_jsonz(b, nm.n ? sb_str(&nm) : "file");
+        sb_clear(&s);
+        size_text(&s, size);
+        sb_puts(b, ",\"detail\":");
+        sb_jsonz(b, sb_str(&s));
+        if (picture && path.n) {
+            sb_puts(b, ",\"picture\":");
+            sb_jsonz(b, sb_str(&path));
+        }
+        sb_puts(b, busy ? ",\"busy\":true}" : "}");
+        i++;
+    }
+    sb_free(&nm);
+    sb_free(&af);
+    sb_free(&ty);
+    sb_free(&s);
+    sb_free(&st);
+    sb_free(&state);
+    sb_free(&path);
+}
+
 static void draw_mail(void)
 {
     if (!g_sel[0] || !hal_ui_attached()) return;
-    sb_t p = {0}, rows = {0}, t = {0}, meta = {0}, md = {0}, files = {0};
+    sb_t p = {0}, rows = {0}, t = {0}, b = {0}, me = {0}, peer = {0}, w = {0}, file = {0};
     sb_putc(&p, '[');
     sb_jsonz(&p, g_sel);
     sb_putc(&p, ']');
@@ -693,78 +863,79 @@ static void draw_mail(void)
     const char *it = sb_str(&rows), *e = it + rows.n;
     const char *o = next_obj(&it, e);
     if (!o) goto done;
-    {
-        sb_t folder = {0}, me = {0};
-        get_s(o, e, "folder", &folder);
-        int out = is_ours(o, e);
-        get_s(o, e, "peer", &t);
-        sb_puts(&meta, out ? "To " : "From ");
-        sb_puts(&meta, sb_str(&t));
-        sb_puts(&meta, " \xC2\xB7 ");
-        when(&meta, get_n(o, e, "ts"), 1);
-        sb_free(&folder);
-        sb_free(&me);
+    int ours = is_ours(o, e);
+    get_s(o, e, "me", &me);
+    if (!strchr(sb_str(&me), '@')) {
+        sb_t st = {0};
+        bridge_state(&st);
+        get_s(sb_str(&st), sb_str(&st) + st.n, "address", &me);
+        sb_free(&st);
     }
+    get_s(o, e, "peer", &peer);
     get_s(o, e, "subject", &t);
-    set_field("m_subject", t.n ? sb_str(&t) : "(no subject)");
-    set_field("m_meta", sb_str(&meta));
+    sb_puts(&b, "{\"type\":\"ui.field.set\",\"field\":\"letter\",\"value\":{\"subject\":");
+    sb_jsonz(&b, t.n ? sb_str(&t) : "(no subject)");
+    sb_puts(&b, ",\"address\":");
+    sb_jsonz(&b, sb_str(ours ? &me : &peer));
+    get_s(o, e, "name", &t);
+    if (!ours && t.n) {
+        sb_puts(&b, ",\"name\":");
+        sb_jsonz(&b, sb_str(&t));
+    }
+    when(&w, get_n(o, e, "ts"), 1);
+    sb_puts(&b, ",\"time\":");
+    sb_jsonz(&b, sb_str(&w));
+    /* Who it went to: what the mail says, or else our own address. */
+    get_s(o, e, "rcpt", &t);
+    sb_clear(&w);
+    sb_puts(&w, "to ");
+    sb_puts(&w, ours ? sb_str(&peer) : t.n ? sb_str(&t) : sb_str(&me));
+    sb_puts(&b, ",\"line\":");
+    sb_jsonz(&b, sb_str(&w));
     get_s(o, e, "body", &t);
-    as_markdown(&md, sb_str(&t));
-    set_field("m_body", sb_str(&md));
-
-    sb_puts(&files, "{\"type\":\"ui.people.set\",\"field\":\"m_files\",\"sections\":[{\"title\":\"\",\"items\":[");
-    sb_t file = {0};
+    sb_puts(&b, ",\"text\":");
+    if (ours) {
+        /* Written in the editor: formatted text with its pictures. */
+        sb_t md = {0};
+        as_markdown(&md, sb_str(&t));
+        sb_jsonz(&b, sb_str(&md));
+        sb_puts(&b, ",\"markdown\":true");
+        sb_free(&md);
+    } else {
+        sb_jsonz(&b, sb_str(&t));
+    }
     get_s(o, e, "file", &file);
     if (file.n && !get_n(o, e, "whole")) {
-        int busy = eq(g_fetching, sb_str(&file));
-        sb_puts(&files, "{\"id\":\"full\",\"icon\":\"download\",\"title\":\"Full message\",\"subtitle\":");
-        sb_t s = {0};
-        if (busy) sb_puts(&s, "Downloading");
-        else size_text(&s, get_n(o, e, "size"));
-        sb_jsonz(&files, sb_str(&s));
-        sb_free(&s);
-        if (busy) sb_puts(&files, ",\"progress\":-1");
-        else sb_puts(&files, ",\"action\":\"m_download\",\"actionLabel\":\"Download\",\"actionStyle\":\"filled\"");
-        sb_putc(&files, '}');
-    } else {
-        sb_t atts = {0};
-        get_s(o, e, "atts", &atts);
-        const char *ai = sb_str(&atts), *ae = ai + atts.n, *a;
-        int i = 0;
-        while ((a = next_obj(&ai, ae)) != 0) {
-            if (i) sb_putc(&files, ',');
-            sb_t nm = {0}, af = {0}, s = {0};
-            get_s(a, ae, "name", &nm);
-            get_s(a, ae, "file", &af);
-            int busy = af.n && eq(g_att_file, sb_str(&af));
-            sb_puts(&files, "{\"id\":\"");
-            put_num(&files, i);
-            sb_puts(&files, "\",\"icon\":\"attachment\",\"title\":");
-            sb_jsonz(&files, nm.n ? sb_str(&nm) : "file");
-            if (busy) sb_puts(&s, "Opening");
-            else size_text(&s, get_n(a, ae, "size"));
-            sb_puts(&files, ",\"subtitle\":");
-            sb_jsonz(&files, sb_str(&s));
-            if (busy) sb_puts(&files, ",\"progress\":-1");
-            else sb_puts(&files, ",\"action\":\"m_att\",\"actionLabel\":\"Open\"");
-            sb_putc(&files, '}');
-            sb_free(&nm);
-            sb_free(&af);
-            sb_free(&s);
-            i++;
+        if (eq(g_fetching, sb_str(&file)) || eq(g_auto, sb_str(&file))) {
+            sb_puts(&b, ",\"busy\":\"Downloading the message\"");
+        } else {
+            int failed = eq(g_failed, sb_str(&file));
+            if (failed)
+                sb_puts(&b, ",\"notice\":\"The message could not be downloaded. The e-mail server may be out of reach.\"");
+            sb_clear(&w);
+            sb_puts(&w, failed ? "Try again, " : "Download, ");
+            size_text(&w, get_n(o, e, "size"));
+            sb_puts(&b, ",\"fetch\":{\"command\":\"m_download\",\"label\":");
+            sb_jsonz(&b, sb_str(&w));
+            sb_putc(&b, '}');
         }
-        sb_free(&atts);
     }
-    sb_free(&file);
-    sb_puts(&files, "]}]}");
-    say(&files);
+    get_s(o, e, "atts", &t);
+    sb_puts(&b, ",\"files\":[");
+    if (get_n(o, e, "whole")) put_files(&b, sb_str(&t), t.n);
+    sb_puts(&b, "],\"actions\":[");
+    if (!ours) sb_puts(&b, "{\"command\":\"m_reply\",\"label\":\"Reply\",\"icon\":\"reply\"},");
+    sb_puts(&b, "{\"command\":\"m_forward\",\"label\":\"Forward\",\"icon\":\"forward\"}]}}");
+    say(&b);
 done:
     sb_free(&p);
     sb_free(&rows);
     sb_free(&t);
-    sb_free(&meta);
-    sb_free(&md);
-    sb_free(&files);
+    sb_free(&b);
+    sb_free(&me);
+    sb_free(&peer);
+    sb_free(&w);
+    sb_free(&file);
 }
 
 static void open_outbox(const char *id);
@@ -806,6 +977,8 @@ static void column(const char *id, const char *col, sb_t *out)
     sb_free(&rows);
 }
 
+static void download(void);
+
 static void open_mail(const char *id)
 {
     cpy(g_sel, id, sizeof g_sel);
@@ -820,11 +993,25 @@ static void open_mail(const char *id)
     sb_free(&folder);
     set_one("UPDATE mail SET unread = 0 WHERE id = ?", id);
     g_screen = SC_MAIL;
-    sb_t subj = {0};
-    column(id, "subject", &subj);
-    open_screen("Mail", subj.n ? sb_str(&subj) : "(no subject)");
-    sb_free(&subj);
-    draw_mail();
+    /* The subject is on the page; the bar says where the mail is. */
+    {
+        sb_t f = {0};
+        column(id, "folder", &f);
+        open_screen("Mail", folder_title(sb_str(&f)));
+        sb_free(&f);
+    }
+    /* A mail not here yet is fetched by opening it; only a large one waits
+     * to be asked for. */
+    sb_t whole = {0}, file = {0}, size = {0};
+    column(id, "whole", &whole);
+    column(id, "file", &file);
+    column(id, "size", &size);
+    int ask = file.n && !atoi(sb_str(&whole)) && atoi(sb_str(&size)) <= AUTO_MAX;
+    sb_free(&whole);
+    sb_free(&file);
+    sb_free(&size);
+    if (ask) download();
+    else draw_mail();
 }
 
 /* The full mail, asked of the core. */
@@ -838,6 +1025,7 @@ static void download(void)
     column(g_sel, "size", &size);
     if (!file.n) goto done;
     cpy(g_fetching, sb_str(&file), sizeof g_fetching);
+    g_failed[0] = 0;
     watch(1);
     sb_puts(&b, "{\"op\":\"open\",\"file\":");
     sb_jsonz(&b, sb_str(&file));
@@ -859,38 +1047,17 @@ done:
 
 static void open_attachment(int index)
 {
-    sb_t atts = {0}, gw = {0}, b = {0}, nm = {0}, af = {0}, sha = {0};
+    sb_t atts = {0}, af = {0};
     column(g_sel, "atts", &atts);
-    column(g_sel, "gateway", &gw);
     const char *ai = sb_str(&atts), *ae = ai + atts.n, *a = 0;
     for (int i = 0; i <= index; i++) a = next_obj(&ai, ae);
-    if (!a) goto done;
-    get_s(a, ae, "name", &nm);
-    get_s(a, ae, "file", &af);
-    get_s(a, ae, "sha256", &sha);
-    if (!af.n) goto done;
-    cpy(g_att_file, sb_str(&af), sizeof g_att_file);
-    watch(1);
-    sb_puts(&b, "{\"op\":\"attachment\",\"file\":");
-    sb_jsonz(&b, sb_str(&af));
-    sb_puts(&b, ",\"sha256\":");
-    sb_jsonz(&b, sb_str(&sha));
-    sb_puts(&b, ",\"name\":");
-    sb_jsonz(&b, sb_str(&nm));
-    sb_puts(&b, ",\"gateway\":");
-    sb_jsonz(&b, sb_str(&gw));
-    sb_puts(&b, ",\"size\":");
-    put_num(&b, get_n(a, ae, "size"));
-    sb_putc(&b, '}');
-    hal_email(sb_str(&b), (uint32_t)b.n, 0, 0);
-    draw_mail();
-done:
+    if (a && get_s(a, ae, "file", &af) && af.n) {
+        cpy(g_att_file, sb_str(&af), sizeof g_att_file);
+        ask_attachment(a, ae, 1);
+        draw_mail();
+    }
     sb_free(&atts);
-    sb_free(&gw);
-    sb_free(&b);
-    sb_free(&nm);
     sb_free(&af);
-    sb_free(&sha);
 }
 
 /* Where an asked-for mail or attachment stands: {state, mail|path}. */
@@ -928,7 +1095,14 @@ static void take_unsent(void)
     while ((o = next_obj(&it, e)) != 0) {
         if (!get_s(o, e, "id", &id) || !id.n) continue;
         get_s(o, e, "why", &why);
-        set_one("UPDATE mail SET folder = 'outbox' WHERE id = ?", sb_str(&id));
+        sb_t p = {0};
+        sb_putc(&p, '[');
+        sb_jsonz(&p, sb_str(&why));
+        sb_putc(&p, ',');
+        sb_jsonz(&p, sb_str(&id));
+        sb_putc(&p, ']');
+        db_exec("UPDATE mail SET folder = 'outbox', why = ? WHERE id = ?", &p);
+        sb_free(&p);
         n++;
     }
     if (n) {
@@ -945,48 +1119,132 @@ static void take_unsent(void)
     sb_free(&why);
 }
 
+/* The addresses of a JSON list, as a line. An address has no quotes. */
+static void address_line(sb_t *out, const char *o, const char *e, const char *key)
+{
+    sb_clear(out);
+    const char *v = j_get(o, e, key);
+    v = v ? j_ws(v, e) : 0;
+    const char *end = v ? j_skip(v, e) : 0;
+    if (!end) return;
+    for (; v < end && out->n < 400; v++) {
+        if (*v == '[' || *v == ']' || *v == '"' || *v == ' ' || *v == '\n') continue;
+        sb_putc(out, *v);
+        if (*v == ',') sb_putc(out, ' ');
+    }
+}
+
+/* The opened mail [m..e] of [file] kept: from now on it is read from here. */
+static void keep_mail(const char *file, const char *m, const char *e)
+{
+    static const char *keys[] = {"text", "subject", "subject", "from_name", "message_id", "reply_to"};
+    sb_t p = {0}, t = {0};
+    sb_putc(&p, '[');
+    for (int i = 0; i < 6; i++) {
+        get_s(m, e, keys[i], &t);
+        sb_jsonz(&p, sb_str(&t));
+        sb_putc(&p, ',');
+    }
+    address_line(&t, m, e, "to");
+    sb_jsonz(&p, sb_str(&t));
+    sb_putc(&p, ',');
+    const char *a = j_get(m, e, "attachments");
+    const char *ae = a ? j_skip(a, e) : 0;
+    sb_clear(&t);
+    if (a && ae) sb_putn(&t, a, (size_t)(ae - a));
+    sb_jsonz(&p, t.n ? sb_str(&t) : "[]");
+    sb_putc(&p, ',');
+    sb_jsonz(&p, file);
+    sb_putc(&p, ']');
+    db_exec("UPDATE mail SET body = ?,"
+            " subject = CASE WHEN ? = '' THEN subject ELSE ? END,"
+            " name = ?, mid = ?, answer = ?, rcpt = ?, atts = ?, whole = 1"
+            " WHERE file = ?", &p);
+    sb_free(&p);
+    sb_free(&t);
+}
+
+/* Where [file] stands: 1 it was kept, 0 still coming, -1 not to be had. */
+static int take_mail(const char *file)
+{
+    sb_t st = {0}, s = {0};
+    int r = 0;
+    ask_state("mail", file, &st);
+    const char *o = sb_str(&st), *e = o + st.n;
+    get_s(o, e, "state", &s);
+    if (eq(sb_str(&s), "ready")) {
+        const char *m = j_get(o, e, "mail");
+        if (m) keep_mail(file, m, e);
+        r = m ? 1 : -1;
+    } else if (eq(sb_str(&s), "failed") || eq(sb_str(&s), "none")) {
+        r = -1;
+    }
+    sb_free(&st);
+    sb_free(&s);
+    return r;
+}
+
+/* The newest mail not here yet and small enough is fetched, one at a time;
+ * three tries a run, then it waits to be opened. Started by a mail arriving,
+ * a start of the app and the one before it being done, never by a clock. */
+static void auto_next(void)
+{
+    /* What is already on the device is ready at once: a few in one go. */
+    for (int guard = 0; guard < 20 && !g_auto[0]; guard++) {
+        sb_t rows = {0}, file = {0}, gw = {0}, b = {0};
+        db_query("SELECT file, gateway, size FROM mail WHERE whole = 0 AND file <> ''"
+                 " AND size > 0 AND size <= 1048576 AND tries < 3"
+                 " AND folder NOT IN ('trash', 'spam') ORDER BY ts DESC LIMIT 1", 0, &rows);
+        const char *it = sb_str(&rows), *e = it + rows.n, *o = next_obj(&it, e);
+        if (o) {
+            get_s(o, e, "file", &file);
+            get_s(o, e, "gateway", &gw);
+            cpy(g_auto, sb_str(&file), sizeof g_auto);
+            sb_t p = {0};
+            sb_putc(&p, '[');
+            sb_jsonz(&p, g_auto);
+            sb_putc(&p, ']');
+            db_exec("UPDATE mail SET tries = tries + 1 WHERE file = ?", &p);
+            sb_free(&p);
+            watch(1);
+            sb_puts(&b, "{\"op\":\"open\",\"auto\":true,\"file\":");
+            sb_jsonz(&b, g_auto);
+            sb_puts(&b, ",\"gateway\":");
+            sb_jsonz(&b, sb_str(&gw));
+            sb_puts(&b, ",\"size\":");
+            put_num(&b, get_n(o, e, "size"));
+            sb_putc(&b, '}');
+            hal_email(sb_str(&b), (uint32_t)b.n, 0, 0);
+            if (take_mail(g_auto) != 0) g_auto[0] = 0;
+        }
+        sb_free(&rows);
+        sb_free(&file);
+        sb_free(&gw);
+        sb_free(&b);
+        if (!o) break;
+    }
+    /* Without a screen there is nothing else to hear about. */
+    if (!g_auto[0] && !g_fetching[0] && !hal_ui_attached()) watch(0);
+}
+
 static void on_email_event(void)
 {
-    take_unsent();
-    sb_t st = {0}, s = {0};
-    if (g_fetching[0]) {
-        ask_state("mail", g_fetching, &st);
-        const char *o = sb_str(&st), *e = o + st.n;
-        get_s(o, e, "state", &s);
-        if (eq(sb_str(&s), "ready")) {
-            const char *m = j_get(o, e, "mail");
-            sb_t text = {0}, subj = {0}, atts = {0}, p = {0};
-            if (m) {
-                get_s(m, e, "text", &text);
-                get_s(m, e, "subject", &subj);
-                const char *a = j_get(m, e, "attachments");
-                const char *ae = a ? j_skip(a, e) : 0;
-                if (a && ae) sb_putn(&atts, a, (size_t)(ae - a));
-            }
-            sb_putc(&p, '[');
-            sb_jsonz(&p, sb_str(&text));
-            sb_putc(&p, ',');
-            sb_jsonz(&p, atts.n ? sb_str(&atts) : "[]");
-            sb_putc(&p, ',');
-            sb_jsonz(&p, sb_str(&subj));
-            sb_putc(&p, ',');
-            sb_jsonz(&p, sb_str(&subj));
-            sb_putc(&p, ',');
-            sb_jsonz(&p, g_fetching);
-            sb_putc(&p, ']');
-            db_exec("UPDATE mail SET body = ?, atts = ?, whole = 1,"
-                    " subject = CASE WHEN ? = '' THEN subject ELSE ? END"
-                    " WHERE file = ?", &p);
-            sb_free(&p);
-            sb_free(&text);
-            sb_free(&subj);
-            sb_free(&atts);
-            g_fetching[0] = 0;
-        } else if (eq(sb_str(&s), "failed")) {
-            g_fetching[0] = 0;
-            snack("The message could not be downloaded. Try again later.");
+    if (hal_ui_attached()) take_unsent();
+    int listed = 0;
+    if (g_auto[0]) {
+        int r = take_mail(g_auto);
+        if (r != 0) {
+            g_auto[0] = 0;
+            listed = 1;
+            auto_next();
         }
     }
+    if (g_fetching[0]) {
+        int r = take_mail(g_fetching);
+        if (r < 0) cpy(g_failed, g_fetching, sizeof g_failed);
+        if (r != 0) g_fetching[0] = 0;
+    }
+    sb_t st = {0}, s = {0};
     if (g_att_file[0]) {
         ask_state("attachment_state", g_att_file, &st);
         const char *o = sb_str(&st), *e = o + st.n;
@@ -999,6 +1257,7 @@ static void on_email_event(void)
         }
     }
     if (g_screen == SC_MAIL) draw_mail();
+    if (listed && g_screen == SC_LIST) draw_list();
     sb_free(&st);
     sb_free(&s);
 }
@@ -1055,7 +1314,8 @@ static void known_addresses(void)
 
 static void open_write(const char *to, const char *subject, const char *body)
 {
-    const char *title = g_write_from_mail ? "Reply" : g_outbox_id[0] ? "Edit message" : "New message";
+    const char *title = g_parent[0] == 'r' ? "Reply" : g_parent[0] == 'f' ? "Forward"
+                        : g_outbox_id[0] ? "Edit message" : "New message";
     sb_t st = {0}, addr = {0};
     bridge_state(&st);
     const char *o = sb_str(&st), *e = o + st.n;
@@ -1067,7 +1327,19 @@ static void open_write(const char *to, const char *subject, const char *body)
     set_field("c_subject", subject);
     set_field("c_body", body);
     known_addresses();
-    if (!get_b(o, e, "enabled"))
+    /* The mail answered goes below the answer when it is sent, not into the
+     * editor: it is somebody else's text, and the page stays the writer's. */
+    int re = g_parent[0] == 'r', fw = g_parent[0] == 'f';
+    set_flag("c_quote__hidden", !re);
+    if (re) set_flag("c_quote", 1);
+    if (fw) {
+        sb_t atts = {0};
+        column(g_parent + 2, "atts", &atts);
+        set_field("c_note", strchr(sb_str(&atts), '{')
+            ? "The message is added below what you write. Its attachments are not forwarded."
+            : "The message is added below what you write.");
+        sb_free(&atts);
+    } else if (!get_b(o, e, "enabled"))
         set_field("c_note", "E-mail is off. Turn it on in Settings, Bridges, E-mail.");
     else if (!get_b(o, e, "may_send"))
         set_field("c_note", "Sending is not available: it is off, or the server has not answered yet.");
@@ -1085,6 +1357,12 @@ static void open_outbox(const char *id)
     column(id, "body", &body);
     cpy(g_outbox_id, id, sizeof g_outbox_id);
     g_write_from_mail = 0;
+    {
+        sb_t par = {0};
+        column(id, "parent", &par);
+        cpy(g_parent, sb_str(&par), sizeof g_parent);
+        sb_free(&par);
+    }
     open_write(sb_str(&peer), sb_str(&subj), sb_str(&body));
     sb_free(&peer);
     sb_free(&subj);
@@ -1125,9 +1403,12 @@ static void keep_out(const char *id, const char *folder, const char *to,
     put_num(&p, (long long)hal_time_epoch());
     sb_putc(&p, ',');
     sb_jsonz(&p, me.n ? sb_str(&me) : "me");
+    sb_putc(&p, ',');
+    sb_jsonz(&p, g_parent);
     sb_putc(&p, ']');
     db_exec("INSERT OR REPLACE INTO mail (id, folder, peer, subject, body, file,"
-            " size, gateway, ts, unread, whole, me) VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1, ?)",
+            " size, gateway, ts, unread, whole, me, parent)"
+            " VALUES (?, ?, ?, ?, ?, '', 0, '', ?, 0, 1, ?, ?)",
             &p);
     sb_free(&p);
     sb_free(&st);
@@ -1162,6 +1443,66 @@ static void keep_draft(void)
     snack("Saved in Drafts.");
 }
 
+/* The mail answered or passed on, as it goes below what was written; its
+ * Message-ID into [mid] for an answer. */
+static void add_parent(sb_t *text, sb_t *mid, int quote)
+{
+    sb_clear(mid);
+    if (!g_parent[0]) return;
+    int fw = g_parent[0] == 'f';
+    const char *id = g_parent + 2;
+    sb_t body = {0}, peer = {0}, name = {0}, ts = {0}, t = {0};
+    if (!fw) column(id, "mid", mid);
+    if (!fw && !quote) goto done;
+    column(id, "body", &body);
+    column(id, "peer", &peer);
+    column(id, "name", &name);
+    column(id, "ts", &ts);
+    if (!body.n) goto done;
+    long long at = 0;
+    for (const char *c = sb_str(&ts); *c >= '0' && *c <= '9'; c++) at = at * 10 + (*c - '0');
+    if (fw) {
+        sb_puts(text, "\n\n---------- Forwarded message ----------\nFrom: ");
+        if (name.n) { sb_puts(text, sb_str(&name)); sb_puts(text, " <"); }
+        sb_puts(text, sb_str(&peer));
+        if (name.n) sb_putc(text, '>');
+        sb_puts(text, "\nDate: ");
+        when(text, at, 1);
+        sb_puts(text, "\nSubject: ");
+        column(id, "subject", &t);
+        sb_puts(text, sb_str(&t));
+        sb_puts(text, "\n\n");
+        sb_puts(text, sb_str(&body));
+        goto done;
+    }
+    sb_puts(text, "\n\nOn ");
+    when(text, at, 1);
+    sb_puts(text, ", ");
+    sb_puts(text, name.n ? sb_str(&name) : sb_str(&peer));
+    sb_puts(text, " wrote:\n");
+    /* Cut at a line, and said so. */
+    {
+        const char *q = sb_str(&body);
+        size_t used = 0;
+        while (*q) {
+            size_t n = strcspn(q, "\n");
+            if (used && used + n > QUOTE_MAX) { sb_puts(text, "> [...]\n"); break; }
+            sb_puts(text, *q == '>' ? ">" : "> ");
+            sb_putn(text, q, n);
+            sb_putc(text, '\n');
+            used += n + 1;
+            q += n;
+            if (*q == '\n') q++;
+        }
+    }
+done:
+    sb_free(&body);
+    sb_free(&peer);
+    sb_free(&name);
+    sb_free(&ts);
+    sb_free(&t);
+}
+
 static void send_mail(void)
 {
     /* The text is a mail now, kept as a file: no packet limit. */
@@ -1180,19 +1521,29 @@ static void send_mail(void)
         *w = 0;
     }
     if (!looks_like_address(to)) { snack("Enter an e-mail address, such as name@example.org."); return; }
-    if (!subject[0] && !body[0]) { snack("Write a subject or a message."); return; }
+    if (!subject[0] && !body[0] && g_parent[0] != 'f') { snack("Write a subject or a message."); return; }
     for (char *c = subject; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
-    sb_t text = {0}, j = {0};
+    sb_t text = {0}, j = {0}, mid = {0};
     if (subject[0]) {
         sb_puts(&text, subject);
         sb_puts(&text, "\n\n");
     }
     sb_puts(&text, body);
+    {
+        const char *me = g_msg + strlen(g_msg);
+        const char *f = j_get(g_msg, me, "fields");
+        add_parent(&text, &mid, get_b(f ? f : g_msg, me, "c_quote"));
+    }
     sb_puts(&j, "{\"to\":");
     sb_jsonz(&j, to);
     sb_puts(&j, ",\"text\":");
     sb_jsonz(&j, sb_str(&text));
+    if (mid.n) {
+        sb_puts(&j, ",\"r\":");
+        sb_jsonz(&j, sb_str(&mid));
+    }
     sb_putc(&j, '}');
+    sb_free(&mid);
     char id[24] = "";
     int r = hal_xprs_post(sb_str(&j), (uint32_t)j.n, id, sizeof id);
     sb_free(&text);
@@ -1216,19 +1567,55 @@ static void send_mail(void)
         snack("Message queued for delivery.");
     }
     g_outbox_id[0] = 0;
+    g_parent[0] = 0;
     say_z("{\"type\":\"ui.screen.close\"}");
     show_list();
+}
+
+static int has_prefix(const char *s, const char *pre)
+{
+    for (; *pre; s++, pre++) {
+        char c = *s;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != *pre) return 0;
+    }
+    return 1;
+}
+
+static void parent_is(char how)
+{
+    g_parent[0] = how;
+    g_parent[1] = ':';
+    cpy(g_parent + 2, g_sel, sizeof g_parent - 2);
+}
+
+static void forward(void)
+{
+    sb_t subj = {0}, fw = {0};
+    column(g_sel, "subject", &subj);
+    if (!has_prefix(sb_str(&subj), "fwd:") && !has_prefix(sb_str(&subj), "fw:"))
+        sb_puts(&fw, "Fwd: ");
+    sb_puts(&fw, sb_str(&subj));
+    g_write_from_mail = 1;
+    g_outbox_id[0] = 0;
+    parent_is('f');
+    open_write("", sb_str(&fw), "");
+    sb_free(&subj);
+    sb_free(&fw);
 }
 
 static void reply(void)
 {
     sb_t peer = {0}, subj = {0}, re = {0};
-    column(g_sel, "peer", &peer);
+    /* Where the writer wants answers, when the mail says so. */
+    column(g_sel, "answer", &peer);
+    if (!peer.n) column(g_sel, "peer", &peer);
     column(g_sel, "subject", &subj);
-    if (strncmp(sb_str(&subj), "Re: ", 4) != 0 && subj.n) sb_puts(&re, "Re: ");
+    if (!has_prefix(sb_str(&subj), "re:") && subj.n) sb_puts(&re, "Re: ");
     sb_puts(&re, sb_str(&subj));
     g_write_from_mail = 1;
     g_outbox_id[0] = 0;
+    parent_is('r');
     open_write(sb_str(&peer), sb_str(&re), "");
     sb_free(&peer);
     sb_free(&subj);
@@ -1492,7 +1879,7 @@ static void on_command(void)
     char id[64];
 
     if (eq(cmd, "screen_closed") || eq(cmd, "back")) {
-        if (g_screen == SC_WRITE) { keep_draft(); }
+        if (g_screen == SC_WRITE) { keep_draft(); g_parent[0] = 0; }
         if (eq(cmd, "back")) say_z("{\"type\":\"ui.screen.close\"}");
         if (g_screen == SC_WRITE && g_write_from_mail && g_sel[0]) { g_write_from_mail = 0; open_mail(g_sel); return; }
         if (g_screen == SC_FOLDERS && g_move && g_sel[0]) { g_move = 0; open_mail(g_sel); return; }
@@ -1503,7 +1890,7 @@ static void on_command(void)
         show_list();
         return;
     }
-    if (eq(cmd, "compose")) { g_write_from_mail = 0; g_outbox_id[0] = 0; open_write("", "", ""); return; }
+    if (eq(cmd, "compose")) { g_write_from_mail = 0; g_outbox_id[0] = 0; g_parent[0] = 0; open_write("", "", ""); return; }
     if (eq(cmd, "folders")) { open_folders(0); return; }
     if (eq(cmd, "account")) { open_account(); return; }
     if (eq(cmd, "mails_tap")) {
@@ -1577,10 +1964,11 @@ static void on_command(void)
 
     if (!g_sel[0]) return;
     if (eq(cmd, "m_reply")) { reply(); return; }
+    if (eq(cmd, "m_forward")) { forward(); return; }
     if (eq(cmd, "m_move")) { open_folders(1); return; }
     if (eq(cmd, "m_download")) { download(); return; }
     if (eq(cmd, "m_att")) {
-        field(g_msg, "m_files_id", id, sizeof id);
+        field(g_msg, "letter_id", id, sizeof id);
         open_attachment(atoi(id));
         return;
     }
@@ -1618,6 +2006,7 @@ void module_init(void)
         watch(1);
         take_unsent();
     }
+    auto_next();
 }
 
 void module_tick(void) {}

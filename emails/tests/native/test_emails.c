@@ -1,0 +1,263 @@
+/* The Emails wapp against a stand-in host: mail arrives, is opened without
+ * asking, read, answered and passed on. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../hal/xprs_wasm_hal.h"
+
+void module_init(void);
+void module_handle_event(void);
+
+/* ── the stand-in host ─────────────────────────────────────────────── */
+
+static char g_out[4 * 1024 * 1024];     /* everything the wapp said */
+static size_t g_out_n;
+static char g_ev_topic[64], g_ev[256 * 1024];
+static int g_ev_full;
+static char g_msg_in[256 * 1024];
+static int g_msg_full;
+static char g_posted[256 * 1024];
+static int g_post_answer = 2;
+static int g_ui = 1;
+static char g_asked[64 * 1024];         /* the hal_email requests, a line each */
+/* What the core answers for a mail file and an attachment file. */
+static const char *g_mail_state = "{\"state\":\"none\"}";
+static const char *g_att_state = "{\"state\":\"none\"}";
+static const char *g_unsent = "[]";
+
+int32_t hal_ui_attached(void) { return g_ui; }
+void hal_log(int32_t l, const char *m, uint32_t n) { printf("  log %d: %.*s\n", (int)l, (int)n, m); }
+uint64_t hal_time_ms(void) { static uint64_t t = 1700000000000ULL; return t += 7; }
+uint64_t hal_time_epoch(void) { return 1798000000ULL; }
+int32_t hal_time_utc_offset(void) { return 0; }
+void hal_msg_send(const char *p, uint32_t n)
+{
+    if (g_out_n + n + 2 < sizeof g_out) {
+        memcpy(g_out + g_out_n, p, n);
+        g_out_n += n;
+        g_out[g_out_n++] = '\n';
+        g_out[g_out_n] = 0;
+    }
+}
+uint32_t hal_msg_available(void) { return g_msg_full; }
+uint32_t hal_msg_recv(char *b, uint32_t cap)
+{
+    size_t n = strlen(g_msg_in);
+    if (!g_msg_full || n > cap) return 0;
+    memcpy(b, g_msg_in, n);
+    g_msg_full = 0;
+    return (uint32_t)n;
+}
+int32_t hal_event_subscribe(const char *t, uint32_t n) { (void)t; (void)n; return 0; }
+int32_t hal_event_unsubscribe(const char *t, uint32_t n) { (void)t; (void)n; return 0; }
+uint32_t hal_event_available(void) { return g_ev_full; }
+uint32_t hal_event_recv(char *t, uint32_t tcap, char *d, uint32_t cap)
+{
+    size_t n = strlen(g_ev);
+    if (!g_ev_full || n > cap) return 0;
+    snprintf(t, tcap, "%s", g_ev_topic);
+    memcpy(d, g_ev, n);
+    g_ev_full = 0;
+    return (uint32_t)n;
+}
+int32_t hal_xprs_post(const char *j, uint32_t n, char *id, uint32_t cap)
+{
+    snprintf(g_posted, sizeof g_posted, "%.*s", (int)n, j);
+    if (g_post_answer > 0) snprintf(id, cap, "abc123");
+    return g_post_answer;
+}
+int32_t hal_email(const char *req, uint32_t n, char *out, uint32_t cap)
+{
+    static char r[8192];
+    snprintf(r, sizeof r, "%.*s", (int)n, req);
+    const char *a = "";
+    if (strstr(r, "\"op\":\"state\"")) a = "{\"address\":\"x1me@xprs.chat\",\"enabled\":true,\"may_send\":true}";
+    else if (strstr(r, "\"op\":\"mail\"")) a = g_mail_state;
+    else if (strstr(r, "\"op\":\"attachment_state\"")) a = g_att_state;
+    else if (strstr(r, "\"op\":\"unsent\"")) { a = g_unsent; g_unsent = "[]"; }
+    else {
+        strncat(g_asked, r, sizeof g_asked - strlen(g_asked) - 2);
+        strcat(g_asked, "\n");
+        return 0;
+    }
+    size_t k = strlen(a);
+    if (k > cap) return -(int32_t)k;
+    memcpy(out, a, k);
+    return (int32_t)k;
+}
+
+/* ── the test ──────────────────────────────────────────────────────── */
+
+static int g_bad, g_n;
+static void ok_(int yes, const char *what, int line)
+{
+    g_n++;
+    if (!yes) { g_bad++; printf("FAILED line %d: %s\n", line, what); }
+}
+#define ok(x) ok_(!!(x), #x, __LINE__)
+static int said(const char *s) { return strstr(g_out, s) != 0; }
+static int asked(const char *s) { return strstr(g_asked, s) != 0; }
+static int posted(const char *s) { return strstr(g_posted, s) != 0; }
+static void clear(void) { g_out_n = 0; g_out[0] = 0; g_asked[0] = 0; g_posted[0] = 0; }
+
+static void event(const char *topic, const char *data)
+{
+    snprintf(g_ev_topic, sizeof g_ev_topic, "%s", topic);
+    snprintf(g_ev, sizeof g_ev, "%s", data);
+    g_ev_full = 1;
+    module_handle_event();
+}
+static void cmd(const char *name, const char *fields)
+{
+    snprintf(g_msg_in, sizeof g_msg_in, "{\"command\":\"%s\",\"fields\":{%s}}", name, fields);
+    g_msg_full = 1;
+    module_handle_event();
+}
+static void arrives(const char *id, const char *words, const char *file, long size)
+{
+    static char b[4096];
+    snprintf(b, sizeof b,
+        "{\"network\":\"email\",\"id\":\"%s\",\"call\":\"ann@example.org\",\"content\":\"%s\","
+        "\"file\":\"%s\",\"size\":%ld,\"gateway\":\"X3GW\",\"ts\":1797990000}", id, words, file, size);
+    event("xprs.message", b);
+}
+static const char READY[] =
+    "{\"state\":\"ready\",\"mail\":{\"subject\":\"Lunch at nine?\",\"from\":\"ann@example.org\","
+    "\"from_name\":\"Ann Example\",\"reply_to\":\"office@example.org\",\"message_id\":\"<M1@Example.org>\","
+    "\"to\":[\"x1me@xprs.chat\",\"bob@example.net\"],\"text\":\"Shall we meet?\\n> older\\nAnn\","
+    "\"attachments\":[{\"name\":\"map.jpg\",\"size\":5000,\"file\":\"file:P.bin\",\"sha256\":\"aa\",\"type\":\"image/jpeg\"},"
+    "{\"name\":\"plan.pdf\",\"size\":9000,\"file\":\"file:D.bin\",\"sha256\":\"bb\",\"type\":\"application/pdf\"}]}}";
+
+int main(void)
+{
+    module_init();
+
+    /* A mail arrives: it is opened with nobody asking, and filed whole. */
+    clear();
+    g_mail_state = "{\"state\":\"fetching\"}";
+    arrives("m1", "[sealed message \xE2\x80\x94 waiting for a key]", "file:A.eml", 9000);
+    ok(asked("\"op\":\"open\",\"auto\":true,\"file\":\"file:A.eml\""));
+    ok(!said("[sealed"));
+    ok(said("New e-mail from ann@example.org"));
+    ok(said("Downloading, 9 KB"));
+    clear();
+    g_mail_state = READY;
+    event("core.email", "{}");
+    ok(said("\"title\":\"Ann Example\""));
+    ok(said("Lunch at nine?"));
+    ok(said("Shall we meet?"));
+
+    /* A large one waits to be asked for. */
+    clear();
+    g_mail_state = "{\"state\":\"none\"}";
+    arrives("big", "Video", "file:B.eml", 3000000);
+    ok(!asked("file:B.eml"));
+    ok(said("Not downloaded, 2.8 MB"));
+    cmd("mails_tap", "\"mails_id\":\"big\"");
+    ok(!asked("file:B.eml"));
+    ok(said("\"label\":\"Download, 2.8 MB\""));
+    clear();
+    g_mail_state = "{\"state\":\"fetching\"}";
+    cmd("m_download", "");
+    ok(asked("\"op\":\"open\",\"file\":\"file:B.eml\""));
+    ok(said("Downloading the message"));
+    clear();
+    g_mail_state = "{\"state\":\"failed\"}";
+    event("core.email", "{}");
+    ok(said("Try again, 2.8 MB"));
+    cmd("back", "");
+
+    /* Reading: who, to whom, the picture asked for on its own, the file not. */
+    clear();
+    g_mail_state = READY;
+    cmd("mails_tap", "\"mails_id\":\"m1\"");
+    ok(said("\"name\":\"Mail\",\"title\":\"Inbox\""));
+    ok(said("\"field\":\"letter\""));
+    ok(said("\"name\":\"Ann Example\""));
+    ok(said("\"address\":\"ann@example.org\""));
+    ok(said("to x1me@xprs.chat, bob@example.net"));
+    ok(asked("\"file\":\"file:P.bin\"") && asked("\"view\":false"));
+    ok(!asked("file:D.bin"));
+    clear();
+    g_att_state = "{\"state\":\"ready\",\"path\":\"/tmp/map.jpg\"}";
+    event("core.email", "{}");
+    ok(said("\"picture\":\"/tmp/map.jpg\""));
+    cmd("m_att", "\"letter_id\":\"1\"");
+    ok(asked("file:D.bin") && asked("\"view\":true"));
+
+    /* An answer: to where answers are wanted, the mail below it, its name. */
+    clear();
+    cmd("m_reply", "");
+    ok(said("\"field\":\"c_to\",\"value\":\"office@example.org\""));
+    ok(said("\"value\":\"Re: Lunch at nine?\""));
+    ok(said("\"field\":\"c_quote__hidden\",\"value\":false"));
+    cmd("c_send", "\"c_to\":\"office@example.org\",\"c_subject\":\"Re: Lunch at nine?\",\"c_body\":\"Yes\",\"c_quote\":true");
+    ok(posted("\"r\":\"<M1@Example.org>\""));
+    ok(posted("Yes\\n\\nOn "));
+    ok(posted("Ann Example wrote:\\n> Shall we meet?\\n>> older\\n> Ann\\n"));
+    ok(said("Message queued for delivery."));
+
+    /* Without the original, still the same conversation. */
+    cmd("mails_tap", "\"mails_id\":\"m1\"");
+    cmd("m_reply", "");
+    clear();
+    cmd("c_send", "\"c_to\":\"office@example.org\",\"c_subject\":\"Re: x\",\"c_body\":\"Yes\",\"c_quote\":false");
+    ok(posted("<M1@Example.org>") && !posted("wrote:"));
+
+    /* Left unfinished, it is still an answer when it is opened again. */
+    cmd("mails_tap", "\"mails_id\":\"m1\"");
+    cmd("m_reply", "");
+    cmd("back", "\"c_to\":\"office@example.org\",\"c_subject\":\"Re: x\",\"c_body\":\"Later\"");
+    cmd("back", "");
+    clear();
+    cmd("go_folder", "\"menu_id\":\"drafts\"");
+    char *at = strstr(g_out, "\"id\":\"o");
+    ok(at != 0);
+    if (at) {
+        char id[32] = "", f[64];
+        sscanf(at, "\"id\":\"%31[^\"]", id);
+        snprintf(f, sizeof f, "\"mails_id\":\"%s\"", id);
+        cmd("mails_tap", f);
+        ok(said("\"title\":\"Reply\""));
+        cmd("c_send", "\"c_to\":\"office@example.org\",\"c_subject\":\"Re: x\",\"c_body\":\"Later\",\"c_quote\":true");
+        ok(posted("<M1@Example.org>") && posted("> Shall we meet?"));
+    }
+
+    /* Passed on: whole, to somebody else, a conversation of its own. */
+    cmd("go_folder", "\"menu_id\":\"inbox\"");
+    cmd("mails_tap", "\"mails_id\":\"m1\"");
+    clear();
+    cmd("m_forward", "");
+    ok(said("\"value\":\"Fwd: Lunch at nine?\""));
+    ok(said("attachments are not forwarded"));
+    cmd("c_send", "\"c_to\":\"bob@example.org\",\"c_subject\":\"Fwd: Lunch at nine?\",\"c_body\":\"\"");
+    ok(posted("Forwarded message") && posted("From: Ann Example <ann@example.org>"));
+    ok(posted("Shall we meet?\\n> older") && !posted("\"r\":"));
+
+    /* A new one after it answers nobody. */
+    clear();
+    cmd("compose", "");
+    ok(said("\"field\":\"c_quote__hidden\",\"value\":true"));
+    cmd("c_send", "\"c_to\":\"bob@example.org\",\"c_subject\":\"Hi\",\"c_body\":\"Hello\"");
+    ok(posted("Hello\"") && !posted("\"r\":") && !posted("wrote:"));
+
+    /* The core could not send it: the Outbox says why, for as long as it
+     * is there. */
+    g_unsent = "[{\"id\":\"abc123\",\"why\":\"there is no room\"}]";
+    event("core.email", "{}");
+    clear();
+    cmd("go_folder", "\"menu_id\":\"outbox\"");
+    ok(said("Not sent: there is no room"));
+
+    /* Without a screen mail is opened all the same, and nothing is drawn. */
+    g_ui = 0;
+    clear();
+    g_mail_state = READY;
+    arrives("m2", "Later", "file:C.eml", 400);
+    ok(asked("file:C.eml"));
+    ok(!said("ui.people.set") && !said("letter"));
+
+    printf("%d checks, %d failed\n", g_n, g_bad);
+    return g_bad ? 1 : 0;
+}

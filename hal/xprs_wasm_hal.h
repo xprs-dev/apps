@@ -1682,17 +1682,22 @@ int32_t hal_bots(const char *req, uint32_t req_len, char *out, uint32_t out_cap)
  *   {"op":"state"}                      the bridge: address, enabled,
  *                                       receive, send, may_send, domain,
  *                                       gateway
- *   {"op":"open","file","gateway","size"}         fetch and open a mail: 0
+ *   {"op":"open","file","gateway","size","auto"}  fetch and open a mail: 0.
+ *                                       "auto":true when nobody asked: up to
+ *                                       1 MB, never over a shared radio
  *   {"op":"mail","file"}                {state, mail}: state none|fetching|
  *                                       opening|ready|failed; mail has
- *                                       subject, from, to, cc, date, text,
- *                                       html, attachments[name,size,file,
+ *                                       subject, from, from_name, reply_to,
+ *                                       message_id, to, cc, date, text,
+ *                                       has_html, attachments[name,size,file,
  *                                       sha256,type]
- *   {"op":"attachment","file","sha256","name","gateway","size"}
- *                                       fetch, open and show a file: 0
+ *   {"op":"attachment","file","sha256","name","gateway","size","type","view"}
+ *                                       fetch, open and show a file: 0.
+ *                                       "view":false only makes it readable,
+ *                                       for a picture shown in its mail
  *   {"op":"attachment_state","file"}    {state, path}
  * core.email says when any of them moved. Sending is hal_xprs_post to the
- * address. Needs the email.read permission. Returns bytes written, 0 queued,
+ * address; an answer names the message_id it answers in "r". Needs the email.read permission. Returns bytes written, 0 queued,
  * -1 malformed, or the negated size needed.
  */
 __attribute__((import_module("hal"), import_name("email")))

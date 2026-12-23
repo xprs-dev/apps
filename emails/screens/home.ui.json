@@ -96,6 +96,12 @@
             "children": [
               {
                 "$": "action",
+                "name": "m_forward",
+                "label": "Forward",
+                "icon": "forward"
+              },
+              {
+                "$": "action",
                 "name": "m_move",
                 "label": "Move to folder",
                 "icon": "move"
@@ -118,17 +124,9 @@
       },
       {
         "$": "field",
-        "name": "m_files",
-        "$type": "people",
-        "inline": true
-      },
-      {
-        "$": "field",
-        "name": "m_body",
-        "$type": "markdown",
-        "readonly": true,
-        "title_field": "m_subject",
-        "meta_field": "m_meta"
+        "name": "letter",
+        "$type": "letter",
+        "open": "m_att"
       }
     ]
   },
@@ -179,6 +177,12 @@
         "$type": "markdown",
         "source": true,
         "hint": "Message"
+      },
+      {
+        "$": "field",
+        "name": "c_quote",
+        "$type": "bool",
+        "label": "Include the original message"
       },
       {
         "$": "field",
