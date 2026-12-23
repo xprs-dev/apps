@@ -151,6 +151,10 @@ int  room_set_notify(const char *id, int on);
 void room_delete(const char *id);
 void room_forget(const char *id);
 int room_ids(char *out, unsigned cap);
+/* What was said in [id] from [from] to before [to] (0, 0: ever), newest first:
+ * rows {mid,dir,sender,ts,body}, the words cut short. How many bytes, 0 none. */
+int room_said(const char *id, unsigned long long from, unsigned long long to,
+              unsigned max, char *out, unsigned cap);
 void room_set_hint(const char *id, const char *line);
 void room_unhint(const char *id, const char *line);
 int room_joinreq_add(const char *gid, const char *call, const char *body,

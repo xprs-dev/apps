@@ -2223,6 +2223,21 @@ int room_ids(char *out, unsigned cap) {
   return db_query(g_idx, "SELECT id FROM rooms LIMIT 300", 0, out, cap);
 }
 
+int room_said(const char *id, unsigned long long from, unsigned long long to,
+              unsigned max, char *out, unsigned cap) {
+  int h = room_handle(id);
+  if (h < 0) return 0;
+  for (; max >= 10; max /= 2) {   /* fewer when they do not fit */
+    pj_t p; pj_init(&p);
+    pj_int(&p, (long long)from); pj_int(&p, to ? (long long)to : 0x7fffffffffffLL); pj_int(&p, max);
+    int n = db_query(h, "SELECT mid,dir,sender,ts,substr(body,1,60) AS body FROM messages "
+                        "WHERE sys=0 AND deleted=0 AND ts>=? AND ts<? ORDER BY ts DESC, seq DESC LIMIT ?",
+                     pj_done(&p), out, cap);
+    if (n != -2) return n > 0 ? n : 0;
+  }
+  return 0;
+}
+
 void room_forget(const char *id) {
   if (!room_known(id)) return;
   room_delete(id);

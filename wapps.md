@@ -938,6 +938,36 @@ This means `watch` polling is the renderer-initiated path (renderer asks the mod
 | `initials()` | canvas circle | custom painter | `lv_label` | print name |
 | Email renderer | `200 toast` → subject; `inline` → body paragraph; `stream` ignored | | | |
 
+### 6.1 A wapp's own commands in a terminal
+
+The terminal (`WappText` in the core, reached over SSH) shows a wapp's rooms as
+folders, its options as files and its actions under `do`. Everything else a person
+can do is a command **of the wapp**, declared by it and run by it. The terminal
+knows no command of any wapp.
+
+`screens/terminal.ui.json`, which a phone never reads:
+
+```json
+[ { "$": "command", "name": "like", "tip": "@cli.like", "room": true } ]
+```
+
+| key | |
+|---|---|
+| `name`, `tip` | the word typed, and its line in `help` |
+| `room` | only inside a conversation |
+| `says` | says something to others: held to the pace of the station |
+| `line` | typed alone it opens a writing line, each line one run |
+| `confirm`, `confirm-label` | asks `[y/N]` first |
+
+The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
+`sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. It may also send
+anything a screen takes (`ui.people.set`, `ui.prompt`, `ui.convo.show` with `last`).
+
+**Name things by when they happened**, never by a running number: `13:23:59`
+today, `2026-12-21 13:23:59` another day, with the callsign after it when two fell
+in one second. `cli_when`, `cli_moment_of` and `cli_day_start` do this the same way
+in every wapp. Reference: `chat/cli.c`.
+
 ---
 
 ## 7. Full Example — XPRS-chat.wapp
@@ -1377,7 +1407,7 @@ For large packages that exceed NOSTR event size limits, the `content` field carr
 | Library modules | Done | `hal_lib_call`, HTTP API server |
 | `.wapp` zip format | Specified | Loader implementation pending |
 | GeoUI parser (Dart) | Done | JSON-based, ~80 lines |
-| CLI renderer | Planned | Interactive + flag mode |
+| CLI renderer | Done, interactive | `WappText` in the core: conversations, lists, options, actions, prompts, over SSH (`app/docs/plan-ssh.md` D4). Flag mode planned |
 | Web renderer | Planned | WASM → HTML form via GeoUI |
 | Flutter renderer | Planned | GeoUI → Widget tree |
 | LVGL renderer | Planned | GeoUI → lv_obj tree (C, build-time) |

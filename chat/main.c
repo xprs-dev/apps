@@ -43,6 +43,7 @@
 #include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_utf8.h"
 #include "db.h"
+#include "cli.h"
 #include "room.h"
 #include "thread.h"
 #include "xprs.h"
@@ -1036,7 +1037,7 @@ static int said(const char *room, const char *text, int32_t rc) {
 /* A message to a person is receipted (13.7): its ticks follow its id. */
 static int room_receipted(const char *room) { return xprs_is_station(room) && !xgroup_is(room); }
 
-static void send_message(const char *id, const char *text, const char *parent) {
+void send_message(const char *id, const char *text, const char *parent) {
   if (!id[0] || !text[0] || !room_renderable(id)) return;
 
   /* 9.2.1: a message with ((...)) spans is aired obfuscated. The core builds
@@ -1091,7 +1092,7 @@ static void send_message(const char *id, const char *text, const char *parent) {
 }
 
 /* A heart, or taking it back (7.5): a reaction on [mid], wherever it is. */
-static void like_message(const char *id, const char *mid, int unlike) {
+void like_message(const char *id, const char *mid, int unlike) {
   if (!id[0] || !mid[0] || !room_renderable(id)) return;
   char rid[8];
   if (!said(id, "", say(id, "", mid, unlike ? "unlike" : "like", 0, 0, 0, 0u, rid))) return;
@@ -1137,7 +1138,7 @@ static int my_role_in(const char *gid) {
                                      (uint32_t)hal_time_epoch());
 }
 
-static void edit_message(const char *id, const char *orig, const char *text_in) {
+void edit_message(const char *id, const char *orig, const char *text_in) {
   static char text[BODY_MAX + 1];
   s_cpy(text, text_in, sizeof(text));
   if (!id[0] || !orig[0] || !text[0] || !room_renderable(id)) return;
@@ -1188,7 +1189,7 @@ static int opengroup_role(const char *id) {
   return (int)hal_xprs_group_role_at(id + 1, s_len(id + 1), g_call, s_len(g_call), (uint32_t)hal_time_epoch());
 }
 
-static void unsend_message(const char *id, const char *orig) {
+void unsend_message(const char *id, const char *orig) {
   if (!id[0] || !orig[0] || !room_renderable(id)) return;
   char author[24] = "";
   if (!room_message_sender(id, orig, author, sizeof(author))) { notify("warning", wtr("msg.gone", "That message is gone")); return; }
@@ -2374,7 +2375,7 @@ static void copy_prompt(const char *title, const char *value) {
   hal_msg_send(m, s_len(m));
 }
 
-static void members_open(const char *gid) {
+void members_open(const char *gid) {
   g_tp_id[0] = 0;
   if (tg_kind(gid, 0, 0, 0, 0) >= 2) {
     s_cpy(g_tp_id, gid, sizeof(g_tp_id));
@@ -2907,11 +2908,7 @@ static void bridge_cue(const char *convo) {
   (void)hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
 }
 
-static void go_tap(const char *buf, const char *key) {
-  char id[64] = "";
-  jstr(buf, key, id, sizeof(id));
-  if (!s_pre(id, "go:")) return;
-  const char *target = id + 3;
+void open_target(const char *target) {
   /* A closed group's callsign (X5..., 6.3's naming) opens the GROUP room
    * (#X5), never a 1:1 with the group address. This is the difference between
    * a post gated by membership (26.7) and an ungated direct message: a
@@ -2929,6 +2926,19 @@ static void go_tap(const char *buf, const char *key) {
   room_start(target, title);
   bridge_cue(target);
   screen_close();
+}
+
+static void go_tap(const char *buf, const char *key) {
+  char id[64] = "";
+  jstr(buf, key, id, sizeof(id));
+  if (s_pre(id, "go:")) open_target(id + 3);
+}
+
+/* `find anna` in a terminal: the Search screen's list. */
+void find_named(const char *q) {
+  s_cpy(g_sa_q, q, sizeof(g_sa_q));
+  g_search_live = 1;
+  search_render();
 }
 
 static void do_block(const char *call) {
@@ -3140,6 +3150,8 @@ void module_handle_event(void) {
   uint32_t n = hal_msg_recv(buf, sizeof(buf) - 1);
   if (n == 0) return;
   buf[n] = 0;
+
+  if (chat_cli(buf)) return;   /* typed in a terminal (cli.c) */
 
   /* A form command is {command:name}; an app-bar or popup-menu item is
    * {type:"action",action:name}. Resolve the name, THEN dispatch. */
