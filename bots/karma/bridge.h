@@ -1249,7 +1249,8 @@ static void fetch_next(void)
  * somebody who hides their account in forwards. A line "name <chat> <topic>
  * <its name>" says what a topic is called now ("rename ..." even when it is
  * the name kept); "remake ..." makes its folder again; "icon <chat> <topic>
- * <colour>,<emoji>" says how Telegram draws a topic; "add <X5> <callsign>"
+ * <colour>,<emoji>" says how Telegram draws a topic; "cards <chat>" gives
+ * the links carried before there were cards theirs; "add <X5> <callsign>"
  * lets somebody into a group she runs. Taken once, then cleared. */
 static void bridge_owner_sync(void)
 {
@@ -1259,6 +1260,33 @@ static void bridge_owner_sync(void)
     for (const char *s = list; *s;) {
         char chat[32] = "-", thread[24] = "", x5[16];
         while (*s == ' ' || *s == '\n' || *s == '\r') s++;
+        /* "cards <chat>": the group, and each of its folders. */
+        if (starts(s, "cards ")) {
+            s += 6;
+            while (*s == ' ') s++;
+            if (*s == '-') s++;
+            s = digits(s, chat + 1, sizeof chat - 1);
+            while (*s && *s != '\n') s++;
+            char p[128], last[24] = "0", l[96] = "bridge: links to give cards: ";
+            int links = 0;
+            if (bridge_of("chat", chat, x5, sizeof x5)) {
+                int c = group_cards(x5);
+                if (c > 0) links += c;
+                for (int i = 0; i < 200; i++) {
+                    char fr[160], f[16] = "";
+                    params2(p, sizeof p, chat, last);
+                    db_query("SELECT folder, thread FROM topics WHERE chat=? AND thread>? ORDER BY thread LIMIT 1", p, fr, sizeof fr);
+                    json_get(fr, "folder", f, sizeof f);
+                    if (!f[0]) break;
+                    json_get(fr, "thread", last, sizeof last);
+                    c = group_cards(f);
+                    if (c > 0) links += c;
+                }
+            }
+            number(l, links, sizeof l);
+            bot_log(l);
+            continue;
+        }
         /* "icon <chat> <topic> <colour>,<emoji>": how a topic is drawn. */
         if (starts(s, "icon ")) {
             char icon[64] = "";

@@ -1130,6 +1130,53 @@ TEST(a_group_joined_is_told_from_then_on) {
   mock_set_groups("[]");
 }
 
+/* A link carried in bare from Telegram gets its card later (Embaixada was a
+ * list of addresses, 2026-12-23): the gateway that runs the group says the
+ * message again with it. Unsigned, as all another network's words are; not
+ * "edited", for the author's words are as they were. */
+static void carried_packet(const char *from, const char *id, const char *text,
+                           const char *edit, const char *via, const char *ts) {
+  char row[1600], ex[40] = "";
+  if (edit[0]) snprintf(ex, sizeof(ex), ",[\"edit\",\"%s\"]", edit);
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"X5GRPA\",\"carried\":\"telegram\",\"via\":\"%s\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"%s\"],[\"ts\",\"%s\"]%s,[\"m\",\"%s\"]],"
+    "\"forUs\":false,\"sealed\":false,\"scope\":\"global\",\"bearer\":\"rns\",\"sig\":\"unsigned\"}",
+    id, from, via, from, ts, ex, text);
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+#define CARD "https://a.example/x\xE2\x80\xA8\xE2\x80\xA8> Two held - Both of them."
+TEST(a_link_from_telegram_gets_its_card_later) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"News\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  mock_set_roles("X1TEST=2,X2KARM=4,X1PZ4Q=2");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  carried_packet("TG1732480042", "aa1111", "https://a.example/x", "", "X2KARM,X3N5K5", "2026-09-04_10:00:00");
+  /* A member who does not run the group changes nothing. */
+  cap_clear();
+  carried_packet("TG1732480042", "bb1111", CARD, "aa1111", "X1PZ4Q,X3N5K5", "2026-09-04_10:05:00");
+  CHECK(!cap_contains("Two held"));
+  /* The gateway does, in place, and nobody reads "edited". */
+  cap_clear();
+  carried_packet("TG1732480042", "cc1111", CARD, "aa1111", "X2KARM,X3N5K5", "2026-09-04_10:06:00");
+  CHECK(cap_contains("Two held"));
+  CHECK(!cap_contains("\"edited\":true"));
+  CHECK(cap_count("ui.convo.msg") == 0);
+  /* Other words are an edit, and say so. */
+  cap_clear();
+  carried_packet("TG1732480042", "dd1111", "something else", "aa1111", "X2KARM", "2026-09-04_10:07:00");
+  CHECK(cap_contains("something else") && cap_contains("\"edited\":true"));
+  /* A message somebody signed is not a gateway's to change. */
+  packet("X1PZ4Q", "ee1111", "X5GRPA", "my words", "", "", "", "verified", "2026-09-04_10:08:00");
+  cap_clear();
+  carried_packet("TG1732480042", "ff1111", "not my words", "ee1111", "X2KARM", "2026-09-04_10:09:00");
+  CHECK(!cap_contains("not my words"));
+  mock_set_roles("");
+  mock_set_groups("[]");
+}
+
 /* 10.4.1: a moderator or the admin acting on somebody else's post. */
 static void moderated_group(int my_role) {
   fresh();
@@ -4111,6 +4158,7 @@ int main(void) {
   run_a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart();
   run_a_one_to_one_is_sealed_by_default_and_every_bubble_shows_its_lock();
   run_a_group_joined_is_told_from_then_on();
+  run_a_link_from_telegram_gets_its_card_later();
   run_a_station_is_never_offered_as_a_group_to_join();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();
   run_only_the_author_can_correct_and_only_if_verified_and_later();

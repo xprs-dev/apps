@@ -418,6 +418,16 @@ static void hist_add(char *hist, unsigned cap, const char *text,
  * something changed it, 0 when it reads as the original. [hist], when given,
  * receives the versions oldest first as JSON objects; a viewer who is not a
  * moderator or the admin is not shown what a moderator's edit replaced. */
+/* [now] is [was] with a link's card after it (a blank line and a quote,
+ * core xprs_card_line.dart) and nothing else changed: the author's words are
+ * as they were, so nothing is said to be edited. */
+static int only_carded(const char *was, const char *now) {
+  static const char sep[] = "\xE2\x80\xA8\xE2\x80\xA8> ";
+  while (*was && *was == *now) { was++; now++; }
+  if (*was) return 0;
+  for (unsigned i = 0; sep[i]; i++) if (now[i] != sep[i]) return 0;
+  return 1;
+}
 static int room_resolve(int h, const char *room, const char *mid, room_view_t *v,
                         char *hist, unsigned hcap, int viewer_mod) {
   static char orow[2800];
@@ -444,7 +454,7 @@ static int room_resolve(int h, const char *room, const char *mid, room_view_t *v
                  pj_done(&p), g_vq, sizeof(g_vq)) <= 0) return 0; }
   const char *cur = g_vq;
   static char vr[2400];
-  int locked = 0, top = 0, have_mod = 0;
+  int locked = 0, top = 0, have_mod = 0, carded_view = 0;
   unsigned mod_off = 0;
   while (next_object(&cur, vr, sizeof(vr))) {
     int kind = (int)jint(vr, "kind");
@@ -455,12 +465,16 @@ static int room_resolve(int h, const char *room, const char *mid, room_view_t *v
        * once a moderator has acted. */
       if (locked || ts <= ots || !same_station(sender, author)) continue;
       if (kind == VER_WITHDRAW) { v->deleted = 1; break; }
+      static char words[BODY_MAX + 1];
+      s_cpy(words, v->text, sizeof(words));
       jstr(vr, "body", v->text, sizeof(v->text));
+      int carded = only_carded(words, v->text);
       v->enc = (int)jint(vr, "enc");
       v->rid[0] = 0; v->status[0] = 0;
       jstr(vr, "rid", v->rid, sizeof(v->rid));
       jstr(vr, "status", v->status, sizeof(v->status));
-      v->edited = 1; v->by[0] = 0; v->by_mod = 0;
+      if (carded) carded_view = 1; else v->edited = 1;
+      v->by[0] = 0; v->by_mod = 0;
       hist_add(hist, hcap, v->text, ts, sender, "author");
     } else {
       int sr = (int)jint(vr, "srole");
@@ -486,7 +500,7 @@ static int room_resolve(int h, const char *room, const char *mid, room_view_t *v
     s_cat(hist, "\"},", hcap);
     s_cat(hist, g_ht, hcap);
   }
-  return (v->edited || v->deleted) ? 1 : 0;
+  return (v->edited || v->deleted || carded_view) ? 1 : 0;
 }
 
 static int has_sub(const char *hay, const char *needle) {
@@ -1426,6 +1440,31 @@ int room_admit(const room_msg_t *m0) {
  * arrives before its original, or out of order, lands the same way.
  *
  * 1 = new and kept, 0 = already held, -1 = nothing could be done. */
+/* Whether the gateway [path] starts with (its `via:`) may say message [mid]
+ * of [room] again corrected: the message is held here and came in from
+ * another network, and the gateway runs the group (its admin, or a
+ * moderator, at [ts]). [from] then becomes the name the message is kept
+ * under: the gateway vouches for its author, who may be shown by their XPRS
+ * callsign since. A correction of words never seen shows nothing. */
+int room_carried_by(const char *room, const char *mid, const char *path,
+                    unsigned long long ts, char *from, unsigned cap) {
+  int h = room_handle(room);
+  if (h < 0 || !path[0] || !mid[0]) return 0;
+  char gw[16]; unsigned i = 0;
+  while (path[i] && path[i] != ',' && i + 1 < sizeof(gw)) { gw[i] = path[i]; i++; }
+  gw[i] = 0;
+  if (role_at(room, gw, ts) < 3) return 0;
+  static char row[400];
+  pj_t p; pj_init(&p); pj_str(&p, mid);
+  if (db_query(h, "SELECT sender,auth FROM messages WHERE mid=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return 0;
+  char auth[32] = "", who[24] = "";
+  jstr(row, "auth", auth, sizeof(auth)); jstr(row, "sender", who, sizeof(who));
+  static const char c[] = "carried:";
+  for (i = 0; c[i]; i++) if (auth[i] != c[i]) return 0;
+  if (!who[0]) return 0;
+  s_cpy(from, who, cap);
+  return 1;
+}
 int room_version_add(const char *room, const char *root, const char *vid, int kind,
                      const char *sender, unsigned long long ts, const char *body,
                      int enc, const char *rid, const char *status, int srole) {

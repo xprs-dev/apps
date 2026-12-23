@@ -1360,16 +1360,24 @@ static void on_core_packet(const char *topic, const char *row) {
     pkt_get(row, "edit", ed, sizeof(ed));
     pkt_get(row, "r", rr, sizeof(rr));
     if (s_eq(rm, "message") || ed[0]) {
-      if (!s_eq(sigv, "verified") || is_blocked(from)) return;
       const char *room2 = room;
-      if (!room2) return;
+      if (is_blocked(from) || !room2) return;
       uint64_t ts2 = 0;
       { char t[24]; if (pkt_get(row, "ts", t, sizeof(t))) ts2 = xprs_parse_stamp(t); }
+      /* Another network's words are never signed (9.11.5): the gateway that
+       * carried a message may say it again corrected, as it does to add the
+       * card of a link, and nobody else. Never a withdrawal. */
+      if (!s_eq(sigv, "verified") &&
+          !(carried[8] && ed[0] && !rm[0] && room_carried_by(room2, ed, path, ts2, from, sizeof(from)))) return;
       if (s_eq(rm, "message")) {
         if (rr[0]) room_version_add(room2, rr, id, VER_WITHDRAW, from, ts2, "", 0, "", "", 0);
       } else {
         static char em[BODY_MAX + 1]; em[0] = 0;
         if (!pkt_get(row, "m", em, sizeof(em)) || !em[0]) return;
+        if (carried[8]) {
+          char f2[80] = ""; pkt_get(row, "file", f2, sizeof(f2));
+          body_add_file(em, sizeof(em), f2);
+        }
         room_version_add(room2, ed, id, VER_EDIT, from, ts2, em, 0, "", "", 0);
       }
       return;

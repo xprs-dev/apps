@@ -157,6 +157,8 @@ int room_said(const char *id, unsigned long long from, unsigned long long to,
               unsigned max, char *out, unsigned cap);
 void room_set_hint(const char *id, const char *line);
 void room_unhint(const char *id, const char *line);
+int room_carried_by(const char *room, const char *mid, const char *path,
+                    unsigned long long ts, char *from, unsigned cap);
 int room_joinreq_add(const char *gid, const char *call, const char *body,
                      long long mts);
 void room_joinreq_del(const char *gid, const char *call);

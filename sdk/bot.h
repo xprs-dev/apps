@@ -632,6 +632,19 @@ static int group_drawn(const char *group, const char *color, const char *name)
     return bot__group(q, sizeof q);
 }
 
+/* The links the bot carried into [group] before it made cards for them get
+ * theirs, one after the other in the core: how many, or -1. */
+static int group_cards(const char *group)
+{
+    char q[128] = "", n[16] = "";
+    pkt_put(q, sizeof q, "op", "cards");
+    pkt_put(q, sizeof q, "group", group);
+    if (!bot__group(q, sizeof q) || !bot__get(bot__ga, "links", n, sizeof n)) return -1;
+    int v = 0;
+    for (unsigned i = 0; n[i] >= '0' && n[i] <= '9'; i++) v = v * 10 + (n[i] - '0');
+    return v;
+}
+
 /* Field [key] of message [id] of group [group] (one the bot administers),
  * as this station holds it, in [out]. 1 when there is such a message with
  * that field. */
