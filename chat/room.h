@@ -227,6 +227,8 @@ int room_has_page(const char *id);
  * (its words are that group's conversation)? Left off the rail and out of
  * search. Defined in main.c. */
 int room_folded(const char *id);
+/* The room [id] is shown inside (see room_folded), into [out]; 0 for none. */
+int room_fold_into(const char *id, char *out, unsigned cap);
 
 /* Shared with main.c */
 void fmt_time_at(char *b, unsigned long long epoch);

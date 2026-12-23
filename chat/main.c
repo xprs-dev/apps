@@ -397,6 +397,10 @@ static const char *tg_fold(const char *id, char *out, unsigned cap) {
   return 0;
 }
 int room_folded(const char *id) { char b[16]; return tg_fold(id, b, sizeof(b)) != 0; }
+int room_fold_into(const char *id, char *out, unsigned cap) {
+  out[0] = 0;
+  return tg_fold(id, out, cap) != 0;
+}
 
 int room_may_nest(const char *id) {
   return xgroup_is(id) && xgroup_is_admin(id + 1) && xgroup_depth(id + 1) < 5;

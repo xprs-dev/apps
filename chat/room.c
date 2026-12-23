@@ -210,15 +210,34 @@ static int room_is_archived(const char *id) {
   return db_int(g_idx, "SELECT archived AS n FROM rooms WHERE id=? LIMIT 1", pj_done(&p), 0) == 1;
 }
 
-/* The notifications switch of a room, as SQL over a rooms row: what the
- * person chose, else the default (on everywhere but the Global room). */
-#define NOTIFY_ON "COALESCE(notify, id<>'" GLOBAL "')"
-
-int room_notifies(const char *id) {
+/* MAY THIS ROOM ASK FOR ATTENTION: the one answer, for a notice, for the
+ * launcher's count and for how the row is drawn. What the person chose for
+ * the room; where they chose nothing, what holds for the room it belongs to
+ * (a folder is its group's traffic, 10.2; a topic the core filed under a
+ * room; a Telegram group folded into the XPRS group stating it, 9.11.5);
+ * and for a room that belongs to nothing, on everywhere but Global. */
+static int notifies_at(const char *id, int depth) {
+  /* One keyed read per level: the room's own switch and the parent the core
+   * filed it under. Who a folder or a folded room belongs to is in memory. */
+  char row[160] = "", up[48] = "";
   pj_t p; pj_init(&p); pj_str(&p, id);
-  return db_int(g_idx, "SELECT " NOTIFY_ON " AS n FROM rooms WHERE id=? LIMIT 1",
-                pj_done(&p), !s_eq(id, GLOBAL)) == 1;
+  long long own = -1;
+  if (db_query(g_idx, "SELECT COALESCE(notify,-1) AS n,parent FROM rooms WHERE id=? LIMIT 1",
+               pj_done(&p), row, sizeof(row)) > 0 && row[0] == '[' && row[1] == '{') {
+    own = jint(row, "n");
+    jstr(row, "parent", up, sizeof(up));
+  }
+  if (own >= 0) return own == 1;
+  if (depth < 6) {
+    char by[48] = "";
+    room_tree(id, by, sizeof(by));
+    if (!by[0]) room_fold_into(id, by, sizeof(by));
+    if (by[0]) s_cpy(up, by, sizeof(up));
+    if (up[0] && !s_eq(up, id)) return notifies_at(up, depth + 1);
+  }
+  return !s_eq(id, GLOBAL);
 }
+int room_notifies(const char *id) { return notifies_at(id, 0); }
 
 /* ── time ─────────────────────────────────────────────────────────── */
 static int g_tz_min, g_tz_known;
@@ -295,7 +314,7 @@ static const char *via_label(const char *via) {
 static void emit_upsert(const char *id, int bump, int select) {
   pj_t p; pj_init(&p); pj_str(&p, id);
   static char row[700];
-  if (db_query(g_idx, "SELECT title,unread,plain,last_line,activity_ts,kids_ts,kids_line," NOTIFY_ON " AS ntf "
+  if (db_query(g_idx, "SELECT title,unread,plain,last_line,activity_ts,kids_ts,kids_line "
                       "FROM rooms WHERE id=? LIMIT 1",
                pj_done(&p), row, sizeof(row)) <= 0) return;
   char title[ROOM_TITLE_MAX], last[140], own[140];
@@ -320,10 +339,11 @@ static void emit_upsert(const char *id, int bump, int select) {
   int foreign = id[0] != '#' && xprs_network_name(id)[0];
   s_cat(m, (id[0] != '#' && !foreign && !jint(row, "plain")) ? "true" : "false", sizeof(m));
   if (foreign) s_cat(m, ",\"sealable\":false", sizeof(m));
-  /* Stated on every row: the host draws the switch and drops a notification
-   * for a muted room in both engines (ConversationStore.mayNotifyFor). */
+  /* Stated on every row: the host draws the switch, draws the count of a
+   * silent room grey, and drops a notification for it in both engines
+   * (ConversationStore.mayNotifyFor). */
   s_cat(m, ",\"muted\":", sizeof(m));
-  s_cat(m, jint(row, "ntf") ? "false" : "true", sizeof(m));
+  s_cat(m, room_notifies(id) ? "false" : "true", sizeof(m));
   /* The host offers moderation on other people's messages only where we have
    * the authority (10.4.1). Whether an act binds is judged per message. */
   if (g_open_mod && s_eq(id, g_open) && is_xgroup(id)) s_cat(m, ",\"mod\":true", sizeof(m));
@@ -771,18 +791,23 @@ static void emit_remove(const char *id, const char *key) {
   hal_msg_send(m, s_len(m));
 }
 
-/* The launcher badge: one number, asked of the database as a number. */
+/* The launcher badge: the unread of the rooms that may ask for attention
+ * (room_notifies). Only rooms holding unread are read, never the index. */
 static void unread_publish(void) {
-  /* Two switches are four combinations, so the exclusions are appended rather
-   * than written out: the pair of literals this replaced could only ever say
-   * something about the Local room. */
-  /* A room with its notifications off does not pull attention app-wide
-   * either; its count still shows on its own row. */
-  long long n = db_int(g_idx, g_local_on
-      ? "SELECT COALESCE(SUM(unread),0) AS n FROM rooms WHERE closed=0 AND archived=0 "
-        "AND " NOTIFY_ON "=1"
-      : "SELECT COALESCE(SUM(unread),0) AS n FROM rooms WHERE closed=0 AND archived=0 "
-        "AND " NOTIFY_ON "=1 AND id<>'" LOCAL "'", 0, 0);
+  long long n = 0;
+  static char rows[8192];
+  if (g_idx >= 0 &&
+      db_query(g_idx, "SELECT id,unread FROM rooms WHERE unread>0 AND closed=0 AND archived=0 LIMIT 200",
+               0, rows, sizeof(rows)) > 0) {
+    const char *cur = rows; char row[120];
+    while (next_object(&cur, row, sizeof(row))) {
+      char id[48]; jstr(row, "id", id, sizeof(id));
+      if (!g_local_on && s_eq(id, LOCAL)) continue;
+      /* A silent room does not pull attention app-wide; its count still
+       * shows on its own row. */
+      if (room_notifies(id)) n += jint(row, "unread");
+    }
+  }
   char m[96] = "{\"type\":\"unread\",\"intent\":\"chat\",\"count\":";
   char nb[24]; u_lltoa((unsigned long long)n, nb);
   s_cat(m, nb, sizeof(m)); s_cat(m, "}", sizeof(m));
@@ -2063,15 +2088,14 @@ void room_left(void) {
   room_marks_end(id);
 }
 
-/* The person left the chat's page (host.leave): what it showed has been
- * seen. Every room's unread goes to zero and the open room ends its marks,
- * so the badge on the launcher and the counts on the rows are gone, and
- * only what arrives from now on counts again. */
+/* The person left the chat's page (host.leave). The room that was open has
+ * been read and ends its marks. A room never opened keeps its unread: what
+ * was announced and not looked at is still there to find (2026-12-23; until
+ * then every room went to zero here, and a message a notice had named was
+ * unmarked by a visit to another room). */
 void room_page_left(void) {
   room_left();
   if (g_idx < 0) return;
-  if (db_int(g_idx, "SELECT COUNT(*) AS n FROM rooms WHERE unread>0", 0, 0) > 0)
-    db_exec(g_idx, "UPDATE rooms SET unread=0 WHERE unread>0", 0);
   unread_publish();
 }
 const char *room_open_id(void) { return g_open; }
@@ -2206,6 +2230,19 @@ int room_set_notify(const char *id, int on) {
   pj_t p; pj_init(&p); pj_int(&p, on ? 1 : 0); pj_str(&p, id);
   db_exec(g_idx, "UPDATE rooms SET notify=? WHERE id=?", pj_done(&p));
   emit_upsert(id, 0, 0);
+  /* What follows this room (its folders, a room folded into it) is drawn
+   * and counted by the same answer: said again, each as it now stands. */
+  { static char rows[8192];
+    if (db_query(g_idx, "SELECT id FROM rooms WHERE closed=0 AND id<>? LIMIT 200",
+                 (pj_init(&p), pj_str(&p, id), pj_done(&p)), rows, sizeof(rows)) > 0) {
+      const char *cur = rows; char row[80];
+      while (next_object(&cur, row, sizeof(row))) {
+        char kid[48], up[48] = ""; jstr(row, "id", kid, sizeof(kid));
+        room_tree(kid, up, sizeof(up));
+        if (!up[0]) room_fold_into(kid, up, sizeof(up));
+        if (up[0]) emit_upsert(kid, 0, 0);
+      }
+    } }
   unread_publish();
   return on ? 1 : 0;
 }

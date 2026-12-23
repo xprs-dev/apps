@@ -212,28 +212,30 @@ TEST(late_marks_last_one_visit) {
   module_handle_event();
 }
 
-/* Leaving the chat's page (host.leave) is having seen what it showed: every
- * room's unread goes to zero and the badge with it, the open room's marks
- * end, and what arrives afterwards counts again. The launcher's chat badge
- * otherwise came back after every visit with the rooms not opened. */
-TEST(leaving_the_page_reads_everything) {
+/* Leaving the chat's page (host.leave) reads what was opened and nothing
+ * else: the open room's marks end, and a room never opened keeps its unread
+ * and its place in the launcher's count, so what a notice named is still
+ * there to find. Until 2026-12-23 every room went to zero here. */
+TEST(leaving_the_page_reads_only_what_was_opened) {
   fresh();
   said_at("X1PEER", "pl01", "the newest", "2026-09-04_10:00:00");
   said_at("X1PEER", "pl02", "and more", "2026-09-04_10:01:00");
   CHECK(cap_contains("\"intent\":\"chat\""));
-  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}");
   module_handle_event();
   said_at("X1OLD", "pl03", "late in local", "2026-08-30_10:00:00");
   cap_clear();
   inbox_set("{\"type\":\"host.leave\"}");
   module_handle_event();
-  CHECK(cap_contains("\"type\":\"unread\",\"intent\":\"chat\",\"count\":0"));
+  /* Local was never opened: its three still count. */
+  CHECK(cap_contains("\"type\":\"unread\",\"intent\":\"chat\",\"count\":3"));
   CHECK(room_open_id()[0] == 0);
-  /* The rail shows no unread anywhere after the leave. */
+  /* Opening it is what reads it. */
   cap_clear();
-  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
   module_handle_event();
-  inbox_set("{\"command\":\"nav_back\"}");
+  CHECK(cap_contains("\"type\":\"unread\",\"intent\":\"chat\",\"count\":0"));
+  inbox_set("{\"type\":\"host.leave\"}");
   module_handle_event();
   /* Something new after the leave counts again. */
   cap_clear();
@@ -3037,6 +3039,52 @@ TEST(a_folder_belongs_to_the_people_of_its_group) {
   CHECK(cap_contains("rehearsal moved to friday"));
 }
 
+/* A group silenced is silenced with its folders: the switch is the group's,
+ * and a folder (a topic) is that group's traffic. A folder's words are
+ * stored and counted on its own row, raise no notification and stay out of
+ * the launcher badge. The folder keeps a switch of its own for the other way
+ * round: a folder turned off in a group that notifies. */
+TEST(a_silenced_group_is_silent_with_its_folders) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5FAMY\",\"nick\":\"Family\",\"role\":\"member\"},"
+                  " {\"call\":\"X5TRVL\",\"nick\":\"Travel\",\"role\":\"none\",\"parent\":\"X5FAMY\"}]");
+  event_push("core.groups", "{}");
+  module_handle_event();
+  CHECK(room_known("#X5FAMY") && room_known("#X5TRVL"));
+  /* Both notify by default. */
+  cap_clear();
+  group_packet("X1BEA", "fam001", "X5TRVL", "tickets are booked");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  /* The person silences the group. */
+  inbox_set("{\"command\":\"rooms_notify\",\"rooms_convo\":\"#X5FAMY\"}");
+  module_handle_event();
+  CHECK(!room_notifies("#X5FAMY"));
+  cap_clear();
+  group_packet("X1BEA", "fam002", "X5FAMY", "words in the group");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  cap_clear();
+  group_packet("X1BEA", "fam003", "X5TRVL", "words in its folder");
+  CHECK(cap_count("ui.convo.msg") == 1);              /* kept and shown */
+  CHECK(cap_count("\"type\":\"notify\"") == 0);       /* but quiet */
+  { const char *u = 0;                  /* nothing of a silent room counts */
+    for (int i = cap_n() - 1; i >= 0 && !u; i--) if (strstr(cap_nth(i), "\"type\":\"unread\"")) u = cap_nth(i);
+    CHECK(u && strstr(u, "\"count\":0")); }
+  { const char *u = cap_find("ui.convo.upsert");
+    CHECK(u && strstr(u, "#X5TRVL") && strstr(u, "\"muted\":true")); }
+  /* The folder's own switch, the other way: on again inside a silent group. */
+  inbox_set("{\"command\":\"rooms_notify\",\"rooms_convo\":\"#X5TRVL\"}");
+  module_handle_event();
+  CHECK(room_notifies("#X5TRVL") && !room_notifies("#X5FAMY"));
+  cap_clear();
+  group_packet("X1BEA", "fam004", "X5TRVL", "the folder speaks again");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  /* The group turned on again: the folder follows it, as it follows a
+   * group that was never touched. */
+  inbox_set("{\"command\":\"rooms_notify\",\"rooms_convo\":\"#X5FAMY\"}");
+  module_handle_event();
+  CHECK(room_notifies("#X5FAMY") && room_notifies("#X5TRVL"));
+}
+
 TEST(a_heart_that_came_before_its_message_shows_when_the_message_lands) {
   fresh();
   member_of("X5ROOM");
@@ -4150,7 +4198,7 @@ int main(void) {
   run_a_local_message_is_stored_and_shown_once();
   run_late_words_are_news_and_the_room_marks_them();
   run_late_marks_last_one_visit();
-  run_leaving_the_page_reads_everything();
+  run_leaving_the_page_reads_only_what_was_opened();
   run_a_jump_to_late_words_draws_down_to_them();
   run_scrolling_up_to_the_oldest_bubble_draws_the_page_before_it();
   run_undirected_traffic_goes_to_the_room_its_scope_names();
@@ -4239,6 +4287,7 @@ int main(void) {
   run_a_removed_member_is_told_and_reads_only_what_is_public();
   run_a_folder_names_its_group_and_an_invitation_says_so();
   run_a_folder_belongs_to_the_people_of_its_group();
+  run_a_silenced_group_is_silent_with_its_folders();
   run_a_heart_that_came_before_its_message_shows_when_the_message_lands();
   run_joining_an_open_group_follows_it_and_deleting_it_lets_go();
   run_a_reply_in_an_open_group_names_its_parent_in_r_and_keeps_every_word();
