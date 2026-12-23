@@ -187,6 +187,21 @@ static void bridge_topic_named(const char *chat, const char *thread, const char 
     bot_log(l);
 }
 
+/* The name topic [thread] was MADE with, which every message in it carries
+ * for good: it names a folder that has no name yet, or only its number, and
+ * never undoes a rename. "News and happenings" went back to "Blog", the name
+ * it was made with, at the next message in it (2026-12-22). */
+static void bridge_topic_made(const char *chat, const char *thread, const char *name,
+                              const char *folder)
+{
+    char p[128], rows[400], had[200] = "", number[40] = "Topic ";
+    params2(p, sizeof p, chat, thread);
+    db_query("SELECT name FROM topic_names WHERE chat=? AND thread=?", p, rows, sizeof rows);
+    json_get(rows, "name", had, sizeof had);
+    append(number, thread, sizeof number);
+    if (!had[0] || same(had, number)) bridge_topic_named(chat, thread, name, folder);
+}
+
 /* The folder of topic [thread] of Telegram group [chat] ([num] its
  * number), made inside [x5] when there is none yet and named [name]. 1 with
  * its callsign in [out]. */
@@ -198,7 +213,7 @@ static int bridge_topic(const char *chat, const char *num, const char *thread,
     db_query("SELECT folder FROM topics WHERE chat=? AND thread=?", p, rows, sizeof rows);
     json_get(rows, "folder", out, cap);
     if (out[0]) {
-        bridge_topic_named(chat, thread, name, out);
+        bridge_topic_made(chat, thread, name, out);
         return 1;
     }
     char addr[48] = "TG";
@@ -213,7 +228,7 @@ static int bridge_topic(const char *chat, const char *num, const char *thread,
         if (!group_state(out, "telegram", addr)) return 0;
         bridge_topic_remember(chat, thread, nick);
     } else {
-        bridge_topic_named(chat, thread, name, out);
+        bridge_topic_made(chat, thread, name, out);
     }
     char q[160];
     q[0] = 0;
@@ -636,7 +651,11 @@ static void offer_checked(int status, const char *body, int len, void *ctx)
             json_get(rows, "thread", thread, sizeof thread);
             json_get(rows, "name", name, sizeof name);
             if (!thread[0]) break;
-            if (bridge_topic(offer_q[k].chat, offer_q[k].chat + 4, thread, name, x5, folder, sizeof folder)) made++;
+            if (bridge_topic(offer_q[k].chat, offer_q[k].chat + 4, thread, name, x5, folder, sizeof folder)) {
+                /* Said by somebody who sees the topics now, so a rename. */
+                bridge_topic_named(offer_q[k].chat, thread, name, folder);
+                made++;
+            }
             char d[96];
             params2(d, sizeof d, offer_q[k].chat, thread);
             db_exec("DELETE FROM offered WHERE chat=? AND thread=?", d);

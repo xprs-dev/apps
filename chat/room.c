@@ -775,6 +775,24 @@ static void unread_publish(void) {
   hal_msg_send(m, s_len(m));
 }
 
+/* A closed group's words from before its room was made here (ten minutes'
+ * grace): somebody let into a group gets its history, and forty old posts
+ * are not forty notices (Embaixada, 2026-12-23). They count as unread. */
+static int before_the_room(const char *room, unsigned long long ts) {
+  if (room[0] != '#' || room[1] != 'X' || room[2] != '5') return 0;
+  pj_t p; pj_init(&p); pj_str(&p, room);
+  long long born = db_int(g_idx, "SELECT born AS n FROM rooms WHERE id=? LIMIT 1", pj_done(&p), 0);
+  return born > 0 && (long long)ts + 600 < born;
+}
+/* What a notice calls a room: its name, or its id while it has none. */
+static void room_shown(const char *room, char *out, unsigned osz) {
+  char row[ROOM_TITLE_MAX + 40];
+  out[0] = 0;
+  pj_t p; pj_init(&p); pj_str(&p, room);
+  if (db_query(g_idx, "SELECT title FROM rooms WHERE id=? LIMIT 1", pj_done(&p), row, sizeof(row)) > 0)
+    jstr(row, "title", out, osz);
+  if (!out[0]) s_cpy(out, room, osz);
+}
 /* A person cannot see this message: the app is in the background or they
  * are in another room. The host dedups on the tag across restarts, so the
  * room and the id are the tag. */
@@ -783,14 +801,15 @@ static void unread_publish(void) {
  * room_jump_to). */
 static void notify_msg(const char *room, const char *from, const char *body, const char *mid,
                        int late, int named) {
-  char m[600] = "{\"type\":\"notify\",\"level\":\"info\",\"title\":\"";
+  char m[800] = "{\"type\":\"notify\",\"level\":\"info\",\"title\":\"";
+  char shown[ROOM_TITLE_MAX]; room_shown(room, shown, sizeof(shown));
   if (named) {
     /* "X1ABC mentioned you in #LISBOA": being named is why it is here. */
     jesc(m, sizeof(m), from); s_cat(m, " ", sizeof(m));
     jesc(m, sizeof(m), wtr("notify.mentioned", "mentioned you"));
-    if (room[0] == '#') { s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), wtr("notify.in", "in")); s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), room); }
+    if (room[0] == '#') { s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), wtr("notify.in", "in")); s_cat(m, " ", sizeof(m)); jesc(m, sizeof(m), shown); }
   } else {
-    jesc(m, sizeof(m), room[0] == '#' ? room : from);
+    jesc(m, sizeof(m), room[0] == '#' ? shown : from);
   }
   s_cat(m, "\",\"body\":\"", sizeof(m));
   if (room[0] == '#') { jesc(m, sizeof(m), from); s_cat(m, ": ", sizeof(m)); }
@@ -1062,7 +1081,8 @@ int room_ensure(const char *id, const char *title) {
   if (!room_file(id, file, sizeof(file))) return -1;
   pj_t p; pj_init(&p); pj_str(&p, id); pj_str(&p, file);
   pj_str(&p, (title && title[0]) ? title : id);
-  if (db_exec(g_idx, "INSERT OR IGNORE INTO rooms(id,file,title) VALUES(?,?,?)", pj_done(&p)) != 0)
+  pj_int(&p, (long long)hal_time_epoch());
+  if (db_exec(g_idx, "INSERT OR IGNORE INTO rooms(id,file,title,born) VALUES(?,?,?,?)", pj_done(&p)) != 0)
     return -1;
   return db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0 ? 1 : 0;
 }
@@ -1366,7 +1386,8 @@ int room_admit(const room_msg_t *m0) {
      * traffic -- unless the person muted whoever named them. */
     int named = in && !m->sys && mentions_me(body) && !mention_muted(sender);
     if (in && !m->sys &&
-        (named || (!room_is_archived(m->room) && room_notifies(m->room))))
+        (named || (!room_is_archived(m->room) && room_notifies(m->room) &&
+                   !before_the_room(m->room, (unsigned long long)ts))))
       notify_msg(m->room, sender, body, m->mid, late, named);
     unread_publish();
     /* A live 1:1 we just heard owes its sender an s:read once a person opens

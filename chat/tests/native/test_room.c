@@ -1111,6 +1111,25 @@ TEST(a_group_post_is_corrected_with_a_wire_the_core_signs) {
   mock_set_groups("[]");
 }
 
+/* Let into a group: its history comes in as unread words, not as a notice
+ * for each old post; what is said from then on is told, under the room's
+ * name and not its id (Embaixada on a phone, 2026-12-23). */
+TEST(a_group_joined_is_told_from_then_on) {
+  fresh();
+  mock_set_time(1788516000ULL);                          /* 2026-09-04 10:00 */
+  mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"Economy\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  cap_clear();
+  packet("X1PZ4Q", "old001", "X5GRPA", "said last week", "", "", "", "verified", "2026-08-28_10:00:00");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  packet("X1PZ4Q", "new001", "X5GRPA", "said now", "", "", "", "verified", "2026-09-04_10:00:30");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  { const char *n = cap_find("\"type\":\"notify\"");
+    CHECK(n && strstr(n, "Economy") && !strstr(n, "\"title\":\"#X5GRPA\"")); }
+  mock_set_time(1700000000ULL);
+  mock_set_groups("[]");
+}
+
 /* 10.4.1: a moderator or the admin acting on somebody else's post. */
 static void moderated_group(int my_role) {
   fresh();
@@ -3140,7 +3159,7 @@ TEST(a_mention_notifies_through_a_silenced_room_until_its_sender_is_muted) {
   cap_clear();
   local_packet("X1PEER", "men002", "ask @X1TEST about it", "global");
   CHECK(cap_count("\"type\":\"notify\"") == 1);
-  CHECK(cap_contains("X1PEER mentioned you in #GLOBAL"));
+  CHECK(cap_contains("X1PEER mentioned you in Global chat"));
   CHECK(cap_contains("\"personal\":true}"));
   /* Muted: still stored and shown, no longer rung. */
   cap_clear();
@@ -4083,6 +4102,8 @@ int main(void) {
   run_a_bridged_picture_said_again_with_its_file_shows();
   run_a_sent_one_to_one_carries_its_tick_and_the_tick_finds_it_after_restart();
   run_a_one_to_one_is_sealed_by_default_and_every_bubble_shows_its_lock();
+  run_a_group_joined_is_told_from_then_on();
+  run_a_station_is_never_offered_as_a_group_to_join();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();
   run_only_the_author_can_correct_and_only_if_verified_and_later();
   run_a_correction_that_arrives_first_waits_for_its_original();

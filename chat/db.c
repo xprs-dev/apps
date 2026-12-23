@@ -242,6 +242,9 @@ void db_init_index(int h) {
    * room is too busy to interrupt anybody, every other room does. 0 or 1 is
    * what a person chose, and a later change of default leaves it alone. */
   db_exec(h, "ALTER TABLE rooms ADD COLUMN notify INTEGER", 0);
+  /* When the room was made here (seconds), 0 for one made before this was
+   * kept: what a group said before that is its history, not news. */
+  db_exec(h, "ALTER TABLE rooms ADD COLUMN born INTEGER NOT NULL DEFAULT 0", 0);
   /* Statuses are the Status wapp's alone (2026-12-06): the strip that
    * headed the list, and the people it was kept for, are gone. */
   db_exec(h, "DROP TABLE IF EXISTS statuses", 0);

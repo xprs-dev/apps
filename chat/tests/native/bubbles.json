@@ -247,6 +247,8 @@
 {"type":"ui.convo.msg","id":"X2KARMA","dir":"in","from":"X2KARMA","text":"answer two","time":"22:16","date":"2023-11-14","key":"kkk102","mid":"kkk102","via":"Reticulum","auth":"verified","plain":true,"ts":1700000200,"backfill":true},
 {"type":"ui.convo.msg","id":"X1PEER","dir":"in","from":"X1PEER","text":"see you","time":"22:14","date":"2023-11-14","key":"own002","mid":"own002","via":"telegram","plain":true,"ts":1700000060,"backfill":true},
 {"type":"ui.convo.msg","id":"X1PEER","dir":"out","from":"X1TEST","text":"yo","time":"22:16","date":"2023-11-14","key":"m00018","mid":"m00018","auth":"verified","rid":"m00018","status":"delivered","enc":true,"ts":1700000200,"backfill":true},
+{"type":"ui.convo.msg","id":"#X5GRPA","dir":"in","from":"X1PZ4Q","text":"said last week","time":"10:00","date":"2026-08-28","key":"old001","mid":"old001","via":"BLE","auth":"verified","ts":1787911200,"backfill":true},
+{"type":"ui.convo.msg","id":"#X5GRPA","dir":"in","from":"X1PZ4Q","text":"said now","time":"10:00","date":"2026-09-04","key":"new001","mid":"new001","via":"BLE","auth":"verified","ts":1788516030,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"the plan is at six","time":"10:00","date":"2026-09-04","key":"aaa111","mid":"aaa111","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#LOCAL","dir":"in","from":"X1PEER","text":"coins here too","time":"10:00","date":"2026-09-04","key":"pub333","mid":"pub333","via":"BLE","auth":"verified","ts":1788516000,"backfill":true},
 {"type":"ui.convo.msg","id":"#РУССКИЙ","dir":"out","from":"X1TEST","text":"здравствуйте","time":"22:14","date":"2023-11-14","key":"s00006","mid":"s00006","auth":"verified","ts":1700000060,"backfill":true},
