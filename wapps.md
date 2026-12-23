@@ -960,10 +960,27 @@ knows no command of any wapp.
 | `words` | gets what is written in a conversation, line by line; it is not listed |
 | `at` | names a moment first (`like 13:23:59`); then it needs no `/` in a room |
 | `confirm`, `confirm-label` | asks `[y/N]` first |
+| `form` | the form (a regular expression) that makes a line this command wherever people write, in any wapp: `msg` |
+| `reads` | reads what the station keeps: the newest is written there first |
+| `intro` | shown once when somebody enters the wapp |
+| `start`, `start_as` | what it does in a few words and how it is typed, on the page after login |
 
 The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
 `sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. It may also send
 anything a screen takes (`ui.people.set`, `ui.prompt`).
+
+A command without `room` works from any folder. `@cli.enter` in the lang files says
+what the wapp is for, beside `cd <wapp>`. An action or a screen with
+`"terminal": false` is not shown in a terminal. The folder is called what the wapp is
+called (`title`).
+
+**Two kinds of place.** A wapp with rooms (`group`, `$type: rooms`) shows each as a
+folder where people talk: a line is said. A wapp with a feed and no rooms (a `chat`
+field with `reactions`: Status) is one page of posts: its own folder lists them with
+`ls`, new ones appear live, and nothing is published without a command (`post`). It
+may send `{"type":"cli.show","mids":[..]}` to have posts of the page printed, and posts
+sent to another field (a search) are printed by the command that asked. Naming a
+message by its time is `sdk/wapp_cli_said.h` in both.
 
 Inside a conversation a line is what the person says. It is a command when it begins
 with `/`, or is `ls`, `cd` or an `at` command in its exact form, so "like that idea"
@@ -974,7 +991,7 @@ conversations.
 **Name things by when they happened**, never by a running number: `13:23:59`
 today, `2026-12-21 13:23:59` another day, with the callsign after it when two fell
 in one second. `cli_when`, `cli_moment_of` and `cli_day_start` do this the same way
-in every wapp. Reference: `chat/cli.c`.
+in every wapp. Reference: `chat/cli.c`, `social/cli.c`.
 
 ---
 

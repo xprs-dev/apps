@@ -22,7 +22,8 @@
         "label": "@action.clear_feed",
         "icon": "delete",
         "slot": "menu",
-        "tip": "@action.clear_feed_tip"
+        "tip": "@action.clear_feed_tip",
+        "terminal": false
       }
     ]
   },
@@ -102,7 +103,8 @@
         "name": "search_results",
         "$type": "chat"
       }
-    ]
+    ],
+    "terminal": false
   },
   {
     "$": "screen",
@@ -117,7 +119,8 @@
         "label": "@action.follow_add",
         "icon": "person_add",
         "style": "primary",
-        "tip": "@action.follow_add_tip"
+        "tip": "@action.follow_add_tip",
+        "terminal": false
       },
       {
         "$": "field",
@@ -134,6 +137,7 @@
         "tip": "@field.follows_list_tip"
       }
     ],
-    "toolbar": true
+    "toolbar": true,
+    "terminal": false
   }
 ]

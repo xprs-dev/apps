@@ -10,7 +10,8 @@
     "name": "groups",
     "tip": "@cli.groups",
     "intro": true,
-    "form": "^(active|members|growing)?$"
+    "form": "^(active|members|growing)?$",
+    "start": "@cli.groups_start"
   },
   {
     "$": "command",
@@ -19,7 +20,9 @@
     "says": true,
     "plain": true,
     "intro": true,
-    "form": ".*"
+    "form": ".*",
+    "start": "@cli.msg_start",
+    "start_as": "msg CALLSIGN hello"
   },
   {
     "$": "command",

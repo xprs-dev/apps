@@ -27,6 +27,7 @@
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_xprs.h"
+#include "cli.h"
 
 /* ── String helpers ──────────────────────────────────────────────────── */
 static unsigned str_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -250,7 +251,7 @@ static int  g_ned = 0;
 
 /* Posts drawn so far, so a correction that arrives live can be checked against
  * its original (same author, later) and re-sent with the original's thread. */
-typedef struct { char mid[20]; char person[CALL_MAX]; char ts[24]; char parent[20]; } drawn_t;
+typedef struct { char mid[20]; char person[CALL_MAX]; char ts[24]; char parent[20]; char body[80]; } drawn_t;
 static drawn_t g_drawn[DRAWN_MAX];
 static int g_ndrawn = 0;
 
@@ -278,13 +279,22 @@ static drawn_t *drawn_find(const char *mid) {
     return 0;
 }
 
-static void drawn_note(const char *mid, const char *person, const char *ts, const char *parent) {
+/* [esc]: its words, JSON-escaped; the beginning is kept, to name it by in a
+ * terminal. */
+static void drawn_note(const char *mid, const char *person, const char *ts, const char *parent,
+                       const char *esc) {
     drawn_t *d = drawn_find(mid);
     if (!d) { d = &g_drawn[g_ndrawn % DRAWN_MAX]; g_ndrawn++; }
     str_copy(d->mid, mid, sizeof(d->mid));
     str_copy(d->person, person, sizeof(d->person));
     str_copy(d->ts, ts, sizeof(d->ts));
     str_copy(d->parent, parent, sizeof(d->parent));
+    unsigned o = 0;
+    for (const char *p = esc; *p && o < sizeof(d->body) - 1; p++) {
+        if (*p == '\\' && p[1]) { p++; if (*p == 'n' || *p == 't') { d->body[o++] = ' '; continue; } }
+        d->body[o++] = *p;
+    }
+    d->body[o] = '\0';
 }
 
 /* Remember a correction ([del] 0) or a withdrawal ([del] 1) of [root]. Newest
@@ -692,7 +702,8 @@ static void feed_append(const char *field, const char *from, const char *body,
                         const char *mid, const char *parent, const char *ts,
                         const char *sig, const char *bearer, int own,
                         const char *source, int edited, int deleted) {
-    if (str_eq(field, "activity") && !deleted) drawn_note(mid, from, ts, parent);
+    if (str_eq(field, "activity") && !deleted) drawn_note(mid, from, ts, parent, body);
+    if (str_eq(field, "activity") && deleted) { drawn_t *d = drawn_find(mid); if (d) d->mid[0] = '\0'; }
     str_copy(g_msg, "{\"type\":\"ui.chat.append\",\"field\":\"", sizeof(g_msg));
     str_cat(g_msg, field, sizeof(g_msg));
     str_cat(g_msg, "\",\"message\":{\"dir\":\"", sizeof(g_msg));
@@ -1449,6 +1460,156 @@ int32_t module_tick(void) {
     return 0;
 }
 
+/* ── What a person does, for the page's buttons and for a terminal's commands
+ * (cli.c) alike. Words come JSON-escaped, as the host sends them. 1 done. ── */
+
+/* The post is drawn now, keyed on the section 5 identifier the core hands back:
+ * the copy that returns off the air or out of the spool carries the same one and
+ * the seen-ring swallows it. */
+int status_post(const char *esc) {
+    if (!esc[0]) return 0;
+    char mid[24] = "";
+    unsigned long long t0 = (unsigned long long)hal_time_epoch();
+    if (!status_say(esc, 0, 0, 0, mid, sizeof(mid))) {
+        hal_log(4, "[social] post refused by the core", 33);
+        notify_about("", "", wtr("msg.could_not_post", "Could not post"), "app", "");
+        return 0;
+    }
+    char ts[24]; epoch_now(ts, sizeof(ts));
+    mark_seen(mid);
+    mark_mine(mid);
+    /* A long post goes out in parts (7.6), and those parts come back with ids of
+     * their own. The core stamped the packet while it was composing it, between
+     * t0 and now: mark this post's (author, ts) for each of those seconds (one
+     * or two), so its parts never draw it a second time. */
+    unsigned long long t1 = (unsigned long long)hal_time_epoch();
+    for (unsigned long long t = t0; t0 && t <= t1 && t <= t0 + 2; t++) {
+        char st[24], key[40];
+        stamp_of(t, st, sizeof(st));
+        str_copy(key, my_call(), sizeof(key));
+        str_cat(key, "@", sizeof(key));
+        str_cat(key, st, sizeof(key));
+        mark_seen(key);
+    }
+    feed_append("activity", my_call(), esc, mid, "", ts, "verified", "", 1, "xprs", 0, 0);
+    return 1;
+}
+
+/* A like (6.5), or taking it back, on the status's id, said to everybody. The
+ * vote is in the tally now, not after the spool round trip. */
+int status_like(const char *mid, int unlike) {
+    if (!mid[0] || !my_call()[0]) return 0;
+    char j[120] = "{\"scope\":\"global\",\"react\":\"";
+    str_cat(j, unlike ? "unlike" : "like", sizeof(j));
+    str_cat(j, "\",\"r\":\"", sizeof(j)); str_cat(j, mid, sizeof(j));
+    str_cat(j, "\"}", sizeof(j));
+    char rid[8];
+    if (hal_xprs_post(j, str_len(j), rid, sizeof(rid)) <= 0) {
+        hal_log(4, "[social] like refused by the core", 34);
+        return 0;
+    }
+    push_react(mid, my_call(), !unlike, 1);
+    return 1;
+}
+
+/* A reply is a status with the parent named (section 27): the core builds
+ * `t:status ... r:<parent>`, signs it and splits it if it has to. */
+int status_reply(const char *mid, const char *esc) {
+    if (!mid[0] || !esc[0]) return 0;
+    char rid[24] = "";
+    if (!status_say(esc, mid, 0, 0, rid, sizeof(rid))) {
+        hal_log(4, "[social] reply refused by the core", 34);
+        return 0;
+    }
+    char ts[24]; epoch_now(ts, sizeof(ts));
+    mark_seen(rid);
+    mark_mine(rid);
+    mark_mine(mid);      /* we are in this conversation now */
+    feed_append("activity", my_call(), esc, rid, mid, ts, "verified", "", 1, "xprs", 0, 0);
+    return 1;
+}
+
+/* XPRS.md 7.8.1: correct one of OUR posts. The new words show at once, keyed on
+ * the original, which stays in the archive. */
+int status_edit(const char *mid, const char *esc) {
+    drawn_t *d = drawn_find(mid);
+    if (!mid[0] || !esc[0] || !d || !str_eq(d->person, my_call())) return 0;
+    char vid[24] = "";
+    /* An edit repeats the whole packet (7.8.1): a reply stays one. */
+    if (!status_say(esc, d->parent, mid, 0, vid, sizeof(vid))) {
+        hal_log(4, "[social] edit refused by the core", 33);
+        return 0;
+    }
+    char ets[24]; epoch_now(ets, sizeof(ets));
+    if (num(ets) <= num(d->ts)) {          /* the same second */
+        unsigned long long t = num(d->ts) + 1;
+        int n = 0; char tmp[24];
+        while (t) { tmp[n++] = (char)('0' + (int)(t % 10)); t /= 10; }
+        int o = 0; while (n) ets[o++] = tmp[--n];
+        ets[o] = '\0';
+    }
+    ed_note(mid, my_call(), ets, vid, esc, 0);
+    revise(mid);
+    return 1;
+}
+
+/* XPRS.md 7.8.2: `r:<id> remove:status`. Every holder is asked to destroy the
+ * words of every version, and it cannot itself be withdrawn. */
+int status_unsend(const char *mid) {
+    drawn_t *d = drawn_find(mid);
+    if (!mid[0] || !d || !str_eq(d->person, my_call())) return 0;
+    char wid[24] = "";
+    if (!status_say(0, 0, 0, mid, wid, sizeof(wid))) {
+        hal_log(4, "[social] withdrawal refused by the core", 38);
+        return 0;
+    }
+    ed_note(mid, my_call(), "1", "", "", 1);
+    revise(mid);
+    return 1;
+}
+
+/* The spool searched for g_query, into its own field. */
+static void search_run(void) {
+    clear_field("search_results");
+    int keep = g_nseen; g_nseen = 0;   /* search has its own field */
+    /* When: a window on the packet's own ts:, asked of the core. */
+    char q[120] = "{\"limit\":200,\"types\":[\"status\"]";
+    unsigned long long back = str_eq(g_when, "day") ? 86400ULL
+                            : str_eq(g_when, "week") ? 7 * 86400ULL
+                            : str_eq(g_when, "month") ? 30 * 86400ULL : 0;
+    unsigned long long now = (unsigned long long)hal_time_epoch();
+    if (back && now > back) {
+        char since[24]; stamp_of(now - back, since, sizeof(since));
+        str_cat(q, ",\"since\":\"", sizeof(q)); str_cat(q, since, sizeof(q));
+        str_cat(q, "\"", sizeof(q));
+    }
+    str_cat(q, "}", sizeof(q));
+    feed_from_spool("search_results", q, g_query);
+    g_nseen = keep;
+}
+void status_find(const char *words) {
+    str_copy(g_query, words, sizeof(g_query));
+    str_copy(g_kind, "all", sizeof(g_kind));
+    str_copy(g_when, "any", sizeof(g_when));
+    search_run();
+}
+
+/* The posts on the page, newest first. */
+int status_posts(status_row *out, int max) {
+    int n = 0;
+    for (int i = 0; i < g_ndrawn && i < DRAWN_MAX; i++) {
+        const drawn_t *d = &g_drawn[i];
+        if (!d->mid[0]) continue;
+        int at = n < max ? n++ : max - 1;
+        if (at == max - 1 && n == max && num(d->ts) < out[at].ts) continue;
+        while (at > 0 && out[at - 1].ts < num(d->ts)) { out[at] = out[at - 1]; at--; }
+        out[at].mid = d->mid; out[at].who = d->person; out[at].parent = d->parent;
+        out[at].body = d->body; out[at].ts = num(d->ts);
+        out[at].mine = str_eq(d->person, my_call());
+    }
+    return n;
+}
+
 int32_t module_handle_event(void) {
     /* The host bundles EVERY scalar field into each command message, so this
      * buffer sizes the whole field map and not the one value we want. At 6 KB
@@ -1496,6 +1657,8 @@ int32_t module_handle_event(void) {
         }
     }
 
+    if (social_cli(buf)) { mine_save(); return 0; }
+
     char cmd[64] = "";
     if (!json_raw(buf, "command", cmd, sizeof(cmd))) return 0;
 
@@ -1519,36 +1682,7 @@ int32_t module_handle_event(void) {
          * The core still owns every transport decision; this asks it to
          * publish and says so on screen. */
         char text[6000] = "";
-        if (json_raw(buf, "activity_input", text, sizeof(text)) && text[0]) {
-            char mid[24] = "";
-            unsigned long long t0 = (unsigned long long)hal_time_epoch();
-            if (status_say(text, 0, 0, 0, mid, sizeof(mid))) {
-                char ts[24]; epoch_now(ts, sizeof(ts));
-                mark_seen(mid);
-                mark_mine(mid);
-                /* A long post goes out in parts (7.6), and those parts come
-                 * back with ids of their own. The core stamped the packet
-                 * while it was composing it, between t0 and now: mark this
-                 * post's (author, ts) for each of those seconds (one or two),
-                 * so its parts never draw it a second time. */
-                unsigned long long t1 = (unsigned long long)hal_time_epoch();
-                for (unsigned long long t = t0; t0 && t <= t1 && t <= t0 + 2; t++) {
-                    char st[24], key[40];
-                    stamp_of(t, st, sizeof(st));
-                    str_copy(key, my_call(), sizeof(key));
-                    str_cat(key, "@", sizeof(key));
-                    str_cat(key, st, sizeof(key));
-                    mark_seen(key);
-                }
-                /* `text` is still the escaped form the host sent us, which is
-                 * what feed_append wants. */
-                feed_append("activity", my_call(), text, mid, "", ts,
-                            "verified", "", 1, "xprs", 0, 0);
-            } else {
-                hal_log(4, "[social] post refused by the core", 33);
-                notify_about("", "", wtr("msg.could_not_post", "Could not post"), "app", "");
-            }
-        }
+        if (json_raw(buf, "activity_input", text, sizeof(text))) status_post(text);
 
     } else if (str_eq(cmd, "clear_feed")) {
         g_nseen = 0;
@@ -1560,22 +1694,7 @@ int32_t module_handle_event(void) {
         json_raw(buf, "search_input", g_query, sizeof(g_query));
         json_raw(buf, "search_kind", g_kind, sizeof(g_kind));
         json_raw(buf, "search_when", g_when, sizeof(g_when));
-        clear_field("search_results");
-        int keep = g_nseen; g_nseen = 0;   /* search has its own field */
-        /* When: a window on the packet's own ts:, asked of the core. */
-        char q[120] = "{\"limit\":200,\"types\":[\"status\"]";
-        unsigned long long back = str_eq(g_when, "day") ? 86400ULL
-                                : str_eq(g_when, "week") ? 7 * 86400ULL
-                                : str_eq(g_when, "month") ? 30 * 86400ULL : 0;
-        unsigned long long now = (unsigned long long)hal_time_epoch();
-        if (back && now > back) {
-            char since[24]; stamp_of(now - back, since, sizeof(since));
-            str_cat(q, ",\"since\":\"", sizeof(q)); str_cat(q, since, sizeof(q));
-            str_cat(q, "\"", sizeof(q));
-        }
-        str_cat(q, "}", sizeof(q));
-        feed_from_spool("search_results", q, g_query);
-        g_nseen = keep;
+        search_run();
 
     } else if (str_eq(cmd, "follow_add")) {
         /* The host names an action's companion input after the field. */
@@ -1609,20 +1728,7 @@ int32_t module_handle_event(void) {
         char mid[20] = "", set[8] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
         json_raw(buf, "activity_set", set, sizeof(set));
-        if (mid[0] && my_call()[0]) {
-            /* Asked of the core like every like in every wapp
-             * (hal_xprs_post): said to everybody, on the status's id. */
-            int unlike = set[0] == '0';
-            char j[120] = "{\"scope\":\"global\",\"react\":\"";
-            str_cat(j, unlike ? "unlike" : "like", sizeof(j));
-            str_cat(j, "\",\"r\":\"", sizeof(j)); str_cat(j, mid, sizeof(j));
-            str_cat(j, "\"}", sizeof(j));
-            char rid[8];
-            if (hal_xprs_post(j, str_len(j), rid, sizeof(rid)) > 0)
-                push_react(mid, my_call(), !unlike, 1);
-            else
-                hal_log(4, "[social] like refused by the core", 34);
-        }
+        status_like(mid, set[0] == '0');
 
     } else if (str_eq(cmd, "activity_reply")) {
         /* A reply is itself a status carrying r: (section 27). */
@@ -1631,22 +1737,7 @@ int32_t module_handle_event(void) {
         char mid[24] = "", esc[1200] = "";
         json_raw(buf, "activity_target_mid", mid, sizeof(mid));
         json_raw(buf, "activity_input", esc, sizeof(esc));
-        if (mid[0] && esc[0]) {
-            /* The same verb as a post, with the parent named: the core builds
-             * `t:status ... r:<parent>`, signs it and splits it if it has to,
-             * which is one less place composing a wire by hand. */
-            char rid[24] = "";
-            if (status_say(esc, mid, 0, 0, rid, sizeof(rid))) {
-                char ts[24]; epoch_now(ts, sizeof(ts));
-                mark_seen(rid);
-                mark_mine(rid);
-                mark_mine(mid);      /* we are in this conversation now */
-                feed_append("activity", my_call(), esc, rid, mid, ts,
-                            "verified", "", 1, "xprs", 0, 0);
-            } else {
-                hal_log(4, "[social] reply refused by the core", 34);
-            }
-        }
+        status_reply(mid, esc);
 
     } else if (str_eq(cmd, "activity_edit")) {
         /* XPRS.md 7.8.1: correct one of OUR posts. The core builds
@@ -1655,25 +1746,7 @@ int32_t module_handle_event(void) {
         char mid[24] = "", esc[1200] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
         json_raw(buf, "activity_input", esc, sizeof(esc));
-        drawn_t *d = drawn_find(mid);
-        if (mid[0] && esc[0] && d && str_eq(d->person, my_call())) {
-            char vid[24] = "";
-            /* An edit repeats the whole packet (7.8.1): a reply stays one. */
-            if (status_say(esc, d->parent, mid, 0, vid, sizeof(vid))) {
-                char ets[24]; epoch_now(ets, sizeof(ets));
-                if (num(ets) <= num(d->ts)) {          /* the same second */
-                    unsigned long long t = num(d->ts) + 1;
-                    int n = 0; char tmp[24];
-                    while (t) { tmp[n++] = (char)('0' + (int)(t % 10)); t /= 10; }
-                    int o = 0; while (n) ets[o++] = tmp[--n];
-                    ets[o] = '\0';
-                }
-                ed_note(mid, my_call(), ets, vid, esc, 0);
-                revise(mid);
-            } else {
-                hal_log(4, "[social] edit refused by the core", 33);
-            }
-        }
+        status_edit(mid, esc);
 
     } else if (str_eq(cmd, "activity_unsend")) {
         /* XPRS.md 7.8.2: `r:<id> remove:status`, composed by the core. A withdrawal asks every
@@ -1681,16 +1754,7 @@ int32_t module_handle_event(void) {
          * withdrawn. */
         char mid[24] = "";
         json_raw(buf, "activity_mid", mid, sizeof(mid));
-        drawn_t *d = drawn_find(mid);
-        if (mid[0] && d && str_eq(d->person, my_call())) {
-            char wid[24] = "";
-            if (status_say(0, 0, 0, mid, wid, sizeof(wid))) {
-                ed_note(mid, my_call(), "1", "", "", 1);
-                revise(mid);
-            } else {
-                hal_log(4, "[social] withdrawal refused by the core", 38);
-            }
-        }
+        status_unsend(mid);
 
     } else if (str_eq(cmd, "activity_history")) {
         char mid[24] = "";

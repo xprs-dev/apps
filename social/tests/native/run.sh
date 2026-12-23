@@ -9,6 +9,6 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$HERE/../.."
 cc -O0 -g -I"$SRC" -I"$SRC/../hal" -Wno-attributes \
-  "$HERE/test_social.c" "$HERE/hal_mock.c" "$SRC/main.c" \
+  "$HERE/test_social.c" "$HERE/hal_mock.c" "$SRC/main.c" "$SRC/cli.c" \
   -o /tmp/social_cttest
 exec /tmp/social_cttest

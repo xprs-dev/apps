@@ -1,0 +1,67 @@
+[
+  {
+    "$": "command",
+    "name": "post",
+    "tip": "@cli.post",
+    "says": true,
+    "start": "@cli.post_start",
+    "start_as": "post hello",
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "reply",
+    "tip": "@cli.reply",
+    "room": true,
+    "says": true,
+    "at": true,
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "like",
+    "tip": "@cli.like",
+    "room": true,
+    "at": true,
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "unlike",
+    "tip": "@cli.unlike",
+    "room": true,
+    "at": true
+  },
+  {
+    "$": "command",
+    "name": "show",
+    "tip": "@cli.show",
+    "room": true,
+    "at": true,
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "edit",
+    "tip": "@cli.edit",
+    "room": true,
+    "says": true,
+    "at": true,
+    "plain": true
+  },
+  {
+    "$": "command",
+    "name": "delete",
+    "tip": "@cli.delete",
+    "room": true,
+    "confirm": true,
+    "confirm-label": "@cli.delete_ask",
+    "at": true
+  },
+  {
+    "$": "command",
+    "name": "find",
+    "tip": "@cli.find",
+    "reads": true
+  }
+]
