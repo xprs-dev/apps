@@ -2984,6 +2984,9 @@ static void foreign_prune(void) {
   int n = room_ids(ids, sizeof(ids));
   if (n <= 0) return;
   static char drop[16][48]; int nd = 0;
+  /* A person or a bot there who is on XPRS too (the core names the callsign
+   * that states the account): one conversation, theirs, never two entries. */
+  static char fold[8][48], into[8][24]; int nf = 0;
   const char *cur = ids; char row[96];
   while (nd < 16 && next_object(&cur, row, sizeof(row))) {
     char id[48] = ""; jstr(row, "id", id, sizeof(id));
@@ -2994,9 +2997,19 @@ static void foreign_prune(void) {
     int32_t k = hal_xprs_station(id, s_len(id), st, sizeof(st) - 1);
     if (k <= 0 || k >= (int32_t)sizeof(st)) continue;
     st[k] = 0;
+    char person[24] = "";
+    if (nf < 8 && jstr(st, "person", person, sizeof(person)) && person[0] &&
+        xprs_is_station(person) && !tg_kind(person, 0, 0, 0, 0) && !is_self_call(person)) {
+      s_cpy(fold[nf], id, sizeof(fold[0])); s_cpy(into[nf], person, sizeof(into[0])); nf += 1;
+      continue;
+    }
     if (!jbool_def(st, "carried", 1)) s_cpy(drop[nd++], id, sizeof(drop[0]));
   }
   for (int i = 0; i < nd; i++) room_forget(drop[i]);
+  for (int i = 0; i < nf; i++) {
+    char title[ROOM_TITLE_MAX]; room_title(into[i], title, sizeof(title));
+    room_fold(fold[i], into[i], title);
+  }
 }
 
 /* A conversation with somebody blocked hides everything they say, answers

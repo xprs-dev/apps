@@ -3648,6 +3648,44 @@ TEST(a_telegram_group_switched_off_leaves_the_rail) {
   mock_station_clear();
 }
 
+static void open_room(const char *convo);
+/* A bot (or a person) of Telegram who is on XPRS too: the chat of its
+ * Telegram account, begun before its statement was known, becomes the one
+ * conversation with its callsign. Never two entries for one of them. */
+TEST(a_telegram_chat_of_somebody_on_xprs_is_their_one_conversation) {
+  fresh();
+  mock_station_clear();
+  dm_in("X2KARM", "kx0001", "hello from xprs", 1700000100, 0, "");
+  tg_in("TG9299246817", "kt0001", "hello from telegram", 1700000000, 0);
+  tg_in("TG9299246817", "kt0002", "second line", 1700000050, 0);
+  tg_in("TG512345678", "kt0003", "somebody else", 1700000000, 0);
+  CHECK(room_known("TG9299246817") && room_known("X2KARM"));
+  mock_station_set("TG9299246817", "{\"call\":\"TG9299246817\",\"kind\":\"foreign:telegram\",\"carried\":true,\"person\":\"X2KARM\"}");
+  mock_station_set("TG512345678", "{\"call\":\"TG512345678\",\"kind\":\"foreign:telegram\",\"carried\":true}");
+  cap_clear();
+  event_push("core.names", "{}");
+  module_handle_event();
+  CHECK(!room_known("TG9299246817"));
+  CHECK(room_known("X2KARM"));
+  CHECK(room_known("TG512345678"));
+  cap_clear();
+  open_room("X2KARM");
+  CHECK(cap_contains("hello from telegram"));
+  CHECK(cap_contains("second line"));
+  CHECK(cap_contains("hello from xprs"));
+  /* With no conversation of the callsign yet, one is made. */
+  tg_in("TG9299246818", "kt0010", "first words", 1700000300, 0);
+  mock_station_set("TG9299246818", "{\"call\":\"TG9299246818\",\"carried\":true,\"person\":\"X2OTHR\"}");
+  event_push("core.names", "{}");
+  module_handle_event();
+  CHECK(!room_known("TG9299246818"));
+  CHECK(room_known("X2OTHR"));
+  cap_clear();
+  open_room("X2OTHR");
+  CHECK(cap_contains("first words"));
+  mock_station_clear();
+}
+
 /* The desktop case of 2026-12-07: a private chat silenced, its peer writes
  * once without a mention and once with one. */
 TEST(a_mention_in_a_silenced_private_chat_notifies) {
@@ -4267,6 +4305,7 @@ int main(void) {
   run_a_telegram_group_opened_from_search_cues_its_history();
   run_a_telegram_group_an_x5_states_folds_into_it();
   run_a_telegram_group_switched_off_leaves_the_rail();
+  run_a_telegram_chat_of_somebody_on_xprs_is_their_one_conversation();
   run_a_store_that_fails_at_start_never_empties_the_chat();
   run_a_stranger_waiting_for_a_group_key_is_offered_to_ask_instead();
   run_a_held_group_post_from_a_non_member_is_handed_back_as_an_ask();

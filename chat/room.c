@@ -2352,6 +2352,44 @@ void room_forget(const char *id) {
   if (h >= 0) db_exec(h, "DELETE FROM meta WHERE k='cleared'", 0);
 }
 
+/* [from] turned out to be [to]'s conversation (an account of another network
+ * that an XPRS callsign states as its own, 6.3.3): what was said there goes
+ * into [to] as history, said by [to], and [from] leaves the rail. The
+ * newest 500; one room once, never on a clock. */
+void room_fold(const char *from, const char *to, const char *title) {
+  if (!from || !to || !to[0] || s_eq(from, to) || !room_known(from)) return;
+  static char row[2 * BODY_MAX + 800], body[BODY_MAX + 1];
+  long long seq = 0;
+  { int h = room_handle(from);
+    if (h >= 0) seq = db_int(h, "SELECT COALESCE(MAX(seq),0)-500 AS n FROM messages", 0, 0); }
+  if (seq < 0) seq = 0;
+  for (int n = 0; n < 500; n++) {
+    /* Asked for again each time: admitting into [to] can close this handle. */
+    int h = room_handle(from);
+    if (h < 0) break;
+    pj_t p; pj_init(&p); pj_int(&p, seq);
+    if (db_query(h, "SELECT seq,mid,dir,sender,ts,body,parent,via,auth,enc,status FROM messages "
+                    "WHERE sys=0 AND seq>? ORDER BY seq LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) break;
+    long long at = jint(row, "seq");
+    if (at <= seq) break;
+    seq = at;
+    char mid[24] = "", dir[8] = "", sender[24] = "", parent[12] = "", via[16] = "", auth[32] = "", status[16] = "";
+    jstr(row, "mid", mid, sizeof(mid)); jstr(row, "dir", dir, sizeof(dir));
+    jstr(row, "sender", sender, sizeof(sender)); jstr(row, "parent", parent, sizeof(parent));
+    jstr(row, "via", via, sizeof(via)); jstr(row, "auth", auth, sizeof(auth));
+    jstr(row, "status", status, sizeof(status));
+    body[0] = 0; jstr(row, "body", body, sizeof(body));
+    if (!mid[0]) continue;
+    room_msg_t m = {0};
+    m.room = to; m.title = title && title[0] ? title : to; m.mid = mid; m.dir = dir;
+    m.sender = s_eq(dir, "in") ? to : sender;
+    m.body = body; m.parent = parent; m.via = via; m.auth = auth; m.rid = ""; m.status = status;
+    m.ts = (unsigned long long)jint(row, "ts"); m.enc = (int)jint(row, "enc"); m.replay = 1;
+    room_admit(&m);
+  }
+  room_forget(from);
+}
+
 void room_archived_publish(void) {
   static char o[8192];
   s_cpy(o, "{\"type\":\"ui.people.set\",\"field\":\"archived\",\"sections\":[", sizeof(o));

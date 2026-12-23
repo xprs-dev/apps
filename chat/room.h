@@ -70,6 +70,9 @@ int room_shares(const char *id);
 
 /* THE DOOR. 1 stored and shown, 0 filtered or already held, -1 no database. */
 int room_admit(const room_msg_t *m);
+/* [from] is [to]'s conversation after all: its messages move there as
+ * history and it leaves the rail. [title]: [to]'s name if it is new. */
+void room_fold(const char *from, const char *to, const char *title);
 
 /* Correcting and withdrawing what was said (XPRS.md 7.8, 10.4.1). Kinds: 0 an
  * author's edit, 1 an author's withdrawal, 2 a moderator's edit, 3 a
