@@ -661,6 +661,81 @@ TEST(a_room_the_host_closed_counts_again) {
   CHECK(cap_contains("\"unread\":1"));
 }
 
+/* AN EMPTY ROOM NEVER ASKS THE ARCHIVE FROM THE BEGINNING (performance.md
+ * 8.51): the room is not a key there, so an ask with no date reads every
+ * message the device holds. Thirty days back the first time; afterwards from
+ * the last answered ask less a week, so a message that arrives days late
+ * under its own date is still found; never a date ahead of the clock. */
+const char* mock_history_asks(void); void mock_history_asks_clear(void);
+int32_t hal_kv_delete(const char* k, uint32_t kl);
+void xprs_stamp(char *out, unsigned cap, unsigned long long epoch);
+static int local_ask_since(char *out, unsigned cap) {
+  /* The `since` of the newest ask for the Local room; 0 when it had none. */
+  const char *all = mock_history_asks(), *hit = 0, *p = all;
+  while ((p = strstr(p, "\"scope\":\"local\""))) { hit = p; p++; }
+  out[0] = 0;
+  if (!hit) return -1;
+  const char *line = hit; while (line > all && line[-1] != '\n') line--;
+  const char *end = strchr(hit, '\n');
+  const char *s = strstr(line, "\"since\":\"");
+  if (!s || (end && s > end)) return 0;
+  s += 9; unsigned i = 0;
+  while (i < cap - 1 && s[i] && s[i] != '"') { out[i] = s[i]; i++; }
+  out[i] = 0;
+  return 1;
+}
+TEST(an_empty_room_asks_the_archive_from_a_date_never_from_the_beginning) {
+  fresh();
+  char want[24], got[24];
+  const unsigned long long T0 = 1800000000ULL;
+  /* The first start: thirty days back. */
+  mock_set_time(T0);
+  module_destroy(); mock_history_asks_clear();
+  hal_kv_delete("xfill.#LOCAL", 12);          /* as on a device that never asked */
+  module_init(); module_handle_event();
+  CHECK(local_ask_since(got, sizeof(got)) == 1);
+  xprs_stamp(want, sizeof(want), T0 - 30ULL * 86400ULL);
+  CHECK(strcmp(got, want) == 0);
+  /* Two days on, still empty: from that answered ask less a week, which
+   * covers a message written before it and filed after. */
+  mock_set_time(T0 + 2 * 86400ULL);
+  module_destroy(); mock_history_asks_clear();
+  mock_set_history(
+    "[{\"ts\":1799900000,\"bearer\":\"ble\",\"from\":\"X1PEER\",\"to\":\"\",\"type\":\"message\",\"id\":\"l80001\",\"own\":false,\"sig\":\"verified\",\"wire\":\"t:message f:X1PEER ts:2027-01-13_23:33:20 scope:local m:left with a station\"}]");
+  log_clear(); cap_clear();
+  module_init(); module_handle_event();
+  CHECK(local_ask_since(got, sizeof(got)) == 1);
+  xprs_stamp(want, sizeof(want), T0 - 7ULL * 86400ULL);
+  CHECK(strcmp(got, want) == 0);
+  CHECK(1799900000ULL > T0 - 7ULL * 86400ULL);       /* the late one is inside it */
+  CHECK(cap_contains("left with a station"));
+  mock_set_history("[]");
+  /* The room holds a message now: its own newest date, as before. */
+  mock_set_time(T0 + 3 * 86400ULL);
+  module_destroy(); mock_history_asks_clear();
+  module_init(); module_handle_event();
+  CHECK(local_ask_since(got, sizeof(got)) == 1);
+  xprs_stamp(want, sizeof(want), 1799900000ULL - 300);
+  CHECK(strcmp(got, want) == 0);
+  mock_set_time(1700000000ULL);
+}
+TEST(a_clock_set_back_leaves_no_date_ahead_of_now) {
+  fresh();
+  char want[24], got[24];
+  const unsigned long long T0 = 1800000000ULL;
+  mock_set_time(T0);
+  module_destroy(); module_init(); module_handle_event();
+  /* The clock goes back a year. */
+  mock_set_time(T0 - 365ULL * 86400ULL);
+  module_destroy(); mock_history_asks_clear();
+  module_init(); module_handle_event();
+  CHECK(local_ask_since(got, sizeof(got)) == 1);
+  xprs_stamp(want, sizeof(want), T0 - 365ULL * 86400ULL - 7ULL * 86400ULL);
+  CHECK(strcmp(got, want) == 0);
+  mock_set_time(1700000000ULL);
+  hal_kv_delete("xfill.#LOCAL", 12);
+}
+
 /* The first frame waits for module_init (the host runs it on the UI isolate),
  * so init draws the chats from the index and leaves the archive catch-up for
  * the first event, which the page sends once the frame is up. */
@@ -4440,6 +4515,8 @@ int main(void) {
   run_a_listed_room_is_read_ahead_and_stays_unread();
   run_a_message_for_the_open_room_does_not_count();
   run_a_room_the_host_closed_counts_again();
+  run_an_empty_room_asks_the_archive_from_a_date_never_from_the_beginning();
+  run_a_clock_set_back_leaves_no_date_ahead_of_now();
   run_the_archive_catch_up_waits_for_the_first_event();
   run_a_room_is_drawn_in_the_order_things_were_said();
   run_replay_from_the_archive_is_silent();

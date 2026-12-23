@@ -326,7 +326,12 @@ int32_t hal_xprs_station(const char* c,uint32_t cl,char* o,uint32_t cap){
 static char g_hist_only[512];
 const char* mock_history_only(void){ return g_hist_only; }
 void mock_history_only_clear(void){ g_hist_only[0]=0; }
+/* Every history ask as it was made, one per line, newest last. */
+static char g_hist_asks[8192];
+const char* mock_history_asks(void){ return g_hist_asks; }
+void mock_history_asks_clear(void){ g_hist_asks[0]=0; }
 int32_t hal_xprs_history(const char* q,uint32_t ql,char* o,uint32_t cap){
+  { size_t n=strlen(g_hist_asks); if(q&&n+ql+2<sizeof(g_hist_asks)){ memcpy(g_hist_asks+n,q,ql); g_hist_asks[n+ql]='\n'; g_hist_asks[n+ql+1]=0; } }
   { const char* oq=q?memmem(q,ql,"\"only\":\"",8):0;
     if(oq){ oq+=8; size_t n=strlen(g_hist_only); while(n<sizeof(g_hist_only)-2&&*oq&&*oq!='"'&&oq<q+ql) g_hist_only[n++]=*oq++; g_hist_only[n++]=' '; g_hist_only[n]=0; } }
   char scope[16]=""; const char* sq=q?memmem(q,ql,"\"scope\":\"",9):0;

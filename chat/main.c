@@ -819,23 +819,68 @@ static int xroom_backfill(void) {
   return kept;
 }
 
+/* When a room with nothing in it last asked the archive and was answered
+ * (epoch seconds, per room, in the wapp's own key-value store). */
+#define XFILL_LATE  (7ULL * 86400ULL)
+#define XFILL_FIRST (30ULL * 86400ULL)
+static void xfill_key(const char *room, char *k, unsigned cap) {
+  s_cpy(k, "xfill.", cap); s_cat(k, room, cap);
+}
+static uint64_t xfill_at(const char *room) {
+  char k[64], b[24] = "";
+  xfill_key(room, k, sizeof(k));
+  int n = hal_kv_get(k, s_len(k), b, sizeof(b) - 1);
+  if (n < 1 || n >= (int)sizeof(b)) return 0;
+  uint64_t v = 0;
+  for (int i = 0; i < n && b[i] >= '0' && b[i] <= '9'; i++) v = v * 10 + (uint64_t)(b[i] - '0');
+  return v;
+}
+static void xfill_set(const char *room, uint64_t at) {
+  char k[64], b[24]; int n = 0;
+  xfill_key(room, k, sizeof(k));
+  char r[24]; int m = 0;
+  do { r[m++] = (char)('0' + at % 10); at /= 10; } while (at && m < 20);
+  while (m) b[n++] = r[--m];
+  hal_kv_set(k, s_len(k), b, n);
+}
+
 static int xroom_backfill_one(const char *room, const char *scope, int *read) {
   /* Sixty rows, fewer when long messages make the answer too big for the
    * buffer: halving until it fits, rather than skipping the room. */
-  int32_t n = -1;
+  int32_t n = -1; int empty = 0;
   for (unsigned limit = 60; limit >= 4 && n < 0; limit /= 2) {
     char q[200] = "{\"limit\":";
     char lb[8]; u_itoa(limit, lb); s_cat(q, lb, sizeof(q));
     s_cat(q, ",\"types\":[\"message\"],\"to\":[\"\"],\"scope\":\"", sizeof(q));
     s_cat(q, scope, sizeof(q)); s_cat(q, "\"", sizeof(q));
     uint64_t since = room_max_ts(room);
-    if (since > 300) {
-      char st[24]; xprs_stamp(st, sizeof(st), since - 300);
+    if (since > 300) since -= 300;
+    else {
+      /* AN EMPTY ROOM NEVER ASKS FROM THE BEGINNING. The room is not a key
+       * of the archive: with no date the core reads every message sent to
+       * nobody that the device holds, looking for sixty of this room, on
+       * the thread that draws, at every start (TANK2, 2026-12-23: 383 and
+       * 806 ms for an empty Local room; performance.md 8.51). So: from the
+       * last ask that was answered less a week (a message left with a
+       * station arrives days late under its own date), and thirty days
+       * back the first time. A clock set back leaves no date ahead of now. */
+      empty = 1;
+      uint64_t now = hal_time_epoch(), last = xfill_at(room);
+      if (last > now) last = now;
+      uint64_t back = last ? XFILL_LATE : XFILL_FIRST;
+      uint64_t from = last ? last : now;
+      since = from > back ? from - back : 0;
+    }
+    if (since > 0) {
+      char st[24]; xprs_stamp(st, sizeof(st), since);
       s_cat(q, ",\"since\":\"", sizeof(q)); s_cat(q, st, sizeof(q)); s_cat(q, "\"", sizeof(q));
     }
     s_cat(q, "}", sizeof(q));
     n = hal_xprs_history(q, s_len(q), g_hist, sizeof(g_hist) - 1);
   }
+  /* Only an ask that was answered moves the date: a start that is killed
+   * before it, or an answer that did not fit, asks the same window again. */
+  if (empty && n >= 0) xfill_set(room, hal_time_epoch());
   if (n < 0) {
     char lg[112] = "[chat] backfill: reply needs ";
     char nb[16]; u_itoa((unsigned)(-n), nb);
