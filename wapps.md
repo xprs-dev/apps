@@ -956,6 +956,7 @@ knows no command of any wapp.
 | `name`, `tip` | the word typed, and its line in `help` |
 | `room` | only inside a conversation |
 | `says` | says something to others: held to the pace of the station |
+| `plain` | carries words only, as a correction does (XPRS.md 7.8.1): no summary of a link is added |
 | `words` | gets what is written in a conversation, line by line; it is not listed |
 | `at` | names a moment first (`like 13:23:59`); then it needs no `/` in a room |
 | `confirm`, `confirm-label` | asks `[y/N]` first |

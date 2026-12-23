@@ -33,7 +33,8 @@
     "tip": "@cli.edit",
     "room": true,
     "says": true,
-    "at": true
+    "at": true,
+    "plain": true
   },
   {
     "$": "command",
