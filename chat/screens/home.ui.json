@@ -7,7 +7,8 @@
       {
         "$": "group",
         "name": "rooms",
-        "$type": "rooms"
+        "$type": "rooms",
+        "warm": true
       }
     ]
   },

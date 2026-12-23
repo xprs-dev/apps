@@ -67,5 +67,9 @@ long long db_int(int h, const char *sql, const char *params, long long def);
 /* Schemas, idempotent. */
 void db_init_index(int h);
 void db_init_room(int h);
+int  db_room_current(int h);
+void db_room_mark(int h);
+unsigned long db_calls(void);
+extern void (*db_on_sql)(int h, const char *sql, const char *params);
 
 #endif /* CHAT_DB_H */

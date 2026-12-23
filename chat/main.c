@@ -3330,6 +3330,13 @@ void module_handle_event(void) {
     cmd_field(buf, "around", mid, sizeof(mid));
     room_around(id, mid);
   }
+  /* A room the list is showing, read ahead of a tap (room_warm). */
+  else if (s_eq(cmd, "rooms_warm")) {
+    char id[48] = "";
+    cmd_field(buf, "warm", id, sizeof(id));
+    if (id[0] == '#') upcase(id);
+    room_warm(id);
+  }
   /* Scrolled up to the oldest bubble drawn: the page before it. */
   else if (s_eq(cmd, "rooms_older")) {
     char id[48] = "", mid[40] = "";

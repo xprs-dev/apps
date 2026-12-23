@@ -514,6 +514,118 @@ TEST(open_repaints_from_the_database_newest_fifty) {
   CHECK(cap_contains("\"count\":0"));
 }
 
+/* WHAT AN OPEN MAY COST. Every statement the wapp runs is recorded, and zx is
+ * asked how it answers each one that touches `messages`: none may read the
+ * whole room (a bare SCAN) or sort it (a TEMP B-TREE). That is what made a
+ * room slower to open the more it held: the newest page, its hearts and the
+ * receipts owed each read every row (performance.md 8.51). And the number of
+ * statements is bounded, whatever else is unread. */
+int32_t hal_db_query(int32_t h, const char *sql, uint32_t sl, const char *par, uint32_t pl, char *out, uint32_t cap);
+static struct { int h; char sql[360]; char par[200]; } g_sqls[600];
+static int g_nsql;
+static void sql_seen(int h, const char *sql, const char *par) {
+  if (g_nsql >= 600) return;
+  g_sqls[g_nsql].h = h;
+  snprintf(g_sqls[g_nsql].sql, sizeof(g_sqls[0].sql), "%s", sql);
+  snprintf(g_sqls[g_nsql].par, sizeof(g_sqls[0].par), "%s", par ? par : "");
+  g_nsql++;
+}
+static int whole_room_reads(void) {
+  int bad = 0;
+  for (int i = 0; i < g_nsql; i++) {
+    const char *q = g_sqls[i].sql;
+    if (!strstr(q, "messages") || strncmp(q, "SELECT", 6)) continue;
+    if (strlen(q) >= sizeof(g_sqls[0].sql) - 1) continue;   /* cut: not askable */
+    char ask[420], out[2000];
+    snprintf(ask, sizeof(ask), "EXPLAIN QUERY PLAN %s", q);
+    int n = hal_db_query(g_sqls[i].h, ask, strlen(ask), g_sqls[i].par, strlen(g_sqls[i].par), out, sizeof(out) - 1);
+    if (n <= 0) continue;
+    out[n] = 0;
+    const char *scan = strstr(out, "SCAN messages");
+    int whole = scan && strncmp(scan + 13, " USING", 6) != 0;
+    if (whole || strstr(out, "TEMP B-TREE")) { printf("  reads the whole room: %s\n    %s\n", q, out); bad++; }
+  }
+  return bad;
+}
+TEST(opening_a_room_reads_only_what_it_draws) {
+  fresh();
+  for (int i = 0; i < 60; i++) {
+    char id[16], t[32]; snprintf(id, sizeof(id), "id%04d", i); snprintf(t, sizeof(t), "msg %d", i);
+    local_packet("X1PEER", id, t, "local");
+  }
+  room_msg_t dm = { "X1PEER", 0, "dm0001", "in", "X1PEER", "to you", "", "", "verified", "", "", 1700000300ULL, 0, 0, 0, 0, 0 };
+  room_admit(&dm);
+  /* A new engine: every room file is opened again, as when Chat is entered. */
+  module_destroy(); module_init(); module_handle_event();
+  cap_clear();
+  g_nsql = 0; db_on_sql = sql_seen;
+  unsigned long c0 = db_calls();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  unsigned long cold = db_calls() - c0;
+  CHECK(cap_count("ui.convo.msg") == 50);
+  c0 = db_calls();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"X1PEER\"}");
+  module_handle_event();
+  unsigned long person = db_calls() - c0;
+  CHECK(mock_reads_count() >= 1);
+  c0 = db_calls();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
+  module_handle_event();
+  unsigned long warm = db_calls() - c0;
+  /* The page before the oldest bubble drawn, and a jump up the history. */
+  room_older("#LOCAL", "id0010");
+  room_around("#LOCAL", "id0005");
+  db_on_sql = 0;
+  printf("  statements: first open %lu, a person %lu, open again %lu\n", cold, person, warm);
+  CHECK(whole_room_reads() == 0);
+  CHECK(cold <= 30);
+  CHECK(person <= 30);
+  CHECK(warm <= 20);
+}
+
+/* A room the list shows is read ahead of the tap: its newest rows go to the
+ * host, and nothing else happens. It is not opened, its unread stays, no
+ * receipt goes out, the host's copy is not cleared. */
+TEST(a_listed_room_is_read_ahead_and_stays_unread) {
+  fresh();
+  for (int i = 0; i < 40; i++) {
+    char id[16], t[32]; snprintf(id, sizeof(id), "id%04d", i); snprintf(t, sizeof(t), "msg %d", i);
+    local_packet("X1PEER", id, t, "local");
+  }
+  room_msg_t dm = { "X1PEER", 0, "dm0001", "in", "X1PEER", "to you", "", "", "verified", "", "", 1700000300ULL, 0, 0, 0, 0, 0 };
+  room_admit(&dm);
+  module_destroy(); module_init(); module_handle_event();
+  int reads = mock_reads_count();
+  cap_clear();
+  g_nsql = 0; db_on_sql = sql_seen;
+  unsigned long c0 = db_calls();
+  inbox_set("{\"command\":\"rooms_warm\",\"fields\":{\"rooms_warm\":\"#LOCAL\"}}");
+  module_handle_event();
+  unsigned long one = db_calls() - c0;
+  inbox_set("{\"command\":\"rooms_warm\",\"fields\":{\"rooms_warm\":\"X1PEER\"}}");
+  module_handle_event();
+  db_on_sql = 0;
+  printf("  statements: a room read ahead %lu\n", one);
+  CHECK(one <= 8);
+  CHECK(whole_room_reads() == 0);
+  CHECK(cap_count("ui.convo.msg") == 31);          /* 30 of Local, the one of the person */
+  CHECK(cap_count("ui.convo.clear") == 0);
+  CHECK(cap_contains("\"text\":\"msg 39\"") && cap_contains("\"text\":\"msg 10\""));
+  CHECK(!cap_contains("\"text\":\"msg 9\""));
+  CHECK(mock_reads_count() == reads);              /* nothing was read */
+  { int h = db_open("index.zx");
+    char out[64] = "";
+    db_query(h, "SELECT unread AS n FROM rooms WHERE id='X1PEER'", 0, out, sizeof(out));
+    CHECK(strstr(out, "\"n\":1") != NULL);
+    db_close(h); }
+  /* A room that is not on the list is not made by asking for it. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_warm\",\"fields\":{\"rooms_warm\":\"X1NOBODY\"}}");
+  module_handle_event();
+  CHECK(cap_n() == 0);
+}
+
 TEST(a_message_for_the_open_room_does_not_count) {
   fresh();
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#LOCAL\"}");
@@ -3934,7 +4046,7 @@ TEST(an_id_stored_with_stale_bytes_is_repaired) {
     "4fb3d2", "LAN", "verified", "", "", 1796155883ULL, 0, 0, 0, 1, 0 };
   room_admit(&cut);
   module_destroy();
-  { int h = db_open("rooms/_hGLOBAL.zx"); db_exec(h, "DELETE FROM meta WHERE k='ids_v1'", 0); db_close(h); }
+  { int h = db_open("rooms/_hGLOBAL.zx"); db_exec(h, "DELETE FROM meta WHERE k IN ('ids_v1','schema')", 0); db_close(h); }   /* as an older build left it */
   cap_clear();
   module_init(); module_handle_event();
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#GLOBAL\"}");
@@ -4324,6 +4436,8 @@ int main(void) {
   run_an_index_that_lost_the_global_room_gets_it_back();
   run_own_broadcast_and_its_echo_are_one_bubble();
   run_open_repaints_from_the_database_newest_fifty();
+  run_opening_a_room_reads_only_what_it_draws();
+  run_a_listed_room_is_read_ahead_and_stays_unread();
   run_a_message_for_the_open_room_does_not_count();
   run_a_room_the_host_closed_counts_again();
   run_the_archive_catch_up_waits_for_the_first_event();

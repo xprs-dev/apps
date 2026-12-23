@@ -550,3 +550,17 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
   app there: start, take a line, end. `talk_t` answers the same way on
   Telegram (with a keyboard) and on XPRS (words), and `fill_ab` fills
   `{a}`/`{b}` numbers into a translated line.
+
+- **A statement test by plan** (Chat, `tests/native/test_room.c`
+  `whole_room_reads`, `db.c` `db_on_sql` and `db_calls`): the wapp's two
+  database doors count every statement and hand it to a listener; the test
+  asks zx `EXPLAIN QUERY PLAN` for each and fails on a bare `SCAN` or a
+  temporary tree. Any wapp with a table that grows takes the same three
+  pieces instead of timing statements on a small file.
+- **A page read by index range with ties** (Chat, `room.c`
+  `emit_newest_first`, `room_older`, `room_around`): `ORDER BY ts, seq` with
+  an index on `(ts, seq)`, the page read `PAGE_TIES` rows wider and the rows
+  at the key's own second stepped over in C. An OR keyset is a scan in zx.
+- **A schema number per file** (Chat, `db.c` `db_room_current`,
+  `db_room_mark`): one read says a file is current; the CREATE and ALTER
+  statements run once per file per `ROOM_SCHEMA`.

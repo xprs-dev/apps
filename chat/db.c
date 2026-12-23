@@ -174,11 +174,23 @@ int db_open(const char *relpath) {
   return hal_db_open(relpath, s_len(relpath));
 }
 void db_close(int h) { if (h >= 0) hal_db_close(h); }
+/* How many statements this module has run: what a room open costs is this
+ * number before and after (tests/native, statement budgets). */
+static unsigned long g_db_calls;
+unsigned long db_calls(void) { return g_db_calls; }
+/* A listener for every statement (the tests ask zx how each one is answered,
+ * so a read of a whole room fails there); null outside them. */
+void (*db_on_sql)(int h, const char *sql, const char *params);
+
 int db_exec(int h, const char *sql, const char *params) {
+  g_db_calls++;
+  if (db_on_sql) db_on_sql(h, sql, params);
   return hal_db_exec(h, sql, s_len(sql),
                          params ? params : "", params ? s_len(params) : 0);
 }
 int db_query(int h, const char *sql, const char *params, char *out, unsigned cap) {
+  g_db_calls++;
+  if (db_on_sql) db_on_sql(h, sql, params);
   int n = hal_db_query(h, sql, s_len(sql),
                            params ? params : "", params ? s_len(params) : 0,
                            out, cap - 1);
@@ -304,8 +316,15 @@ void db_init_room(int h) {
           "status TEXT NOT NULL DEFAULT '',"
           "sys INTEGER NOT NULL DEFAULT 0)",
           0);
-  /* A room is drawn by ts, and every arrival asks for the newest (room_admit). */
-  db_exec(h, "CREATE INDEX IF NOT EXISTS messages_ts ON messages(ts)", 0);
+  /* A room is drawn in (ts, seq) order, newest page first, and every arrival
+   * asks for the newest (room_admit). ONE index answers all of it: the
+   * newest page, the page before a message, the rows around a jump and the
+   * list's line. The index on ts alone that was here made each of those
+   * sort every row of the room (150 ms for 50,000 on a desktop, three times
+   * per open; performance.md 8.51), and while it exists the planner takes it
+   * for a ts range and sorts again, so it goes. */
+  db_exec(h, "CREATE INDEX IF NOT EXISTS messages_ts_seq ON messages(ts, seq)", 0);
+  db_exec(h, "DROP INDEX IF EXISTS messages_ts", 0);
   /* Words that arrived after newer ones were already here, drawn up the
    * history: kept until their bubble has been on screen (room_seen). */
   db_exec(h, "CREATE TABLE IF NOT EXISTS marks(mid TEXT PRIMARY KEY, kind TEXT NOT NULL, ts INTEGER NOT NULL)", 0);
@@ -326,6 +345,9 @@ void db_init_room(int h) {
    * added by ALTER for tables created before it existed; the duplicate-column
    * error on a table that already has it is ignored (db_exec never throws). */
   db_exec(h, "ALTER TABLE messages ADD COLUMN read_sent INTEGER NOT NULL DEFAULT 0", 0);
+  /* The rows still at 0 are a short range of this index (room_flush_reads
+   * settles them at each open); without it "what is owed" read every row. */
+  db_exec(h, "CREATE INDEX IF NOT EXISTS messages_owed ON messages(read_sent)", 0);
   /* Whether this message carries an `xr:` field (9.2.1): its content is
    * partly obfuscated, so it renders tappable with a tip. ALTER for older
    * tables; the duplicate-column error is ignored (db_exec never throws). */
@@ -356,4 +378,18 @@ void db_init_room(int h) {
              "rid TEXT NOT NULL DEFAULT '',"
              "status TEXT NOT NULL DEFAULT '')", 0);
   db_exec(h, "CREATE INDEX IF NOT EXISTS versions_root ON versions(root)", 0);
+}
+
+/* A room file made or brought up to date by this build says so, and the next
+ * handle on it asks one keyed read instead of the statements above (fourteen
+ * at every first open of every room, in each engine). Raise the number with
+ * any change to db_init_room. */
+#define ROOM_SCHEMA 3
+int db_room_current(int h) {
+  return db_int(h, "SELECT CAST(v AS INTEGER) AS n FROM meta WHERE k='schema' LIMIT 1", 0, 0) == ROOM_SCHEMA;
+}
+void db_room_mark(int h) {
+  pj_t p; pj_init(&p); pj_int(&p, ROOM_SCHEMA);
+  db_exec(h, "INSERT OR REPLACE INTO meta(k,v) VALUES('schema',?)", pj_done(&p));
+
 }

@@ -15,7 +15,13 @@ static int scoped_room(const char *id) {
   return s_eq(id, LOCAL) || s_eq(id, REGIONAL) || s_eq(id, GLOBAL);
 }
 #define TAIL 50
-#define ROOM_H_MAX 8
+/* Rows of one second a page may have to step over (see emit_newest_first). */
+#define PAGE_TIES 24
+/* Open room files kept: the rooms a list shows are read ahead (room_warm),
+ * and the one tapped next should still be among them. */
+#define ROOM_H_MAX 12
+/* How much of a room is read ahead of a tap. */
+#define WARM 30
 /* Most late arrivals a room keeps a mark for, and most rows a jump to one
  * draws above the tail (room_around). */
 #define MARKS_MAX 50
@@ -188,8 +194,12 @@ static int room_handle(const char *id) {
   if (!room_file(id, file, sizeof(file))) return -1;
   int h = db_open(file);
   if (h < 0) return -1;
-  db_init_room(h);
-  heal_ids(h);
+  /* One keyed read for a file this build already brought up to date. */
+  if (!db_room_current(h)) {
+    db_init_room(h);
+    heal_ids(h);
+    db_room_mark(h);
+  }
   int slot = free_i >= 0 ? free_i : lru;
   if (free_i < 0) db_close(g_rh[slot].h);
   s_cpy(g_rh[slot].id, id, sizeof(g_rh[slot].id));
@@ -216,6 +226,21 @@ static int room_is_archived(const char *id) {
  * (a folder is its group's traffic, 10.2; a topic the core filed under a
  * room; a Telegram group folded into the XPRS group stating it, 9.11.5);
  * and for a room that belongs to nothing, on everywhere but Global. */
+static int notifies_at(const char *id, int depth);
+/* The rule, for a room whose own switch [own] (-1: none) and filed-under
+ * parent [up] are already in hand. */
+static int notifies_from(const char *id, long long own, const char *filed, int depth) {
+  if (own >= 0) return own == 1;
+  if (depth < 6) {
+    char up[48] = "", by[48] = "";
+    if (filed) s_cpy(up, filed, sizeof(up));
+    room_tree(id, by, sizeof(by));
+    if (!by[0]) room_fold_into(id, by, sizeof(by));
+    if (by[0]) s_cpy(up, by, sizeof(up));
+    if (up[0] && !s_eq(up, id)) return notifies_at(up, depth + 1);
+  }
+  return !s_eq(id, GLOBAL);
+}
 static int notifies_at(const char *id, int depth) {
   /* One keyed read per level: the room's own switch and the parent the core
    * filed it under. Who a folder or a folded room belongs to is in memory. */
@@ -227,15 +252,7 @@ static int notifies_at(const char *id, int depth) {
     own = jint(row, "n");
     jstr(row, "parent", up, sizeof(up));
   }
-  if (own >= 0) return own == 1;
-  if (depth < 6) {
-    char by[48] = "";
-    room_tree(id, by, sizeof(by));
-    if (!by[0]) room_fold_into(id, by, sizeof(by));
-    if (by[0]) s_cpy(up, by, sizeof(up));
-    if (up[0] && !s_eq(up, id)) return notifies_at(up, depth + 1);
-  }
-  return !s_eq(id, GLOBAL);
+  return notifies_from(id, own, up, depth);
 }
 int room_notifies(const char *id) { return notifies_at(id, 0); }
 
@@ -794,18 +811,43 @@ static void emit_remove(const char *id, const char *key) {
 /* The launcher badge: the unread of the rooms that may ask for attention
  * (room_notifies). Only rooms holding unread are read, never the index. */
 static void unread_publish(void) {
+  /* Runs at every message kept and every room opened, so it is ONE read: the
+   * unread rooms with their own switch and parent. A room with no switch of
+   * its own answers as the room it belongs to; twenty folders of one group
+   * ask about that group once (the answer is kept for this pass). */
   long long n = 0;
-  static char rows[8192];
+  static char rows[32768];   /* 200 rows of two ids, a count and a switch, at their longest */
   if (g_idx >= 0 &&
-      db_query(g_idx, "SELECT id,unread FROM rooms WHERE unread>0 AND closed=0 AND archived=0 LIMIT 200",
+      db_query(g_idx, "SELECT id,unread,COALESCE(notify,-1) AS n,parent FROM rooms "
+                      "WHERE unread>0 AND closed=0 AND archived=0 LIMIT 200",
                0, rows, sizeof(rows)) > 0) {
-    const char *cur = rows; char row[120];
+    const char *cur = rows; char row[200];
+    static char seen[8][48]; int said[8]; int k = 0;
     while (next_object(&cur, row, sizeof(row))) {
-      char id[48]; jstr(row, "id", id, sizeof(id));
+      char id[48], filed[48] = "", up[48] = "";
+      jstr(row, "id", id, sizeof(id));
       if (!g_local_on && s_eq(id, LOCAL)) continue;
+      long long own = jint(row, "n");
+      int yes;
+      if (own >= 0) yes = own == 1;
+      else {
+        jstr(row, "parent", filed, sizeof(filed));
+        room_tree(id, up, sizeof(up));
+        if (!up[0]) room_fold_into(id, up, sizeof(up));
+        if (!up[0]) s_cpy(up, filed, sizeof(up));
+        if (!up[0] || s_eq(up, id)) yes = !s_eq(id, GLOBAL);
+        else {
+          int at = -1;
+          for (int i = 0; i < k; i++) if (s_eq(seen[i], up)) at = i;
+          if (at < 0) {
+            yes = notifies_at(up, 1);
+            if (k < 8) { s_cpy(seen[k], up, sizeof(seen[0])); said[k] = yes; k++; }
+          } else yes = said[at];
+        }
+      }
       /* A silent room does not pull attention app-wide; its count still
        * shows on its own row. */
-      if (room_notifies(id)) n += jint(row, "unread");
+      if (yes) n += jint(row, "unread");
     }
   }
   char m[96] = "{\"type\":\"unread\",\"intent\":\"chat\",\"count\":";
@@ -1809,40 +1851,74 @@ static void emit_stored(const char *id, int h, const char *row) {
            (int)jint(row, "obf"), viewed ? &view : 0);
 }
 
-static void emit_tail(const char *id, int h) {
-  int limit = TAIL, n = -2;
-  while (limit >= 12) {
-    pj_t p; pj_init(&p); pj_int(&p, limit);
-    n = db_query(h, "SELECT " ROW_COLS " FROM "
-                    /* In the order things were SAID, not the order they got here:
-                     * an archive replays newest first (XPRS.md 11.2.1), so a
-                     * room filled by a catch-up was drawn upside down when it
-                     * followed seq. seq breaks ties, and still orders a row that
-                     * carries no sender time (ts is then its arrival). */
-                    "(SELECT * FROM messages ORDER BY ts DESC, seq DESC LIMIT ?) "
-                    "ORDER BY ts ASC, seq ASC",
-                 pj_done(&p), g_q, sizeof(g_q));
-    if (n != -2) break;
-    limit /= 2;
+/* Hearts on the bubbles just drawn: keyed reads of those ids (the primary
+ * key of `reactions` starts with the message). Asked as "the hearts of the
+ * newest fifty messages" this sorted the room a second time. */
+static char g_drawn[TAIL][40];
+static void emit_hearts(const char *id, int h, int n) {
+  if (n <= 0) return;
+  static char sql[96 + TAIL * 2];
+  s_cpy(sql, "SELECT mid,who FROM reactions WHERE mid IN (", sizeof(sql));
+  pj_t p; pj_init(&p);
+  for (int i = 0; i < n; i++) {
+    s_cat(sql, i ? ",?" : "?", sizeof(sql));
+    pj_str(&p, g_drawn[i]);
   }
-  if (n == -2) { log1("[chat] open: the newest twelve messages do not fit the reply buffer"); return; }
-  if (n <= 0) return;
+  s_cat(sql, ") LIMIT 200", sizeof(sql));
+  if (db_query(h, sql, pj_done(&p), g_q, sizeof(g_q)) <= 0) return;
   const char *cur = g_q;
-  static char row[ROW_MAX];
-  while (next_object(&cur, row, sizeof(row))) emit_stored(id, h, row);
-  /* Hearts on those bubbles. */
-  pj_t p; pj_init(&p); pj_int(&p, limit);
-  n = db_query(h, "SELECT mid,who FROM reactions WHERE mid IN "
-                  "(SELECT mid FROM messages ORDER BY ts DESC, seq DESC LIMIT ?) LIMIT 200",
-               pj_done(&p), g_q, sizeof(g_q));
-  if (n <= 0) return;
-  cur = g_q;
   char r[160];
   while (next_object(&cur, r, sizeof(r))) {
     char mid[40], who[24];
     jstr(r, "mid", mid, sizeof(mid)); jstr(r, "who", who, sizeof(who));
     emit_react(id, mid, who, 0, s_eq(who, g_self));
   }
+}
+
+/* The rows of a page read newest first, drawn oldest first: emission order
+ * is delivery order. [skip_ts, skip_seq]: rows at that second whose seq is
+ * not below skip_seq are not part of the page (the key of a page before a
+ * message, asked as `ts<=?` so the index answers it); pass seq < 0 for none.
+ * Returns how many were drawn, their ids left in g_drawn. */
+static int emit_newest_first(const char *id, int h, long long skip_ts, long long skip_seq) {
+  static const char *at[TAIL + PAGE_TIES];
+  static char row[ROW_MAX];
+  int k = 0;
+  const char *cur = g_q;
+  while (k < TAIL + PAGE_TIES) {
+    const char *here = cur;
+    if (!next_object(&cur, row, sizeof(row))) break;
+    if (skip_seq >= 0 && jint(row, "ts") == skip_ts && jint(row, "seq") >= skip_seq) continue;
+    at[k++] = here;
+  }
+  if (k > TAIL) k = TAIL;
+  for (int i = k - 1; i >= 0; i--) {
+    const char *c = at[i];
+    if (!next_object(&c, row, sizeof(row))) continue;
+    jstr(row, "mid", g_drawn[k - 1 - i], sizeof(g_drawn[0]));
+    emit_stored(id, h, row);
+  }
+  return k;
+}
+
+static void emit_tail(const char *id, int h, int limit) {
+  int n = -2;
+  while (limit >= 12) {
+    pj_t p; pj_init(&p); pj_int(&p, limit);
+    /* In the order things were SAID, not the order they got here: an archive
+     * replays newest first (XPRS.md 11.2.1), so a room filled by a catch-up
+     * was drawn upside down when it followed seq. seq breaks ties, and still
+     * orders a row that carries no sender time (ts is then its arrival).
+     * Read straight down the (ts, seq) index: the newest [limit] rows and
+     * nothing else, whatever the room holds. */
+    n = db_query(h, "SELECT " ROW_COLS " FROM messages ORDER BY ts DESC, seq DESC LIMIT ?",
+                 pj_done(&p), g_q, sizeof(g_q));
+    if (n != -2) break;
+    limit /= 2;
+  }
+  if (n == -2) { log1("[chat] open: the newest twelve messages do not fit the reply buffer"); return; }
+  if (n <= 0) return;
+  emit_hearts(id, h, emit_newest_first(id, h, 0, -1));
 }
 
 /* Every inbound 1:1 in [id] that still owes an s:read: hand each to the core
@@ -1854,29 +1930,34 @@ static void emit_tail(const char *id, int h) {
 static void room_flush_reads(int h) {
   /* Ask the core to ack read for every inbound message in THIS conversation not
    * yet acked -- older ones the first time it is opened, not only live arrivals.
-   * Newest first and capped, so opening a long thread does not air a flood; the
-   * rest are caught on the next open. The core resolves each id (its live pocket
+   * Capped, so opening a long thread does not air a flood; the rest are
+   * caught on the next open. The core resolves each id (its live pocket
    * or its persistent spool) and applies 13.7.1, so a group post or a stranger's
    * is a no-op there -- we still mark it done so it is not re-asked. */
-  int n = db_query(h,
-      "SELECT mid FROM messages WHERE dir='in' AND sys=0 AND read_sent=0 "
-      "ORDER BY seq DESC LIMIT 500", 0, g_q, sizeof(g_q));
+  int n = db_query(h, "SELECT mid,dir,sys FROM messages INDEXED BY messages_owed WHERE read_sent=0 LIMIT 500", 0, g_q, sizeof(g_q));
   if (n <= 0) return;
+  /* The rows still at 0, straight off their index (messages_owed). Our own
+   * rows and notes are among them and owe nothing; they are settled with the
+   * rest below, so the range stays as short as what arrived since. */
   const char *cur = g_q;
-  static char row[64];
-  int any = 0;
+  static char row[96];
+  int rows = 0;
+  while (next_object(&cur, row, sizeof(row))) {
+    char mid[40], dir[8];
+    rows++;
+    jstr(row, "dir", dir, sizeof(dir));
+    if (!s_eq(dir, "in") || jint(row, "sys")) continue;
+    if (jstr(row, "mid", mid, sizeof(mid)) && mid[0]) hal_xprs_read(mid, s_len(mid));
+  }
+  if (rows < 500) { db_exec(h, "UPDATE messages SET read_sent=1 WHERE read_sent=0", 0); return; }
+  /* A full page: only these are settled, the rest at the next open. */
+  cur = g_q;
   while (next_object(&cur, row, sizeof(row))) {
     char mid[40];
-    if (jstr(row, "mid", mid, sizeof(mid)) && mid[0]) {
-      hal_xprs_read(mid, s_len(mid));
-      any = 1;
-    }
+    if (!jstr(row, "mid", mid, sizeof(mid)) || !mid[0]) continue;
+    pj_t p; pj_init(&p); pj_str(&p, mid);
+    db_exec(h, "UPDATE messages SET read_sent=1 WHERE mid=?", pj_done(&p));
   }
-  if (any)
-    db_exec(h,
-        "UPDATE messages SET read_sent=1 WHERE mid IN "
-        "(SELECT mid FROM messages WHERE dir='in' AND sys=0 AND read_sent=0 "
-        "ORDER BY seq DESC LIMIT 500)", 0);
 }
 
 void room_open(const char *id) {
@@ -1901,7 +1982,7 @@ void room_open(const char *id) {
     jesc(m, sizeof(m), id); s_cat(m, "\"}", sizeof(m)); hal_msg_send(m, s_len(m)); }
   emit_upsert(id, 0, 0);
   {
-    emit_tail(id, h);
+    emit_tail(id, h, TAIL);
     /* Groups never earn read receipts (13.7.1); only a 1:1 flushes. */
     if (id[0] != '#') room_flush_reads(h);
     room_marks_emit(id);
@@ -1921,6 +2002,23 @@ void room_open(const char *id) {
     }
   }
   unread_publish();
+}
+
+/* READ AHEAD OF A TAP. The host names a room its list is showing
+ * (`rooms_warm`, one room per call, in its idle turns, once per visit of the
+ * page): its newest rows go over as they stand, so the tap that follows
+ * finds them drawn. Nothing else happens: the room is not opened, nothing is
+ * read, no receipt goes out, no mark is touched, and a room that is not on
+ * the list is not made. What arrives afterwards reaches the host as it
+ * always does, so the copy stays current; the open that follows states the
+ * room again whole. */
+void room_warm(const char *id) {
+  if (g_idx < 0 || !id || !id[0] || !room_renderable(id) || s_eq(g_open, id)) return;
+  pj_t p; pj_init(&p); pj_str(&p, id);
+  if (db_int(g_idx, "SELECT 1 AS n FROM rooms WHERE id=? AND closed=0 LIMIT 1", pj_done(&p), 0) != 1) return;
+  int h = room_handle(id);
+  if (h < 0) return;
+  emit_tail(id, h, WARM);
 }
 
 /* -- late words: the marks a room keeps on them -------------------------
@@ -1990,36 +2088,46 @@ void room_around(const char *id, const char *mid) {
   long long ts = 0, seq = 0;
   { const char *cur = row; char o[120];
     if (next_object(&cur, o, sizeof(o))) { ts = jint(o, "ts"); seq = jint(o, "seq"); } }
-  /* Ten rows of context above it. */
+  /* Ten rows of context above it. Asked as `ts<=?` so the index answers it;
+   * the rows of that same second at or after the message are stepped over. */
   long long from_ts = ts, from_seq = seq;
-  pj_init(&p); pj_int(&p, ts); pj_int(&p, ts); pj_int(&p, seq);
-  if (db_query(h, "SELECT ts,seq FROM messages WHERE ts<? OR (ts=? AND seq<?) "
-                  "ORDER BY ts DESC, seq DESC LIMIT 10", pj_done(&p), g_q, sizeof(g_q)) > 0) {
-    const char *cur = g_q; char o[120];
-    while (next_object(&cur, o, sizeof(o))) { from_ts = jint(o, "ts"); from_seq = jint(o, "seq"); }
+  pj_init(&p); pj_int(&p, ts);
+  if (db_query(h, "SELECT ts,seq FROM messages WHERE ts<=? ORDER BY ts DESC, seq DESC LIMIT 34",
+               pj_done(&p), g_q, sizeof(g_q)) > 0) {
+    const char *cur = g_q; char o[120]; int above = 0;
+    while (above < 10 && next_object(&cur, o, sizeof(o))) {
+      long long t = jint(o, "ts"), q = jint(o, "seq");
+      if (t == ts && q >= seq) continue;
+      from_ts = t; from_seq = q; above++;
+    }
   }
-  /* Keyset pages, oldest first. A page that does not fit the reply buffer is
-   * asked again at half the size, as emit_tail does. */
+  /* Keyset pages, oldest first, from (from_ts, from_seq) on: each a range of
+   * the (ts, seq) index (`ts>=?`), the rows of the first second that came
+   * before the key stepped over. A page that does not fit the reply buffer
+   * is asked again at half the size, as emit_tail does. */
   int sent = 0, page = 25, first = 1;
   while (sent < AROUND_MAX) {
-    pj_init(&p);
-    pj_int(&p, from_ts); pj_int(&p, from_ts); pj_int(&p, from_seq); pj_int(&p, page);
-    int n = db_query(h, first
-        ? "SELECT seq," ROW_COLS " FROM messages WHERE ts>? OR (ts=? AND seq>=?) ORDER BY ts ASC, seq ASC LIMIT ?"
-        : "SELECT seq," ROW_COLS " FROM messages WHERE ts>? OR (ts=? AND seq>?) ORDER BY ts ASC, seq ASC LIMIT ?",
-        pj_done(&p), g_q, sizeof(g_q));
+    pj_init(&p); pj_int(&p, from_ts); pj_int(&p, page + PAGE_TIES);
+    int n = db_query(h, "SELECT seq," ROW_COLS " FROM messages WHERE ts>=? ORDER BY ts ASC, seq ASC LIMIT ?",
+                     pj_done(&p), g_q, sizeof(g_q));
     if (n == -2) { if (page <= 3) break; page /= 2; continue; }
     if (n <= 0) break;
-    first = 0;
     const char *cur = g_q; static char r[ROW_MAX];
-    int got = 0;
+    int got = 0, read = 0;
+    long long key_ts = from_ts, key_seq = from_seq;
     while (next_object(&cur, r, sizeof(r))) {
+      long long t = jint(r, "ts"), q = jint(r, "seq");
+      read++;
+      if (t == key_ts && (first ? q < key_seq : q <= key_seq)) continue;
       emit_stored(id, h, r);
-      from_ts = jint(r, "ts"); from_seq = jint(r, "seq");
+      from_ts = t; from_seq = q;
       got += 1; sent += 1;
       if (sent >= AROUND_MAX) break;
     }
-    if (got < page) break;
+    first = 0;
+    /* Nothing new and the page was full: more rows in one second than a
+     * page steps over. Leave it there; the room's foot is still a tap away. */
+    if (got == 0 || read < page + PAGE_TIES) break;
   }
 }
 
@@ -2040,30 +2148,16 @@ void room_older(const char *id, const char *mid) {
     if (next_object(&cur, o, sizeof(o))) { ts = jint(o, "ts"); seq = jint(o, "seq"); } }
   int limit = TAIL, n = -2;
   while (limit >= 6) {
-    pj_init(&p); pj_int(&p, ts); pj_int(&p, ts); pj_int(&p, seq); pj_int(&p, limit);
-    n = db_query(h, "SELECT " ROW_COLS " FROM messages WHERE ts<? OR (ts=? AND seq<?) "
+    /* `ts<=?` is a range of the (ts, seq) index; the rows of that second at
+     * or after the message are stepped over (emit_newest_first). */
+    pj_init(&p); pj_int(&p, ts); pj_int(&p, limit + PAGE_TIES);
+    n = db_query(h, "SELECT seq," ROW_COLS " FROM messages WHERE ts<=? "
                     "ORDER BY ts DESC, seq DESC LIMIT ?", pj_done(&p), g_q, sizeof(g_q));
     if (n != -2) break;
     limit /= 2;
   }
   if (n <= 0) return;
-  const char *cur = g_q;
-  static char r[ROW_MAX];
-  while (next_object(&cur, r, sizeof(r))) emit_stored(id, h, r);
-  /* Hearts on that page. */
-  pj_init(&p); pj_int(&p, ts); pj_int(&p, ts); pj_int(&p, seq); pj_int(&p, limit);
-  n = db_query(h, "SELECT mid,who FROM reactions WHERE mid IN "
-                  "(SELECT mid FROM messages WHERE ts<? OR (ts=? AND seq<?) "
-                  "ORDER BY ts DESC, seq DESC LIMIT ?) LIMIT 200",
-               pj_done(&p), g_q, sizeof(g_q));
-  if (n <= 0) return;
-  cur = g_q;
-  char rr[160];
-  while (next_object(&cur, rr, sizeof(rr))) {
-    char rmid[40], who[24];
-    jstr(rr, "mid", rmid, sizeof(rmid)); jstr(rr, "who", who, sizeof(who));
-    emit_react(id, rmid, who, 0, s_eq(who, g_self));
-  }
+  emit_hearts(id, h, emit_newest_first(id, h, ts, seq));
 }
 
 /* The marks of late words are offered for one visit to the room: the
@@ -2202,7 +2296,7 @@ unsigned long long room_max_ts(const char *id) {
   int h = room_handle(id);
   if (h < 0) return 0;
   unsigned long long t =
-      (unsigned long long)db_int(h, "SELECT max(ts) AS n FROM messages", 0, 0);
+      (unsigned long long)db_int(h, "SELECT ts AS n FROM messages ORDER BY ts DESC LIMIT 1", 0, 0);
   /* An emptied room refills from the moment it was emptied, not from zero. */
   unsigned long long c = room_cleared(h);
   return c > t ? c : t;
