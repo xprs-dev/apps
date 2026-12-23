@@ -1190,6 +1190,34 @@ void room_bump_idle(const char *id) {
   if (db_int(g_idx, "SELECT changes() AS n", 0, 0) > 0) room_rail();
 }
 
+/* Whose words a gateway carried in is worked out as they are handed over (the
+ * XPRS person who states that account), and that can turn out wrong or change:
+ * a statement withdrawn left "X1V7L6" on the messages of another person for
+ * good (2026-12-23). Handed over again, the name follows, on the message, on
+ * the gateway's own corrections of it (judged by the same author, 7.8.1) and
+ * under the room's name. A signed message has the author it has. */
+static void reauthor(int h, const room_msg_t *m) {
+  if (!m->sender || !m->sender[0] || !m->auth || !s_pre(m->auth, "carried:")) return;
+  static char row[2 * BODY_MAX + 200], body[BODY_MAX + 1];
+  char was[24] = "", auth[32] = "", dir[8] = "";
+  pj_t p; pj_init(&p); pj_str(&p, m->mid);
+  if (db_query(h, "SELECT sender,auth,dir FROM messages WHERE mid=? LIMIT 1", pj_done(&p), row, sizeof(row)) <= 0) return;
+  jstr(row, "sender", was, sizeof(was)); jstr(row, "auth", auth, sizeof(auth)); jstr(row, "dir", dir, sizeof(dir));
+  if (!was[0] || s_eq(was, m->sender) || !s_pre(auth, "carried:")) return;
+  pj_init(&p); pj_str(&p, m->sender); pj_str(&p, m->mid);
+  db_exec(h, "UPDATE messages SET sender=? WHERE mid=?", pj_done(&p));
+  pj_init(&p); pj_str(&p, m->sender); pj_str(&p, m->mid); pj_str(&p, was);
+  db_exec(h, "UPDATE versions SET sender=? WHERE root=? AND sender=?", pj_done(&p));
+  if (db_query(h, "SELECT mid,body FROM messages WHERE sys=0 ORDER BY ts DESC, seq DESC LIMIT 1", 0, row, sizeof(row)) <= 0) return;
+  char top[24] = "", last[128] = "";
+  jstr(row, "mid", top, sizeof(top));
+  if (!s_eq(top, m->mid)) return;
+  jstr(row, "body", body, sizeof(body));
+  preview_line(last, sizeof(last), m->room, dir, m->sender, body);
+  pj_init(&p); pj_str(&p, last); pj_str(&p, m->room);
+  db_exec(g_idx, "UPDATE rooms SET last_line=? WHERE id=?", pj_done(&p));
+}
+
 /* ── THE DOOR ─────────────────────────────────────────────────────── */
 int room_admit(const room_msg_t *m0) {
   if (!m0->room || !m0->mid || !m0->mid[0] || !m0->body) return 0;
@@ -1238,6 +1266,7 @@ int room_admit(const room_msg_t *m0) {
     } }
   { pj_t p; pj_init(&p); pj_str(&p, m->mid);
     if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) == 1) {
+      reauthor(h, m);
       /* Already stored -- typically by the OTHER engine. Two engines each drain
        * their own copy of the inbound stream: the headless one commonly WINS the
        * insert (and its ui.convo.* is read by nobody), while the page engine,

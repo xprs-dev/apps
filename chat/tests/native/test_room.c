@@ -1176,6 +1176,15 @@ TEST(a_link_from_telegram_gets_its_card_later) {
   carried_packet("TG1732480042", "ab0000", "https://a.example/x", "", "X2KARM,X3N5K5", "2026-09-04_09:00:00");
   CHECK(cap_contains("Two held"));
   CHECK(cap_count("ui.convo.msg") == 1);
+  /* Whose account it is turned out to be another: handed over again, the
+   * message names who it is now, and keeps its card. */
+  carried_packet("X1WRNG", "ac0000", "https://a.example/x", "", "X2KARM", "2026-09-04_11:00:00");
+  carried_packet("X1WRNG", "ac1111", CARD, "ac0000", "X2KARM", "2026-09-04_11:01:00");
+  carried_packet("TG1732480042", "ac0000", "https://a.example/x", "", "X2KARM", "2026-09-04_11:00:00");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  CHECK(!cap_contains("X1WRNG"));
+  CHECK(cap_contains("ac0000") && cap_contains("Two held"));
   /* A message somebody signed is not a gateway's to change. */
   packet("X1PZ4Q", "ee1111", "X5GRPA", "my words", "", "", "", "verified", "2026-09-04_10:08:00");
   cap_clear();
