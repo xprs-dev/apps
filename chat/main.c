@@ -67,7 +67,7 @@ static char g_redact_text[BODY_MAX + 1];      /* marked ((..)) text awaiting a c
 static const char *s_find(const char *hay, const char *needle);
 static uint64_t g_xroom_fill_at;     /* epoch of the last archive refill */
 
-static int is_self_call(const char *c) {
+int is_self_call(const char *c) {
   if (!c || !c[0]) return 0;
   for (int i = 0; g_call[i] || c[i]; i++)
     if (s_up(g_call[i]) != s_up(c[i])) return 0;
@@ -1419,7 +1419,7 @@ static void on_core_packet(const char *topic, const char *row) {
  * core keeps of it is taken in once, through the same path a heard packet
  * takes, oldest first. Anything already here collapses on its identifier. */
 static void group_refill(const char *id) {
-  if (!xgroup_is(id)) return;
+  if (!xgroup_is(id) && !open_group_is(id)) return;
   char q[96] = "{\"to\":[\"";
   s_cat(q, id + 1, sizeof(q));
   s_cat(q, "\"],\"types\":[\"message\",\"reaction\"],\"limit\":30}", sizeof(q));
@@ -2940,6 +2940,9 @@ void open_target(const char *target) {
   char title[ROOM_TITLE_MAX]; room_title(target, title, sizeof(title));
   open_group_follow(target, 1);
   room_start(target, title);
+  /* A group found by its name or in the ranking opens on what is known of it,
+   * not on an empty page. */
+  group_refill(target);
   bridge_cue(target);
   screen_close();
 }
@@ -3058,7 +3061,7 @@ static void do_open(const char *buf) {
   }
   /* A group's words that reached this station while its room was not
    * there to take them (a folder found later, a room made before them). */
-  if (xgroup_is(convo)) group_refill(convo);
+  if (xgroup_is(convo) || open_group_is(convo)) group_refill(convo);
   /* A closed group's member panel is the roster, pushed now so it is ready
    * the moment the header's group button is tapped. */
   /* Moderation: whether the host offers it on other people's messages, and

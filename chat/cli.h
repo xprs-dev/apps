@@ -17,5 +17,6 @@ void unsend_message(const char *id, const char *orig);
 void open_target(const char *target);
 void find_named(const char *q);
 void members_open(const char *gid);
+int is_self_call(const char *c);
 
 #endif
