@@ -89,7 +89,14 @@ static inline int cli_find_said(const cli_t *c, int mine_only, char *mid, unsign
     cli_print(wtr("cli.when", "Which message? Type its time like 13:23:59 or add the date like 2026-12-21 13:23:59. Tab shows the messages."));
     return 0;
   }
-  int n = cli_said_on(c->room, day[0] ? day : cli_today());
+  /* A clock alone is today's; when nothing was said then today, the day it was
+   * said, if that is one. */
+  int n = cli_said_on(c->room, day[0] ? day : cli_today()), dated = day[0] != 0;
+  if (!dated) {
+    int here = 0;
+    for (int i = 0; i < n; i++) here |= cli__pre(cli__said[i].at.time, time) && (!mine_only || cli__said[i].mine);
+    if (!here) { n = cli_said_on(c->room, ""); dated = 1; }
+  }
   int hits = 0, hit = -1, named = -1;
   for (int i = 0; i < n; i++) {
     if (!cli__pre(cli__said[i].at.time, time) || (mine_only && !cli__said[i].mine)) continue;
@@ -112,7 +119,7 @@ static inline int cli_find_said(const cli_t *c, int mine_only, char *mid, unsign
   for (int i = n - 1; i >= 0; i--) {
     if (!cli__pre(cli__said[i].at.time, time) || (mine_only && !cli__said[i].mine)) continue;
     char l[160] = "  ", v[48];
-    cli__name_of(n, i, day[0] != 0, v, sizeof(v));
+    cli__name_of(n, i, dated, v, sizeof(v));
     cli__cat(l, sizeof(l), v); cli__cat(l, sizeof(l), "  "); cli__cat(l, sizeof(l), cli__said[i].body);
     cli_print(l);
   }
