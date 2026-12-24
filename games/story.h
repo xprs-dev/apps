@@ -24,6 +24,11 @@ const char *story_about(void);
 /* Where lines go, random numbers come from (0..n-1), and the player's name. */
 void story_io(story_out out, unsigned (*rnd)(unsigned n), const char *name);
 
+/* How many columns the screen has (0: not known, 80 is taken). A drawing
+ * that does not fit is left out, and the two fighters stand side by side
+ * only where there is room. */
+void story_cols(int cols);
+
 /* A new character at the first scene. */
 void story_begin(void);
 /* The character kept by story_save; 0 when the text is not one of this script. */

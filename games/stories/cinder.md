@@ -1,8 +1,20 @@
 # Title: The Wyrm of Cinder Peak
-# About: A town under a burning mountain. Fight in the wood, grow stronger, and climb the peak.
+# About: A town under a burning mountain. Fight in the wood, rise through twelve levels, and climb the peak to slay the dragon.
 # Start: start
 
 # Player
+```
+         ___
+        |===|       
+        |___|       
+  ___  /#####\       
+ | | |//#####\\      
+ |(o)|/ ##### \\     
+ | | |  ^^^^^  &[=======
+  \_/   |#|#|         
+        |_|_|         
+        [ | ] 
+```
 - Level: 1
 - Health: 20
 - MaxHealth: 20
@@ -17,6 +29,7 @@
 - Potions: 0
 - Gems: 0
 - Luck: 0
+- Charm: 0
 - Lore: 0
 - Renown: 0
 
@@ -29,6 +42,9 @@
 - Skill = 1 + Level / 5
 - Song = 0
 - Dice = 3
+- Races = 3
+- Arm = 0
+- Flirted = 0
 - Tried = 0
 - Bounty = 3 + Level / 2
 - BountyPaid = 0
@@ -44,7 +60,7 @@
      ____/            \/  |  \____
 ```
 > Smoke has risen from Cinder Peak for three winters. The old people of
-> Harrowmere say a wyrm sleeps under the mountain, and that it sleeps
+> Harrowmere say a dragon sleeps under the mountain, and that it sleeps
 > badly. Cattle go missing. Then shepherds. Then a whole caravan.
 >
 > You came to this town with a borrowed blade and sixty coins. Old Rook,
@@ -58,9 +74,12 @@
 
 # Scene: square
 ```
-      _______   HARROWMERE   _______
-     |  inn  |___[ well ]___| smith |
-     |_______|              |_______|
+                            /\
+                      ~    /  \     ~      CINDER PEAK
+           _   _          /    \  ~
+     _____|#|_|#|________/______\_______________
+    |  INN   |   ( well )   | SMITHY |   BANK   |
+    |__[]____|_____/__\_____|__[]____|___[]_____|
 ```
 > You stand in the town square. Level {Level}, health {Health} of {MaxHealth}, {Gold} gold.
 > You can fight {Fights} more times today.
@@ -82,6 +101,13 @@
 - [Climb Cinder Peak](#scene-peak) if Level >= 12
 
 # Scene: darkwood
+```
+        /\      /\  ^      /\         /\
+       /**\  ^ /**\/^\    /**\   ^   /**\
+      /****\/^\****/^^^\  /****\ /^\ /****\
+     /******\^^^**/^^^^^\/******\^^^/******\
+        ||   ||  ||  ||     ||    ||   ||
+```
 > The Darkwood begins where the last field ends. The path is narrow and
 > the trees lean over it. Health {Health} of {MaxHealth}. Fights left today: {Fights}.
 
@@ -142,6 +168,14 @@
 - Health = 1
 - Fights = 0
 
+```
+              _________
+             /         \
+            |   HERE    |
+            |  ALMOST   |
+            |   LIES    |
+          __|___________|__
+```
 > Darkness. Then the smell of herbs, and a low roof above you.
 > Somebody carried you to the hut of the healer. Half of the gold you
 > carried is gone: {lost} coins. What you kept in the counting house is safe.
@@ -282,7 +316,7 @@
 - if Helped == 2: Health += 5
 - if Helped == 2: say She is a herb woman. She shows you which leaves to chew before a fight. Health +5 for good.
 - if Helped == 3: Defense += 2
-- if Helped == 3: say She is a smith's widow, and she mends the weak place in your armour as thanks. Defense +2.
+- if Helped == 3: say She is the widow of a smith, and she mends the weak place in your armour as thanks. Defense +2.
 
 > You did a good thing, and the wood seems a little kinder for it.
 
@@ -497,6 +531,14 @@
 - [Bow to the grave and go](#scene-darkwood)
 
 # Scene: mine
+```
+              __________
+          ___/    __    \___
+         /       /  \       \
+        |       |    |       |    SUNKEN MINE
+        |_______|____|_______|
+           ====   ====   ====
+```
 > The Sunken Mine was closed when the first miners did not return. The
 > things below are stronger than the beasts of the wood, and some of them
 > carry gems. Each descent costs the strength of two fights.
@@ -523,6 +565,13 @@
 - [Return to town](#scene-square)
 
 # Scene: yard
+```
+              O              O
+         \   /|\            /|\   /
+          `-- | --o      o-- | --'
+             / \            / \
+       ==============================
+```
 > Old Rook sits on an upturned barrel with a cup of something hot.
 > "Experience {Experience}. You need {Need} to face the next one."
 
@@ -557,6 +606,11 @@
 - if Level == 11: Need = 690000
 - if Level == 12: Need = 0
 
+```
+               \   |   /
+            ---  LEVEL UP  ---
+               /   |   \
+```
 > The yard is silent, and then Old Rook laughs out loud.
 > "Level {Level}! Stand up straight. You have earned it."
 > You are stronger: health {MaxHealth}, attack {Attack}, defense {Defense}.
@@ -579,6 +633,11 @@
 - [Limp back to the square](#scene-square)
 
 # Scene: weapons
+```
+            />________________________________
+      [#####[]________________________________>
+            \>
+```
 > Racks of iron line the walls. The ironmonger takes your old weapon back
 > for half its price. You carry {Gold} gold.
 
@@ -595,6 +654,15 @@
 - [Return to the square](#scene-square)
 
 # Scene: armour
+```
+          _____________
+         |  _________  |
+         | |    +    | |
+         | |   +++   | |
+          \ \   +   / /
+           \ \_____/ /
+            \_______/
+```
 > The armourer measures you with one look. Old armour is taken back for
 > half its price. You carry {Gold} gold.
 
@@ -611,6 +679,14 @@
 - [Return to the square](#scene-square)
 
 # Scene: healer
+```
+            ( )
+           (   )        .-.
+            ) (        (   )
+          __|_|__       `-'
+         |   +   |    ~ herbs ~
+         |_______|
+```
 > The hut smells of smoke and bitter leaves. The healer asks {Level} gold
 > for each point of health. Health {Health} of {MaxHealth}. You carry {Gold} gold
 > and {Potions} potions.
@@ -622,6 +698,14 @@
 - [Return to the square](#scene-square)
 
 # Scene: bank
+```
+          ___________________
+         /___________________\
+          ||   ||   ||   ||
+          ||   ||   ||   ||
+         _||___||___||___||_
+        |__ COUNTING  HOUSE __|
+```
 > A clerk behind an iron grille keeps the ledgers of Harrowmere. Gold
 > kept here is safe when you fall, and grows a little every day.
 > You carry {Gold} gold. The ledger shows {Bank} gold.
@@ -634,14 +718,26 @@
 - [Return to the square](#scene-square)
 
 # Scene: inn
+```
+        ___________________________
+       /    THE CROOKED LANTERN    \
+      /_____________________________\
+       |  _   _   |  (#)  |   _   _  |
+       | |_| |_|  |  |_|  |  |_| |_| |
+       |__________|__| |__|__________|
+```
 > The Crooked Lantern is warm and loud. A bard tunes a lute by the fire,
 > dice rattle at the corner table, and the keeper polishes the same cup
-> she was polishing yesterday. You carry {Gold} gold.
+> she was polishing yesterday. You carry {Gold} gold. Charm {Charm}.
 
 ## Choice:
 - [Take a room for the night ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
 - [Listen to the bard](#scene-bard) if Song == 0 do Song = 1
 - [Throw dice for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
+- [Flirt with Mirela, who carries six tankards at once](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 1) do Love = 1; Flirted = 1
+- [Flirt with Corin, the bard with the easy smile](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 2) do Love = 2; Flirted = 1
+- [Bet on the rat race ({20 * Level} gold, {Races} left today)](#scene-ratpick) if Races > 0 and Gold >= 20 * Level
+- [Arm wrestle Big Odo for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
 - [Buy the keeper a drink and ask for rumours (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Return to the square](#scene-square)
 
@@ -690,6 +786,120 @@
 - [Throw again for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Leave the table](#scene-inn)
 
+# Scene: flirt
+```
+            .-"""-.            _
+           /  ^ ^  \          ( )   ~ ~
+          |    >    |        __|__
+           \  \_/  /        |     |)
+            `-...-'         |_____|
+```
+## Do:
+- if Love == 1: say Mirela sets down her tray when she sees you coming.
+- if Love == 2: say Corin lets the last chord ring and looks up at you.
+- ok = random(1, 100) <= 40 + Charm * 5 + Luck
+- stage = Heart
+- if not ok: r = random(1, 3)
+- if not ok and r == 1: say You open your mouth and a hiccup comes out. Three tables laugh.
+- if not ok and r == 2: say You are told, kindly, that it is a very busy evening.
+- if not ok and r == 3: say Old Rook, at the next table, pretends very hard that he heard nothing.
+- if not ok: Charm += 1
+- if not ok: say You learn from it. Charm {Charm}. Try again tomorrow.
+- if ok and stage == 0: say You say something about the weather and somehow it is funny.
+- if ok and stage == 0: say A real laugh, and a look that stays a moment too long.
+- if ok and stage == 1: say You talk until the candles are changed: a home village, and a dream of leaving it.
+- if ok and stage == 2: say A walk by the river after closing. Nobody says much. On the bridge a hand finds yours.
+- if ok and stage == 3: say A kiss in the doorway of the inn, quick. Then a second one that is not quick at all.
+- if ok and stage == 4 and Love == 1: say Mirela ties a red ribbon round your wrist. "So the wood gives you back."
+- if ok and stage == 4 and Love == 2: say Corin ties a lute string round your wrist. "So the wood gives you back."
+- if ok and stage == 4: Luck += 3
+- if ok and stage == 4: say You feel very lucky indeed. Luck +3.
+- if ok and stage >= 5: say The evening is yours together, and the whole inn knows better than to interrupt.
+- if ok and stage >= 3: Health = MaxHealth
+- if ok and stage >= 3: say Nothing hurts any more. Health {Health} of {MaxHealth}.
+- if ok and stage >= 5: Fights += 2
+- if ok and stage >= 5: say You could fight two more times today.
+- if ok: gain = 15 * Level * (1 + min(stage, 5))
+- if ok: Experience += gain
+- if ok: Charm += 1
+- if ok and Heart < 5: Heart += 1
+- if ok: say You walk taller. Experience +{gain}, charm {Charm}.
+
+## Choice:
+- [Go back to your table](#scene-inn)
+
+# Scene: ratpick
+```
+        START                               FINISH
+      1 |  ~(_)8>                              |
+      2 |  ~(_)8>                              |
+      3 |  ~(_)8>                              |
+      4 |  ~(_)8>                              |
+```
+> Four rats wait behind a board on the long table, and half the inn
+> leans in. The stake is {20 * Level} gold. The winner pays three for one.
+
+## Choice:
+- [Whiskers, lean and nervous](#scene-ratrace) do Pick = 1; Races -= 1; Gold -= 20 * Level
+- [Duchess, fat and calm](#scene-ratrace) do Pick = 2; Races -= 1; Gold -= 20 * Level
+- [Bolt, who has one ear](#scene-ratrace) do Pick = 3; Races -= 1; Gold -= 20 * Level
+- [Gravy, who is asleep](#scene-ratrace) do Pick = 4; Races -= 1; Gold -= 20 * Level
+- [Keep your gold](#scene-inn)
+
+# Scene: ratrace
+## Do:
+- first = random(1, 4)
+- if Luck >= 8 and first != Pick and random(1, 4) == 1: first = Pick
+- a = random(1, 3)
+- b = random(1, 3)
+- c = random(1, 3)
+- d = random(1, 3)
+- say The board is lifted!
+- say START                               FINISH
+- if first == 1: say 1 |==============================~(_)8> | Whiskers
+- if first != 1 and a == 1: say 1 |=======================~(_)8>        | Whiskers
+- if first != 1 and a == 2: say 1 |================~(_)8>               | Whiskers
+- if first != 1 and a == 3: say 1 |=======~(_)8>                        | Whiskers
+- if first == 2: say 2 |==============================~(_)8> | Duchess
+- if first != 2 and b == 1: say 2 |=======================~(_)8>        | Duchess
+- if first != 2 and b == 2: say 2 |================~(_)8>               | Duchess
+- if first != 2 and b == 3: say 2 |=======~(_)8>                        | Duchess
+- if first == 3: say 3 |==============================~(_)8> | Bolt
+- if first != 3 and c == 1: say 3 |=======================~(_)8>        | Bolt
+- if first != 3 and c == 2: say 3 |================~(_)8>               | Bolt
+- if first != 3 and c == 3: say 3 |=======~(_)8>                        | Bolt
+- if first == 4: say 4 |==============================~(_)8> | Gravy
+- if first != 4 and d == 1: say 4 |=======================~(_)8>        | Gravy
+- if first != 4 and d == 2: say 4 |================~(_)8>               | Gravy
+- if first != 4 and d == 3: say 4 |=======~(_)8>                        | Gravy
+- if first == Pick: Gold += 60 * Level
+- if first == Pick: say Your rat is over the line first! You collect {60 * Level} gold.
+- if first != Pick: say Rat number {first} wins. Yours stops to wash its face. Your stake is gone.
+
+## Choice:
+- [Another race ({Races} left today)](#scene-ratpick) if Races > 0 and Gold >= 20 * Level
+- [Go back to your table](#scene-inn)
+
+# Scene: arm
+```
+              __                    __
+           .-'  `-.              .-'  `-.
+          /  you   \____________/  Odo   \
+          \________/==========()\________/
+```
+## Do:
+- stake = 30 * Level
+- mine = Attack + random(0, Attack / 2)
+- his = 13 * Level + 12 + random(0, 13 * Level)
+- say Big Odo, the cooper, puts an elbow like a ham on the table. The room counts to three.
+- if mine > his: Gold += stake
+- if mine > his: say His knuckles hit the wood. He stares at his hand, then at you, then pays: {stake} gold.
+- if mine <= his: Gold -= stake
+- if mine <= his: say Slowly, kindly, without any hurry at all, he puts your hand down. You pay {stake} gold.
+
+## Choice:
+- [Go back to your table](#scene-inn)
+
 # Scene: rumour
 ## Do:
 - r = random(1, 10)
@@ -708,6 +918,14 @@
 - [Thank her](#scene-inn)
 
 # Scene: board
+```
+         _____________________
+        |  WANTED   |  LOST   |
+        |  ~~~~~~   |  ~~~~   |
+        |  BOUNTY   |  SOLD   |
+        |___________|_________|
+            ||           ||
+```
 > Notices are nailed to an old oak board beside the well.
 
 ## Do:
@@ -721,6 +939,13 @@
 - [Return to the square](#scene-square)
 
 # Scene: hermit
+```
+              .-""""""-.
+             /   .--.   \
+            |   ( oo )   |
+             \   `--`   /
+         _____`-.____.-`_____
+```
 > A hermit lives in a cave above the town. He turns each gem over in his
 > fingers and nods. "Stone for strength. A fair trade."
 > You hold {Gems} gems.
@@ -759,6 +984,13 @@
 ## Do:
 - Renown += 1
 
+```
+                 .    *    .
+            *     \   |   /     *
+         .   ---   VICTORY   ---   .
+            *     /   |   \     *
+                 .    *    .
+```
 > The wyrm falls, and the mountain shakes, and then for the first time
 > in three winters the smoke above Cinder Peak thins and is gone.
 >
@@ -792,6 +1024,8 @@
 - Honed = 0
 - Fitted = 0
 - Helped = 0
+- Heart = 0
+- Love = 0
 
 > Years pass. A new column of smoke stands over the peak. You take the
 > borrowed blade from its nail and walk down to the yard, where a very
@@ -1089,6 +1323,181 @@
 - if B.Wind and Lore >= 2: say Its chest swells and glows. You know this from the scrolls: fire is coming. Guard!
 - if B.Wind and Lore < 2: say Its chest swells and glows.
 
+# Art: ogre
+```
+                     __/='````'=\_          
+      ,-,            \ (o)/ (o) \\          
+     /-_ `'-,         )  (_,    |\\          
+  / ````==_ /     ,-- \ '==='`  /~~~-,        
+  \/       /     /     '----`         \       
+  /       /-.,, /  ,                   `-   
+ /'--..,_/`-,_ /`-,/                 ,   \   
+/ `````-/     (    ,,              ,/,    `,  
+`'--.,_/      /   <,_`'-,-`  `'---`/`      )  
+             /    |  `-,_`'-,_ .--`      .`   
+            /.    )------`'-,_`>   ___.-`]    
+              `--|`````````-- /   /-,_ ``)    
+                 |           , `-,/`-,_`-     
+                 \          /\  ,     ',_`>   
+                  \/`\_/V\_/  \/\,-/\`/      
+                   ( .__. )    ( ._.  )       
+                   |      |    |      |       
+                    \.---_|    |_---,/        
+                    ooOO(_)    (_)OOoo
+```
+
+# Art: skeleton
+```
+      .-.
+     (o o)
+      | |
+   <--|X|--
+      | |
+     _| |_
+```
+
+# Art: guardian
+```
+    _____
+   /     \
+  | O   O |
+  |   _   |
+  |  ___  |
+ /|=======|\
+| |       | |
+|_|_______|_|
+```
+
+# Art: golem
+```
+      ___
+     /   \
+    | O O |
+    |  _  |
+   /|=====|\
+  | |     | |
+  | |_____| |
+ /           \
+|  |=======|  |
+|__|       |__|
+```
+
+# Art: guard
+```
+      ,O,
+     |##|\
+    / || \_
+   <[==]  |
+     /  \
+    _|  |_
+```
+
+# Art: rat
+```
+        _   _
+       (o\_/o)__
+   ~~~~ \  "  __)==,
+         `-m-m-'
+```
+
+# Art: wolf
+```
+       ,     ,
+       |\---/|
+      /  o o  \
+     (    Y    )____
+      \ `vvv' /     \
+       `-----'  |    \~~
+        ||   ||_|
+```
+
+# Art: toad
+```
+       _     _
+      (O)___(O)
+     /  \___/  \
+    (   ~~~~~   )
+   /|\_/     \_/|\
+```
+
+# Art: spider
+```
+      \  \ | /  /
+    ---\ (o o) /---
+   ----( (vvv) )----
+    ---/  '-'  \---
+      /  / | \  \
+```
+
+# Art: boar
+```
+        ___,---.__
+     ,-'  ////    `-.
+    /  o              \~
+   (__,--,         |  |
+    VV    \___/\___|__|
+          |_|    |_|
+```
+
+# Art: rogue
+```
+        ,--.
+       / /\ \
+       \ -- /
+      __)  (__
+     /  \/\/  \
+    / /|    |\ \--->
+      |_/\_|
+      |_| |_|
+```
+
+# Art: robe
+```
+         /\
+        /  \
+       ( oo )
+      /| ~~ |\   *
+     / |    | \ /
+    /_/|____|\_/
+       |_||_|
+```
+
+# Art: ghost
+```
+        .-""-.
+       / o  o \
+      |   __   |
+      |  (__)  |
+       \      /
+        )/\/\(
+```
+
+# Art: bird
+```
+   \\       ,___,       //
+    \\\     (O,O)     ///
+     \\\\   /)_)\   ////
+      `----""-""----'
+```
+
+# Art: bear
+```
+       ()___()
+       ( o o )
+      /   ^   \
+     /| )---( |\
+    (_|  \_/  |_)
+      |_|   |_|
+```
+
+# Art: drake
+```
+                 __
+          ,_____/o \=<
+     ~~~~/  ____  _/
+        /__/ /_/ \_\
+```
+
 # Opponent: wyrm
 ```
                  __        _
@@ -1115,6 +1524,7 @@
 
 # Opponent: ashhunter
 - Name: Ash hunter
+- Art: robe
 - Action: thief
 - Health: 130
 - Attack: 50
@@ -1125,6 +1535,7 @@
 
 # Opponent: ashpriest
 - Name: Priest of the ash
+- Art: robe
 - Action: drain
 - Health: 330
 - Attack: 108
@@ -1135,6 +1546,7 @@
 
 # Opponent: rival3
 - Name: The bored duellist
+- Art: guard
 - Group: rival
 - Level: 3
 - Health: 60
@@ -1145,6 +1557,7 @@
 
 # Opponent: rival6
 - Name: The bored duellist
+- Art: guard
 - Group: rival
 - Level: 6
 - Health: 170
@@ -1155,6 +1568,7 @@
 
 # Opponent: rival9
 - Name: The bored duellist
+- Art: guard
 - Group: rival
 - Level: 9
 - Health: 360
@@ -1165,6 +1579,7 @@
 
 # Opponent: rival12
 - Name: The bored duellist
+- Art: guard
 - Group: rival
 - Level: 12
 - Health: 620
@@ -1175,6 +1590,7 @@
 
 # Opponent: rat
 - Name: Bramble rat
+- Art: rat
 - Group: wood
 - Level: 1
 - Health: 16
@@ -1186,6 +1602,7 @@
 
 # Opponent: hound
 - Name: Stray hound
+- Art: wolf
 - Group: wood
 - Level: 1
 - Health: 18
@@ -1197,6 +1614,7 @@
 
 # Opponent: toad
 - Name: Marsh toad
+- Art: toad
 - Action: venom
 - Group: wood
 - Level: 1
@@ -1209,6 +1627,7 @@
 
 # Opponent: wolf
 - Name: Grey wolf
+- Art: wolf
 - Action: fury
 - Group: wood
 - Level: 2
@@ -1221,6 +1640,7 @@
 
 # Opponent: cutpurse
 - Name: Cutpurse
+- Art: rogue
 - Action: thief
 - Group: wood
 - Level: 2
@@ -1233,6 +1653,7 @@
 
 # Opponent: boar
 - Name: Wild boar
+- Art: boar
 - Action: fury
 - Group: wood
 - Level: 2
@@ -1245,6 +1666,7 @@
 
 # Opponent: lurker
 - Name: Bog lurker
+- Art: toad
 - Group: wood
 - Level: 3
 - Health: 55
@@ -1256,6 +1678,7 @@
 
 # Opponent: bandit
 - Name: Bandit
+- Art: guard
 - Action: thief
 - Group: wood
 - Level: 3
@@ -1268,6 +1691,7 @@
 
 # Opponent: spider
 - Name: Giant spider
+- Art: spider
 - Action: venom
 - Group: wood
 - Level: 3
@@ -1280,6 +1704,7 @@
 
 # Opponent: deserter
 - Name: Deserter
+- Art: guard
 - Group: wood
 - Level: 4
 - Health: 88
@@ -1291,6 +1716,7 @@
 
 # Opponent: troll
 - Name: Moss troll
+- Art: ogre
 - Action: regrow
 - Group: wood
 - Level: 4
@@ -1303,6 +1729,7 @@
 
 # Opponent: owl
 - Name: Dire owl
+- Art: bird
 - Group: wood
 - Level: 4
 - Health: 120
@@ -1314,6 +1741,7 @@
 
 # Opponent: robber
 - Name: Grave robber
+- Art: rogue
 - Action: thief
 - Group: wood
 - Level: 5
@@ -1326,6 +1754,7 @@
 
 # Opponent: wight
 - Name: Barrow wight
+- Art: skeleton
 - Action: drain
 - Group: wood
 - Level: 5
@@ -1338,6 +1767,7 @@
 
 # Opponent: bear
 - Name: Horned bear
+- Art: bear
 - Action: fury
 - Group: wood
 - Level: 5
@@ -1350,6 +1780,7 @@
 
 # Opponent: ogre
 - Name: Hill ogre
+- Art: ogre
 - Action: regrow
 - Group: wood
 - Level: 6
@@ -1362,6 +1793,7 @@
 
 # Opponent: crone
 - Name: Hex crone
+- Art: robe
 - Group: wood
 - Level: 6
 - Health: 221
@@ -1373,6 +1805,7 @@
 
 # Opponent: ironboar
 - Name: Iron boar
+- Art: boar
 - Action: fury
 - Group: wood
 - Level: 6
@@ -1385,6 +1818,7 @@
 
 # Opponent: hag
 - Name: Marsh hag
+- Art: robe
 - Group: wood
 - Level: 7
 - Health: 255
@@ -1396,6 +1830,7 @@
 
 # Opponent: knight
 - Name: Knight without a banner
+- Art: guard
 - Group: wood
 - Level: 7
 - Health: 299
@@ -1407,6 +1842,7 @@
 
 # Opponent: lizard
 - Name: Stone lizard
+- Art: drake
 - Action: venom
 - Group: wood
 - Level: 7
@@ -1419,6 +1855,7 @@
 
 # Opponent: wraith
 - Name: Wraith
+- Art: ghost
 - Action: drain
 - Group: wood
 - Level: 8
@@ -1431,6 +1868,7 @@
 
 # Opponent: ettin
 - Name: Ettin
+- Art: ogre
 - Group: wood
 - Level: 8
 - Health: 390
@@ -1442,6 +1880,7 @@
 
 # Opponent: alpha
 - Name: Blood wolf
+- Art: wolf
 - Action: fury
 - Group: wood
 - Level: 8
@@ -1454,6 +1893,7 @@
 
 # Opponent: bonelord
 - Name: Bone lord
+- Art: skeleton
 - Action: drain
 - Group: wood
 - Level: 9
@@ -1466,6 +1906,7 @@
 
 # Opponent: harpy
 - Name: Storm harpy
+- Art: bird
 - Group: wood
 - Level: 9
 - Health: 494
@@ -1477,6 +1918,7 @@
 
 # Opponent: giant
 - Name: Cave giant
+- Art: ogre
 - Group: wood
 - Level: 9
 - Health: 568
@@ -1488,6 +1930,7 @@
 
 # Opponent: stalker
 - Name: Shadow stalker
+- Art: rogue
 - Group: wood
 - Level: 10
 - Health: 520
@@ -1499,6 +1942,7 @@
 
 # Opponent: whelp
 - Name: Drake whelp
+- Art: drake
 - Group: wood
 - Level: 10
 - Health: 611
@@ -1510,6 +1954,7 @@
 
 # Opponent: champion
 - Name: Cursed champion
+- Art: guard
 - Group: wood
 - Level: 10
 - Health: 702
@@ -1521,6 +1966,7 @@
 
 # Opponent: acolyte
 - Name: Ash acolyte
+- Art: robe
 - Group: wood
 - Level: 11
 - Health: 629
@@ -1532,6 +1978,7 @@
 
 # Opponent: trollking
 - Name: Troll king
+- Art: ogre
 - Action: regrow
 - Group: wood
 - Level: 11
@@ -1544,6 +1991,7 @@
 
 # Opponent: ashwraith
 - Name: Ash wraith
+- Art: ghost
 - Action: drain
 - Group: wood
 - Level: 11
@@ -1556,6 +2004,7 @@
 
 # Opponent: cultist
 - Name: Wyrm cultist
+- Art: robe
 - Group: wood
 - Level: 12
 - Health: 751
@@ -1567,6 +2016,7 @@
 
 # Opponent: golem
 - Name: Cinder golem
+- Art: golem
 - Group: wood
 - Level: 12
 - Health: 884
@@ -1578,6 +2028,7 @@
 
 # Opponent: basilisk
 - Name: Elder basilisk
+- Art: drake
 - Action: venom
 - Group: wood
 - Level: 12
@@ -1590,6 +2041,7 @@
 
 # Opponent: crawler
 - Name: Tunnel crawler
+- Art: spider
 - Action: venom
 - Group: mine
 - Level: 4
@@ -1603,6 +2055,7 @@
 
 # Opponent: goblin
 - Name: Deep goblin chief
+- Art: rogue
 - Action: thief
 - Group: mine
 - Level: 5
@@ -1616,6 +2069,7 @@
 
 # Opponent: ghoul
 - Name: Rust ghoul
+- Art: skeleton
 - Action: regrow
 - Group: mine
 - Level: 6
@@ -1629,6 +2083,7 @@
 
 # Opponent: crystal
 - Name: Crystal spider
+- Art: spider
 - Action: venom
 - Group: mine
 - Level: 7
@@ -1642,6 +2097,7 @@
 
 # Opponent: digger
 - Name: Blind digger
+- Art: golem
 - Group: mine
 - Level: 8
 - Health: 585
@@ -1654,6 +2110,7 @@
 
 # Opponent: slag
 - Name: Slag elemental
+- Art: golem
 - Group: mine
 - Level: 9
 - Health: 741
@@ -1666,6 +2123,7 @@
 
 # Opponent: horror
 - Name: Vein horror
+- Art: ghost
 - Action: drain
 - Group: mine
 - Level: 10
@@ -1679,6 +2137,7 @@
 
 # Opponent: wyrmling
 - Name: Lode wyrmling
+- Art: drake
 - Group: mine
 - Level: 11
 - Health: 1112
@@ -1691,6 +2150,7 @@
 
 # Opponent: keeper
 - Name: Keeper of the deep
+- Art: guardian
 - Group: mine
 - Level: 12
 - Health: 1326
@@ -1703,6 +2163,7 @@
 
 # Opponent: master1
 - Name: Wend the herd girl
+- Art: guard
 - Group: master
 - Level: 1
 - Health: 42
@@ -1713,7 +2174,8 @@
 - Description: She has kept wolves off the flock with a stick since she was nine.
 
 # Opponent: master2
-- Name: Corvin the miller's son
+- Name: Corvin, son of the miller
+- Art: guard
 - Group: master
 - Level: 2
 - Health: 84
@@ -1725,6 +2187,7 @@
 
 # Opponent: master3
 - Name: Halla Ironbraid of the town watch
+- Art: guard
 - Group: master
 - Level: 3
 - Health: 150
@@ -1736,6 +2199,7 @@
 
 # Opponent: master4
 - Name: Tam Quickstep the tumbler
+- Art: guard
 - Group: master
 - Level: 4
 - Health: 240
@@ -1747,6 +2211,7 @@
 
 # Opponent: master5
 - Name: Sister Oriel of the hill chapel
+- Art: guard
 - Group: master
 - Level: 5
 - Health: 360
@@ -1758,6 +2223,7 @@
 
 # Opponent: master6
 - Name: Garrick the caravan guard
+- Art: guard
 - Group: master
 - Level: 6
 - Health: 510
@@ -1769,6 +2235,7 @@
 
 # Opponent: master7
 - Name: Ysolde the duellist
+- Art: guard
 - Group: master
 - Level: 7
 - Health: 690
@@ -1780,6 +2247,7 @@
 
 # Opponent: master8
 - Name: Brother Marn the old campaigner
+- Art: guard
 - Group: master
 - Level: 8
 - Health: 900
@@ -1791,6 +2259,7 @@
 
 # Opponent: master9
 - Name: Dame Ketterin the knight
+- Art: guard
 - Group: master
 - Level: 9
 - Health: 1140
@@ -1802,6 +2271,7 @@
 
 # Opponent: master10
 - Name: Varro the silent
+- Art: guard
 - Group: master
 - Level: 10
 - Health: 1410
@@ -1813,6 +2283,7 @@
 
 # Opponent: master11
 - Name: Old Rook your teacher
+- Art: guard
 - Group: master
 - Level: 11
 - Health: 1710

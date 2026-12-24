@@ -245,7 +245,7 @@ int32_t module_handle_event(void) {
   if (cli_read(buf, &c)) {
     if (c.ls) list(c.args);
     else if (c.tab) tab(&c);
-    else run(c.name, c.args);
+    else { story_cols(c.cols); run(c.name, c.args); }
     return 0;
   }
   char what[24], line[80];
@@ -257,6 +257,7 @@ int32_t module_handle_event(void) {
     char echo[100] = "> ";
     cli__cat(echo, sizeof echo, line);
     out(echo);
+    story_cols(44);             /* a phone held upright */
     typed(line);
   }
   return 0;

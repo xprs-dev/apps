@@ -150,6 +150,15 @@ opponent a move of its own.
     ## Do:
     - Health -= max(1, B.Attack - Defense)
 
+**Drawings.** A fenced block of characters under `# Player` is the figure of
+the character, and one under an opponent is its figure. When a fight begins
+the two stand side by side, feet on one line, the character on the left, with
+a bar of health under them. Many opponents can share one figure: write it once
+as `# Art: wolf` with a fenced block, and give each of them `- Art: wolf`.
+On a screen too narrow for both, the opponent stands alone, and a drawing
+wider than the screen is left out, never folded. `B.Full` is the health the
+opponent began with.
+
 Each round the player picks an action, then the opponent answers with its own
 (`Who: opponent`). `If` hides an action that cannot be used now. The fight is
 won when `B.Health` reaches 0 and lost when `Health` does.

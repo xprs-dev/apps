@@ -49,6 +49,7 @@ typedef struct {
   char name[24];            /* the command */
   char room[48];            /* the conversation the person is in, or "" */
   char args[CLI_ARGS_MAX];  /* the rest of the line, exactly as typed */
+  int cols;                 /* how wide the terminal is, 0 when not said */
 } cli_t;
 
 static inline unsigned cli__len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -112,6 +113,10 @@ static inline int cli_read(const char *msg, cli_t *c) {
   cli__str(msg, "cli", c->name, sizeof c->name);
   cli__str(msg, "room", c->room, sizeof c->room);
   cli__str(msg, "args", c->args, sizeof c->args);
+  char w[8];
+  cli__str(msg, "cols", w, sizeof w);
+  c->cols = 0;
+  for (const char *p = w; *p >= '0' && *p <= '9'; p++) c->cols = c->cols * 10 + (*p - '0');
   return 1;
 }
 

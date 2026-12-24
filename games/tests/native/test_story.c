@@ -88,6 +88,27 @@ int main(int argc, char **argv) {
   pick(1); pick(1);
   CHECK(find("Hit") == 1, "and only once");
 
+  /* the two fighters side by side, a shared drawing, a bar of health, a narrow screen */
+  CHECK(story_load("# Player\n```\n O\n/|\\\n```\n- Health: 10\n- MaxHealth: 10\n- Attack: 2\n"
+                   "# Scene: a\n```\n ~~wide~~wide~~wide~~wide~~\n```\n> here\n## Fight:\n- [It comes.](#opponent-rat) -> win:#scene-a; lose:#scene-a; flee:#scene-a\n"
+                   "# Art: beast\n```\n  /\\_/\\\n ( o.o )\n  > ^ <\n```\n"
+                   "# Opponent: rat\n- Name: Rat\n- Art: beast\n- Health: 9\n- Attack: 1\n"
+                   "# Action: hit\n- Label: Hit\n## Do:\n- B.Health -= Attack\n"
+                   "# Action: bite\n- Who: opponent\n## Do:\n- Health -= 1\n") == 0, "a script with drawings loads");
+  story_cols(80);
+  story_begin(); look();
+  CHECK(said(" ~~wide~~") && said("\n         /\\_/\\\n O      ( o.o )\n/|\\      > ^ <\n"), "the character stands left of the opponent, feet on one line");
+  CHECK(said("  You  [####################]  10/10\n  Rat  [####################]  9\n"), "a bar of health for each");
+  pick(1);
+  CHECK(said("  You  [##################--]  9/10\n  Rat  [################----]  7\n"), "the bars follow the fight");
+  story_cols(12);
+  look();
+  CHECK(said("  /\\_/\\\n ( o.o )\n") && !said(" O\n") && !said("O      ("), "on a narrow screen the opponent stands alone");
+  story_cols(6);
+  story_begin(); look();
+  CHECK(!said("wide") && !said("o.o") && find("Hit") == 1, "a drawing wider than the screen is left out");
+  story_cols(0);
+
   CHECK(story_load(slurp(path)) == 0, "the game loads again");
   story_begin();
   story_day(100);
@@ -190,7 +211,7 @@ int main(int argc, char **argv) {
       else if (phase == 3) { c = find("training yard"); phase = 4; }
       else if (phase == 4) { c = find("notice board"); phase = 5; }
       else if (phase == 5 && find("Climb Cinder Peak") && h == mx && story_value("Potions") >= 4) { c = find("Climb Cinder Peak"); phase = 6; }
-      else if (phase <= 6 && story_value("Fights") > 0) { c = find("Darkwood"); phase = 0; }
+      else if (phase <= 6 && story_value("Fights") > 0 && h * 2 >= mx) { c = find("Darkwood"); phase = 0; }
       else { story_day(++day); phase = 0; look(); continue; }
     }
     else if ((c = find("Heal every wound"))) {}
@@ -214,6 +235,7 @@ int main(int argc, char **argv) {
     if (c < 1) c = 1;
     pick(c);
   }
+  if (getenv("STORY_LAST")) printf("---- the last screen:\n%s\n----\n", g_last);
   printf("  after %lld days: level %lld, renown %lld, kills %lld, deaths %d\n", day, story_value("Level"),
          story_value("Renown"), story_value("Kills"), deaths);
   CHECK(story_value("Level") >= 8, "a sensible player reaches level 8 within 120 days");

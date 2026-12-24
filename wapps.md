@@ -970,7 +970,8 @@ knows no command of any wapp.
 | `start`, `start_as` | what it does in a few words and how it is typed, on the page after login |
 
 The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
-`sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. It may also send
+`sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. Each of them says how
+wide the terminal is (`cols`, in `cli_t`), for a wapp that draws. It may also send
 anything a screen takes (`ui.people.set`, `ui.prompt`).
 
 A command without `room` works from any folder. `@cli.enter` in the lang files says

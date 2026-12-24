@@ -71,6 +71,9 @@ static int is_id(char c) { return is_alpha(c) || is_digit(c) || c == '.'; }
 static int word(const char *s, const char *w) { return s_pre(s, w) && !is_id(s[s_len(w)]); }
 
 static void say(const char *line) { if (g_out) g_out(line); }
+static int g_cols;
+void story_cols(int cols) { g_cols = cols; }
+static int cols(void) { return g_cols > 0 ? g_cols : 80; }
 
 const char *story_error(void) { return g_err; }
 const char *story_title(void) { return g_title; }
@@ -255,6 +258,36 @@ static const char *prop(int bi, const char *key) {
   }
   return 0;
 }
+/* ---- drawings ---- */
+
+/* The first drawing of block [bi]: its lines are [*a, *b). 0 when it has none. */
+static int art_of(int bi, int *a, int *b) {
+  for (int i = g_bl[bi].a; i < g_bl[bi].b; i++) {
+    if (!s_pre(g_ln[i], "```")) continue;
+    *a = i + 1;
+    for (*b = *a; *b < g_bl[bi].b && !s_pre(g_ln[*b], "```"); (*b)++) {}
+    return *b > *a;
+  }
+  return 0;
+}
+static int art_w(int a, int b) {
+  unsigned w = 0;
+  for (int i = a; i < b; i++) if (s_len(g_ln[i]) > w) w = s_len(g_ln[i]);
+  return (int)w;
+}
+/* Shown as it is when the screen is wide enough, else not at all: a drawing
+ * folded by the terminal is worse than none. */
+static void draw(int a, int b) {
+  if (art_w(a, b) >= cols()) return;
+  for (int i = a; i < b; i++) say(g_ln[i]);
+}
+/* [n] times [c] at the end of [t]. */
+static void s_fill(char *t, char c, int n, unsigned cap) {
+  unsigned l = s_len(t);
+  while (n-- > 0 && l + 1 < cap) t[l++] = c;
+  t[l] = 0;
+}
+
 static int numeric(const char *s, long long *out) {
   int neg = 0;
   if (*s == '+') s++; else if (*s == '-') { neg = 1; s++; }
@@ -490,7 +523,8 @@ int story_load(const char *text) {
     const char *id = "";
     if (*v) { *v = 0; id = skip(v + 1); }
     char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
-              : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D' : '?';
+              : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D'
+              : s_eq(l, "Art") ? 'R' : '?';
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
@@ -577,7 +611,7 @@ static void scene(int si, int act) {
   static choice c, fc;
   int foe = -1;
   for (int hops = 0; hops < 20; hops++) {
-    int mode = 0, art = 0, next = -1, acc = 0, roll = -1;
+    int mode = 0, next = -1, acc = 0, roll = -1;
     foe = -1;
     g_scene = si;
     g_fight = -1;
@@ -585,8 +619,13 @@ static void scene(int si, int act) {
     if (act) g_ntmp = 0;          /* shown again, its notes still count */
     for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
       const char *l = g_ln[i];
-      if (s_pre(l, "```")) { art = !art; continue; }
-      if (art) { say(l); continue; }
+      if (s_pre(l, "```")) {
+        int e = i + 1;
+        while (e < g_bl[si].b && !s_pre(g_ln[e], "```")) e++;
+        draw(i + 1, e);
+        i = e;
+        continue;
+      }
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : 0;
@@ -629,19 +668,30 @@ static void scene(int si, int act) {
   if (g_nch) show_choices(); else ended();
 }
 
+static void bar(char *t, long long v, long long full, int w, unsigned cap);
+
 static void fight_menu(void) {
   char t[LINE_MAX];
-  t[0] = 0;
-  s_cat(t, story_tr("story.you", "You"), sizeof t);
-  s_cat(t, ": ", sizeof t);
-  s_num(t, v_get("Health"), sizeof t);
-  if (v_get("MaxHealth")) { s_cat(t, "/", sizeof t); s_num(t, v_get("MaxHealth"), sizeof t); }
-  s_cat(t, "    ", sizeof t);
-  s_cat(t, b_name(g_fight), sizeof t);
-  s_cat(t, ": ", sizeof t);
-  s_num(t, v_get("B.Health"), sizeof t);
+  /* Two lines, the bars under each other:
+   *   You         [##########------]  45/62
+   *   Grey wolf   [####------------]  9        */
+  const char *you = story_tr("story.you", "You"), *foe = b_name(g_fight);
+  int w = cols() >= 60 ? 20 : 10, nw = (int)(s_len(you) > s_len(foe) ? s_len(you) : s_len(foe));
+  if (nw > cols() - w - 16) nw = cols() - w - 16;
+  if (nw < 3) nw = 3;
   say("");
-  say(t);
+  for (int side = 0; side < 2; side++) {
+    const char *n = side ? foe : you;
+    long long v = v_get(side ? "B.Health" : "Health"), full = v_get(side ? "B.Full" : "MaxHealth");
+    t[0] = 0;
+    s_cat(t, "  ", sizeof t);
+    for (int k = 0; k < nw && n[k]; k++) { char one[2] = {n[k], 0}; s_cat(t, one, sizeof t); }
+    s_fill(t, ' ', nw + 2 - ((int)s_len(t) - 2), sizeof t);
+    if (full > 0) { bar(t, v, full, w, sizeof t); s_cat(t, "  ", sizeof t); }
+    s_num(t, v, sizeof t);
+    if (!side && full > 0) { s_cat(t, "/", sizeof t); s_num(t, full, sizeof t); }
+    say(t);
+  }
   g_nch = 0;
   for (int i = 0; i < g_nb && g_nch < CH_MAX; i++) {
     if (g_bl[i].kind != 'A') continue;
@@ -651,6 +701,42 @@ static void fight_menu(void) {
     g_act[g_nch++] = i;
   }
   show_choices();
+}
+
+/* The character on the left and the opponent on the right, feet on one line,
+ * when both have a drawing and the screen has the room; else the opponent
+ * alone; else nothing. An opponent draws itself or names a shared `# Art:`. */
+static void versus(int oi) {
+  int pa = 0, pb = 0, oa = 0, ob = 0, pi = -1, src = oi;
+  const char *an = prop(oi, "Art");
+  if (an && b_find('R', an) >= 0) src = b_find('R', an);
+  if (!art_of(src, &oa, &ob)) return;
+  for (int i = 0; i < g_nb && pi < 0; i++) if (g_bl[i].kind == 'P') pi = i;
+  int ow = art_w(oa, ob), pw = pi >= 0 && art_of(pi, &pa, &pb) ? art_w(pa, pb) : 0;
+  if (!pw || pw + 4 + ow >= cols()) { draw(oa, ob); return; }
+  int ph = pb - pa, oh = ob - oa, h = ph > oh ? ph : oh;
+  char t[LINE_MAX];
+  for (int r = 0; r < h; r++) {
+    const char *l = r >= h - ph ? g_ln[pa + r - (h - ph)] : "";
+    const char *o = r >= h - oh ? g_ln[oa + r - (h - oh)] : "";
+    s_cpy(t, l, sizeof t);
+    if (*o) { s_fill(t, ' ', pw + 4 - (int)s_len(l), sizeof t); s_cat(t, o, sizeof t); }
+    /* never an empty line in the middle of a drawing, and never one that begins with no space */
+    if (!t[0]) s_cpy(t, " ", sizeof t);
+    say(t);
+  }
+}
+
+/* `[########------]`: [v] of [full] on a bar [w] wide. */
+static void bar(char *t, long long v, long long full, int w, unsigned cap) {
+  if (full < 1) full = 1;
+  if (v < 0) v = 0;
+  if (v > full) v = full;
+  int on = (int)((v * w + full - 1) / full);
+  s_cat(t, "[", cap);
+  s_fill(t, '#', on, cap);
+  s_fill(t, '-', w - on, cap);
+  s_cat(t, "]", cap);
 }
 
 static void fight_start(int oi, const choice *c) {
@@ -666,12 +752,13 @@ static void fight_start(int oi, const choice *c) {
     s_cat(n, key, sizeof n);
     v_set(n, v);
   }
+  v_set("B.Full", v_get("B.Health"));
+  versus(oi);
   int art = 0;
   for (int i = g_bl[oi].a; i < g_bl[oi].b; i++) {
     const char *l = g_ln[i];
     if (s_pre(l, "```")) { art = !art; continue; }
-    if (art) say(l);
-    else if (l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
+    if (!art && l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
   }
   const char *d = prop(oi, "Description");
   if (d) say_fmt(d);
@@ -856,7 +943,7 @@ void story_day(long long day) {
 
 void story_look(void) {
   if (g_over) { ended(); return; }
-  if (g_fight >= 0) { fight_menu(); return; }
+  if (g_fight >= 0) { versus(g_fight); fight_menu(); return; }   /* coming back to a fight, the two stand there again */
   if (g_scene < 0) g_scene = b_find('S', g_start);
   int act = g_fresh;
   g_fresh = 0;
