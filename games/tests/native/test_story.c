@@ -68,6 +68,26 @@ int main(int argc, char **argv) {
   pick(1);
   CHECK(story_value("X") == 7, "entering a scene runs its Do list again");
 
+  /* a scene that is a fight, a random line with a condition, and what counts as a prize */
+  CHECK(story_load("# Scene: a\n## Fight:\n- [it comes](#scene-a)\n") == 3, "a fight line that leads to a scene is refused");
+  CHECK(story_load("# Player\n- Health: 10\n- Attack: 5\n# Scene: a\n## Choice:\n- [walk](#scene-w)\n"
+                   "# Scene: w\n## Random:\n- 100% [a chapter](#scene-tale) if Seen == 0 and Ready\n"
+                   "## Fight:\n- [It comes at you.](#opponent-rat) -> win:#scene-won; lose:#scene-a; flee:#scene-a\n"
+                   "# Scene: tale\n## Do:\n- Seen = 1\n> once\n## Choice:\n- [back](#scene-a)\n"
+                   "# Scene: won\n> won {Gold}\n## Choice:\n- [back](#scene-a) do Ready = 1\n"
+                   "# Opponent: rat\n- Health: 9\n- Attack: 1\n- Gold: 3\n"
+                   "# Action: hit\n- Label: Hit\n## Do:\n- B.Health -= Attack\n- B.Mark = 4\n"
+                   "# Action: bite\n- Who: opponent\n## Do:\n- Health -= 1\n") == 0, "a script with a fight scene loads");
+  story_begin(); look();
+  pick(1);
+  CHECK(said("It comes at you.") && find("Hit") == 1, "the scene is a fight at once, the chapter not yet due");
+  pick(1); pick(1);
+  CHECK(said("won 3") && story_value("Gold") == 3 && story_value("Mark") == 0, "the prize is what the opponent came with, not a note of the fight");
+  pick(1); pick(1);
+  CHECK(said("once") && story_value("Seen") == 1, "the chapter happens when its condition holds");
+  pick(1); pick(1);
+  CHECK(find("Hit") == 1, "and only once");
+
   CHECK(story_load(slurp(path)) == 0, "the game loads again");
   story_begin();
   story_day(100);
@@ -91,12 +111,10 @@ int main(int argc, char **argv) {
   g_seed = 99;
   pick(find("Look for a fight"));
   CHECK(story_value("Fights") == 14, "looking for a fight costs one");
-  for (int i = 0; i < 20 && !find("Face it"); i++) {       /* past any event of the wood */
+  for (int i = 0; i < 20 && !find("Strike"); i++) {        /* past any event of the wood */
     int c = find("Look for a fight");
     pick(c ? c : 1);
   }
-  CHECK(find("Face it") > 0, "something to face");
-  pick(find("Face it"));
   CHECK(find("Strike") == 1 && find("Run away") > 0, "the fight offers its actions");
   CHECK(find("Cleaving blow") > 0 && !find("Shield bash") && !find("Vanish"), "only the skill of the chosen path");
   CHECK(!find("potion"), "no potion offered without one");
@@ -190,7 +208,6 @@ int main(int argc, char **argv) {
       }
       c = find("Return");
     }
-    else if ((c = find("Face it"))) {}
     else if (h * 2 >= mx && (c = find("Look for a"))) {}
     else if ((c = find("Return to"))) {}
     else c = 1;

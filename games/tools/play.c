@@ -1,0 +1,100 @@
+/*
+ * play.c -- play a Storycraft file on your own computer, to try a story
+ * while writing it. Not part of the wapp.
+ *
+ *   sh tools/play.sh stories/cinder.md [save file]
+ *
+ * Type the number of a choice. Other words: look, stats, sleep (the next
+ * day begins), new (a new character), quit. With a save file the character
+ * is kept between runs, as on a station.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "../story.h"
+
+const char *story_tr(const char *k, const char *en) { (void)k; return en; }
+/* Lines of text are folded at spaces; a drawing (it begins with a space) is not. */
+static void out(const char *s) {
+  enum { W = 78 };
+  if (s[0] == ' ') { puts(s); return; }
+  while (strlen(s) > W) {
+    int cut = W;
+    while (cut > 0 && s[cut] != ' ') cut--;
+    if (!cut) break;
+    printf("%.*s\n", cut, s);
+    s += cut + 1;
+  }
+  puts(s);
+}
+static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
+
+static char g_text[200000], g_save[16384];
+static const char *g_file;
+static long long g_day;
+
+static void keep(void) {
+  if (!g_file) return;
+  FILE *f = fopen(g_file, "w");
+  if (!f) return;
+  if (!story_over() && story_save(g_save, sizeof g_save) > 0) fprintf(f, "day=%lld\n%s", g_day, g_save);
+  fclose(f);
+}
+
+int main(int argc, char **argv) {
+  if (argc < 2) { fprintf(stderr, "play <story.md> [save file]\n"); return 2; }
+  FILE *f = fopen(argv[1], "r");
+  if (!f) { perror(argv[1]); return 2; }
+  size_t n = fread(g_text, 1, sizeof g_text - 1, f);
+  fclose(f);
+  g_text[n] = 0;
+  int bad = story_load(g_text);
+  if (bad) { fprintf(stderr, "%s line %d: %s\n", argv[1], bad, story_error()); return 1; }
+  const char *who = getenv("PLAYER");
+  srand((unsigned)time(0));
+  story_io(out, rnd, who ? who : "you");
+  g_file = argc > 2 ? argv[2] : 0;
+  g_day = (long long)(time(0) / 86400);
+  int had = 0;
+  if (g_file && (f = fopen(g_file, "r"))) {
+    n = fread(g_save, 1, sizeof g_save - 1, f);
+    fclose(f);
+    g_save[n] = 0;
+    char *body = g_save;
+    if (!strncmp(g_save, "day=", 4)) {
+      g_day = atoll(g_save + 4);
+      body = strchr(g_save, '\n');
+      body = body ? body + 1 : g_save + n;
+    }
+    static char copy[16384];
+    strcpy(copy, body);
+    had = *copy && story_restore(copy);
+  }
+  out(story_title());
+  out(story_about());
+  out("");
+  if (!had) story_begin();
+  story_day(g_day);
+  story_look();
+  char line[128];
+  for (;;) {
+    printf("\n> ");
+    fflush(stdout);
+    if (!fgets(line, sizeof line, stdin)) break;
+    line[strcspn(line, "\r\n")] = 0;
+    if (!*line) continue;
+    if (!strcmp(line, "quit")) break;
+    if (!strcmp(line, "look")) story_look();
+    else if (!strcmp(line, "stats")) story_stats();
+    else if (!strcmp(line, "sleep")) { printf("(the next day)\n"); story_day(++g_day); story_look(); }
+    else if (!strcmp(line, "new")) { story_begin(); story_day(g_day); story_look(); }
+    else if (line[0] >= '0' && line[0] <= '9') {
+      if (story_over()) { story_begin(); story_day(g_day); story_look(); }
+      else if (!story_choose(atoi(line))) printf("There is no choice %s here.\n", line);
+    } else printf("A number picks a choice. Or: look, stats, sleep, new, quit.\n");
+    keep();
+  }
+  keep();
+  return 0;
+}

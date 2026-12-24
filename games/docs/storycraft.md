@@ -51,7 +51,13 @@ The lines are read from top to bottom when the character enters.
 - `## Do:` holds statements, one per line.
 - `## Random:` rolls once from 1 to 100. The lines add up: with 20% and 10% the
   first happens on 1 to 20 and the second on 21 to 30. When one happens its
-  text is shown and the character goes to that scene.
+  text is shown and the character goes to that scene. A line may end with
+  `if CONDITION`: when the condition does not hold the line is not in the
+  draw, so a chapter of the story can wait for its level and happen once.
+- `## Fight:` makes the scene a fight that begins at once, with no choice to
+  pick first: one line, written like a choice that leads to an opponent,
+  with its `-> win:...; lose:...; flee:...`. Random lines above it are tried
+  first, so a walk in the wood is either an event or a fight.
 - `## Choice:` holds the numbered choices. A scene without a choice the
   character may take ends the story.
 
@@ -126,7 +132,10 @@ old one, which goes back for half its price.
 
 When the character wins, every number of the opponent except `Health`,
 `Attack`, `Defense` and `Level` is added to the character: here gold and
-experience. `- Action: name` gives the opponent a move of its own.
+experience. Only what the opponent block itself lists is a prize: a value
+made during the fight (`B.Wind = 1`, to remember between rounds that a heavy
+blow is coming) is forgotten with the fight. `- Action: name` gives the
+opponent a move of its own.
 
     # Action: strike
     - Label: Strike
@@ -154,3 +163,13 @@ scene. A file with a choice that leads nowhere is refused, with the line.
 
 Put the file in `stories/`, run `python3 tools/embed.py`, and build. The test
 `sh tests/native/run.sh` loads the game and lets players pick at random.
+
+## Trying a story while writing it
+
+    sh tools/play.sh stories/mine.md my.save
+
+plays the file in your own terminal, with nothing installed but a C
+compiler. A number picks a choice. `look` and `stats` are as on a station,
+`sleep` begins the next day, `new` begins a new character. With a save file
+the character is kept between runs. A mistake in the file is told with its
+line before the game starts.

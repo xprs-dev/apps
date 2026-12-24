@@ -17,6 +17,7 @@
 - Potions: 0
 - Gems: 0
 - Luck: 0
+- Lore: 0
 - Renown: 0
 
 # Daily
@@ -25,7 +26,7 @@
 - if Rested: Fights += 3
 - if Rested: say You slept in a real bed. You have strength for three more fights today.
 - Rested = 0
-- Skill = 1 + Level / 3
+- Skill = 1 + Level / 5
 - Song = 0
 - Dice = 3
 - Tried = 0
@@ -94,22 +95,28 @@
 
 # Scene: hunt
 ## Random:
-- 7% [A bent figure sits on a stump beside the path.](#scene-beggar)
-- 6% [Your foot strikes something under the leaves.](#scene-cache)
-- 5% [You hear water between the trees.](#scene-pond)
-- 5% [The ground gives way under you!](#scene-snare)
+- 35% [The smell of old smoke hangs between the trees.](#scene-tale-caravan) if Tale == 0 and Level >= 2
+- 35% [Somebody is crying, very quietly, close by.](#scene-tale-boy) if Tale == 1 and Level >= 4
+- 35% [A grey light flickers deep in the wood, where no path leads.](#scene-tale-shrine) if Tale == 2 and Level >= 7
+- 35% [The trees open on a hill you have never seen before.](#scene-tale-grave) if Tale == 3 and Level >= 10
+- 3% [A bent figure sits on a stump beside the path.](#scene-beggar)
+- 3% [Your foot strikes something under the leaves.](#scene-cache)
+- 2% [You hear water between the trees.](#scene-pond)
+- 3% [The ground gives way under you!](#scene-snare)
+- 3% [A handcart stands under an oak, and a small man waves at you.](#scene-pedlar)
+- 2% [A stone face, green with moss, looks out of the bank.](#scene-idol)
+- 2% [Somebody groans in the bracken.](#scene-traveller) if Helped < 3
+- 2% [A hooded rider waits where two paths cross.](#scene-rider) if Level >= 3
 
-> You leave the path. Something moves between the trees ahead.
-
-## Choice:
-- [Face it](#fight-wood) -> win:#scene-wood-won; lose:#scene-slain; flee:#scene-darkwood
-- [Slip away quietly](#scene-darkwood)
+## Fight:
+- [You leave the path. Something moves between the trees ahead.](#fight-wood) -> win:#scene-wood-won; lose:#scene-slain; flee:#scene-darkwood
 
 # Scene: wood-won
 ## Do:
 - Kills += 1
+- was = Bounty
 - if Bounty > 0: Bounty -= 1
-- if Bounty == 0 and BountyPaid == 0: say You have earned the bounty of today. Claim it at the notice board.
+- if was == 1: say You have earned the bounty of today. Claim it at the notice board.
 - if Experience >= Need and Level < 12: say You have learned all this level can teach. Old Rook is waiting.
 
 > You wipe your blade. Health {Health} of {MaxHealth}, {Gold} gold, experience {Experience} of {Need}.
@@ -144,6 +151,9 @@
 - [Get up slowly](#scene-square)
 
 # Scene: beggar
+## Do:
+- Fights += 1
+
 > An old beggar looks up. "A coin for one who has seen better days?"
 
 ## Choice:
@@ -162,6 +172,7 @@
 ## Do:
 - found = 40 * Level + random(0, 40 * Level)
 - Gold += found
+- Fights += 1
 
 > A rotten leather bag, left by somebody who never came back for it.
 > Inside are {found} gold coins.
@@ -172,7 +183,7 @@
 # Scene: pond
 ## Do:
 - Health = MaxHealth
-- Fights += 1
+- Fights += 2
 
 > A clear pond lies in a hollow, and small lights drift above it. You
 > drink. Every wound closes, and you feel fresh enough for one more fight.
@@ -184,12 +195,306 @@
 ## Do:
 - hurt = max(1, MaxHealth / 6)
 - Health = max(1, Health - hurt)
+- Fights += 1
 
 > A pit, dug by a hunter and long forgotten. You climb out bruised.
 > You lose {hurt} health.
 
 ## Choice:
 - [Go on, more carefully](#scene-darkwood)
+
+# Scene: pedlar
+## Do:
+- Fights += 1
+- price = 18 * Level
+
+> "Potions! Charms! Honest prices, nearly!" The pedlar opens a tray.
+> "For you, a healing potion at {price} gold. The healer asks {30 * Level}."
+> You carry {Gold} gold and {Potions} potions.
+
+## Choice:
+- [Buy one potion ({18 * Level} gold)](#scene-pedlar-deal) if Potions < 5 and Gold >= 18 * Level do Gold -= 18 * Level; Potions += 1
+- [Buy a lucky charm ({60 * Level} gold)](#scene-pedlar-deal) if Gold >= 60 * Level do Gold -= 60 * Level; Luck += 1
+- [Walk on](#scene-darkwood)
+
+# Scene: pedlar-deal
+> "A pleasure!" He bites the coin, bows, and pushes his cart away between
+> the trees faster than seems possible. You carry {Gold} gold, {Potions} potions.
+
+## Choice:
+- [Go on](#scene-darkwood)
+
+# Scene: idol
+## Do:
+- Fights += 1
+
+> An old idol of the wood, older than the town. Somebody still leaves
+> acorns in its lap. Its stone hands are cupped, as if waiting.
+
+## Choice:
+- [Leave {20 * Level} gold in its hands](#scene-idol-gift) if Gold >= 20 * Level do Gold -= 20 * Level
+- [Take the acorns. Who would know](#scene-idol-theft)
+- [Walk on](#scene-darkwood)
+
+# Scene: idol-gift
+## Do:
+- r = random(1, 3)
+- if r == 1: MaxHealth += 2
+- if r == 1: Health += 2
+- if r == 1: say A warmth goes through you, as after a good meal. You are a little tougher: health {MaxHealth}.
+- if r == 2: Health = MaxHealth
+- if r == 2: say Moss and quiet. When you walk on, nothing hurts.
+- if r == 3: say Nothing happens. A bird laughs at you from a branch.
+
+## Choice:
+- [Go on](#scene-darkwood)
+
+# Scene: idol-theft
+## Do:
+- Luck = max(0, Luck - 2)
+- Gold += 5 * Level
+
+> Under the acorns are a few small coins: {5 * Level} gold. As you walk
+> away a root catches your foot, a branch whips your face, and it begins
+> to rain on you alone. You feel less lucky.
+
+## Choice:
+- [Go on, quickly](#scene-darkwood)
+
+# Scene: traveller
+## Do:
+- Fights += 1
+
+> A woman in a torn travelling cloak lies against a tree with a bad
+> wound in her side. "Wolves," she says. "I can pay. Not now. But I pay."
+
+## Choice:
+- [Give her one of your potions](#scene-traveller-helped) if Potions > 0 do Potions -= 1; Helped += 1
+- [Carry her to the healer. It costs you two fights](#scene-traveller-helped) if Fights >= 2 do Fights -= 2; Helped += 1
+- [You cannot help her now](#scene-darkwood)
+
+# Scene: traveller-helped
+## Do:
+- Luck += 1
+- if Helped == 1: Gold += 150 * Level
+- if Helped == 1: say She is a courier of the counting house. Next morning a clerk brings you {150 * Level} gold "for services".
+- if Helped == 2: MaxHealth += 5
+- if Helped == 2: Health += 5
+- if Helped == 2: say She is a herb woman. She shows you which leaves to chew before a fight. Health +5 for good.
+- if Helped == 3: Defense += 2
+- if Helped == 3: say She is a smith's widow, and she mends the weak place in your armour as thanks. Defense +2.
+
+> You did a good thing, and the wood seems a little kinder for it.
+
+## Choice:
+- [Go on](#scene-darkwood)
+
+# Scene: rider
+## Do:
+- Fights += 1
+- stake = 100 * Level
+
+> The rider throws back the hood: a duellist, young, bored, very sure.
+> "A wager. Three passes with blunted steel, {stake} gold on it.
+> Or are the fighters of Harrowmere only good against rats?"
+
+## Choice:
+- [Accept the wager ({100 * Level} gold)](#fight-rival) if Gold >= 100 * Level do Gold -= 100 * Level -> win:#scene-rider-won; lose:#scene-rider-lost; flee:#scene-rider-lost
+- [Decline and walk on](#scene-darkwood)
+
+# Scene: rider-won
+## Do:
+- Gold += 100 * Level
+- Health = max(Health, MaxHealth / 2)
+
+> The duellist sits in the leaves, laughing. "Well. Well! Take it, you
+> have earned it twice." Your stake comes back with as much again, and
+> the rider salutes you and rides on.
+
+## Choice:
+- [Go on](#scene-darkwood)
+
+# Scene: rider-lost
+## Do:
+- Health = max(Health, MaxHealth / 3)
+
+> Blunted steel still hurts. The rider helps you up, takes the purse
+> with your stake, and bows from the saddle. "Another day, perhaps."
+> It was only a wager: you keep the rest of your gold, and your day.
+
+## Choice:
+- [Go on, sore](#scene-darkwood)
+
+# Scene: tale-caravan
+## Do:
+- Fights += 1
+- Tale = 1
+
+```
+          ____________
+     ____/__|__|__|__/|      . '  .
+    |  _   CARAVAN   ||    '  ) (  .
+    |_(_)_________(_)_|     (  )  )
+```
+> Six wagons stand in a clearing, burnt down to the iron. This is the
+> caravan the town has been waiting for since autumn. No fire from a
+> torch does this: the wheel rims have run like wax.
+>
+> There are no bodies. There are tracks of many feet in soft boots,
+> and they all lead toward the mountain.
+
+## Choice:
+- [Search the wagons for what is left](#scene-tale-caravan-loot)
+- [Follow the tracks for a while](#scene-tale-caravan-tracks)
+
+# Scene: tale-caravan-loot
+## Do:
+- found = 120 + random(0, 80)
+- Gold += found
+
+> Under a fallen axle you find the strongbox of the caravan master,
+> cracked open by the heat. {found} gold coins, black with soot.
+> Beside it lies a strip of grey cloth, torn from a robe.
+
+## Choice:
+- [Go back to the path](#scene-darkwood)
+
+# Scene: tale-caravan-tracks
+## Do:
+- Lore += 1
+- Luck += 1
+
+> The tracks climb for a mile and stop at a flat stone. Somebody has
+> scratched a sign in it: a ring with a flame inside. You have seen that
+> sign before, chalked small on a door in Harrowmere.
+> People walked away from this fire. Somebody led them.
+> You understand a little more. (Lore {Lore})
+
+## Choice:
+- [Go back to the path](#scene-darkwood)
+
+# Scene: tale-boy
+## Do:
+- Fights += 1
+
+> A boy of perhaps ten sits pressed into a hollow oak. He holds a
+> shepherd crook like a spear. "They took my father up the mountain,"
+> he whispers. "The grey ones. They are still looking for me."
+>
+> Behind you a branch breaks. A man in a grey robe steps out of the
+> fern with a hooked knife. He looks at the boy, then at you.
+
+## Choice:
+- [Stand between them](#opponent-ashhunter) -> win:#scene-tale-boy-won; lose:#scene-slain; flee:#scene-darkwood
+- [This is not your fight. Walk away](#scene-darkwood)
+
+# Scene: tale-boy-won
+## Do:
+- Tale = 2
+- Lore += 1
+- Defense += 3
+- Kills += 1
+
+> The boy is called Edrin. On the way back to town he tells you what he
+> saw: grey robes driving cattle and people up to the cave, and singing
+> to something inside it. "They feed it," he says. "They want it bigger."
+>
+> His uncle is the armourer. The man says nothing for a long time, then
+> takes a steel collar and two plates from his own wall and rivets them
+> to what you wear. Defense +3. (Lore {Lore})
+
+## Choice:
+- [Return to the square](#scene-square)
+
+# Scene: tale-shrine
+## Do:
+- Fights += 1
+
+```
+               (
+                )  (
+            ___(____)___
+           |  ASH SHRINE |
+          _|_____________|_
+```
+> A ring of standing stones, and in it an altar heaped with warm ash.
+> Scrolls lie on a bench beside it. A priest in grey kneels with his
+> back to you, feeding bones to a small fire, and sings to the mountain.
+
+## Choice:
+- [Break the altar](#opponent-ashpriest) -> win:#scene-tale-shrine-won; lose:#scene-slain; flee:#scene-darkwood
+- [Take a scroll quietly and leave](#scene-tale-shrine-read)
+
+# Scene: tale-shrine-read
+## Do:
+- Tale = 3
+- Lore += 1
+
+> You are gone before he turns. The scroll is a hymn, but hymns tell
+> the truth about their gods: "It draws the breath of the mountain, and
+> the chest of it shines, and then is the burning. Blessed are they who
+> kneel behind stone." Something draws breath before it burns.
+> (Lore {Lore})
+
+## Choice:
+- [Go back to the path](#scene-darkwood)
+
+# Scene: tale-shrine-won
+## Do:
+- Tale = 3
+- Lore += 2
+- Frost += 1
+- Kills += 1
+
+> The priest falls across his own altar. Among the scrolls you read how
+> the wyrm draws a long breath, and its chest shines, before it burns.
+> And under the bench, packed in straw, is a vial so cold that it
+> smokes: water from the ice caves, kept to quiet the god if it should
+> turn on its servants. You take it. (Lore {Lore}, one vial of frost water)
+
+## Choice:
+- [Go back to the path](#scene-darkwood)
+
+# Scene: tale-grave
+## Do:
+- Fights += 1
+- Tale = 4
+
+> A single grave on a bare hill, and a sword driven into the earth at
+> its head, rusted to the hilt. The stone says: ALDRIC, WHO WENT UP.
+>
+> A voice like wind in dry grass: "Another one. Tell me then, before
+> you follow me. What does it do before it burns?"
+
+## Choice:
+- [It draws a long breath, and its chest shines](#scene-tale-grave-right) if Lore >= 2
+- [I do not know](#scene-tale-grave-wrong)
+- [It roars](#scene-tale-grave-wrong) if Lore < 2
+
+# Scene: tale-grave-right
+## Do:
+- Attack += 15
+- Luck += 2
+
+> "Yes. I learned that too late." The rust runs off the old sword like
+> water, and under it the steel is bright. "I cannot lift it any more.
+> Take the edge of it with you." Your own weapon is suddenly lighter
+> in your hand, and sharper. Attack +15.
+
+## Choice:
+- [Bow to the grave and go](#scene-darkwood)
+
+# Scene: tale-grave-wrong
+## Do:
+- Lore += 2
+
+> "Then listen, and live longer than I did. It draws a long breath, and
+> its chest shines, and then it burns. When you see that, do not strike.
+> Get behind your guard." The voice fades. The sword stays in the earth.
+> (Lore {Lore})
+
+## Choice:
+- [Bow to the grave and go](#scene-darkwood)
 
 # Scene: mine
 > The Sunken Mine was closed when the first miners did not return. The
@@ -205,9 +510,11 @@
 # Scene: mine-won
 ## Do:
 - Kills += 1
+- was = Bounty
 - if Bounty > 0: Bounty -= 1
+- if was == 1: say You have earned the bounty of today. Claim it at the notice board.
 
-> Something glitters in the dust where it fell. You now hold {Gems} gems.
+> Something glitters in the dust where it fell. Gems in your pouch: {Gems}.
 > Health {Health} of {MaxHealth}, experience {Experience} of {Need}.
 
 ## Choice:
@@ -236,18 +543,18 @@
 - Health = MaxHealth
 - Attack += 4 + 2 * Level
 - Defense += 1 + Level / 2
-- Skill = 1 + Level / 3
+- Skill = 1 + Level / 5
 - Tried = 0
-- if Level == 2: Need = 400
-- if Level == 3: Need = 1100
-- if Level == 4: Need = 3000
-- if Level == 5: Need = 7000
-- if Level == 6: Need = 14000
-- if Level == 7: Need = 26000
-- if Level == 8: Need = 45000
-- if Level == 9: Need = 72000
-- if Level == 10: Need = 110000
-- if Level == 11: Need = 160000
+- if Level == 2: Need = 890
+- if Level == 3: Need = 3300
+- if Level == 4: Need = 9600
+- if Level == 5: Need = 22000
+- if Level == 6: Need = 46000
+- if Level == 7: Need = 86000
+- if Level == 8: Need = 150000
+- if Level == 9: Need = 270000
+- if Level == 10: Need = 440000
+- if Level == 11: Need = 690000
 - if Level == 12: Need = 0
 
 > The yard is silent, and then Old Rook laughs out loud.
@@ -284,6 +591,7 @@
 - [War axe: attack +74 (14000 gold)](#item-waraxe)
 - [Halberd: attack +100 (30000 gold)](#item-halberd)
 - [Flamberge: attack +130 (60000 gold)](#item-flamberge)
+- [Have your weapon honed: attack +3 for good ({400 * Level * (Honed + 1)} gold)](#scene-weapons) if Level >= 3 and Honed < Level and Gold >= 400 * Level * (Honed + 1) do Gold -= 400 * Level * (Honed + 1); Honed += 1; Attack += 3
 - [Return to the square](#scene-square)
 
 # Scene: armour
@@ -299,6 +607,7 @@
 - [Plate: defense +27 (14000 gold)](#item-plate)
 - [Wyrmscale: defense +35 (30000 gold)](#item-wyrmscale)
 - [Rune plate: defense +44 (60000 gold)](#item-runeplate)
+- [Have your armour fitted: defense +2 for good ({400 * Level * (Fitted + 1)} gold)](#scene-armour) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
 - [Return to the square](#scene-square)
 
 # Scene: healer
@@ -332,7 +641,7 @@
 ## Choice:
 - [Take a room for the night ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
 - [Listen to the bard](#scene-bard) if Song == 0 do Song = 1
-- [Throw dice for {25 * Level} gold ({Dice} games left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
+- [Throw dice for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Buy the keeper a drink and ask for rumours (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Return to the square](#scene-square)
 
@@ -347,11 +656,14 @@
 ## Do:
 - r = random(1, 3)
 - if r == 1: Fights += 2
-- if r == 1: say The bard sings of the first hero of Harrowmere. Your blood stirs. You can fight two more times today.
+- if r == 1: say The bard sings of the first hero of Harrowmere. Your blood stirs.
+- if r == 1: say You can fight two more times today.
 - if r == 2: Health = MaxHealth
-- if r == 2: say The bard sings a slow song of home. When it ends, your wounds no longer hurt.
+- if r == 2: say The bard sings a slow song of home.
+- if r == 2: say When it ends, your wounds no longer hurt.
 - if r == 3: Luck += 1
-- if r == 3: say The bard sings a song about a fool who won a kingdom at dice. You feel luckier.
+- if r == 3: say The bard sings of a fool who won a kingdom at dice.
+- if r == 3: say You feel luckier.
 
 ## Choice:
 - [Applaud and turn away](#scene-inn)
@@ -359,20 +671,28 @@
 # Scene: dice
 ## Do:
 - stake = 25 * Level
-- roll = random(1, 100) + Luck
-- won = roll > 55
-- if won: Gold += stake
-- if won: say The dice fall your way. You win {stake} gold.
-- if not won: Gold -= stake
-- if not won: say The dice fall badly. You lose {stake} gold.
+- a = random(1, 6)
+- b = random(1, 6)
+- c = random(1, 6)
+- d = random(1, 6)
+- if Luck >= 5 and a + b < 6: a = random(3, 6)
+- pair = a == b
+- say You shake the cup and throw {a} and {b}. The house throws {c} and {d}.
+- if a + b > c + d and pair: Gold += 2 * stake
+- if a + b > c + d and pair: say A pair, and the higher throw. The table groans: you win double, {2 * stake} gold.
+- if a + b > c + d and not pair: Gold += stake
+- if a + b > c + d and not pair: say Your throw is higher. You win {stake} gold.
+- if a + b == c + d: say The same count. Nobody pays, and the keeper pours you both a drink.
+- if a + b < c + d: Gold -= stake
+- if a + b < c + d: say The house throws higher. You lose {stake} gold.
 
 ## Choice:
-- [Throw again ({Dice} games left)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
+- [Throw again for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Leave the table](#scene-inn)
 
 # Scene: rumour
 ## Do:
-- r = random(1, 7)
+- r = random(1, 10)
 - if r == 1: say "Gold in your purse is lost when you fall. Gold in the counting house is not."
 - if r == 2: say "Raise your guard when a foe is about to finish you. A guarded blow hurts a third as much."
 - if r == 3: say "A night in a real bed is worth three fights the next day."
@@ -380,6 +700,9 @@
 - if r == 5: say "Be kind to beggars in the wood. Luck is a real thing in these parts."
 - if r == 6: say "The bounty on the board is paid once a day. It grows with your level."
 - if r == 7: say "The wyrm burns hot. Nobody has beaten it without potions in the belt."
+- if r == 8: say "When a beast draws back for a heavy blow, do not strike. Guard, and it stumbles past you."
+- if r == 9: say "Trolls and ghouls close their wounds. Save your skill for them and finish it fast."
+- if r == 10: say "The caravan never came. Folk say the wood knows why, for those who hunt there long enough."
 
 ## Choice:
 - [Thank her](#scene-inn)
@@ -423,6 +746,11 @@
 > The path ends at a cave mouth as wide as the town gate. The rock is
 > warm under your boots. Inside, something very large breathes in.
 
+## Do:
+- if Lore >= 2: say You know what the scrolls say: it draws breath, its chest shines, then it burns. Guard when you see it.
+- if Frost > 0: say The vial of frost water is cold against your ribs.
+- if Lore < 2: say You know nothing of how it fights. The wood may still hold answers.
+
 ## Choice:
 - [Enter the cave](#opponent-wyrm) -> win:#scene-victory; lose:#scene-slain; flee:#scene-square
 - [Go back down while you can](#scene-square)
@@ -458,14 +786,23 @@
 - Potions = 0
 - Tried = 0
 - Skill = 1
+- Tale = 0
+- Lore = 0
+- Frost = 0
+- Honed = 0
+- Fitted = 0
+- Helped = 0
 
 > Years pass. A new column of smoke stands over the peak. You take the
 > borrowed blade from its nail and walk down to the yard, where a very
 > old man on a barrel looks at you once and says: "You will do."
 > What you learned stays with you: renown {Renown}.
+> The wyrm that hatches now is not the one you killed. Which fighter will meet it?
 
 ## Choice:
-- [Walk into the square](#scene-square)
+- [Take up the blade again, as the Blade](#scene-square) do Path = 1; Attack += 2
+- [Take up the shield, as the Warden](#scene-square) do Path = 2; MaxHealth += 6; Health += 6
+- [Walk in the shadows this time, as the Shade](#scene-square) do Path = 3; Luck += 5
 
 # Item: knife
 - Name: Knife
@@ -574,7 +911,7 @@
 - say You hit {B.Name} for {dmg}.
 
 # Action: guard
-- Label: Guard (a blow hurts a third as much, and you strike back lightly)
+- Label: Guard (a blow hurts a third as much; a heavy blow is turned aside)
 ## Do:
 - guard = 1
 - dmg = max(1, Attack / 4 - B.Defense / 2)
@@ -596,7 +933,7 @@
 ## Do:
 - Skill -= 1
 - stun = 1
-- dmg = max(1, Attack / 2 + random(0, Attack / 2) - B.Defense)
+- dmg = max(1, Attack / 4 + random(0, Attack / 4) - B.Defense / 2)
 - B.Health -= dmg
 - say Your shield cracks against {B.Name} for {dmg}.
 
@@ -605,7 +942,7 @@
 - If: Path == 3 and Skill > 0 and B.Gold > 0
 ## Do:
 - Skill -= 1
-- take = B.Gold / 2
+- take = B.Gold
 - Gold += take
 - say A hand in the dark, a step to the side, and you are gone with {take} gold.
 - end flee
@@ -630,25 +967,127 @@
 # Action: enemy
 - Who: opponent
 ## Do:
+- heavy = B.Wind
+- B.Wind = 0
+- if stun: say {B.Name} reels and cannot strike.
+- if stun: stop
+- turned = heavy and guard
+- back = max(2, Attack - B.Defense)
+- if turned: B.Health -= back
+- if turned: say You turn the heavy blow aside. {B.Name} stumbles, and you strike back for {back}!
+- if turned: stop
+- hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
+- if heavy: hit = hit * 2
+- if guard: hit = max(1, hit / 3)
+- Health -= hit
+- if heavy: say The heavy blow of {B.Name} lands for {hit}!
+- if not heavy: say {B.Name} hits you for {hit}.
+- if Health > 0 and random(1, 100) <= 30: B.Wind = 1
+- if B.Wind: say {B.Name} draws back for a heavy blow. Guard now, or take it.
+
+# Action: venom
+- Who: opponent
+## Do:
+- if B.Venom > 0: burn = max(1, MaxHealth / 14)
+- if B.Venom > 0: Health -= burn
+- if B.Venom > 0: say The venom burns in your blood for {burn}.
+- if B.Venom > 0: B.Venom -= 1
+- if stun: say {B.Name} reels and cannot strike.
+- if stun: stop
+- hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
+- if guard: hit = max(1, hit / 3)
+- Health -= hit
+- say {B.Name} bites you for {hit}.
+- bitten = not guard and B.Venom == 0 and random(1, 100) <= 35
+- if bitten: B.Venom = 3
+- if bitten: say Its venom is in the wound. Guarding keeps the fangs away.
+
+# Action: thief
+- Who: opponent
+## Do:
+- if stun: say {B.Name} reels and cannot strike.
+- if stun: stop
+- grab = B.Stole == 0 and Gold > 0 and random(1, 100) <= 30
+- loot = min(Gold, 25 * Level + Gold / 5)
+- if grab: Gold -= loot
+- if grab: B.Gold += loot
+- if grab: B.Stole = 1
+- if grab: say Quick fingers! {B.Name} cuts your purse and takes {loot} gold. Win, and it is yours again.
+- if grab: stop
+- hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
+- if guard: hit = max(1, hit / 3)
+- Health -= hit
+- say {B.Name} hits you for {hit}.
+
+# Action: regrow
+- Who: opponent
+## Do:
 - if stun: say {B.Name} reels and cannot strike.
 - if stun: stop
 - hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
 - if guard: hit = max(1, hit / 3)
 - Health -= hit
 - say {B.Name} hits you for {hit}.
+- mend = max(1, B.Attack / 5)
+- if B.Health > 0: B.Health += mend
+- if B.Health > 0: say Its wounds close before your eyes: {mend} health back. Hit hard or it will outlast you.
 
-# Action: firebreath
+# Action: drain
 - Who: opponent
 ## Do:
 - if stun: say {B.Name} reels and cannot strike.
 - if stun: stop
-- fire = random(1, 4) == 1
 - hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
-- if fire: hit = hit + B.Attack / 3
 - if guard: hit = max(1, hit / 3)
 - Health -= hit
-- if fire: say {B.Name} breathes fire! You burn for {hit}.
+- if B.Health > 0: B.Health += hit / 2
+- say The cold touch of {B.Name} takes {hit} from you, and it grows stronger.
+
+# Action: fury
+- Who: opponent
+## Do:
+- if stun: say {B.Name} reels and cannot strike.
+- if stun: stop
+- if B.Full == 0: B.Full = B.Health + 1
+- wild = B.Wild == 0 and B.Health * 2 < B.Full
+- if wild: B.Wild = 1
+- if wild: B.Attack += B.Attack / 5
+- if wild: say {B.Name} is wounded and wild with it. Its blows fall harder now.
+- hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
+- if guard: hit = max(1, hit / 3)
+- Health -= hit
+- say {B.Name} hits you for {hit}.
+
+# Action: frost
+- Label: Throw the vial of frost water (it weakens any foe, once)
+- If: Frost > 0
+## Do:
+- Frost -= 1
+- B.Wind = 0
+- B.Attack -= B.Attack / 5
+- say The vial breaks on {B.Name}. Cold smoke pours over it, and it moves like something half asleep.
+
+# Action: firebreath
+- Who: opponent
+## Do:
+- shrug = stun and random(1, 2) == 1
+- if shrug: say {B.Name} shakes its great head. It is too old and too large to be stunned for long.
+- if shrug: stun = 0
+- if stun: say {B.Name} reels and cannot strike.
+- if stun: stop
+- fire = B.Wind
+- B.Wind = 0
+- hit = max(1, B.Attack / 2 + random(0, B.Attack / 2) - Defense)
+- if fire: hit = hit + B.Attack / 2
+- if guard: hit = max(1, hit / 3)
+- if fire and guard: hit = max(1, hit / 2)
+- Health -= hit
+- if fire and guard: say Fire fills the cave. You crouch behind your guard and burn for only {hit}.
+- if fire and not guard: say {B.Name} breathes fire! You burn for {hit}.
 - if not fire: say {B.Name} strikes with a claw for {hit}.
+- if Health > 0 and random(1, 100) <= 30: B.Wind = 1
+- if B.Wind and Lore >= 2: say Its chest swells and glows. You know this from the scrolls: fire is coming. Guard!
+- if B.Wind and Lore < 2: say Its chest swells and glows.
 
 # Opponent: wyrm
 ```
@@ -666,20 +1105,80 @@
 ```
 - Name: Morgrath the Ash Wyrm
 - Level: 12
-- Health: 1300
-- Attack: 260
+- Health: 2200
+- Attack: 340
 - Defense: 55
 - Gold: 50000
 - Experience: 0
 - Action: firebreath
 - Description: Two eyes open in the dark, each as large as a shield. "Another one," it says.
 
+# Opponent: ashhunter
+- Name: Ash hunter
+- Action: thief
+- Health: 130
+- Attack: 50
+- Defense: 6
+- Gold: 300
+- Experience: 260
+- Description: Grey robe, hooked knife, and the calm of a man who has done this before.
+
+# Opponent: ashpriest
+- Name: Priest of the ash
+- Action: drain
+- Health: 330
+- Attack: 108
+- Defense: 16
+- Gold: 1500
+- Experience: 1600
+- Description: He rises from the altar with ash to the elbows. His eyes are the grey of it.
+
+# Opponent: rival3
+- Name: The bored duellist
+- Group: rival
+- Level: 3
+- Health: 60
+- Attack: 30
+- Defense: 5
+- Experience: 270
+- Description: The blade is blunted. The smile is not.
+
+# Opponent: rival6
+- Name: The bored duellist
+- Group: rival
+- Level: 6
+- Health: 170
+- Attack: 78
+- Defense: 15
+- Experience: 1080
+- Description: The blade is blunted. The smile is not.
+
+# Opponent: rival9
+- Name: The bored duellist
+- Group: rival
+- Level: 9
+- Health: 360
+- Attack: 150
+- Defense: 30
+- Experience: 2430
+- Description: The blade is blunted. The smile is not.
+
+# Opponent: rival12
+- Name: The bored duellist
+- Group: rival
+- Level: 12
+- Health: 620
+- Attack: 250
+- Defense: 48
+- Experience: 4320
+- Description: The blade is blunted. The smile is not.
+
 # Opponent: rat
 - Name: Bramble rat
 - Group: wood
 - Level: 1
-- Health: 12
-- Attack: 7
+- Health: 16
+- Attack: 8
 - Defense: 0
 - Gold: 26
 - Experience: 10
@@ -689,8 +1188,8 @@
 - Name: Stray hound
 - Group: wood
 - Level: 1
-- Health: 14
-- Attack: 7
+- Health: 18
+- Attack: 8
 - Defense: 0
 - Gold: 30
 - Experience: 12
@@ -698,10 +1197,11 @@
 
 # Opponent: toad
 - Name: Marsh toad
+- Action: venom
 - Group: wood
 - Level: 1
-- Health: 16
-- Attack: 7
+- Health: 21
+- Attack: 8
 - Defense: 0
 - Gold: 34
 - Experience: 14
@@ -709,10 +1209,11 @@
 
 # Opponent: wolf
 - Name: Grey wolf
+- Action: fury
 - Group: wood
 - Level: 2
-- Health: 24
-- Attack: 14
+- Health: 31
+- Attack: 16
 - Defense: 2
 - Gold: 60
 - Experience: 26
@@ -720,10 +1221,11 @@
 
 # Opponent: cutpurse
 - Name: Cutpurse
+- Action: thief
 - Group: wood
 - Level: 2
-- Health: 28
-- Attack: 15
+- Health: 36
+- Attack: 17
 - Defense: 2
 - Gold: 70
 - Experience: 30
@@ -731,10 +1233,11 @@
 
 # Opponent: boar
 - Name: Wild boar
+- Action: fury
 - Group: wood
 - Level: 2
-- Health: 32
-- Attack: 16
+- Health: 42
+- Attack: 18
 - Defense: 2
 - Gold: 80
 - Experience: 34
@@ -744,8 +1247,8 @@
 - Name: Bog lurker
 - Group: wood
 - Level: 3
-- Health: 42
-- Attack: 25
+- Health: 55
+- Attack: 28
 - Defense: 4
 - Gold: 128
 - Experience: 60
@@ -753,10 +1256,11 @@
 
 # Opponent: bandit
 - Name: Bandit
+- Action: thief
 - Group: wood
 - Level: 3
-- Health: 50
-- Attack: 26
+- Health: 65
+- Attack: 29
 - Defense: 4
 - Gold: 150
 - Experience: 70
@@ -764,10 +1268,11 @@
 
 # Opponent: spider
 - Name: Giant spider
+- Action: venom
 - Group: wood
 - Level: 3
-- Health: 57
-- Attack: 27
+- Health: 74
+- Attack: 30
 - Defense: 4
 - Gold: 172
 - Experience: 80
@@ -777,8 +1282,8 @@
 - Name: Deserter
 - Group: wood
 - Level: 4
-- Health: 68
-- Attack: 37
+- Health: 88
+- Attack: 41
 - Defense: 7
 - Gold: 255
 - Experience: 128
@@ -786,10 +1291,11 @@
 
 # Opponent: troll
 - Name: Moss troll
+- Action: regrow
 - Group: wood
 - Level: 4
-- Health: 80
-- Attack: 39
+- Health: 104
+- Attack: 44
 - Defense: 7
 - Gold: 300
 - Experience: 150
@@ -799,8 +1305,8 @@
 - Name: Dire owl
 - Group: wood
 - Level: 4
-- Health: 92
-- Attack: 41
+- Health: 120
+- Attack: 46
 - Defense: 7
 - Gold: 345
 - Experience: 172
@@ -808,10 +1314,11 @@
 
 # Opponent: robber
 - Name: Grave robber
+- Action: thief
 - Group: wood
 - Level: 5
-- Health: 102
-- Attack: 52
+- Health: 133
+- Attack: 58
 - Defense: 10
 - Gold: 468
 - Experience: 255
@@ -819,10 +1326,11 @@
 
 # Opponent: wight
 - Name: Barrow wight
+- Action: drain
 - Group: wood
 - Level: 5
-- Health: 120
-- Attack: 55
+- Health: 156
+- Attack: 62
 - Defense: 10
 - Gold: 550
 - Experience: 300
@@ -830,10 +1338,11 @@
 
 # Opponent: bear
 - Name: Horned bear
+- Action: fury
 - Group: wood
 - Level: 5
-- Health: 138
-- Attack: 58
+- Health: 179
+- Attack: 65
 - Defense: 10
 - Gold: 632
 - Experience: 345
@@ -841,10 +1350,11 @@
 
 # Opponent: ogre
 - Name: Hill ogre
+- Action: regrow
 - Group: wood
 - Level: 6
-- Health: 144
-- Attack: 69
+- Health: 187
+- Attack: 77
 - Defense: 14
 - Gold: 808
 - Experience: 468
@@ -854,8 +1364,8 @@
 - Name: Hex crone
 - Group: wood
 - Level: 6
-- Health: 170
-- Attack: 73
+- Health: 221
+- Attack: 82
 - Defense: 14
 - Gold: 950
 - Experience: 550
@@ -863,10 +1373,11 @@
 
 # Opponent: ironboar
 - Name: Iron boar
+- Action: fury
 - Group: wood
 - Level: 6
-- Health: 195
-- Attack: 77
+- Health: 254
+- Attack: 86
 - Defense: 14
 - Gold: 1092
 - Experience: 632
@@ -876,8 +1387,8 @@
 - Name: Marsh hag
 - Group: wood
 - Level: 7
-- Health: 196
-- Attack: 89
+- Health: 255
+- Attack: 99
 - Defense: 18
 - Gold: 1275
 - Experience: 808
@@ -887,8 +1398,8 @@
 - Name: Knight without a banner
 - Group: wood
 - Level: 7
-- Health: 230
-- Attack: 94
+- Health: 299
+- Attack: 106
 - Defense: 18
 - Gold: 1500
 - Experience: 950
@@ -896,10 +1407,11 @@
 
 # Opponent: lizard
 - Name: Stone lizard
+- Action: venom
 - Group: wood
 - Level: 7
-- Health: 264
-- Attack: 99
+- Health: 343
+- Attack: 111
 - Defense: 18
 - Gold: 1725
 - Experience: 1092
@@ -907,10 +1419,11 @@
 
 # Opponent: wraith
 - Name: Wraith
+- Action: drain
 - Group: wood
 - Level: 8
-- Health: 255
-- Attack: 111
+- Health: 332
+- Attack: 125
 - Defense: 23
 - Gold: 1955
 - Experience: 1275
@@ -920,8 +1433,8 @@
 - Name: Ettin
 - Group: wood
 - Level: 8
-- Health: 300
-- Attack: 117
+- Health: 390
+- Attack: 131
 - Defense: 23
 - Gold: 2300
 - Experience: 1500
@@ -929,10 +1442,11 @@
 
 # Opponent: alpha
 - Name: Blood wolf
+- Action: fury
 - Group: wood
 - Level: 8
-- Health: 345
-- Attack: 123
+- Health: 448
+- Attack: 138
 - Defense: 23
 - Gold: 2645
 - Experience: 1725
@@ -940,10 +1454,11 @@
 
 # Opponent: bonelord
 - Name: Bone lord
+- Action: drain
 - Group: wood
 - Level: 9
-- Health: 323
-- Attack: 135
+- Health: 420
+- Attack: 151
 - Defense: 28
 - Gold: 2890
 - Experience: 1955
@@ -953,8 +1468,8 @@
 - Name: Storm harpy
 - Group: wood
 - Level: 9
-- Health: 380
-- Attack: 142
+- Health: 494
+- Attack: 159
 - Defense: 28
 - Gold: 3400
 - Experience: 2300
@@ -964,8 +1479,8 @@
 - Name: Cave giant
 - Group: wood
 - Level: 9
-- Health: 437
-- Attack: 149
+- Health: 568
+- Attack: 167
 - Defense: 28
 - Gold: 3910
 - Experience: 2645
@@ -975,8 +1490,8 @@
 - Name: Shadow stalker
 - Group: wood
 - Level: 10
-- Health: 400
-- Attack: 162
+- Health: 520
+- Attack: 181
 - Defense: 34
 - Gold: 4165
 - Experience: 2890
@@ -986,8 +1501,8 @@
 - Name: Drake whelp
 - Group: wood
 - Level: 10
-- Health: 470
-- Attack: 170
+- Health: 611
+- Attack: 190
 - Defense: 34
 - Gold: 4900
 - Experience: 3400
@@ -997,8 +1512,8 @@
 - Name: Cursed champion
 - Group: wood
 - Level: 10
-- Health: 540
-- Attack: 178
+- Health: 702
+- Attack: 199
 - Defense: 34
 - Gold: 5635
 - Experience: 3910
@@ -1008,8 +1523,8 @@
 - Name: Ash acolyte
 - Group: wood
 - Level: 11
-- Health: 484
-- Attack: 190
+- Health: 629
+- Attack: 213
 - Defense: 40
 - Gold: 5780
 - Experience: 4080
@@ -1017,10 +1532,11 @@
 
 # Opponent: trollking
 - Name: Troll king
+- Action: regrow
 - Group: wood
 - Level: 11
-- Health: 570
-- Attack: 200
+- Health: 741
+- Attack: 224
 - Defense: 40
 - Gold: 6800
 - Experience: 4800
@@ -1028,10 +1544,11 @@
 
 # Opponent: ashwraith
 - Name: Ash wraith
+- Action: drain
 - Group: wood
 - Level: 11
-- Health: 656
-- Attack: 210
+- Health: 853
+- Attack: 235
 - Defense: 40
 - Gold: 7820
 - Experience: 5520
@@ -1041,8 +1558,8 @@
 - Name: Wyrm cultist
 - Group: wood
 - Level: 12
-- Health: 578
-- Attack: 220
+- Health: 751
+- Attack: 246
 - Defense: 47
 - Gold: 7650
 - Experience: 5525
@@ -1052,8 +1569,8 @@
 - Name: Cinder golem
 - Group: wood
 - Level: 12
-- Health: 680
-- Attack: 232
+- Health: 884
+- Attack: 260
 - Defense: 47
 - Gold: 9000
 - Experience: 6500
@@ -1061,10 +1578,11 @@
 
 # Opponent: basilisk
 - Name: Elder basilisk
+- Action: venom
 - Group: wood
 - Level: 12
-- Health: 782
-- Attack: 244
+- Health: 1017
+- Attack: 273
 - Defense: 47
 - Gold: 10350
 - Experience: 7475
@@ -1072,10 +1590,11 @@
 
 # Opponent: crawler
 - Name: Tunnel crawler
+- Action: venom
 - Group: mine
 - Level: 4
-- Health: 120
-- Attack: 47
+- Health: 156
+- Attack: 53
 - Defense: 9
 - Gold: 600
 - Experience: 240
@@ -1084,10 +1603,11 @@
 
 # Opponent: goblin
 - Name: Deep goblin chief
+- Action: thief
 - Group: mine
 - Level: 5
-- Health: 180
-- Attack: 66
+- Health: 234
+- Attack: 73
 - Defense: 12
 - Gold: 1100
 - Experience: 480
@@ -1096,10 +1616,11 @@
 
 # Opponent: ghoul
 - Name: Rust ghoul
+- Action: regrow
 - Group: mine
 - Level: 6
-- Health: 255
-- Attack: 88
+- Health: 332
+- Attack: 99
 - Defense: 16
 - Gold: 1900
 - Experience: 880
@@ -1108,10 +1629,11 @@
 
 # Opponent: crystal
 - Name: Crystal spider
+- Action: venom
 - Group: mine
 - Level: 7
-- Health: 345
-- Attack: 113
+- Health: 448
+- Attack: 126
 - Defense: 20
 - Gold: 3000
 - Experience: 1520
@@ -1122,8 +1644,8 @@
 - Name: Blind digger
 - Group: mine
 - Level: 8
-- Health: 450
-- Attack: 140
+- Health: 585
+- Attack: 157
 - Defense: 25
 - Gold: 4600
 - Experience: 2400
@@ -1134,8 +1656,8 @@
 - Name: Slag elemental
 - Group: mine
 - Level: 9
-- Health: 570
-- Attack: 170
+- Health: 741
+- Attack: 190
 - Defense: 30
 - Gold: 6800
 - Experience: 3680
@@ -1144,10 +1666,11 @@
 
 # Opponent: horror
 - Name: Vein horror
+- Action: drain
 - Group: mine
 - Level: 10
-- Health: 705
-- Attack: 204
+- Health: 916
+- Attack: 228
 - Defense: 36
 - Gold: 9800
 - Experience: 5440
@@ -1158,8 +1681,8 @@
 - Name: Lode wyrmling
 - Group: mine
 - Level: 11
-- Health: 855
-- Attack: 240
+- Health: 1112
+- Attack: 269
 - Defense: 42
 - Gold: 13600
 - Experience: 7680
@@ -1170,8 +1693,8 @@
 - Name: Keeper of the deep
 - Group: mine
 - Level: 12
-- Health: 1020
-- Attack: 278
+- Health: 1326
+- Attack: 312
 - Defense: 49
 - Gold: 18000
 - Experience: 10400
@@ -1182,8 +1705,8 @@
 - Name: Wend the herd girl
 - Group: master
 - Level: 1
-- Health: 28
-- Attack: 11
+- Health: 42
+- Attack: 12
 - Defense: 1
 - Gold: 0
 - Experience: 0
@@ -1193,8 +1716,8 @@
 - Name: Corvin the miller's son
 - Group: master
 - Level: 2
-- Health: 56
-- Attack: 22
+- Health: 84
+- Attack: 25
 - Defense: 4
 - Gold: 0
 - Experience: 0
@@ -1204,8 +1727,8 @@
 - Name: Halla Ironbraid of the town watch
 - Group: master
 - Level: 3
-- Health: 100
-- Attack: 36
+- Health: 150
+- Attack: 40
 - Defense: 7
 - Gold: 0
 - Experience: 0
@@ -1215,8 +1738,8 @@
 - Name: Tam Quickstep the tumbler
 - Group: master
 - Level: 4
-- Health: 160
-- Attack: 53
+- Health: 240
+- Attack: 59
 - Defense: 11
 - Gold: 0
 - Experience: 0
@@ -1226,8 +1749,8 @@
 - Name: Sister Oriel of the hill chapel
 - Group: master
 - Level: 5
-- Health: 240
-- Attack: 74
+- Health: 360
+- Attack: 83
 - Defense: 15
 - Gold: 0
 - Experience: 0
@@ -1237,8 +1760,8 @@
 - Name: Garrick the caravan guard
 - Group: master
 - Level: 6
-- Health: 340
-- Attack: 97
+- Health: 510
+- Attack: 109
 - Defense: 20
 - Gold: 0
 - Experience: 0
@@ -1248,8 +1771,8 @@
 - Name: Ysolde the duellist
 - Group: master
 - Level: 7
-- Health: 460
-- Attack: 124
+- Health: 690
+- Attack: 139
 - Defense: 25
 - Gold: 0
 - Experience: 0
@@ -1259,8 +1782,8 @@
 - Name: Brother Marn the old campaigner
 - Group: master
 - Level: 8
-- Health: 600
-- Attack: 154
+- Health: 900
+- Attack: 172
 - Defense: 31
 - Gold: 0
 - Experience: 0
@@ -1270,8 +1793,8 @@
 - Name: Dame Ketterin the knight
 - Group: master
 - Level: 9
-- Health: 760
-- Attack: 187
+- Health: 1140
+- Attack: 209
 - Defense: 37
 - Gold: 0
 - Experience: 0
@@ -1281,8 +1804,8 @@
 - Name: Varro the silent
 - Group: master
 - Level: 10
-- Health: 940
-- Attack: 223
+- Health: 1410
+- Attack: 250
 - Defense: 44
 - Gold: 0
 - Experience: 0
@@ -1292,8 +1815,8 @@
 - Name: Old Rook your teacher
 - Group: master
 - Level: 11
-- Health: 1140
-- Attack: 262
+- Health: 1710
+- Attack: 293
 - Defense: 51
 - Gold: 0
 - Experience: 0

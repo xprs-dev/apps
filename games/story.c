@@ -516,12 +516,16 @@ int story_load(const char *text) {
       const char *l = g_ln[i];
       if (s_pre(l, "```")) { art = !art; continue; }
       if (art) continue;
-      if (s_pre(l, "## ")) { mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : 0; continue; }
+      if (s_pre(l, "## ")) {
+        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 : 0;
+        continue;
+      }
       if (l[0] != '-' || !mode) continue;
       const char *at = find(l, "[");
       static choice c;
       if (!at || !parse_choice(at, &c)) return fail(i, "this line is not a choice: ", l);
       if (mode == 2 && c.kind != 'S') return fail(i, "a random line leads to a scene: ", l);
+      if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
       if (c.kind == 'F') {
         int any = 0;
         for (int k = 0; k < g_nb; k++) {
@@ -566,20 +570,26 @@ static void ended(void) {
 }
 
 /* Enter [si] ([act]: its Do and Random lines run) or only show it again. */
+static void fight_start(int oi, const choice *c);
+static int pick(const char *g);
+
 static void scene(int si, int act) {
-  static choice c;
+  static choice c, fc;
+  int foe = -1;
   for (int hops = 0; hops < 20; hops++) {
     int mode = 0, art = 0, next = -1, acc = 0, roll = -1;
+    foe = -1;
     g_scene = si;
     g_fight = -1;
     g_nch = 0;
-    g_ntmp = 0;
+    if (act) g_ntmp = 0;          /* shown again, its notes still count */
     for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
       const char *l = g_ln[i];
       if (s_pre(l, "```")) { art = !art; continue; }
       if (art) { say(l); continue; }
       if (s_pre(l, "## ")) {
-        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 : 0;
+        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
+               s_pre(l + 3, "Fight") ? 4 : 0;
         continue;
       }
       if (l[0] == '>') { say_fmt(l[1] == ' ' ? l + 2 : l + 1); continue; }
@@ -591,13 +601,21 @@ static void scene(int si, int act) {
         int pct = 0;
         while (is_digit(*p)) pct = pct * 10 + (*p++ - '0');
         if (roll < 0) roll = g_rnd ? (int)g_rnd(100) + 1 : 100;
-        acc += pct;
         const char *at = find(p, "[");
-        if (roll <= acc && at && parse_choice(at, &c)) {
+        if (!at || !parse_choice(at, &c)) continue;
+        /* A line with a condition that does not hold is not in the draw. */
+        if (c.cond[0] && !calc(c.cond)) continue;
+        acc += pct;
+        if (roll <= acc) {
           say_fmt(c.label);
           next = b_find('S', c.id);
           roll = 1000;
         }
+      } else if (mode == 4 && act && foe < 0) {
+        /* The scene is a fight: it begins at once, with no choice to pick. */
+        if (parse_choice(l, &fc) && (!fc.cond[0] || calc(fc.cond)))
+          foe = fc.kind == 'O' ? b_find('O', fc.id) : pick(fc.id);
+        if (foe >= 0 && fc.doo[0]) exec(fc.doo);
       } else if (mode == 1 && g_nch < CH_MAX && parse_choice(l, &c)) {
         if (!c.cond[0] || calc(c.cond)) g_ch[g_nch++] = l;
       }
@@ -607,6 +625,7 @@ static void scene(int si, int act) {
     act = 1;
     say("");
   }
+  if (foe >= 0) { if (fc.label[0]) say_fmt(fc.label); fight_start(foe, &fc); return; }
   if (g_nch) show_choices(); else ended();
 }
 
@@ -701,6 +720,10 @@ static void fight_end(int kind) {
     for (int i = 0; i < g_nbv; i++) {
       const char *k = g_bv[i].name;
       if (s_eq(k, "Health") || s_eq(k, "Attack") || s_eq(k, "Defense") || s_eq(k, "Level") || g_bv[i].v <= 0) continue;
+      /* Only what the opponent came with: a note made during the fight is no prize. */
+      { int at = 0, own = 0; char key[24]; long long v;
+        while (each_num(oi, &at, key, sizeof key, &v)) if (s_eq(key, k)) own = 1;
+        if (!own) continue; }
       v_set(k, v_get(k) + g_bv[i].v);
       s_cat(t, t[0] ? ", " : "", sizeof t);
       s_num(t, g_bv[i].v, sizeof t);
@@ -913,11 +936,11 @@ int story_save(char *o, unsigned cap) {
     put(o, cap, "lose=", g_lose);
     put(o, cap, "flee=", g_flee);
   }
-  for (int pass = 0; pass < 2; pass++) {
-    var *t = pass ? g_bv : g_var;
-    int cnt = pass ? (g_fight >= 0 ? g_nbv : 0) : g_nvar;
+  for (int pass = 0; pass < 3; pass++) {
+    var *t = pass == 2 ? g_tmp : pass ? g_bv : g_var;
+    int cnt = pass == 2 ? (g_fight >= 0 ? 0 : g_ntmp) : pass ? (g_fight >= 0 ? g_nbv : 0) : g_nvar;
     for (int i = 0; i < cnt; i++) {
-      s_cat(o, pass ? "b=" : "v=", cap);
+      s_cat(o, pass == 2 ? "t=" : pass ? "b=" : "v=", cap);
       s_cat(o, t[i].name, cap);
       s_cat(o, "=", cap);
       n[0] = 0;
@@ -958,7 +981,7 @@ int story_restore(const char *s) {
     else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);
     else if (s_eq(line, "lose")) s_cpy(g_lose, v, sizeof g_lose);
     else if (s_eq(line, "flee")) s_cpy(g_flee, v, sizeof g_flee);
-    else if (s_eq(line, "v") || s_eq(line, "b")) {
+    else if (s_eq(line, "v") || s_eq(line, "b") || s_eq(line, "t")) {
       char *x = v;
       while (*x && *x != '=') x++;
       if (!*x) continue;
@@ -967,7 +990,7 @@ int story_restore(const char *s) {
       if (!numeric(x, &num)) continue;
       char nm[28] = "";
       if (line[0] == 'b') s_cpy(nm, "B.", sizeof nm);
-      else if (!(v[0] >= 'A' && v[0] <= 'Z')) continue;
+      else if ((line[0] == 't') == (v[0] >= 'A' && v[0] <= 'Z')) continue;
       s_cat(nm, v, sizeof nm);
       v_set(nm, num);
     }

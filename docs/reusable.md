@@ -592,3 +592,6 @@ person steps through by numbered choices: a tutorial, a quiz, a setup guide.
 loads a script and lets players pick at random under the address sanitizer.
 A whole line that is a command by its form (`2`) is declared with `"bare"` in
 `screens/terminal.ui.json` (wapps.md 6.1).
+`tools/play.sh story.md [save]` plays a script in a plain terminal on the
+writer's own computer (`tools/play.c`): reuse it to try any script before it
+is built into a wapp.
