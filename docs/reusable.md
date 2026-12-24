@@ -564,3 +564,18 @@ Homepage's Posts is the pattern for any wapp that publishes writing:
 - **A schema number per file** (Chat, `db.c` `db_room_current`,
   `db_room_mark`): one read says a file is current; the CREATE and ALTER
   statements run once per file per `ROOM_SCHEMA`.
+
+### Comparing many rows with a table: keep the compared values in memory (sdk/wapp_stations.c)
+
+A pass that asks a table for each row to learn that nothing changed is a
+statement per row, at every pass (Mesh: 4,861 statements a minute on a
+phone). `wapp_stations.c` keeps the values its passes compare (reach, heard
+time, activity time, whether the row exists) in a sorted array by callsign:
+read once in pages of 200 by key (`memo_seed`), kept in step by the one
+reader and the one writer of a row (`row_read`, `row_write`), dropped when a
+bulk DELETE runs. A pass with nothing new sends no statement; what did
+change is one commit (`wst_batch(1)` ... `wst_batch(0)`). Schema checks run
+only when one cheap read says the table is not in today's shape.
+`wst_db_calls()` lets a test count statements (mesh `test_mesh.c`, the last
+block). `tests/native/run.sh` needs `DART=<sdk>/bin/dart` when dart is not
+on PATH, or the zx bridge does not start and the store checks fail.

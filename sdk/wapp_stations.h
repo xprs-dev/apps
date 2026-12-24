@@ -189,4 +189,10 @@ int  wst_chips(const wst_filter_t *f, char *out, unsigned cap);
 /* The tags of one row (from wst_list) as display words joined by " · ". */
 void wst_row_tags(const char *row, char *out, unsigned cap);
 
+/* Writes between wst_batch(1) and wst_batch(0) are one commit (a pass of
+ * wst_heard over everybody in earshot). */
+void wst_batch(int on);
+/* Statements sent to the store so far (tests). */
+unsigned long wst_db_calls(void);
+
 #endif

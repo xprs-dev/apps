@@ -151,6 +151,7 @@ static void heard_sync(int moved)
     if (g_heard_at && now < g_heard_at + (moved ? 5 : 20)) return;
     g_heard_at = now;
     g_nheard = 0;
+    wst_batch(1);                        /* what changed, in one commit */
     for (int off = 0; off < 600; off += 60) {
         al_cpy(g_req, "{\"get\":\"list\",\"scope\":\"all\",\"offset\":", sizeof g_req);
         al_cat_u(g_req, (unsigned)off, sizeof g_req);
@@ -182,6 +183,7 @@ static void heard_sync(int moved)
         }
         if (rows < 60) break;
     }
+    wst_batch(0);
     /* Who said anything in the last 24 h and who is online now: the core's
      * answer, the launcher's numbers, read with the heard list. A change
      * moves markers; the pills follow either way. */

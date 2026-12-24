@@ -260,15 +260,22 @@ static void p_str(const char *s)
 static void p_int(unsigned long long v) { p_sep(); al_cat_u(g_par, v, sizeof g_par); }
 static void p_end(void) { al_cat(g_par, "]", sizeof g_par); }
 
+/* Statements sent to the store so far: what a test counts (a pass over a
+ * thousand stations that changed nothing must cost none per station). */
+static unsigned long g_calls;
+unsigned long wst_db_calls(void) { return g_calls; }
+
 static int exec_(const char *sql, int params)
 {
     if (g_db < 0) return -1;
+    g_calls++;
     return hal_db_exec(g_db, sql, al_len(sql), params ? g_par : 0, params ? al_len(g_par) : 0);
 }
 
 static int query_(const char *sql, int params, char *out, unsigned cap)
 {
     if (g_db < 0) { out[0] = 0; return 0; }
+    g_calls++;
     int32_t n = hal_db_query(g_db, sql, al_len(sql), params ? g_par : 0, params ? al_len(g_par) : 0,
                              out, cap - 1);
     if (n <= 0) { out[0] = 0; return n < 0 ? n : 0; }
@@ -349,6 +356,9 @@ static unsigned long long heard_floor(void)
     return n > WST_HEARD_S ? n - WST_HEARD_S : 0;
 }
 
+static void memo_clear(void);
+static int g_batch, g_batch_open;
+
 void wst_init(int32_t db, const wst_opts_t *o)
 {
     g_db = db;
@@ -357,6 +367,19 @@ void wst_init(int32_t db, const wst_opts_t *o)
     /* Check-in 0.6 made this table with its first six columns; what the
      * list and the filters need came after, added once to a store that has
      * the old shape (rows written before an ADD COLUMN read as empty). */
+    memo_clear();
+    g_batch = g_batch_open = 0;
+    /* A table already in today's shape answers this one read, and nothing
+     * else is run: the checks below were four statements at every start,
+     * the last of them a rewrite of every row (Mesh on a phone took over a
+     * second to open, app/docs/performance.md 8.52). */
+    int rule_set = 0;
+    {
+        char rule[8] = "";
+        hal_kv_get("pl_rule", 7, rule, sizeof rule - 1);
+        rule_set = al_eq(rule, g_o.active_from_core ? "core" : "seen");
+    }
+    if (rule_set && query_("SELECT act FROM places LIMIT 1", 0, g_one, sizeof g_one) >= 0) return;
     exec_("CREATE TABLE IF NOT EXISTS places (call TEXT PRIMARY KEY, nick TEXT,"
           " pos TEXT, half INTEGER, pts INTEGER, seen INTEGER)", 0);
     if (query_("SELECT last FROM places LIMIT 1", 0, g_one, sizeof g_one) < 0) {
@@ -378,6 +401,7 @@ void wst_init(int32_t db, const wst_opts_t *o)
     }
     /* "Last heard" by the rule in force, for rows written under another. */
     if (g_o.active_from_core) exec_("UPDATE places SET last = act", 0);
+    hal_kv_set("pl_rule", 7, g_o.active_from_core ? "core" : "seen", 4);
 }
 
 void wst_me(const char *call) { wst_base_call(g_me, sizeof g_me, call ? call : ""); }
@@ -396,13 +420,129 @@ typedef struct {
     int had;
 } st_row_t;
 
+/* ── what the table holds, kept in memory ─────────────────────────────────
+ *
+ * Every pass over who is heard and who is active asked the table for each
+ * station's row to learn that nothing had changed: a statement per station,
+ * a few hundred to a few thousand a pass, every few seconds while the page
+ * is open (4,861 statements and 1.5 s in a minute on a phone, the thread
+ * that draws held 200 to 800 ms at each). The four values those passes
+ * compare are kept here by callsign, sorted: read once in pages when first
+ * needed, and kept in step by every read and write of a row. A pass that
+ * changes nothing sends no statement. A callsign or a reach too long for a
+ * line, or more stations than lines, goes the old way. */
+#define WST_MEMO_MAX 5600
+typedef struct {
+    char call[12], reach[10], had;
+    unsigned long long act, hts;
+} memo_t;
+static memo_t g_memo[WST_MEMO_MAX];
+static int g_memon, g_memo_seeded, g_memo_whole;
+static int g_batch, g_batch_open;
+
+static void memo_clear(void) { g_memon = 0; g_memo_seeded = 0; g_memo_whole = 0; }
+
+static int memo_cmp(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (unsigned char)*a - (unsigned char)*b;
+}
+
+/* Where [call] is (found 1) or belongs (found 0). */
+static int memo_at(const char *call, int *found)
+{
+    int lo = 0, hi = g_memon - 1;
+    *found = 0;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2, c = memo_cmp(g_memo[mid].call, call);
+        if (!c) { *found = 1; return mid; }
+        if (c < 0) lo = mid + 1; else hi = mid - 1;
+    }
+    return lo;
+}
+
+static void memo_put(const char *call, const st_row_t *r)
+{
+    if (!g_memo_seeded) return;
+    int found, i = memo_at(call, &found);
+    if (al_len(call) >= sizeof g_memo[0].call || al_len(r->reach) >= sizeof g_memo[0].reach) {
+        /* Does not fit a line: not kept, and no old line of it either. */
+        if (found) {
+            for (int k = i; k + 1 < g_memon; k++) g_memo[k] = g_memo[k + 1];
+            g_memon--;
+        }
+        if (r->had) g_memo_whole = 0;
+        return;
+    }
+    if (!found) {
+        if (g_memon >= WST_MEMO_MAX) { if (r->had) g_memo_whole = 0; return; }
+        for (int k = g_memon; k > i; k--) g_memo[k] = g_memo[k - 1];
+        g_memon++;
+        al_cpy(g_memo[i].call, call, sizeof g_memo[i].call);
+    }
+    al_cpy(g_memo[i].reach, r->reach, sizeof g_memo[i].reach);
+    g_memo[i].had = (char)(r->had ? 1 : 0);
+    g_memo[i].act = r->act;
+    g_memo[i].hts = r->hts;
+}
+
+/* The whole table's four values, a page of 200 by callsign at a time. */
+static void memo_seed(void)
+{
+    static char rows[24576];
+    char after[16] = "";
+    if (g_memo_seeded) return;
+    g_memon = 0;
+    g_memo_seeded = 1;
+    g_memo_whole = 1;
+    for (;;) {
+        p_begin(); p_str(after); p_end();
+        if (query_("SELECT call, reach, act, hts FROM places WHERE call > ? ORDER BY call LIMIT 200",
+                   1, rows, sizeof rows) <= 0) break;
+        const char *p = rows_of(rows);
+        int got = 0;
+        while (p && (p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
+            st_row_t r;
+            char call[16];
+            got++;
+            if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
+            for (unsigned i = 0; i < sizeof r; i++) ((char *)&r)[i] = 0;
+            r.had = 1;
+            al_json(g_obj, "reach", r.reach, sizeof r.reach);
+            r.act = json_u(g_obj, "act");
+            r.hts = json_u(g_obj, "hts");
+            al_cpy(after, call, sizeof after);
+            memo_put(call, &r);
+        }
+        if (got < 200) break;
+    }
+}
+
+/* The line of [call], or 0 when the table has to be asked. */
+static const memo_t *memo_of(const char *call)
+{
+    memo_seed();
+    if (al_len(call) >= sizeof g_memo[0].call) return 0;
+    int found, i = memo_at(call, &found);
+    return found ? &g_memo[i] : 0;
+}
+
+/* Writes between wst_batch(1) and wst_batch(0) are one commit; nothing is
+ * sent when nothing was written. */
+void wst_batch(int on)
+{
+    if (on) { g_batch = 1; return; }
+    if (g_batch_open) exec_("COMMIT", 0);
+    g_batch = g_batch_open = 0;
+}
+
 static void row_read(const char *call, st_row_t *r)
 {
     for (unsigned i = 0; i < sizeof *r; i++) ((char *)r)[i] = 0;
     p_begin(); p_str(call); p_end();
     if (query_("SELECT nick, pos, half, pts, seen, serve, src, sts, key, kts, reach, hts, act"
                " FROM places WHERE call = ?", 1, g_one, sizeof g_one) <= 0) return;
-    if (!al_json_next(rows_of(g_one), g_obj, sizeof g_obj)) return;
+    if (!al_json_next(rows_of(g_one), g_obj, sizeof g_obj)) { memo_put(call, r); return; }
     r->had = 1;
     al_json(g_obj, "nick", r->nick, sizeof r->nick);
     al_json(g_obj, "pos", r->pos, sizeof r->pos);
@@ -417,6 +557,7 @@ static void row_read(const char *call, st_row_t *r)
     r->kts = json_u(g_obj, "kts");
     r->hts = json_u(g_obj, "hts");
     r->act = json_u(g_obj, "act");
+    memo_put(call, r);
 }
 
 static void row_write(const char *call, const st_row_t *r)
@@ -427,6 +568,12 @@ static void row_write(const char *call, const st_row_t *r)
      * (the core counts whoever is online now in it too). */
     unsigned long long last = g_o.active_from_core ? r->act
                             : r->seen > r->hts ? r->seen : r->hts;
+    if (g_batch && !g_batch_open) { exec_("BEGIN", 0); g_batch_open = 1; }
+    {
+        st_row_t w = *r;
+        w.had = 1;
+        memo_put(call, &w);
+    }
     p_begin(); p_str(call); p_str(r->nick); p_str(r->pos); p_int((unsigned long long)r->half);
     p_int(r->pts); p_int(r->seen); p_str(r->serve); p_str(r->src); p_int(r->sts);
     p_str(r->key); p_int(r->kts); p_str(r->reach); p_int(r->hts); p_int(r->act); p_int(last); p_end();
@@ -519,6 +666,11 @@ void wst_heard(const char *call_, const char *reach, unsigned long long ts)
     char call[16];
     wst_base_call(call, sizeof call, call_);
     if (!wst_xprs_call(call) || (g_me[0] && al_eq(call, g_me))) return;
+    /* As the table has it already: nothing to ask and nothing to write. */
+    {
+        const memo_t *m = memo_of(call);
+        if (m && m->had && al_eq(m->reach, reach ? reach : "") && ts <= m->hts) return;
+    }
     st_row_t o, r;
     row_read(call, &o);
     r = o;
@@ -619,6 +771,7 @@ static void walk_done(void)
          * with active_from_core) is not forgotten before it is told. */
         p_begin(); p_int(forget_floor()); p_int(forget_floor()); p_end();
         exec_("DELETE FROM places WHERE last < ? AND seen < ?", 1);
+        memo_clear();
     }
     if (g_o.done) g_o.done(g_w.changed);
     if (!deep && deep_due()) deep_begin();
@@ -908,7 +1061,12 @@ static int let_go_of_the_rest(void)
     static char stale[64][16];
     int ns = 0, changed = 0;
     ans_sort();
-    for (unsigned long long off = 0; ns < 64; off += 50) {
+    memo_seed();
+    /* From the lines in memory when they are the whole table. */
+    for (int i = 0; g_memo_whole && i < g_memon && ns < 64; i++)
+        if (g_memo[i].had && g_memo[i].act && !ans_has(g_memo[i].call))
+            al_cpy(stale[ns++], g_memo[i].call, sizeof stale[0]);
+    for (unsigned long long off = 0; !g_memo_whole && ns < 64; off += 50) {
         p_begin(); p_int(off); p_end();
         if (query_("SELECT call FROM places WHERE act > 0 ORDER BY call LIMIT 50 OFFSET ?",
                    1, rows, sizeof rows) <= 0) break;
@@ -939,6 +1097,7 @@ int wst_active_sync(void)
     static char req[96], in[24576];
     int changed = 0, whole = 0;
     g_ansn = 0;
+    wst_batch(1);
     for (int off = 0; off < 5000; off += 200) {
         al_cpy(req, "{\"get\":\"active\",\"offset\":", sizeof req);
         al_cat_u(req, (unsigned long long)off, sizeof req);
@@ -964,6 +1123,12 @@ int wst_active_sync(void)
              * said, so the list and its counts are its numbers exactly. */
             if (g_me[0] && al_eq(call, g_me)) continue;
             unsigned long long ts = json_u(g_obj, "ts");
+            /* As the table has it already (to the minute, as below). */
+            {
+                const memo_t *m = memo_of(call);
+                if (m && !m->had && !g_o.keep_unplaced) continue;
+                if (m && m->had && m->act == ts / 60 * 60) continue;
+            }
             st_row_t o, r;
             row_read(call, &o);
             /* Somebody the archive has no announcement of yet is listed
@@ -982,6 +1147,7 @@ int wst_active_sync(void)
         if (rows < 200) { whole = 1; break; }
     }
     if (whole && let_go_of_the_rest()) changed = 1;
+    wst_batch(0);
     return changed;
 }
 

@@ -660,6 +660,47 @@ int main(void) {
         strcpy(g_names, "[]");
     }
 
+    /* ── A pass that changes nothing asks the store nothing ──
+     * Who is active and who is heard were compared with the table a row at
+     * a time: a statement per station at every pass, a few thousand a
+     * minute on a phone, on the thread that draws (performance.md 8.52).
+     * The compared values are kept in memory; so is a start on a table
+     * already in shape. Four hundred people are active here. */
+    {
+        unsigned long wst_db_calls(void);
+        int wst_active_sync(void), wst_busy(void), wst_total(void);
+        void module_init(void);
+        for (int k = 0; k < 200 && wst_busy(); k++) module_tick();
+        {
+            extern unsigned long long g_now, g_archive_top;
+            extern int g_archive_gen;
+            g_archive_gen = 3000;
+            g_archive_top = g_now - 60;            /* four hundred said something today */
+        }
+        /* Until the table says what the core says (those no longer named
+         * are let go sixty-four a pass). */
+        unsigned long a = 0, b = 1;
+        for (int k = 0; k < 40 && b != a; k++) {
+            a = wst_db_calls();
+            wst_active_sync();
+            b = wst_db_calls();
+        }
+        int known = wst_total();
+        a = wst_db_calls();
+        wst_active_sync();
+        b = wst_db_calls();
+        printf("  %d stations known; statements for a pass with nothing new: %lu\n", known, b - a);
+        check(known >= 300, "hundreds of stations are known");
+        check(b - a == 0, "a pass over the active that changes nothing sends no statement");
+        a = wst_db_calls();
+        module_init();
+        wst_active_sync();
+        b = wst_db_calls();
+        printf("  statements for a start and its first pass: %lu\n", b - a);
+        check(b - a <= 40, "a start reads the table in pages, not a row per station");
+        check(wst_total() == known, "and knows the same stations after it");
+    }
+
     printf(g_fail ? "\nRESULT: FAIL\n" : "\nRESULT: PASS\n");
     return g_fail;
 }
