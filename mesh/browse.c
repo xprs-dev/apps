@@ -127,7 +127,7 @@ static char g_me[16];
  * `gps` or `fixed`; with a place, the middle of the square everyone reads,
  * that square's half-width in metres and when the fix was taken. */
 static char g_place[8], g_ppos[40];
-static long g_phalf;
+static long g_phalf, g_pacc;
 static unsigned long long g_pts;
 static int g_serving;
 static wst_filter_t g_f;
@@ -461,13 +461,13 @@ void browse_viewport(const char *msg)
     hal_kv_set("view", 4, g_left, al_len(g_left));
 }
 
-/* "Within 10 km", from the half-width of the square a place names. */
+/* "Within 10 km": the range this phone states with its place. */
 static void within_text(char *out, unsigned cap)
 {
     char sq[24];
     out[0] = 0;
-    if (!g_phalf) return;
-    wst_dist_text(g_phalf * 2, sq, sizeof sq);
+    if (!g_pacc) return;
+    wst_dist_text(g_pacc, sq, sizeof sq);
     al_cpy(out, "Within ", cap);
     al_cat(out, sq, cap);
 }
@@ -645,6 +645,7 @@ static void read_host(void)
     al_json(g_in, "place_pos", g_ppos, sizeof g_ppos);
     if (!wst_pos_ok(g_ppos)) g_ppos[0] = 0;
     g_phalf = (long)num(g_in, "place_half");
+    g_pacc = (long)num(g_in, "place_acc");
     g_pts = num(g_in, "place_ts");
     g_serving = al_json(g_in, "serving", v, sizeof v) && al_eq(v, "true");
     g_share_busy = al_json(g_in, "busy", v, sizeof v) && al_eq(v, "true");
@@ -714,8 +715,6 @@ static void push_station(void)
 {
     read_host();
     int me = is_me();
-    say(me ? "{\"type\":\"ui.field.set\",\"field\":\"place_settings__hidden\",\"value\":false}"
-           : "{\"type\":\"ui.field.set\",\"field\":\"place_settings__hidden\",\"value\":true}");
     /* A share that just ended changed what this phone offers: read it anew. */
     if (me && g_was_busy && !g_share_busy) {
         req_call("forget");
@@ -752,7 +751,8 @@ static void push_station(void)
                           : "Tap to let others see what you share below.");
         al_cat(g_out, ",", sizeof g_out);
         {
-            /* Where it is on the map, or why it is not. */
+            /* Where it is on the map, or why it is not; and the way to the
+             * switch (a page of the host's: Settings > Location). */
             char t[64], sub[160];
             if (g_ppos[0]) {
                 char w[40];
@@ -766,14 +766,16 @@ static void push_station(void)
                     al_cat(sub, ago, sizeof sub);
                     al_cat(sub, ". Tap to show it.", sizeof sub);
                 } else al_cpy(sub, "The position set in Settings. Tap to show it.", sizeof sub);
-                one_row("host:place", "my_location", t, sub);
+                one_row("host:place", "map", t, sub);
             } else if (al_eq(g_place, "off")) {
-                one_row("host:place", "location_off", "Not on the map",
-                        "Position sharing is off. Turn it on in Location settings below.");
+                one_row("host:place", "map", "Not on the map", "Position sharing is off.");
             } else {
-                one_row("host:place", "location_searching", "Not on the map",
-                        "No position yet. Check that location is switched on and allowed for XPRS, then open Location settings below.");
+                one_row("host:place", "map", "Not on the map",
+                        "No position yet. Check that location is switched on and allowed for XPRS.");
             }
+            al_cat(g_out, ",", sizeof g_out);
+            one_row("host:place_set", "settings", "Location settings",
+                    "Whether your position is shared, and how precisely");
         }
         al_cat(g_out, ",", sizeof g_out);
         if (g_share_busy) {
@@ -1085,6 +1087,12 @@ void browse_init(void)
 void browse_changed(const char *topic)
 {
     if (al_eq(topic, "core.station")) {
+        /* This phone's place changed: its marker and its row follow. */
+        char was[40], st[8];
+        al_cpy(was, g_ppos, sizeof was);
+        al_cpy(st, g_place, sizeof st);
+        read_host();
+        if (!al_eq(was, g_ppos) || !al_eq(st, g_place)) g_map_dirty = g_list_dirty = 1;
         if (g_view == V_STATION) push_station();
         else if (g_view == V_ROOM) push_room();
         else if (g_view == V_FOLDER) push_folder();
@@ -1265,8 +1273,11 @@ int browse_command(const char *cmd, const char *full)
             hal_xprs_set_pref(kv, al_len(kv));
             return 1;                    /* core.station redraws when it is done */
         }
+        if (al_eq(id, "host:place_set") || (al_eq(id, "host:place") && !g_ppos[0])) {
+            say("{\"type\":\"wapp.open\",\"wapp\":\"host:position\"}");
+            return 1;                    /* core.station redraws when it changed */
+        }
         if (al_eq(id, "host:place")) {
-            if (!g_ppos[0]) return 1;
             /* Back to the map: the panel closes, the map goes there. */
             g_view = V_LIST;
             say("{\"type\":\"ui.screen.close\"}");

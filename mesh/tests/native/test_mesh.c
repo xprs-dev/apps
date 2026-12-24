@@ -294,9 +294,13 @@ int main(void) {
               cap_contains("host:library") && !cap_contains("\"id\":\"profile\""),
               "its page has the switch and the three things to share, not a profile row");
         check(cap_contains("\"id\":\"host:place\"") && cap_contains("Not on the map") &&
-              cap_contains("No position yet") &&
-              cap_contains("\"field\":\"place_settings__hidden\",\"value\":false"),
+              cap_contains("No position yet") && cap_contains("\"id\":\"host:place_set\""),
               "with no place known it says why it is not on the map, and offers the settings");
+        cap_clear();
+        inbox_set("{\"command\":\"s_offers_tap\",\"fields\":{\"s_offers_id\":\"host:place_set\"}}");
+        module_handle_event();
+        check(cap_contains("\"type\":\"wapp.open\",\"wapp\":\"host:position\""),
+              "the settings row opens the host page for the position");
         {
             extern const char *g_host_place;
             const char *was = g_host_place;
@@ -308,7 +312,7 @@ int main(void) {
                            "\"place_acc\":10000,\"place_ts\":1700000000";
             cap_clear();
             event_push("core.station"); module_handle_event();
-            check(cap_contains("On the map, within") && cap_contains("Position from "),
+            check(cap_contains("On the map, within 10 km") && cap_contains("Position from "),
                   "with a place the page says how near and how old");
             cap_clear();
             inbox_set("{\"command\":\"s_offers_tap\",\"fields\":{\"s_offers_id\":\"host:place\"}}");

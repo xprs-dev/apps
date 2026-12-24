@@ -57,13 +57,6 @@
         "name": "s_offers",
         "$type": "people",
         "empty": ""
-      },
-      {
-        "$": "action",
-        "name": "place_settings",
-        "label": "Location settings",
-        "icon": "my_location",
-        "open": "host:position"
       }
     ]
   },
