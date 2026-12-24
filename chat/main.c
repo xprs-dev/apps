@@ -514,6 +514,11 @@ static void xgroup_room(const char *id, const char *t) {
 }
 static void sysnote(const char *room, const char *text);
 static void group_join(const char *gid);
+/* Each group as it was last looked after by xgroups_refresh: what the core
+ * said of it and the title its room got, as one number. Memory only: a new
+ * engine looks after every group once. */
+static struct { char call[8]; unsigned sig; } g_gsig[XGROUP_MAX];
+static int g_gsig_n;
 static void xgroups_refresh(void) {
   static char gb[49152];
   int ask = 0, let_in = 0;
@@ -538,6 +543,7 @@ static void xgroups_refresh(void) {
   for (int i = 0; i < g_xgroup_n && wc_n < XGROUP_MAX; i++)
     if (g_xgroup[i].closed) s_cpy(was_closed[wc_n++], g_xgroup[i].call, 8);
   g_xgroup_n = 0;
+  static unsigned sig_now[XGROUP_MAX];
   const char *cur = gb; char obj[600];
   while (g_xgroup_n < XGROUP_MAX && next_object(&cur, obj, sizeof(obj))) {
     int k = g_xgroup_n;
@@ -553,6 +559,10 @@ static void xgroups_refresh(void) {
     { char of[8] = ""; jstr(obj, "offer", of, sizeof(of));
       g_xgroup[k].mod_offer = s_eq(of, "mod") ? 1 : s_eq(of, "admin") ? 2 : 0; }
     if (!g_xgroup[k].call[0]) continue;
+    /* What the core said of this group, as one number (FNV-1a). */
+    { unsigned h = 2166136261u;
+      for (const char *c = obj; *c; c += 1) { h ^= (unsigned char)*c; h *= 16777619u; }
+      sig_now[k] = h; }
     g_xgroup_n++;
   }
   now[0] = 0;
@@ -577,16 +587,29 @@ static void xgroups_refresh(void) {
      * but none is created. */
     char id[10] = "#"; s_cat(id, g_xgroup[k].call, sizeof(id));
     char t[ROOM_TITLE_MAX]; room_title(id, t, sizeof(t));
+    /* The same group said the same way, under the same title, as the last
+     * time it was looked after: its room needs nothing. Every change to any
+     * group is announced with the whole list, and a group of twenty folders
+     * cost two hundred statements per announcement, several a second while
+     * its traffic came in (TANK2, 2026-12-24: 79,000 statements a minute). */
+    { unsigned h = sig_now[k];
+      for (const char *c = t; *c; c += 1) { h ^= (unsigned char)*c; h *= 16777619u; }
+      sig_now[k] = h; }
+    int settled = 0;
+    for (int i = 0; i < g_gsig_n; i += 1)
+      if (g_gsig[i].sig == sig_now[k] && s_eq(g_gsig[i].call, g_xgroup[k].call)) { settled = 1; break; }
     /* room_ensure only writes the row, so a NEW room is drawn on the rail
      * here; an existing one is renamed when the group's name arrives after
      * the room was made (room_set_title redraws only on a change). */
     if (xgroup_may_post(g_xgroup[k].call)) {
+      if (settled) continue;
       xgroup_room(id, t);
       /* We are in: an invitation line left from before we were (accepted on
        * another device, or before a reinstall) says nothing any more. */
       room_unhint(id, wtr("room.invited_hint", "Invitation: tap to answer"));
     }
     else if (xgroup_folder_of_invited(g_xgroup[k].call)) {
+      if (settled) continue;
       xgroup_room(id, t);
     }
     /* Only a closed group (X5) invites anybody: a station's open rooms
@@ -604,7 +627,14 @@ static void xgroups_refresh(void) {
       if (!let_in && asked_get(g_xgroup[k].call)) let_in = k + 1;
       else if (!ask && !(up[0] && xgroup_may_post(up))) ask = k + 1;
     }
-    else if (room_known(id)) room_set_title(id, t);
+    else if (!settled && room_known(id)) room_set_title(id, t);
+  }
+  /* Looked after now, as said: remembered for the next announcement. */
+  g_gsig_n = 0;
+  for (int k = 0; k < g_xgroup_n; k += 1) {
+    s_cpy(g_gsig[g_gsig_n].call, g_xgroup[k].call, sizeof(g_gsig[0].call));
+    g_gsig[g_gsig_n].sig = sig_now[k];
+    g_gsig_n += 1;
   }
   for (int i = 0; i < was_n; i++) {
     if (xgroup_may_post(was_in[i])) continue;
@@ -3216,6 +3246,7 @@ void module_init(void) {
   chan_load();
   room_set_local_enabled(g_chan_local);
   room_init(g_call);
+  g_gsig_n = 0;   /* a new engine looks after every group once */
   xgroups_refresh();
   /* Only what is already on this device, and only the index: the first frame
    * waits for this function (the host runs it on the UI isolate), so it draws

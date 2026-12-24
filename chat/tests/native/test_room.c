@@ -1441,6 +1441,60 @@ TEST(a_conversation_that_is_no_address_is_refused_not_left_empty) {
 /* A folder found after its words reached this station: its room is made
  * and takes them in from what the core keeps (group_refill). They were said
  * before, whether or not that room is the one on screen: nothing rings. */
+static void sql_top(const char *what, unsigned long n) {
+  printf("  %s: %lu statements\n", what, n);
+  int used[600] = {0};
+  for (int i = 0; i < g_nsql; i += 1) {
+    if (used[i]) continue;
+    int c = 0;
+    for (int j = i; j < g_nsql; j += 1) if (!strcmp(g_sqls[i].sql, g_sqls[j].sql)) { used[j] = 1; c += 1; }
+    if (c >= 4) printf("    %3d x %.110s\n", c, g_sqls[i].sql);
+  }
+}
+/* Every change to any group is announced with the whole list (core.groups).
+ * A group of twenty-one folders cost two hundred statements per announcement,
+ * several a second while its traffic came in: 79,000 a minute on TANK2, the
+ * screen held up to 0.6 s at a time (2026-12-24). */
+TEST(a_groups_change_looks_after_only_the_groups_that_changed) {
+  fresh();
+  mock_set_roles("X1TEST=2,X2KARM=4");
+  static char g[8000]; int n = 0;
+  n += snprintf(g + n, sizeof(g) - n, "[{\"call\":\"X5GRPA\",\"nick\":\"Embassy\",\"role\":\"member\"}");
+  for (int i = 0; i < 21; i += 1)
+    n += snprintf(g + n, sizeof(g) - n, ",{\"call\":\"X5F%03d\",\"nick\":\"Folder %d\",\"role\":\"member\",\"parent\":\"X5GRPA\"}", i, i);
+  snprintf(g + n, sizeof(g) - n, "]");
+  mock_set_groups(g);
+  event_push("core.groups", "{}"); module_handle_event();
+  for (int i = 0; i < 40; i += 1) {
+    char id[16], t[32]; snprintf(id, sizeof(id), "ea%04d", i); snprintf(t, sizeof(t), "word %d", i);
+    marked_packet("TG1732480042", id, t, "", "rns", "2023-11-14_22:13:20");
+  }
+  cap_clear();
+  g_nsql = 0; db_on_sql = sql_seen;
+  unsigned long c0 = db_calls();
+  event_push("core.groups", "{}"); module_handle_event();
+  unsigned long same = db_calls() - c0;
+  sql_top("a groups change, nothing new", same);
+  CHECK(same <= 2);
+  /* One folder renamed: that folder's room, not the other twenty-one. */
+  { char *at = strstr(g, "Folder 7\""); CHECK(at != 0); if (at) memcpy(at, "Travel 7", 8); }
+  mock_set_groups(g);
+  g_nsql = 0; c0 = db_calls();
+  event_push("core.groups", "{}"); module_handle_event();
+  unsigned long one = db_calls() - c0;
+  sql_top("a groups change, one folder renamed", one);
+  CHECK(one >= 1 && one <= 16);
+  CHECK(cap_contains("Travel 7"));
+  g_nsql = 0; c0 = db_calls();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  sql_top("open a group room", db_calls() - c0);
+  g_nsql = 0; c0 = db_calls();
+  marked_packet("TG1732480042", "eb0001", "a new word", "", "rns", "2023-11-14_22:14:20");
+  sql_top("one message arrives", db_calls() - c0);
+  printf("  outbox messages after all three: %d\n", cap_n());
+  db_on_sql = 0;
+  mock_set_roles(""); mock_set_groups("[]");
+}
 TEST(a_folder_found_later_takes_its_old_words_in_without_ringing) {
   fresh();
   mock_set_roles("X1TEST=2,X2KARM=4");
@@ -4677,6 +4731,7 @@ int main(void) {
   run_a_link_from_telegram_gets_its_card_later();
   run_my_own_words_from_telegram_in_a_group_ring_nothing();
   run_a_conversation_that_is_no_address_is_refused_not_left_empty();
+  run_a_groups_change_looks_after_only_the_groups_that_changed();
   run_a_folder_found_later_takes_its_old_words_in_without_ringing();
   run_the_gateway_copy_with_the_card_takes_the_place_of_mine();
   run_a_station_is_never_offered_as_a_group_to_join();
