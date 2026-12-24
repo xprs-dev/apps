@@ -1333,7 +1333,8 @@ static const char *room_for(const char *to, const char *scope, int in_range,
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
  * `content`, after the core has reassembled and unsealed them. */
-static int g_refilling;   /* group_refill */
+static int g_refilling;   /* group_refill, into the room on screen: our own words too */
+static int g_refill_old;  /* group_refill, any room: said before, rings and counts nothing */
 static void on_core_packet(const char *topic, const char *row) {
   char from[24] = "", to[40] = "", id[24] = "", bearer[12] = "", sigv[12] = "";
   jstr(row, "from", from, sizeof(from));
@@ -1469,7 +1470,7 @@ static void on_core_packet(const char *topic, const char *row) {
   { char rep[12] = ""; jstr(row, "replaces", rep, sizeof(rep));
     if (rep[0] && room_replace(room, rep, id, m)) return; }
   if (jbool(row, "own")) mine = 1;
-  int said_before = g_refilling || jbool(row, "history");
+  int said_before = g_refilling || g_refill_old || jbool(row, "history");
   /* Somebody outside a closed group asking to join (10.3): the core hands it
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
@@ -1481,8 +1482,10 @@ static void on_core_packet(const char *topic, const char *row) {
  * we were let into) after its words already reached this station: what the
  * core keeps of it is taken in once, through the same path a heard packet
  * takes, oldest first. Anything already here collapses on its identifier. */
-/* What is taken in now was said before and the room is on screen: history, not
- * news. It rings nothing, counts nothing. */
+/* What is taken in now was said before: history, not news, whether or not
+ * the room is the one on screen. It rings nothing, counts nothing. (A folder
+ * learned of while another room was open announced every old message the
+ * station kept of it as new, 2026-12-24.) */
 static void group_refill(const char *id) {
   if (!xgroup_is(id) && !open_group_is(id)) return;
   char q[96] = "{\"to\":[\"";
@@ -1508,8 +1511,10 @@ static void group_refill(const char *id) {
     char t[16] = "";
     pkt_get(slice, "t", t, sizeof(t));
     g_refilling = s_eq(id, room_open_id());
+    g_refill_old = 1;
     on_core_packet(s_eq(t, "reaction") ? "xprs.reaction" : "xprs.message", slice);
     g_refilling = 0;
+    g_refill_old = 0;
   }
 }
 

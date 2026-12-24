@@ -1423,6 +1423,42 @@ TEST(my_own_words_from_telegram_in_a_group_ring_nothing) {
   mock_set_roles("");
   mock_set_groups("[]");
 }
+/* A notification link, or any door, naming something no conversation can be
+ * with: the host has turned to it already, so it is told to leave, and no
+ * room is made. A callsign nobody heard of is still a conversation. */
+TEST(a_conversation_that_is_no_address_is_refused_not_left_empty) {
+  fresh();
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"%ZZ\"}"); module_handle_event();
+  { const char *b = cap_find("ui.convo.remove"); CHECK(b && strstr(b, "\"id\":\"%ZZ\"") && !strstr(b, "\"key\"")); }
+  CHECK(!room_known("%ZZ"));
+  CHECK(!cap_contains("ui.convo.upsert"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"X1NEWB\"}"); module_handle_event();
+  CHECK(!cap_contains("ui.convo.remove"));
+  CHECK(room_known("X1NEWB"));
+}
+/* A folder found after its words reached this station: its room is made
+ * and takes them in from what the core keeps (group_refill). They were said
+ * before, whether or not that room is the one on screen: nothing rings. */
+TEST(a_folder_found_later_takes_its_old_words_in_without_ringing) {
+  fresh();
+  mock_set_roles("X1TEST=2,X2KARM=4");
+  mock_set_history(
+    "[{\"ts\":1700000100,\"bearer\":\"rns\",\"from\":\"TG1732480042\",\"to\":\"X5FOLD\",\"type\":\"message\",\"id\":\"fa0001\",\"own\":false,\"sig\":\"unsigned\",\"carried\":\"telegram\",\"via\":\"X2KARM\",\"wire\":\"t:message f:TG1732480042 d:X5FOLD ts:2023-11-14_22:15:00 zmid:1-2 m:said days ago via:X2KARM\"}]");
+  cap_clear();
+  mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"News\",\"role\":\"member\"},"
+                  "{\"call\":\"X5FOLD\",\"nick\":\"Memes\",\"role\":\"member\",\"parent\":\"X5GRPA\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  CHECK(room_known("#X5FOLD"));
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5FOLD\"}"); module_handle_event();
+  CHECK(cap_contains("said days ago"));
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  mock_set_history("[]");
+  mock_set_roles("");
+  mock_set_groups("[]");
+}
 TEST(the_gateway_copy_with_the_card_takes_the_place_of_mine) {
   fresh();
   mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"News\",\"role\":\"member\"}]");
@@ -4640,6 +4676,8 @@ int main(void) {
   run_a_group_joined_is_told_from_then_on();
   run_a_link_from_telegram_gets_its_card_later();
   run_my_own_words_from_telegram_in_a_group_ring_nothing();
+  run_a_conversation_that_is_no_address_is_refused_not_left_empty();
+  run_a_folder_found_later_takes_its_old_words_in_without_ringing();
   run_the_gateway_copy_with_the_card_takes_the_place_of_mine();
   run_a_station_is_never_offered_as_a_group_to_join();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();

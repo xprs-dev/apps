@@ -1963,7 +1963,12 @@ static void room_flush_reads(int h) {
 }
 
 void room_open(const char *id) {
-  if (g_idx < 0 || !room_renderable(id)) return;
+  if (g_idx < 0) return;
+  /* Not something a conversation can be with (a damaged link, a word that is
+   * no callsign): the host already turned to it, so it is told there is no
+   * such conversation and goes back to the list, instead of standing on an
+   * empty pane titled with that word. */
+  if (!room_renderable(id)) { if (id && id[0]) emit_remove(id, 0); return; }
   /* Moving to another room leaves this one: its visit is over. */
   if (g_open[0] && !s_eq(g_open, id)) room_left();
   s_cpy(g_open, id, sizeof(g_open));
