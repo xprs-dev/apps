@@ -94,12 +94,14 @@
       {
         "$": "action",
         "name": "f_more",
+        "terminal": false,
         "label": "@folder.more",
         "icon": "expand_more"
       },
       {
         "$": "action",
         "name": "f_first",
+        "terminal": false,
         "label": "@folder.first",
         "icon": "first_page"
       }

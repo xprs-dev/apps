@@ -1,0 +1,21 @@
+[
+  {
+    "$": "command",
+    "name": "nodes",
+    "tip": "@cli.nodes",
+    "folders": true
+  },
+  {
+    "$": "command",
+    "name": "node",
+    "tip": "@cli.node",
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "find",
+    "tip": "@cli.find",
+    "reads": true,
+    "intro": true
+  }
+]

@@ -291,7 +291,9 @@ uint32_t hal_folder_subs(char *out_buf, uint32_t out_len);
  * as a background service). A wapp that renders lists on a tick should check
  * this first: a background engine's ui.* messages are read by NOBODY, and
  * building them still costs main-isolate time. Keep the work that has a reason
- * to run with the screen off (receiving, notifying, seeding); skip the rest. */
+ * to run with the screen off (receiving, notifying, seeding); skip the rest.
+ * 2 when the page is a terminal (wapps.md 6.1): it shows words, so a wapp skips
+ * its maps and pictures there. */
 __attribute__((import_module("hal"), import_name("ui_attached")))
 int32_t hal_ui_attached(void);
 

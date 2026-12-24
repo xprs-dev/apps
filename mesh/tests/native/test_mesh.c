@@ -612,6 +612,54 @@ int main(void) {
               "the map's view is kept when it is moved");
     }
 
+    /* ── the terminal (cli.c) ── */
+    {
+        extern unsigned long long g_now;
+        extern char g_names[2048];
+        #define CLI(m) do { cap_clear(); inbox_set(m); module_handle_event(); } while (0)
+        g_now += 60;
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"\"}");
+        check(cap_contains("\"name\":\"bluetooth\",\"dir\":true,\"type\":\"2 stations\"") &&
+              cap_contains("\"name\":\"internet\",\"dir\":true,\"type\":\"1 station\"") &&
+              cap_contains("\"name\":\"earlier\"") && !cap_contains("\"name\":\"radio\""),
+              "ls: a folder for each distance with stations, none for the others");
+        const char *m = cap_at(0);
+        check(cap_count() == 1 && strstr(m, "bluetooth") < strstr(m, "internet") && strstr(m, "internet") < strstr(m, "earlier"),
+              "the nearest first");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth\"}");
+        m = cap_at(0);
+        check(cap_contains("\"name\":\"X3PTZM\"") && cap_contains("\"name\":\"X1NEAR\"") && !cap_contains("X1FAR") &&
+              strstr(m, "X3PTZM") < strstr(m, "X1NEAR"), "the stations of one distance, newest first");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth/X3PTZM\"}");
+        printf("  %s\n", cap_at(0));
+        check(cap_contains("49.7 8.6  within 10 km"), "its place without the hidden digits");
+        check(cap_contains("archive  relay") && cap_contains("\"name\":\"version\"") && cap_contains("1.2.3"), "its details");
+        check(cap_contains("2 stations  the stations it hears"), "and the stations it hears");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth/X3PTZM/hears\"}");
+        check(cap_contains("\"name\":\"X3DEEP\",\"dir\":true") && cap_contains("\"name\":\"X1NEAR\""), "a folder of them");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth/X3PTZM/hears/X3DEEP\"}");
+        check(cap_contains("\"name\":\"kind\"") && !cap_contains("\"none\":true"), "and into one of them");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth/X3PTZM/hears/X1FAR\"}");
+        check(cap_contains("\"none\":true"), "not into one it does not hear");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"moon\"}");
+        check(cap_contains("\"none\":true"), "nor into a folder there is not");
+        CLI("{\"command\":\"cli.ls\",\"cli\":\"nodes\",\"args\":\"bluetooth/X1NOBODY\"}");
+        check(cap_contains("\"none\":true"), "nor a station nobody knows");
+        strcpy(g_names, "[{\"call\":\"X5HILL\",\"nick\":\"Hill club\",\"kind\":\"group\",\"ts\":1795000000},"
+                        "{\"call\":\"X3OLDY\",\"nick\":\"Hill\",\"kind\":\"station\",\"ts\":1795000000}]");
+        CLI("{\"command\":\"cli.run\",\"cli\":\"find\",\"args\":\"hill\"}");
+        check(cap_contains("\"name\":\"earlier/X3OLDY\"") && !cap_contains("X5HILL"), "find: a station by its name, no group");
+        CLI("{\"command\":\"cli.run\",\"cli\":\"find\",\"args\":\"ptz\"}");
+        check(cap_contains("\"name\":\"bluetooth/X3PTZM\""), "and one present, with its folder");
+        CLI("{\"command\":\"cli.run\",\"cli\":\"node\",\"args\":\"x3ptzm\"}");
+        check(cap_contains("\"name\":\"version\""), "node: the details from anywhere");
+        CLI("{\"command\":\"cli.run\",\"cli\":\"node\",\"args\":\"X9\"}");
+        check(cap_contains("not known here"), "node: nobody");
+        CLI("{\"command\":\"cli.tab\",\"cli\":\"node\",\"args\":\"x3p\"}");
+        check(cap_contains("\"value\":\"X3PTZM\""), "Tab");
+        strcpy(g_names, "[]");
+    }
+
     printf(g_fail ? "\nRESULT: FAIL\n" : "\nRESULT: PASS\n");
     return g_fail;
 }

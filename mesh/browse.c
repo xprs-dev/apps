@@ -66,7 +66,7 @@ static void cat_dist(char *d, unsigned m, unsigned cap)
 }
 
 /* A bearer as people call it. */
-static const char *bearer_name(const char *b)
+const char *bearer_name(const char *b)
 {
     if (al_eq(b, "ble") || al_eq(b, "ble5")) return "Bluetooth";
     if (al_eq(b, "lan")) return "LAN";
@@ -81,7 +81,7 @@ static const char *bearer_name(const char *b)
 }
 
 /* The row's "bearers":["ble","rns"] as "Bluetooth, Reticulum". */
-static void cat_bearers(char *d, const char *row, unsigned cap)
+void cat_bearers(char *d, const char *row, unsigned cap)
 {
     const char *p = row;
     static const char pat[] = "\"bearers\":[";

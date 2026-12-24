@@ -12,6 +12,12 @@
  *       the person pressed Tab: answer at once, inside this call, with
  *       cli_tab_begin, cli_tab_add (one per way to go on), cli_tab_end
  *
+ *   {"command":"cli.ls","cli":"nodes","args":"internet/X1ABCD"}
+ *       the wapp gives folders of its own (`"folders": true`): say what is in
+ *       this one, inside this call, with cli_ls_begin, cli_ls_add, cli_ls_end;
+ *       cli_ls_none when there is no such folder. "" is the wapp's own folder.
+ *       The same rows in answer to cli.run are shown as `ls` shows a folder.
+ *
  *   cli_print("...")    a line of answer
  *   everything a screen is sent (ui.people.set, ui.prompt, ui.convo.*, notify)
  *   is drawn as text by the host
@@ -39,6 +45,7 @@
 
 typedef struct {
   int tab;                  /* 1: Tab was pressed, 0: run it */
+  int ls;                   /* 1: what is in the folder [args] */
   char name[24];            /* the command */
   char room[48];            /* the conversation the person is in, or "" */
   char args[CLI_ARGS_MAX];  /* the rest of the line, exactly as typed */
@@ -100,7 +107,8 @@ static inline int cli_read(const char *msg, cli_t *c) {
   char what[12];
   cli__str(msg, "command", what, sizeof what);
   c->tab = cli__eq(what, "cli.tab");
-  if (!c->tab && !cli__eq(what, "cli.run")) return 0;
+  c->ls = cli__eq(what, "cli.ls");
+  if (!c->tab && !c->ls && !cli__eq(what, "cli.run")) return 0;
   cli__str(msg, "cli", c->name, sizeof c->name);
   cli__str(msg, "room", c->room, sizeof c->room);
   cli__str(msg, "args", c->args, sizeof c->args);
@@ -139,6 +147,42 @@ static inline void cli_tab_add(const char *value, const char *who, const char *l
 static inline void cli_tab_end(void) {
   cli__cat(cli__opts, sizeof cli__opts, "]}");
   hal_msg_send(cli__opts, cli__len(cli__opts));
+}
+
+/* ---- folders of the wapp's own ---- */
+static char cli__rows[16384];
+static int cli__rown;
+
+static inline void cli__ls_open(void) {
+  cli__rows[0] = 0; cli__rown = 0;
+  cli__cat(cli__rows, sizeof cli__rows, "{\"type\":\"cli.ls\",\"rows\":[");
+}
+static inline void cli_ls_end(void) {
+  cli__cat(cli__rows, sizeof cli__rows, "]}");
+  hal_msg_send(cli__rows, cli__len(cli__rows));
+}
+static inline void cli_ls_begin(void) { cli__ls_open(); }
+/* [dir]: a folder, else a file whose words are [info]. [type]: what it is, in a
+ * word. [who]: a callsign whose name the host writes before [info], or "". A
+ * long folder goes in several messages. */
+static inline void cli_ls_add(const char *name, int dir, const char *type, const char *who, const char *info) {
+  if (cli__len(cli__rows) + 2 * (cli__len(name) + cli__len(type) + cli__len(who) + cli__len(info)) + 120 > sizeof cli__rows) {
+    cli_ls_end();
+    cli__ls_open();
+  }
+  cli__cat(cli__rows, sizeof cli__rows, cli__rown++ ? ",{\"name\":\"" : "{\"name\":\"");
+  cli__esc(cli__rows, sizeof cli__rows, name);
+  cli__cat(cli__rows, sizeof cli__rows, dir ? "\",\"dir\":true,\"type\":\"" : "\",\"type\":\"");
+  cli__esc(cli__rows, sizeof cli__rows, type);
+  cli__cat(cli__rows, sizeof cli__rows, "\",\"who\":\"");
+  cli__esc(cli__rows, sizeof cli__rows, who);
+  cli__cat(cli__rows, sizeof cli__rows, "\",\"info\":\"");
+  cli__esc(cli__rows, sizeof cli__rows, info);
+  cli__cat(cli__rows, sizeof cli__rows, "\"}");
+}
+static inline void cli_ls_none(void) {
+  static const char m[] = "{\"type\":\"cli.ls\",\"none\":true}";
+  hal_msg_send(m, sizeof m - 1);
 }
 
 /* ---- naming by the moment ---- */

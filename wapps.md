@@ -962,6 +962,7 @@ knows no command of any wapp.
 | `confirm`, `confirm-label` | asks `[y/N]` first |
 | `form` | the form (a regular expression) that makes a line this command wherever people write, in any wapp: `msg` |
 | `reads` | reads what the station keeps: the newest is written there first |
+| `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |
 | `intro` | shown once when somebody enters the wapp |
 | `start`, `start_as` | what it does in a few words and how it is typed, on the page after login |
 
@@ -973,6 +974,18 @@ A command without `room` works from any folder. `@cli.enter` in the lang files s
 what the wapp is for, beside `cd <wapp>`. An action or a screen with
 `"terminal": false` is not shown in a terminal. The folder is called what the wapp is
 called (`title`).
+
+**Folders of the wapp's own.** With a `"folders": true` block the wapp says what is in
+its folder and in every one below: it gets `cli.ls` with the path (`internet/X1ABCD`, or
+nothing for its own folder) at each `ls`, `cd` and Tab, and answers inside the call with
+`cli_ls_begin`, `cli_ls_add(name, dir, type, who, info)` and `cli_ls_end`, or
+`cli_ls_none` when there is no such folder. A row that is no folder is a file whose words
+are `info`: `ls` shows them whole and `cat` alone. The host writes the name of `who`
+before `info`. A command may answer with the same rows (`find`), whose names may be paths.
+One `cd` asks for each folder on its way, so keep what was read for a second or two. Mesh
+is the reference (`mesh/cli.c`): stations by distance, each a folder with its details.
+
+`hal_ui_attached()` is 2 in a terminal: a wapp with a map or a picture draws none there.
 
 **Two kinds of place.** A wapp with rooms (`group`, `$type: rooms`) shows each as a
 folder where people talk: a line is said. A wapp with a feed and no rooms (a `chat`
@@ -991,7 +1004,7 @@ conversations.
 **Name things by when they happened**, never by a running number: `13:23:59`
 today, `2026-12-21 13:23:59` another day, with the callsign after it when two fell
 in one second. `cli_when`, `cli_moment_of` and `cli_day_start` do this the same way
-in every wapp. Reference: `chat/cli.c`, `social/cli.c`.
+in every wapp. Reference: `chat/cli.c`, `social/cli.c`, and `mesh/cli.c` for folders.
 
 ---
 

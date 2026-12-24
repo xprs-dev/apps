@@ -296,8 +296,14 @@ static void handle_command(const char *cmd, const char *full) {
 }
 
 /* ── Module entry points ─────────────────────────────────────────────── */
+/* A terminal shows no map and no picture: only cli.c answers there, when it is
+ * asked, and nothing is walked, drawn or listened to. */
+static int g_terminal;
+
 void module_init(void) {
     hal_log(1, "[mesh] init", 11);
+    g_terminal = hal_ui_attached() == 2;
+    if (g_terminal) return;
     /* The core says when a Reticulum announce moved the graph. This screen
      * used to rebuild it every two seconds regardless -- hal_rns_nodes and
      * hal_rns_hubs both encode their whole answer to JSON, so an idle mesh
@@ -353,6 +359,7 @@ static void drain_core_events(void) {
 /* The graph and the station list redraw here, at most once a tick, when the
  * core said something moved since the last one. */
 void module_tick(void) {
+    if (g_terminal) return;
     if (g_graph_dirty) { g_graph_dirty = 0; push_all(); }
     browse_tick();
 }
@@ -370,6 +377,7 @@ void module_handle_event(void) {
         if (n == 0) return;
         buf[n] = '\0';
 
+        if (mesh_cli(buf) || g_terminal) continue;
         char cmd[64];
         if (json_str(buf, "command", cmd, sizeof(cmd))) {
             if (!browse_command(cmd, buf)) handle_command(cmd, buf);
@@ -380,6 +388,7 @@ void module_handle_event(void) {
 }
 
 void module_destroy(void) {
+    if (g_terminal) return;
     save_state();
     hal_log(1, "[mesh] destroy", 14);
 }

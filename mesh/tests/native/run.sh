@@ -14,7 +14,7 @@ ZXDB_ROOT="${TMPDIR:-/tmp}/mesh_native_db"
 rm -rf "$ZXDB_ROOT"
 export ZXDB_ROOT
 ${CC:-cc} -O0 -g -I"$SRC" -I"$SRC/../hal" -I"$SRC/../alerts" -I"$SDK" -Wno-attributes \
-  "$HERE/test_mesh.c" "$HERE/hal_mock.c" "$SDK/hal_db_zx.c" "$SRC/main.c" "$SRC/browse.c" \
+  "$HERE/test_mesh.c" "$HERE/hal_mock.c" "$SDK/hal_db_zx.c" "$SRC/main.c" "$SRC/browse.c" "$SRC/cli.c" \
   "$SDK/wapp_stations.c" "$SRC/../alerts/util.c" \
   -o "${TMPDIR:-/tmp}/mesh_cttest"
 exec "${TMPDIR:-/tmp}/mesh_cttest"

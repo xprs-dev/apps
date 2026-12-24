@@ -409,3 +409,23 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
 /* No lang files in the native tests: every wtr() says its English. */
 uint32_t hal_i18n_get(const char *key, uint32_t key_len, char *out, uint32_t out_cap)
 { (void)key; (void)key_len; (void)out; (void)out_cap; return 0; }
+
+/* ── one station's facts and what an address is (mesh/cli.c) ──────────── */
+int32_t hal_xprs_station(const char *call, uint32_t cl, char *out, uint32_t cap) {
+    char c[24] = "";
+    memcpy(c, call, cl < 23 ? cl : 23);
+    const char *s = !strcmp(c, "X3PTZM")
+        ? "{\"call\":\"X3PTZM\",\"kind\":\"station\",\"pos\":\"49.7\u2588\u2588,8.6\u2588\u2588\",\"acc\":10000,\"fw\":\"1.2.3\","
+          "\"serve\":[\"archive\",\"relay\"],\"hears\":[\"X1NEAR\",\"X3DEEP\"],\"uptime\":\"26h\"}" : "";
+    uint32_t n = (uint32_t)strlen(s);
+    if (n > cap) return -(int32_t)n;
+    memcpy(out, s, n);
+    return (int32_t)n;
+}
+int32_t hal_xprs_kind(const char *a, uint32_t n, char *out, uint32_t cap) {
+    const char *k = n > 1 && a[0] == 'X' ? a[1] == '1' ? "user" : a[1] == '2' ? "bot" : a[1] == '5' ? "closed" : "station" : "station";
+    uint32_t l = (uint32_t)strlen(k);
+    if (l > cap) return 0;
+    memcpy(out, k, l);
+    return (int32_t)l;
+}
