@@ -955,12 +955,14 @@ knows no command of any wapp.
 |---|---|
 | `name`, `tip` | the word typed, and its line in `help` |
 | `room` | only inside a conversation |
-| `says` | says something to others: held to the pace of the station |
+| `says` | says something to others: held to the pace of the station. `true`, or the form (a regular expression) of a line that does, when the command alone only opens something |
 | `plain` | carries words only, as a correction does (XPRS.md 7.8.1): no summary of a link is added |
 | `words` | gets what is written in a conversation, line by line; it is not listed |
 | `at` | names a moment first (`like 13:23:59`); then it needs no `/` in a room |
 | `confirm`, `confirm-label` | asks `[y/N]` first |
-| `form` | the form (a regular expression) that makes a line this command wherever people write, in any wapp: `msg` |
+| `form` | the form (a regular expression) that makes a line this command wherever people write, in any wapp: `message` |
+| `short` | another word for it (`msg`), which works the same and is not listed |
+| `anywhere` | an act useful from every folder (`message`, `post`): `help` lists it there too |
 | `reads` | reads what the station keeps: the newest is written there first |
 | `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |
 | `intro` | shown once when somebody enters the wapp |

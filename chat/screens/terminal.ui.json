@@ -15,14 +15,16 @@
   },
   {
     "$": "command",
-    "name": "msg",
+    "name": "message",
+    "short": "msg",
+    "anywhere": true,
     "tip": "@cli.msg",
-    "says": true,
+    "says": "\\S\\s+\\S",
     "plain": true,
     "intro": true,
     "form": ".*",
     "start": "@cli.msg_start",
-    "start_as": "msg CALLSIGN hello"
+    "start_as": "message CALLSIGN"
   },
   {
     "$": "command",
@@ -79,6 +81,7 @@
   {
     "$": "command",
     "name": "open",
+    "anywhere": true,
     "tip": "@cli.open",
     "intro": true,
     "form": "^(#\\S+|[xX]\\d[A-Za-z0-9]{2,8})$",

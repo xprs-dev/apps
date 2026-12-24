@@ -1086,8 +1086,8 @@ static int said(const char *room, const char *text, int32_t rc) {
 /* A message to a person is receipted (13.7): its ticks follow its id. */
 static int room_receipted(const char *room) { return xprs_is_station(room) && !xgroup_is(room); }
 
-void send_message(const char *id, const char *text, const char *parent) {
-  if (!id[0] || !text[0] || !room_renderable(id)) return;
+int send_message(const char *id, const char *text, const char *parent) {
+  if (!id[0] || !text[0] || !room_renderable(id)) return 0;
 
   /* 9.2.1: a message with ((...)) spans is aired obfuscated. The core builds
    * the bars and the `xr:` blob (it needs a passphrase); the wapp only asks for
@@ -1107,12 +1107,12 @@ void send_message(const char *id, const char *text, const char *parent) {
     jesc(pm, sizeof(pm), wtr("prompt.passphrase_hint", "passphrase"));
     s_cat(pm, "\",\"max\":64}}", sizeof(pm));
     hal_msg_send(pm, s_len(pm));
-    return;
+    return 0;
   }
 
   char mid[8];
   int32_t rc = say(id, text, parent, 0, 0, 0, 0, room_want(id), mid);
-  if (!said(id, text, rc)) return;
+  if (!said(id, text, rc)) return 0;
   if (rc == 4 && mid[0] && xgroup_is(id) && !xgroup_may_post(id + 1) &&
       !xgroup_invited(id + 1)) {
     /* No key because we are not in the group (its record has not arrived,
@@ -1121,7 +1121,7 @@ void send_message(const char *id, const char *text, const char *parent) {
     char nid[8] = "";
     say(id, "", "", 0, 0, mid, 0, 0u, nid);
     group_refused(id, text);
-    return;
+    return 0;
   }
   if (rc == 4 && mid[0]) {
     /* No key yet: the words wait in the core's outbox and leave sealed when
@@ -1132,12 +1132,13 @@ void send_message(const char *id, const char *text, const char *parent) {
       sysnote(id, wtr("msg.group_key_wait", "This group's key has not reached this device yet. Your message waits and is sent sealed as soon as it arrives."));
     else
       key_wait_offer(id);
-    return;
+    return 2;
   }
   int rec = room_receipted(id) && mid[0];
   if (rec) room_tx_note(mid, id);
   admit(id, mid, "out", g_call, text, parent, "", "verified", rc == 1, 0,
         rec ? mid : "", rec ? "sent" : "", 0, 0, "");
+  return 1;
 }
 
 /* A heart, or taking it back (7.5): a reaction on [mid], wherever it is. */

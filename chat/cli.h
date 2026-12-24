@@ -10,7 +10,8 @@
 int chat_cli(const char *msg);
 
 /* Shared with main.c: the acts behind the buttons. */
-void send_message(const char *id, const char *text, const char *parent);
+/* 0 not sent (or asked about first), 1 sent, 2 waits for their key. */
+int send_message(const char *id, const char *text, const char *parent);
 void like_message(const char *id, const char *mid, int unlike);
 void edit_message(const char *id, const char *orig, const char *text_in);
 void unsend_message(const char *id, const char *orig);

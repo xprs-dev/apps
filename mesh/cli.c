@@ -2,8 +2,8 @@
  * mesh/cli.c: the network in a terminal, from near to far.
  *
  *   /mesh                          a folder for each distance that has stations
- *   /mesh/local-network            the stations at that distance, newest first
- *   /mesh/local-network/X3ABCD     what is known of one, a line each
+ *   /mesh/nearby                   the stations at that distance, newest first
+ *   /mesh/nearby/X3ABCD            what is known of one, a line each
  *   .../X3ABCD/hears               the stations it says it hears, and so on
  *
  * Read when asked, kept two seconds (one `cd` looks at every folder on its
@@ -18,16 +18,15 @@
 #include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_cli.h"
 
-enum { NEAR_BLE, NEAR_LAN, NEAR_RADIO, NEAR_RELAYED, NEAR_INTERNET, NEAR_EARLIER, NEARS };
+enum { NEAR_HERE, NEAR_RADIO, NEAR_RELAYED, NEAR_INTERNET, NEAR_EARLIER, NEARS };
 static const char *const NAME[NEARS] = {
-    "bluetooth", "local-network", "radio", "relayed", "internet", "earlier"
+    "nearby", "radio", "relayed", "internet", "earlier"
 };
 
 static const char *near_says(int g)
 {
     switch (g) {
-    case NEAR_BLE: return wtr("cli.near.ble", "heard directly over Bluetooth");
-    case NEAR_LAN: return wtr("cli.near.lan", "heard directly on the local network");
+    case NEAR_HERE: return wtr("cli.near.here", "heard directly over Bluetooth or the local network");
     case NEAR_RADIO: return wtr("cli.near.radio", "heard directly over long range radio");
     case NEAR_RELAYED: return wtr("cli.near.relayed", "heard through another station");
     case NEAR_INTERNET: return wtr("cli.near.internet", "reached through the internet");
@@ -100,7 +99,7 @@ static int near_of(const char *row, const char *how)
     al_json(row, "reach", reach, sizeof reach);
     if (al_eq(reach, "regional")) return NEAR_RADIO;
     if (!al_eq(reach, "local")) return NEAR_INTERNET;
-    return has(how, "Bluetooth") ? NEAR_BLE : NEAR_LAN;
+    return NEAR_HERE;
 }
 
 /* Everybody present, then who announced themselves today; newest first. */
@@ -200,7 +199,7 @@ static void ls_top(void)
         char many[40];
         int n = 0;
         for (int i = 0; i < g_nodes; i++) n += g_node[i].near == g;
-        if (!n) continue;
+        if (!n && g != NEAR_HERE) continue;   /* who is near is always asked */
         how_many(many, sizeof many, n);
         cli_ls_add(NAME[g], 1, many, "", near_says(g));
     }
@@ -400,7 +399,7 @@ static int known(const char *call, const char *by)
     return node_of(call) || named(call, v, sizeof v);
 }
 
-/* bluetooth/X3AAAA/hears/X3BBBB: step by step, so a folder nobody was shown
+/* nearby/X3AAAA/hears/X3BBBB: step by step, so a folder nobody was shown
  * does not exist. */
 static void ls(const char *path)
 {

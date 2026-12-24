@@ -197,20 +197,25 @@ static void first_word(const char *args, char *out, unsigned m, const char **res
   *rest = args;
 }
 
-/* `msg CALLSIGN hello`: into the conversation with them, and the words said
- * there. Without words the conversation alone. */
-static void message_one(const char *args) {
+/* `message CALLSIGN hello`, from anywhere: the words go to them and the person
+ * stays where they are. Without words: into the conversation. */
+static void message_one(const char *room, const char *args) {
   char who[64], id[48]; const char *words;
   first_word(args, who, sizeof(who), &words);
-  if (!who[0]) { cli_print(wtr("cli.msg_what", "Type a callsign and your message. Example: msg CALLSIGN hello")); return; }
+  if (!who[0]) { cli_print(wtr("cli.msg_what", "Type a callsign and your message. Example: message CALLSIGN hello")); return; }
   if (who[0] != '#' && !callsign(who)) { cli_print(wtr("cli.msg_call", "Please use a callsign. Type find and a name to see the callsigns of people with that name.")); return; }
   if (!find_target(who, id, sizeof(id))) return;
   if (id[0] == '#' || (id[0] == 'X' && id[1] == '5')) {
     cli_print(wtr("cli.msg_group", "That is a group. Type open and its name to write there.")); return;
   }
   if (is_self_call(id)) { cli_print(wtr("cli.msg_self", "That is you.")); return; }
-  open_target(id);
-  if (words[0]) send_message(id, words, "");
+  if (!words[0]) { open_target(id); return; }
+  int sent = send_message(id, words, "");
+  if (sent == 2) { cli_print(wtr("cli.waits", "The key of this person is not known yet. Your message waits and is sent as soon as the key arrives.")); return; }
+  if (!sent || s_eq(room, id)) return;   /* in it already: it is on the screen */
+  char l[200]; s_cpy(l, wtr("cli.sent", "Sent to "), sizeof(l)); s_cat(l, id, sizeof(l));
+  s_cat(l, wtr("cli.sent_see", ". To see the conversation type message "), sizeof(l)); s_cat(l, id, sizeof(l));
+  cli_print(l);
 }
 
 static void tab(const cli_t *c) {
@@ -225,7 +230,7 @@ static void tab(const cli_t *c) {
   }
   else if (s_eq(c->name, "say")) cli_offer_people(c->room, c->args);
   else if (s_eq(c->name, "open") || s_eq(c->name, "find")) { offer_named(c->args); offer_groups(c->args); }
-  else if (s_eq(c->name, "msg") && !s_has_space(c->args)) offer_named(c->args);
+  else if (s_eq(c->name, "message") && !s_has_space(c->args)) offer_named(c->args);
   else if (s_eq(c->name, "groups")) {
     static const char *const by[] = {"active", "members", "growing"};
     for (int i = 0; i < 3; i++) if (cli__pre(by[i], c->args)) cli_tab_add(by[i], "", "");
@@ -258,7 +263,7 @@ static void run(const cli_t *c) {
   }
   else if (s_eq(c->name, "find")) find_named(c->args);
   else if (s_eq(c->name, "groups")) groups_shown(c->args);
-  else if (s_eq(c->name, "msg")) message_one(c->args);
+  else if (s_eq(c->name, "message")) message_one(c->room, c->args);
   else if (s_eq(c->name, "open")) {
     char t[80], id[48]; const char *rest;
     if (c->args[0] == '"' || c->args[0] == '\'') first_word(c->args, t, sizeof(t), &rest);
