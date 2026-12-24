@@ -293,6 +293,39 @@ int main(void) {
         check(cap_contains("host:toggle") && cap_contains("host:gallery") && cap_contains("host:music") &&
               cap_contains("host:library") && !cap_contains("\"id\":\"profile\""),
               "its page has the switch and the three things to share, not a profile row");
+        check(cap_contains("\"id\":\"host:place\"") && cap_contains("Not on the map") &&
+              cap_contains("No position yet") &&
+              cap_contains("\"field\":\"place_settings__hidden\",\"value\":false"),
+              "with no place known it says why it is not on the map, and offers the settings");
+        {
+            extern const char *g_host_place;
+            const char *was = g_host_place;
+            g_host_place = ",\"place\":\"off\"";
+            cap_clear();
+            event_push("core.station"); module_handle_event();
+            check(cap_contains("Position sharing is off"), "sharing switched off is said as that");
+            g_host_place = ",\"place\":\"gps\",\"place_pos\":\"40.25000,-8.35000\",\"place_half\":5566,"
+                           "\"place_acc\":10000,\"place_ts\":1700000000";
+            cap_clear();
+            event_push("core.station"); module_handle_event();
+            check(cap_contains("On the map, within") && cap_contains("Position from "),
+                  "with a place the page says how near and how old");
+            cap_clear();
+            inbox_set("{\"command\":\"s_offers_tap\",\"fields\":{\"s_offers_id\":\"host:place\"}}");
+            module_handle_event();
+            check(cap_contains("ui.screen.close") &&
+                  cap_contains("\"type\":\"ui.map.locate\",\"lat\":40.25000,\"lon\":-8.35000") &&
+                  cap_contains("\"id\":\"pl:X1MINE\""), "a tap shows this phone on the map");
+            cap_clear();
+            inbox_set("{\"command\":\"ready\"}"); module_handle_event();
+            check(cap_contains("\"type\":\"ui.map.marker\",\"id\":\"pl:X1MINE\",\"lat\":40.25000,\"lon\":-8.35000") &&
+                  cap_contains("This phone") && cap_contains("\"On the map\""),
+                  "this phone has its own marker, where everyone else sees it");
+            g_host_place = was;
+            cap_clear();
+            inbox_set("{\"command\":\"stations_tap\",\"fields\":{\"stations_id\":\"X1MINE\"}}");
+            module_handle_event();
+        }
         check(cap_contains("\"here\":true"), "and no route to itself");
         inbox_set("{\"command\":\"s_offers_tap\",\"fields\":{\"s_offers_id\":\"host:toggle\"}}");
         module_handle_event();

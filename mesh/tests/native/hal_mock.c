@@ -10,6 +10,9 @@
 #include <stdio.h>
 #include "wapp_xprs.h"
 
+/* What the host answer says of this phone's place, appended to it. */
+const char *g_host_place = ",\"place\":\"none\"";
+
 /* ── outbox capture (hal_msg_send) ─────────────────────────────────────── */
 #define CAP_MAX 4096
 static char *g_cap[CAP_MAX];
@@ -203,8 +206,10 @@ int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap)
     }
     if (strstr(r, "\"get\":\"host\"")) {
         g_station_reqn--;                 /* asked on every draw: not a request the checks count */
-        a = g_host_serving ? "{\"call\":\"X1MINE\",\"serving\":true,\"share\":{\"busy\":false,\"done\":0,\"total\":0,\"failed\":0}}"
-                           : "{\"call\":\"X1MINE\",\"serving\":false,\"share\":{\"busy\":false,\"done\":0,\"total\":0,\"failed\":0}}";
+        static char host[400];
+        snprintf(host, sizeof host, "{\"call\":\"X1MINE\",\"serving\":%s,\"share\":{\"busy\":false,\"done\":0,\"total\":0,\"failed\":0}%s}",
+                 g_host_serving ? "true" : "false", g_host_place);
+        a = host;
     } else if (strstr(r, "\"get\":\"list\"")) {
         if (strstr(r, "\"scope\":\"all\"") && strstr(r, "\"offset\":0"))
             a = "{\"counts\":{\"local\":2,\"regional\":0,\"global\":1,\"all\":3},\"scope\":\"all\",\"total\":3,\"offset\":0,"

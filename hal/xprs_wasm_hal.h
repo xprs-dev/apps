@@ -1561,7 +1561,14 @@ int32_t hal_xprs_stations(char *out, uint32_t out_cap);
  * same two numbers): `{online, day, offset, rows:[{call,ts,online?}]}`, 200
  * rows a page, newest first. Online ones are in `day` too.
  * `{"get":"host"}` (no `call`): this device as a station:
- * `{call, station, serving, share:{busy, done, total, failed}}`. Its own callsign is
+ * `{call, station, serving, share:{busy, done, total, failed}, place, ...}`.
+ * `place` is where its place on the map comes from: `off` (not shared),
+ * `none` (shared, nothing known yet), `gps` or `fixed`; with a place,
+ * `place_pos` is the middle of the square everyone reads ("lat,lon"),
+ * `place_half` that square's half-width in metres, `place_acc` the range
+ * stated and `place_ts` when the fix was taken (epoch s, absent for a typed
+ * position). A wapp draws the device on its own map from these: the station
+ * table never holds the own callsign. Its own callsign is
  * browsed like any other; `hal_xprs_set_pref("hostStation=1|0")` says
  * whether visitors are answered, and the host message
  * `{"type":"station.share","kind":"gallery"|"music"|"library"}` lets the

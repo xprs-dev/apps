@@ -123,6 +123,12 @@ static const char *kind_name(const char *k)
  * which hal_station_read lists with their bearers. */
 static void read_host(void);
 static char g_me[16];
+/* This phone's own place (the core's word, read with "host"): `off`, `none`,
+ * `gps` or `fixed`; with a place, the middle of the square everyone reads,
+ * that square's half-width in metres and when the fix was taken. */
+static char g_place[8], g_ppos[40];
+static long g_phalf;
+static unsigned long long g_pts;
 static int g_serving;
 static wst_filter_t g_f;
 static int g_shown = 50;
@@ -322,6 +328,7 @@ static void push_list(void)
                                 : " \\u00b7 what you share, and with whom", sizeof g_out);
         al_cat(g_out, "\",\"tags\":[\"", sizeof g_out);
         al_cat(g_out, g_serving ? "Sharing" : "Private", sizeof g_out);
+        al_cat(g_out, g_ppos[0] ? "\",\"On the map" : "\",\"Not on the map", sizeof g_out);
         al_cat(g_out, "\"]}", sizeof g_out);
     }
     /* The rest under how each is reached now, a section each that folds
@@ -454,6 +461,52 @@ void browse_viewport(const char *msg)
     hal_kv_set("view", 4, g_left, al_len(g_left));
 }
 
+/* "Within 10 km", from the half-width of the square a place names. */
+static void within_text(char *out, unsigned cap)
+{
+    char sq[24];
+    out[0] = 0;
+    if (!g_phalf) return;
+    wst_dist_text(g_phalf * 2, sq, sizeof sq);
+    al_cpy(out, "Within ", cap);
+    al_cat(out, sq, cap);
+}
+
+/* This phone on its own map, where everyone else sees it: the station table
+ * leaves the own callsign out (nobody hears themselves), so its owner looked
+ * for it on the map and found nothing (2026-12-24). Drawn while no search or
+ * chip narrows the map to something it is not. */
+static void draw_me(void)
+{
+    if (!g_me[0] || !g_ppos[0] || g_f.q[0] || g_f.ntags) return;
+    if (g_f.kind[0] && !al_eq(g_f.kind, "person")) return;
+    char lat[24], m[420], w[40];
+    unsigned i = 0;
+    while (g_ppos[i] && g_ppos[i] != ',' && i + 1 < sizeof lat) { lat[i] = g_ppos[i]; i++; }
+    lat[i] = 0;
+    if (g_ppos[i] != ',') return;
+    al_cpy(m, "{\"type\":\"ui.map.marker\",\"id\":\"pl:", sizeof m);
+    al_cat(m, g_me, sizeof m);
+    al_cat(m, "\",\"lat\":", sizeof m);
+    al_cat(m, lat, sizeof m);
+    al_cat(m, ",\"lon\":", sizeof m);
+    al_cat(m, g_ppos + i + 1, sizeof m);
+    al_cat(m, ",\"label\":\"", sizeof m);
+    al_cat(m, g_me, sizeof m);
+    al_cat(m, "\",\"color\":\"#ffa86a\",\"detail\":\"This phone", sizeof m);
+    within_text(w, sizeof w);
+    if (w[0]) { al_cat(m, "\\n", sizeof m); al_cat(m, w, sizeof m); }
+    if (g_pts) {
+        char ago[24];
+        wst_ago(ago, sizeof ago, g_pts, hal_time_epoch());
+        al_cat(m, "\\nPosition from ", sizeof m);
+        al_cat(m, ago, sizeof m);
+    }
+    al_cat(m, "\",\"kind\":\"person\",\"tags\":[\"This phone\"],\"filled\":true,\"coords\":false", sizeof m);
+    al_cat(m, ",\"actions\":[{\"id\":\"visit\",\"label\":\"Open\"}]}", sizeof m);
+    say(m);
+}
+
 /* The map: the markers anew (the SDK's), and the first time where it was
  * left, else where this phone says it is, else the whole world. */
 static void push_map(void)
@@ -462,6 +515,8 @@ static void push_map(void)
     say("{\"type\":\"ui.map.markers.clear\"}");
     read_mine();
     wst_draw_f(&g_f);                /* the search and chips apply to the map too */
+    read_host();
+    draw_me();
     wst_status();
     if (g_fitted) return;
     g_fitted = 1;
@@ -485,10 +540,13 @@ static void push_map(void)
         }
     }
     char p[96], pos[48];
-    int n = hal_xprs_position(p, sizeof p - 1);
-    if (n > 0) {
-        p[n] = 0;
-        if (al_json(p, "pos", pos, sizeof pos) && wst_pos_ok(pos)) {
+    int n = g_ppos[0] ? 0 : hal_xprs_position(p, sizeof p - 1);
+    /* The middle of the square this phone says it is in, when the core
+     * gave it; else the square's readable digits. */
+    if (g_ppos[0]) al_cpy(pos, g_ppos, sizeof pos);
+    if (n > 0 || g_ppos[0]) {
+        if (n > 0) p[n] = 0;
+        if (g_ppos[0] || (al_json(p, "pos", pos, sizeof pos) && wst_pos_ok(pos))) {
             char m[160] = "{\"type\":\"ui.map.viewport\",\"lat\":";
             unsigned i = 0;
             char lat[24];
@@ -581,6 +639,13 @@ static void read_host(void)
     al_cpy(g_req, "{\"get\":\"host\"}", sizeof g_req);
     if (!sread()) return;
     al_json(g_in, "call", g_me, sizeof g_me);
+    /* Where this phone says it is, as the core shows it to its owner. */
+    g_place[0] = g_ppos[0] = 0;
+    al_json(g_in, "place", g_place, sizeof g_place);
+    al_json(g_in, "place_pos", g_ppos, sizeof g_ppos);
+    if (!wst_pos_ok(g_ppos)) g_ppos[0] = 0;
+    g_phalf = (long)num(g_in, "place_half");
+    g_pts = num(g_in, "place_ts");
     g_serving = al_json(g_in, "serving", v, sizeof v) && al_eq(v, "true");
     g_share_busy = al_json(g_in, "busy", v, sizeof v) && al_eq(v, "true");
     g_share_done = num(g_in, "done");
@@ -649,6 +714,8 @@ static void push_station(void)
 {
     read_host();
     int me = is_me();
+    say(me ? "{\"type\":\"ui.field.set\",\"field\":\"place_settings__hidden\",\"value\":false}"
+           : "{\"type\":\"ui.field.set\",\"field\":\"place_settings__hidden\",\"value\":true}");
     /* A share that just ended changed what this phone offers: read it anew. */
     if (me && g_was_busy && !g_share_busy) {
         req_call("forget");
@@ -683,6 +750,31 @@ static void push_station(void)
                 g_serving ? "Others can browse this phone" : "Nobody can browse this phone",
                 g_serving ? "Public rooms for everybody, private ones for their members. Tap to stop."
                           : "Tap to let others see what you share below.");
+        al_cat(g_out, ",", sizeof g_out);
+        {
+            /* Where it is on the map, or why it is not. */
+            char t[64], sub[160];
+            if (g_ppos[0]) {
+                char w[40];
+                within_text(w, sizeof w);
+                al_cpy(t, "On the map", sizeof t);
+                if (w[0]) { w[0] = 'w'; al_cat(t, ", ", sizeof t); al_cat(t, w, sizeof t); }
+                if (g_pts) {
+                    char ago[24];
+                    wst_ago(ago, sizeof ago, g_pts, hal_time_epoch());
+                    al_cpy(sub, "Position from ", sizeof sub);
+                    al_cat(sub, ago, sizeof sub);
+                    al_cat(sub, ". Tap to show it.", sizeof sub);
+                } else al_cpy(sub, "The position set in Settings. Tap to show it.", sizeof sub);
+                one_row("host:place", "my_location", t, sub);
+            } else if (al_eq(g_place, "off")) {
+                one_row("host:place", "location_off", "Not on the map",
+                        "Position sharing is off. Turn it on in Location settings below.");
+            } else {
+                one_row("host:place", "location_searching", "Not on the map",
+                        "No position yet. Check that location is switched on and allowed for XPRS, then open Location settings below.");
+            }
+        }
         al_cat(g_out, ",", sizeof g_out);
         if (g_share_busy) {
             char sub[64] = "";
@@ -1172,6 +1264,14 @@ int browse_command(const char *cmd, const char *full)
             const char *kv = g_serving ? "hostStation=0" : "hostStation=1";
             hal_xprs_set_pref(kv, al_len(kv));
             return 1;                    /* core.station redraws when it is done */
+        }
+        if (al_eq(id, "host:place")) {
+            if (!g_ppos[0]) return 1;
+            /* Back to the map: the panel closes, the map goes there. */
+            g_view = V_LIST;
+            say("{\"type\":\"ui.screen.close\"}");
+            locate(g_ppos, g_phalf ? g_phalf : 1, g_me);
+            return 1;
         }
         if (al_starts(id, "host:")) {
             if (al_eq(id, "host:busy")) return 1;
