@@ -3423,6 +3423,12 @@ void module_handle_event(void) {
     char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
     if (id[0]) { room_archive(id, 0); notify("info", wtr("msg.unarchived", "Chat unarchived")); }
   }
+  /* "Mark all as read" on a row's menu: the room and its folders. */
+  else if (s_eq(cmd, "rooms_markread")) {
+    char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));
+    if (id[0] == '#') upcase(id);
+    if (id[0]) room_mark_read(id);
+  }
   /* The notifications switch of a room, from its row menu or its header. */
   else if (s_eq(cmd, "rooms_notify")) {
     char id[48] = ""; cmd_field(buf, "convo", id, sizeof(id));

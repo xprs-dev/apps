@@ -2313,6 +2313,43 @@ void room_archive(const char *id, int on) {
   room_archived_publish();
 }
 
+/* "Mark all as read" on a row of the list: the room, and what belongs to it
+ * (its folders, a room folded into it), reads as seen without opening any.
+ * Only rooms holding unread are read, as for the launcher's count. A 1:1
+ * owes its read receipts as if it had been opened. Returns how many rooms
+ * had something unread. */
+int room_mark_read(const char *id) {
+  if (g_idx < 0 || !room_known(id)) return 0;
+  static char rows[32768];
+  int done = 0;
+  if (db_query(g_idx, "SELECT id,parent FROM rooms "
+                      "WHERE unread>0 AND closed=0 AND archived=0 LIMIT 200",
+               0, rows, sizeof(rows)) > 0) {
+    const char *cur = rows; char row[200];
+    while (next_object(&cur, row, sizeof(row))) {
+      char kid[48] = "", up[48] = "";
+      jstr(row, "id", kid, sizeof(kid));
+      if (!kid[0]) continue;
+      if (!s_eq(kid, id)) {
+        room_tree(kid, up, sizeof(up));
+        if (!up[0]) room_fold_into(kid, up, sizeof(up));
+        if (!up[0]) jstr(row, "parent", up, sizeof(up));
+        if (!s_eq(up, id)) continue;
+      }
+      pj_t p; pj_init(&p); pj_str(&p, kid);
+      db_exec(g_idx, "UPDATE rooms SET unread=0 WHERE id=?", pj_done(&p));
+      if (room_renderable(kid)) {
+        if (kid[0] != '#') { int h = room_handle(kid); if (h >= 0) room_flush_reads(h); }
+        if (!s_eq(g_open, kid)) room_marks_end(kid);
+      }
+      emit_upsert(kid, 0, 0);
+      done++;
+    }
+  }
+  if (done) unread_publish();
+  return done;
+}
+
 /* Turn a room's notifications on or off. Returns the new state, -1 for an
  * unknown room. Off also takes the room out of the launcher badge. */
 void room_restate(const char *id) {

@@ -145,6 +145,7 @@ void room_status(const char *rid, const char *state);
 void room_close(const char *id);
 /* The person archived [id] (on=1) or brought it back (on=0). */
 void room_archive(const char *id, int on);
+int room_mark_read(const char *id);
 /* A room's notifications switch: 1 when a new message here notifies and
  * counts in the launcher badge (default: every room but the Global one). */
 int  room_notifies(const char *id);

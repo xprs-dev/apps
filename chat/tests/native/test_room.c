@@ -3272,6 +3272,49 @@ TEST(a_silenced_group_is_silent_with_its_folders) {
   CHECK(room_notifies("#X5FAMY") && room_notifies("#X5TRVL"));
 }
 
+/* "Mark all as read" on a row of the list: the group and its folders read
+ * as seen without being opened, another group keeps what waits in it, and
+ * the launcher's count follows. */
+static const char *last_with(const char *a, const char *b) {
+  for (int i = cap_n() - 1; i >= 0; i--)
+    if (strstr(cap_nth(i), a) && strstr(cap_nth(i), b)) return cap_nth(i);
+  return 0;
+}
+static int unread_said(void) {
+  const char *u = last_with("\"type\":\"unread\"", "\"count\":");
+  return u ? atoi(strstr(u, "\"count\":") + 8) : -1;
+}
+TEST(mark_all_as_read_clears_a_group_and_its_folders_only) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5FAMY\",\"nick\":\"Family\",\"role\":\"member\"},"
+                  " {\"call\":\"X5TRVL\",\"nick\":\"Travel\",\"role\":\"none\",\"parent\":\"X5FAMY\"},"
+                  " {\"call\":\"X5WORK\",\"nick\":\"Work\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}");
+  module_handle_event();
+  group_packet("X1BEA", "mr0001", "X5FAMY", "words in the group");
+  group_packet("X1BEA", "mr0002", "X5TRVL", "words in its folder");
+  group_packet("X1BEA", "mr0003", "X5TRVL", "more in its folder");
+  group_packet("X1BEA", "mr0004", "X5WORK", "words somewhere else");
+  int before = unread_said();
+  CHECK(before >= 4);
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_markread\",\"rooms_convo\":\"#X5FAMY\"}");
+  module_handle_event();
+  { const char *u = last_with("ui.convo.upsert", "\"id\":\"#X5FAMY\""); CHECK(u && strstr(u, "\"unread\":0")); }
+  { const char *u = last_with("ui.convo.upsert", "\"id\":\"#X5TRVL\""); CHECK(u && strstr(u, "\"unread\":0")); }
+  CHECK(!last_with("ui.convo.upsert", "\"id\":\"#X5WORK\""));       /* untouched */
+  CHECK(unread_said() == 1);             /* only what waits somewhere else */
+  /* Nothing waits there any more: a second time says nothing. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_markread\",\"rooms_convo\":\"#X5FAMY\"}");
+  module_handle_event();
+  CHECK(cap_count("ui.convo.upsert") == 0);
+  /* The next words count from one again. */
+  cap_clear();
+  group_packet("X1BEA", "mr0005", "X5TRVL", "after the reading");
+  { const char *u = last_with("ui.convo.upsert", "\"id\":\"#X5TRVL\""); CHECK(u && strstr(u, "\"unread\":1")); }
+}
+
 TEST(a_heart_that_came_before_its_message_shows_when_the_message_lands) {
   fresh();
   member_of("X5ROOM");
@@ -4596,6 +4639,7 @@ int main(void) {
   run_a_folder_names_its_group_and_an_invitation_says_so();
   run_a_folder_belongs_to_the_people_of_its_group();
   run_a_silenced_group_is_silent_with_its_folders();
+  run_mark_all_as_read_clears_a_group_and_its_folders_only();
   run_a_heart_that_came_before_its_message_shows_when_the_message_lands();
   run_joining_an_open_group_follows_it_and_deleting_it_lets_go();
   run_a_reply_in_an_open_group_names_its_parent_in_r_and_keeps_every_word();
