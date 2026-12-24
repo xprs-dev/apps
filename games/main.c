@@ -1,0 +1,268 @@
+/*
+ * Games -- text games played by choosing numbered lines, written in Storycraft
+ * (story.h, docs/storycraft.md). One program for the terminal and the phone:
+ * a line comes in (`play cinder`, `2`, `look`), lines of text go out.
+ *
+ * The wapp keeps one character per game in its own storage. It says nothing
+ * to anybody: no packet leaves it.
+ */
+#include "../hal/xprs_wasm_hal.h"
+#include "../sdk/wapp_i18n.h"
+#include "../sdk/wapp_cli.h"
+#include "story.h"
+#include "stories.h"
+
+static int g_cur = -1;      /* the story that is loaded, or none */
+static int g_term;          /* 1 in a terminal, 0 on a screen */
+
+const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
+
+/* ---- out ---- */
+
+static void out(const char *line) {
+  if (g_term) { cli_print(line); return; }
+  static char m[1400];
+  m[0] = 0;
+  cli__cat(m, sizeof m, "{\"type\":\"ui.log.append\",\"field\":\"game_log\",\"line\":\"");
+  cli__esc(m, sizeof m - 4, line);
+  cli__cat(m, sizeof m, "\"}");
+  hal_msg_send(m, cli__len(m));
+}
+
+static unsigned rnd(unsigned n) {
+  unsigned char b[4] = {0, 0, 0, 0};
+  hal_crypto_random((char *)b, 4);
+  unsigned v = (unsigned)b[0] | ((unsigned)b[1] << 8) | ((unsigned)b[2] << 16) | ((unsigned)b[3] << 24);
+  return n ? v % n : 0;
+}
+
+/* The day as the person's clock has it: a new one begins at their midnight. */
+static long long today(void) {
+  long long s = (long long)hal_time_epoch() + (long long)hal_time_utc_offset() * 60;
+  return s / 86400;
+}
+
+/* ---- keeping ---- */
+
+static char g_save[6000];
+
+static void key_of(char *k, unsigned cap, int i) {
+  k[0] = 0;
+  cli__cat(k, cap, "save.");
+  cli__cat(k, cap, g_stories[i].id);
+}
+static int saved(int i) {
+  char k[64];
+  key_of(k, sizeof k, i);
+  char first[8];
+  return hal_kv_get(k, cli__len(k), first, sizeof first) > 0;
+}
+static void keep(void) {
+  char k[64];
+  if (g_cur < 0) return;
+  key_of(k, sizeof k, g_cur);
+  if (story_over()) { hal_kv_delete(k, cli__len(k)); return; }
+  int n = story_save(g_save, sizeof g_save);
+  if (n > 0) hal_kv_set(k, cli__len(k), g_save, (uint32_t)n);
+}
+
+/* ---- the commands ---- */
+
+/* The game [name] names: its whole name, or the only one that begins so. */
+static int which(const char *name) {
+  int found = -1, n = 0;
+  for (int i = 0; i < STORIES; i++) {
+    if (cli__eq(g_stories[i].id, name)) return i;
+    if (name[0] && cli__pre(g_stories[i].id, name)) { found = i; n++; }
+  }
+  if (!name[0] && STORIES == 1) return 0;
+  return n == 1 ? found : -1;
+}
+
+static int load(int i) {
+  if (g_cur == i) return 1;
+  g_cur = -1;
+  int bad = story_load(g_stories[i].text);
+  if (bad) {
+    char t[240] = "";
+    cli__cat(t, sizeof t, wtr("cli.broken", "This game cannot be read"));
+    cli__cat(t, sizeof t, ": ");
+    cli__cat(t, sizeof t, story_error());
+    out(t);
+    return 0;
+  }
+  char me[40] = "";
+  uint32_t n = hal_identity(me, sizeof me - 1);
+  me[n < sizeof me ? n : sizeof me - 1] = 0;
+  story_io(out, rnd, me);
+  g_cur = i;
+  return 1;
+}
+
+static void play(const char *name, int anew) {
+  if (!name[0] && STORIES != 1 && g_cur < 0) { out(wtr("cli.which", "Please add the name of a game. Example: play cinder")); return; }
+  int i = name[0] || g_cur < 0 ? which(name) : g_cur;
+  if (i < 0) { out(wtr("cli.unknown", "There is no game with this name. Type ls to see the games.")); return; }
+  if (!load(i)) return;
+  char k[64];
+  key_of(k, sizeof k, i);
+  uint32_t n = anew ? 0 : hal_kv_get(k, cli__len(k), g_save, sizeof g_save - 1);
+  g_save[n < sizeof g_save ? n : 0] = 0;
+  if (!n || !story_restore(g_save)) story_begin();
+  out(story_title());
+  out("");
+  story_day(today());
+  story_look();
+  out("");
+  out(wtr("cli.how", "Type the number of a choice and press Enter. Type look to see this again and stats to see your character."));
+  keep();
+}
+
+static int open_game(void) {
+  if (g_cur >= 0) return 1;
+  out(wtr("cli.first", "No game is open. Type play with the name of a game. Example: play cinder"));
+  return 0;
+}
+
+static void choose(const char *args) {
+  int n = 0;
+  while (*args == ' ') args++;
+  for (int k = 0; k < 3 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
+  if (!open_game()) return;
+  if (story_over()) { out(wtr("cli.again", "The story is over. Type play to begin again.")); return; }
+  story_day(today());
+  if (!story_choose(n)) out(wtr("cli.no_choice", "There is no choice with this number. Type look to see the choices."));
+  keep();
+}
+
+static void run(const char *name, const char *args) {
+  while (*args == ' ') args++;
+  if (cli__eq(name, "play")) play(args, 0);
+  else if (cli__eq(name, "restart")) {
+    if (!args[0] && g_cur < 0 && STORIES != 1) out(wtr("cli.which", "Please add the name of a game. Example: play cinder"));
+    else play(args, 1);
+  }
+  else if (cli__eq(name, "choose")) choose(args);
+  else if (cli__eq(name, "look")) { if (open_game()) { story_day(today()); story_look(); keep(); } }
+  else if (cli__eq(name, "stats")) { if (open_game()) story_stats(); }
+}
+
+/* The games as files of the folder: `ls` shows each with what it is. */
+static void list(const char *path) {
+  if (path[0]) { cli_ls_none(); return; }
+  static char info[400];
+  cli_ls_begin();
+  for (int i = 0; i < STORIES; i++) {
+    int was = g_cur;
+    info[0] = 0;
+    /* Title and About are in the first lines of the script. */
+    const char *t = g_stories[i].text;
+    for (int k = 0; k < 2; k++) {
+      const char *tag = k ? "# About: " : "# Title: ";
+      const char *p = t;
+      while (*p) {
+        unsigned j = 0;
+        while (tag[j] && p[j] == tag[j]) j++;
+        if (!tag[j]) {
+          p += j;
+          unsigned l = cli__len(info);
+          if (k && l) { cli__cat(info, sizeof info, ". "); l += 2; }
+          while (*p && *p != '\n' && l + 1 < sizeof info) info[l++] = *p++;
+          info[l] = 0;
+          break;
+        }
+        while (*p && *p != '\n') p++;
+        if (*p) p++;
+      }
+    }
+    if (saved(i)) {
+      cli__cat(info, sizeof info, " (");
+      cli__cat(info, sizeof info, wtr("cli.going", "in progress"));
+      cli__cat(info, sizeof info, ")");
+    }
+    (void)was;
+    cli_ls_add(g_stories[i].id, 0, wtr("cli.kind", "game"), "", info);
+  }
+  cli_ls_end();
+}
+
+static void tab(const cli_t *c) {
+  cli_tab_begin();
+  if (cli__eq(c->name, "play") || cli__eq(c->name, "restart"))
+    for (int i = 0; i < STORIES; i++)
+      if (cli__pre(g_stories[i].id, c->args)) cli_tab_add(g_stories[i].id, "", "");
+  cli_tab_end();
+}
+
+/* A line typed on the phone's page is a line of the terminal: `play cinder`,
+ * `2`, `look`. */
+static void typed(const char *line) {
+  char name[24];
+  unsigned n = 0;
+  while (*line == ' ') line++;
+  if (*line >= '0' && *line <= '9') { choose(line); return; }
+  while (line[n] && line[n] != ' ' && n + 1 < sizeof name) {
+    char ch = line[n];
+    name[n++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : ch;
+  }
+  name[n] = 0;
+  if (!n) { if (open_game()) { story_look(); } return; }
+  run(name, line + n);
+}
+
+/* ---- the wapp ---- */
+
+static int g_filled;
+
+/* The page's first lines: the games, and how to begin. */
+static void fill(void) {
+  g_filled = 1;
+  static char t[500];
+  for (int i = 0; i < STORIES; i++) {
+    t[0] = 0;
+    cli__cat(t, sizeof t, "play ");
+    cli__cat(t, sizeof t, g_stories[i].id);
+    out(t);
+  }
+  out(wtr("cli.how", "Type the number of a choice and press Enter. Type look to see this again and stats to see your character."));
+}
+
+int32_t module_init(void) {
+  g_term = hal_ui_attached() == 2;
+  return 0;
+}
+
+int32_t module_tick(void) { return 0; }
+
+int32_t module_handle_event(void) {
+  static char buf[8192];
+  static cli_t c;
+  g_term = hal_ui_attached() == 2;
+  if (!g_term && !g_filled && hal_ui_attached() == 1) fill();
+  uint32_t n = hal_msg_recv(buf, sizeof buf - 1);
+  if (n == 0) return 0;
+  buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
+  if (cli_read(buf, &c)) {
+    if (c.ls) list(c.args);
+    else if (c.tab) tab(&c);
+    else run(c.name, c.args);
+    return 0;
+  }
+  char what[24], line[80];
+  cli__str(buf, "command", what, sizeof what);
+  if (cli__eq(what, "game_send")) {
+    cli__str(buf, "game_input", line, sizeof line);
+    static const char clear[] = "{\"type\":\"ui.field.set\",\"field\":\"game_input\",\"value\":\"\"}";
+    hal_msg_send(clear, sizeof clear - 1);
+    char echo[100] = "> ";
+    cli__cat(echo, sizeof echo, line);
+    out(echo);
+    typed(line);
+  }
+  return 0;
+}
+
+void module_destroy(void) {}
+
+/* No clock: a game moves when the person does. */
+int32_t module_tick_interval_ms(void) { return 0; }

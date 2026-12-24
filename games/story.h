@@ -1,0 +1,51 @@
+/*
+ * story.h -- Storycraft: games written as one text file (Markdown), played by
+ * choosing numbered lines. docs/storycraft.md is the guide for writers.
+ *
+ * The engine knows nothing of the HAL: a script goes in, lines of text come
+ * out through a function, the state is a short text to keep. So it runs the
+ * same in the wapp and in a native test.
+ *
+ * A script cannot do anything but calculate: its statements set numbers, say
+ * a line, or go to a scene. There is no program of the writer's to run.
+ */
+#ifndef GAMES_STORY_H
+#define GAMES_STORY_H
+
+typedef void (*story_out)(const char *line);
+
+/* Read a script. 0 when it can be played, or the line that cannot be read
+ * (story_error says why). The text is copied. */
+int story_load(const char *text);
+const char *story_error(void);
+const char *story_title(void);
+const char *story_about(void);
+
+/* Where lines go, random numbers come from (0..n-1), and the player's name. */
+void story_io(story_out out, unsigned (*rnd)(unsigned n), const char *name);
+
+/* A new character at the first scene. */
+void story_begin(void);
+/* The character kept by story_save; 0 when the text is not one of this script. */
+int story_restore(const char *saved);
+int story_save(char *out, unsigned cap);
+
+/* A new day (any number that changes once a day): runs the script's Daily
+ * block when the character has not seen this day. */
+void story_day(long long day);
+
+/* Show where the character is, with the choices. */
+void story_look(void);
+/* Pick choice [n] (from 1). 0 when there is no such choice. */
+int story_choose(int n);
+void story_stats(void);
+/* 1 when the story came to its end: the next play begins a new character. */
+int story_over(void);
+
+/* A value of the character (0 when unknown), for a list of games. */
+long long story_value(const char *name);
+
+/* The words the engine says itself, for translation: [en] when none. */
+const char *story_tr(const char *key, const char *en);
+
+#endif

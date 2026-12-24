@@ -1,0 +1,40 @@
+[
+  {
+    "$": "command",
+    "name": "games",
+    "tip": "@cli.games",
+    "folders": true
+  },
+  {
+    "$": "command",
+    "name": "play",
+    "tip": "@cli.play",
+    "start": "@cli.play_start",
+    "start_as": "play cinder",
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "choose",
+    "tip": "@cli.choose",
+    "bare": "^[0-9]{1,2}$",
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "look",
+    "tip": "@cli.look"
+  },
+  {
+    "$": "command",
+    "name": "stats",
+    "tip": "@cli.stats"
+  },
+  {
+    "$": "command",
+    "name": "restart",
+    "tip": "@cli.restart",
+    "confirm": true,
+    "confirm-label": "@cli.restart_ask"
+  }
+]

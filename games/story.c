@@ -1,0 +1,979 @@
+/*
+ * story.c -- the Storycraft engine (story.h, docs/storycraft.md).
+ *
+ * A script is kept as its lines, cut into blocks by the `# Kind: id` headers.
+ * Nothing is compiled: a scene is read line by line each time the character
+ * enters it, so the engine is small and a script error is one line.
+ */
+#include "story.h"
+
+#define SRC_MAX 120000
+#define LINES_MAX 5000
+#define BLOCKS_MAX 420
+#define VARS_MAX 96
+#define TMP_MAX 24
+#define BV_MAX 16
+#define CH_MAX 24
+#define SLOTS 8
+#define ID_MAX 48
+#define LINE_MAX 600
+
+typedef struct { char kind; const char *id; int a, b; } block;
+typedef struct { char name[24]; long long v; } var;
+
+static char g_src[SRC_MAX];
+static char *g_ln[LINES_MAX];
+static int g_nl;
+static block g_bl[BLOCKS_MAX];
+static int g_nb;
+static const char *g_title = "", *g_about = "", *g_start = "";
+static char g_err[120];
+
+static var g_var[VARS_MAX], g_tmp[TMP_MAX], g_bv[BV_MAX];
+static int g_nvar, g_ntmp, g_nbv;
+
+static story_out g_out;
+static unsigned (*g_rnd)(unsigned);
+static char g_name[40];
+
+static int g_scene = -1, g_fight = -1, g_from = -1, g_over, g_fresh;
+static char g_win[ID_MAX], g_lose[ID_MAX], g_flee[ID_MAX];
+static int g_slot[SLOTS];
+static const char *g_ch[CH_MAX];
+static int g_act[CH_MAX];
+static int g_nch;
+
+/* ---- text ---- */
+
+static unsigned s_len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
+static int s_eq(const char *a, const char *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static int s_pre(const char *s, const char *p) { while (*p) if (*s++ != *p++) return 0; return 1; }
+static void s_cpy(char *d, const char *s, unsigned cap) {
+  unsigned i = 0;
+  while (s[i] && i + 1 < cap) { d[i] = s[i]; i++; }
+  d[i] = 0;
+}
+static void s_cat(char *d, const char *s, unsigned cap) { unsigned l = s_len(d); if (l < cap) s_cpy(d + l, s, cap - l); }
+static void s_num(char *d, long long v, unsigned cap) {
+  char t[24]; int n = 0;
+  unsigned long long u = v < 0 ? (unsigned long long)(-(v + 1)) + 1u : (unsigned long long)v;
+  do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u && n < 22);
+  if (v < 0) t[n++] = '-';
+  unsigned l = s_len(d);
+  while (n && l + 1 < cap) d[l++] = t[--n];
+  d[l] = 0;
+}
+static const char *skip(const char *s) { while (*s == ' ' || *s == '\t') s++; return s; }
+static int is_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
+static int is_digit(char c) { return c >= '0' && c <= '9'; }
+static int is_id(char c) { return is_alpha(c) || is_digit(c) || c == '.'; }
+/* [s] begins with the word [w]. */
+static int word(const char *s, const char *w) { return s_pre(s, w) && !is_id(s[s_len(w)]); }
+
+static void say(const char *line) { if (g_out) g_out(line); }
+
+const char *story_error(void) { return g_err; }
+const char *story_title(void) { return g_title; }
+const char *story_about(void) { return g_about; }
+int story_over(void) { return g_over; }
+
+void story_io(story_out out, unsigned (*rnd)(unsigned), const char *name) {
+  g_out = out;
+  g_rnd = rnd;
+  s_cpy(g_name, name ? name : "", sizeof g_name);
+}
+
+/* ---- values ---- */
+
+static var *v_find(var *t, int n, const char *name, unsigned len) {
+  for (int i = 0; i < n; i++) {
+    unsigned k = 0;
+    while (k < len && t[i].name[k] == name[k]) k++;
+    if (k == len && !t[i].name[k]) return &t[i];
+  }
+  return 0;
+}
+
+/* The table a name lives in: `B.x` the opponent, a capital the character
+ * (kept), small letters a note for this scene or round (forgotten). */
+static var *v_at(const char *name, unsigned len, int make) {
+  var *t = g_var; int *n = &g_nvar, max = VARS_MAX;
+  if (len > 2 && name[1] == '.' && (name[0] == 'A' || name[0] == 'B')) {
+    if (name[0] == 'B') { t = g_bv; n = &g_nbv; max = BV_MAX; }
+    name += 2; len -= 2;
+  } else if (!(name[0] >= 'A' && name[0] <= 'Z')) { t = g_tmp; n = &g_ntmp; max = TMP_MAX; }
+  var *v = v_find(t, *n, name, len);
+  if (v || !make || *n >= max || len >= sizeof v->name) return v;
+  v = &t[(*n)++];
+  for (unsigned i = 0; i < len; i++) v->name[i] = name[i];
+  v->name[len] = 0;
+  v->v = 0;
+  return v;
+}
+static long long v_get(const char *name) { var *v = v_at(name, s_len(name), 0); return v ? v->v : 0; }
+static void v_set(const char *name, long long x) { var *v = v_at(name, s_len(name), 1); if (v) v->v = x; }
+
+long long story_value(const char *name) { return v_get(name); }
+
+/* ---- formulas: whole numbers only ---- */
+
+static const char *ep;
+static int e_depth;
+static long long e_or(void);
+
+static long long e_prim(void) {
+  ep = skip(ep);
+  if (++e_depth > 40) { e_depth--; return 0; }
+  long long v = 0;
+  if (*ep == '(') {
+    ep++; v = e_or(); ep = skip(ep);
+    if (*ep == ')') ep++;
+  } else if (*ep == '-') {
+    ep++; v = -e_prim();
+  } else if (is_digit(*ep)) {
+    while (is_digit(*ep)) v = v * 10 + (*ep++ - '0');
+  } else if (is_alpha(*ep)) {
+    const char *n = ep;
+    while (is_id(*ep)) ep++;
+    unsigned len = (unsigned)(ep - n);
+    const char *after = skip(ep);
+    if (*after == '(') {
+      long long a[2] = {0, 0}; int k = 0;
+      ep = after + 1;
+      for (;;) {
+        long long x = e_or();
+        if (k < 2) a[k++] = x;
+        ep = skip(ep);
+        if (*ep == ',') { ep++; continue; }
+        if (*ep == ')') ep++;
+        break;
+      }
+      if (len == 3 && s_pre(n, "min")) v = a[0] < a[1] ? a[0] : a[1];
+      else if (len == 3 && s_pre(n, "max")) v = a[0] > a[1] ? a[0] : a[1];
+      else if (len == 3 && s_pre(n, "abs")) v = a[0] < 0 ? -a[0] : a[0];
+      else if (len == 6 && s_pre(n, "random"))
+        v = a[1] < a[0] ? a[0] : a[0] + (g_rnd ? (long long)g_rnd((unsigned)(a[1] - a[0] + 1)) : 0);
+    } else {
+      var *x = v_at(n, len, 0);
+      v = x ? x->v : 0;
+    }
+  }
+  e_depth--;
+  return v;
+}
+static long long e_mul(void) {
+  long long v = e_prim();
+  for (;;) {
+    ep = skip(ep);
+    char o = *ep;
+    if (o != '*' && o != '/' && o != '%') return v;
+    if (ep[1] == '=') return v;
+    ep++;
+    long long r = e_prim();
+    v = o == '*' ? v * r : r == 0 ? 0 : o == '/' ? v / r : v % r;
+  }
+}
+static long long e_add(void) {
+  long long v = e_mul();
+  for (;;) {
+    ep = skip(ep);
+    char o = *ep;
+    if ((o != '+' && o != '-') || ep[1] == '=') return v;
+    ep++;
+    long long r = e_mul();
+    v = o == '+' ? v + r : v - r;
+  }
+}
+static long long e_cmp(void) {
+  long long v = e_add();
+  ep = skip(ep);
+  int o = 0;
+  if (ep[0] == '=' && ep[1] == '=') { o = 1; ep += 2; }
+  else if (ep[0] == '!' && ep[1] == '=') { o = 2; ep += 2; }
+  else if (ep[0] == '<' && ep[1] == '=') { o = 3; ep += 2; }
+  else if (ep[0] == '>' && ep[1] == '=') { o = 4; ep += 2; }
+  else if (ep[0] == '<') { o = 5; ep++; }
+  else if (ep[0] == '>') { o = 6; ep++; }
+  else if (ep[0] == '=') { o = 1; ep++; }
+  if (!o) return v;
+  long long r = e_add();
+  return o == 1 ? v == r : o == 2 ? v != r : o == 3 ? v <= r : o == 4 ? v >= r : o == 5 ? v < r : v > r;
+}
+static long long e_not(void) {
+  ep = skip(ep);
+  if (word(ep, "not")) {
+    if (++e_depth > 40) { e_depth--; return 0; }
+    ep += 3;
+    long long v = !e_not();
+    e_depth--;
+    return v;
+  }
+  return e_cmp();
+}
+static long long e_and(void) {
+  long long v = e_not();
+  for (;;) {
+    ep = skip(ep);
+    if (!word(ep, "and")) return v;
+    ep += 3;
+    long long r = e_not();
+    v = v && r;
+  }
+}
+static long long e_or(void) {
+  long long v = e_and();
+  for (;;) {
+    ep = skip(ep);
+    if (!word(ep, "or")) return v;
+    ep += 2;
+    long long r = e_and();
+    v = v || r;
+  }
+}
+static long long calc(const char *s) { ep = s; e_depth = 0; return e_or(); }
+
+/* ---- blocks ---- */
+
+static int b_find(char kind, const char *id) {
+  for (int i = 0; i < g_nb; i++)
+    if (g_bl[i].kind == kind && s_eq(g_bl[i].id, id)) return i;
+  return -1;
+}
+
+/* `- Key: value` of a block: the value, or null. */
+static const char *prop(int bi, const char *key) {
+  unsigned kl = s_len(key);
+  int art = 0;
+  for (int i = g_bl[bi].a; i < g_bl[bi].b; i++) {
+    const char *l = g_ln[i];
+    if (s_pre(l, "```")) { art = !art; continue; }
+    if (art) continue;
+    if (s_pre(l, "## ")) break;
+    if (l[0] != '-') continue;
+    l = skip(l + 1);
+    if (s_pre(l, key) && l[kl] == ':') return skip(l + kl + 1);
+  }
+  return 0;
+}
+static int numeric(const char *s, long long *out) {
+  int neg = 0;
+  if (*s == '+') s++; else if (*s == '-') { neg = 1; s++; }
+  if (!is_digit(*s)) return 0;
+  long long v = 0;
+  while (is_digit(*s)) v = v * 10 + (*s++ - '0');
+  if (*skip(s)) return 0;
+  *out = neg ? -v : v;
+  return 1;
+}
+static long long prop_num(int bi, const char *key) {
+  const char *p = prop(bi, key);
+  long long v = 0;
+  return p && numeric(p, &v) ? v : 0;
+}
+static const char *b_name(int bi) { const char *n = prop(bi, "Name"); return n ? n : g_bl[bi].id; }
+
+/* Each `- Key: number` of a block, in order: 1 while there is one more. */
+static int each_num(int bi, int *at, char *key, unsigned cap, long long *v) {
+  int art = 0;
+  for (int i = g_bl[bi].a; i < g_bl[bi].b; i++) {
+    const char *l = g_ln[i];
+    if (s_pre(l, "```")) { art = !art; continue; }
+    if (art) continue;
+    if (s_pre(l, "## ")) break;
+    if (i < *at || l[0] != '-') continue;
+    l = skip(l + 1);
+    unsigned k = 0;
+    while (is_alpha(l[k]) || is_digit(l[k])) k++;
+    if (!k || l[k] != ':' || k >= cap || !numeric(skip(l + k + 1), v)) continue;
+    for (unsigned j = 0; j < k; j++) key[j] = l[j];
+    key[k] = 0;
+    *at = i + 1;
+    return 1;
+  }
+  return 0;
+}
+
+/* `#scene-cave` -> 'S' and "cave". 0 when it names no kind. */
+static char target(const char *t, char *id) {
+  static const struct { const char *pre; char kind; } k[] = {
+    {"#scene-", 'S'}, {"#item-", 'I'}, {"#opponent-", 'O'}, {"#fight-", 'F'}};
+  t = skip(t);
+  for (unsigned i = 0; i < 4; i++)
+    if (s_pre(t, k[i].pre)) {
+      t += s_len(k[i].pre);
+      unsigned n = 0;
+      while (t[n] && t[n] != ')' && t[n] != ';' && t[n] != ' ' && n + 1 < ID_MAX) { id[n] = t[n]; n++; }
+      id[n] = 0;
+      return k[i].kind;
+    }
+  id[0] = 0;
+  return word(t, "#end") ? 'E' : 0;
+}
+
+/* ---- text with {values} ---- */
+
+static void fmt(char *d, unsigned cap, const char *s) {
+  unsigned l = 0;
+  d[0] = 0;
+  while (*s && l + 1 < cap) {
+    const char *e = s + 1;
+    if (*s == '{') while (*e && *e != '}' && *e != '{') e++;
+    if (*s != '{' || *e != '}' || e - s > 120) { d[l++] = *s++; d[l] = 0; continue; }
+    char in[124];
+    unsigned n = (unsigned)(e - s - 1);
+    for (unsigned i = 0; i < n; i++) in[i] = s[1 + i];
+    in[n] = 0;
+    const char *t = skip(in);
+    if (s_eq(t, "B.Name")) s_cat(d, g_fight >= 0 ? b_name(g_fight) : "", cap);
+    else if (s_eq(t, "Name") || s_eq(t, "A.Name")) s_cat(d, g_name, cap);
+    else s_num(d, calc(in), cap);
+    l = s_len(d);
+    s = e + 1;
+  }
+}
+static void say_fmt(const char *s) { char t[LINE_MAX]; fmt(t, sizeof t, s); say(t); }
+
+/* ---- statements ---- */
+
+/* Everything carried is laid down, and what it added is taken off again. */
+static void drop_all(void) {
+  for (int k = 0; k < SLOTS; k++) {
+    if (g_slot[k] < 0) continue;
+    int at = 0; char key[24]; long long v;
+    while (each_num(g_slot[k], &at, key, sizeof key, &v))
+      if (!s_eq(key, "Price")) v_set(key, v_get(key) - v);
+    g_slot[k] = -1;
+  }
+}
+
+enum { X_OK, X_STOP, X_GO, X_END };
+static char g_go[ID_MAX];
+static int g_endk;
+
+/* `Gold += 5; if Gold > 100: Gold = 100`: sets numbers, says a line, goes to a
+ * scene, ends a fight. Nothing else exists. */
+static int exec(const char *s) {
+  for (int guard = 0; guard < 40; guard++) {
+    s = skip(s);
+    if (!*s) return X_OK;
+    if (word(s, "if")) {
+      ep = s + 2; e_depth = 0;
+      long long c = e_or();
+      ep = skip(ep);
+      if (*ep != ':' || !c) return X_OK;
+      s = ep + 1;
+      continue;
+    }
+    if (word(s, "say")) { say_fmt(skip(s + 3)); return X_OK; }
+    if (word(s, "stop")) return X_STOP;
+    if (word(s, "drop")) { drop_all(); return X_OK; }
+    if (word(s, "go")) { return target(s + 2, g_go) == 'S' ? X_GO : X_OK; }
+    if (word(s, "end")) {
+      s = skip(s + 3);
+      g_endk = word(s, "win") ? 1 : word(s, "lose") ? 2 : 3;
+      return X_END;
+    }
+    if (!is_alpha(*s)) return X_OK;
+    const char *n = s;
+    while (is_id(*s)) s++;
+    unsigned len = (unsigned)(s - n);
+    s = skip(s);
+    char op = *s;
+    if (op != '=') { if (!op || s[1] != '=') return X_OK; s++; }
+    s++;
+    ep = s; e_depth = 0;
+    long long r = e_or();
+    var *v = v_at(n, len, 1);
+    if (v) v->v = op == '=' ? r : op == '+' ? v->v + r : op == '-' ? v->v - r : op == '*' ? v->v * r
+                 : op == '/' ? (r ? v->v / r : 0) : v->v;
+    s = skip(ep);
+    if (*s != ';') return X_OK;
+    s++;
+  }
+  return X_OK;
+}
+
+/* ---- a choice line ---- */
+
+typedef struct {
+  char label[200], id[ID_MAX], cond[240], doo[320];
+  char win[ID_MAX], lose[ID_MAX], flee[ID_MAX];
+  char kind;
+} choice;
+
+static const char *find(const char *s, const char *what) {
+  for (; *s; s++) if (s_pre(s, what)) return s;
+  return 0;
+}
+static void cut(char *d, unsigned cap, const char *a, const char *b) {
+  unsigned n = 0;
+  while (a < b && n + 1 < cap) d[n++] = *a++;
+  while (n && (d[n - 1] == ' ' || d[n - 1] == '\t')) n--;
+  d[n] = 0;
+}
+
+/* `[Label](#scene-x) if Gold > 5 do Gold -= 5 -> win:#scene-a; lose:#scene-b` */
+static int parse_choice(const char *l, choice *c) {
+  l = skip(l);
+  if (*l == '-') l = skip(l + 1);
+  if (*l != '[') return 0;
+  const char *m = find(l, "](");
+  if (!m) return 0;
+  cut(c->label, sizeof c->label, l + 1, m);
+  c->kind = target(m + 2, c->id);
+  const char *r = m + 2;
+  while (*r && *r != ')') r++;
+  if (!*r || !c->kind) return 0;
+  r++;
+  const char *end = r + s_len(r);
+  c->win[0] = c->lose[0] = c->flee[0] = c->cond[0] = c->doo[0] = 0;
+  const char *arrow = find(r, "->");
+  if (arrow) {
+    for (const char *p = arrow + 2; *p;) {
+      p = skip(p);
+      char *to = word(p, "win") ? c->win : word(p, "lose") ? c->lose : word(p, "flee") ? c->flee : 0;
+      while (*p && *p != ':' && *p != ';') p++;
+      if (*p == ':' && to) target(p + 1, to);
+      while (*p && *p != ';') p++;
+      if (*p == ';') p++;
+    }
+    end = arrow;
+  }
+  r = skip(r);
+  const char *doo = word(r, "do") ? r : find(r, " do ");
+  if (doo && doo < end) {
+    const char *d = skip(doo);
+    cut(c->doo, sizeof c->doo, d + 2, end);
+    end = doo;
+  }
+  if (word(r, "if")) cut(c->cond, sizeof c->cond, r + 2, end);
+  return 1;
+}
+
+/* ---- loading ---- */
+
+static int fail(int line, const char *why, const char *what) {
+  s_cpy(g_err, why, sizeof g_err);
+  s_cat(g_err, what, sizeof g_err);
+  return line + 1;
+}
+
+int story_load(const char *text) {
+  unsigned n = 0;
+  g_nl = g_nb = 0;
+  g_title = g_about = g_start = "";
+  g_err[0] = 0;
+  g_scene = g_fight = g_from = -1;
+  g_nvar = g_ntmp = g_nbv = g_over = g_nch = 0;
+  while (text[n] && n + 1 < SRC_MAX) { g_src[n] = text[n]; n++; }
+  if (text[n]) return fail(0, "the script is too long", "");
+  g_src[n] = 0;
+  for (char *p = g_src; *p;) {
+    if (g_nl >= LINES_MAX) return fail(g_nl - 1, "the script has too many lines", "");
+    char *e = p;
+    while (*e && *e != '\n') e++;
+    char *next = *e ? e + 1 : e;
+    while (e > p && (e[-1] == ' ' || e[-1] == '\r' || e[-1] == '\t')) e--;
+    *e = 0;
+    g_ln[g_nl++] = p;
+    p = next;
+  }
+  int art = 0;
+  for (int i = 0; i < g_nl; i++) {
+    char *l = g_ln[i];
+    if (s_pre(l, "```")) { art = !art; continue; }
+    if (art || l[0] != '#' || l[1] != ' ') continue;
+    if (g_nb) g_bl[g_nb - 1].b = i;
+    l = (char *)skip(l + 2);
+    char *v = l;
+    while (*v && *v != ':') v++;
+    const char *id = "";
+    if (*v) { *v = 0; id = skip(v + 1); }
+    char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
+              : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D' : '?';
+    if (s_eq(l, "Title")) g_title = id;
+    else if (s_eq(l, "About")) g_about = id;
+    else if (s_eq(l, "Start")) g_start = id;
+    if (g_nb >= BLOCKS_MAX) return fail(i, "the script has too many parts", "");
+    if (kind != '?' && kind != 'P' && kind != 'D' && b_find(kind, id) >= 0) return fail(i, "this name is used twice: ", id);
+    g_bl[g_nb].kind = kind;
+    g_bl[g_nb].id = id;
+    g_bl[g_nb].a = i + 1;
+    g_bl[g_nb].b = g_nl;
+    g_nb++;
+  }
+  int first = -1;
+  for (int i = 0; i < g_nb && first < 0; i++) if (g_bl[i].kind == 'S') first = i;
+  if (first < 0) return fail(0, "the script has no scene", "");
+  if (!g_start[0]) g_start = g_bl[first].id;
+  if (b_find('S', g_start) < 0) return fail(0, "the first scene does not exist: ", g_start);
+  /* Every place a line leads to exists, said now and not in the middle of a game. */
+  for (int bi = 0; bi < g_nb; bi++) {
+    if (g_bl[bi].kind != 'S') continue;
+    int mode = 0;
+    art = 0;
+    for (int i = g_bl[bi].a; i < g_bl[bi].b; i++) {
+      const char *l = g_ln[i];
+      if (s_pre(l, "```")) { art = !art; continue; }
+      if (art) continue;
+      if (s_pre(l, "## ")) { mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : 0; continue; }
+      if (l[0] != '-' || !mode) continue;
+      const char *at = find(l, "[");
+      static choice c;
+      if (!at || !parse_choice(at, &c)) return fail(i, "this line is not a choice: ", l);
+      if (mode == 2 && c.kind != 'S') return fail(i, "a random line leads to a scene: ", l);
+      if (c.kind == 'F') {
+        int any = 0;
+        for (int k = 0; k < g_nb; k++) {
+          const char *g = g_bl[k].kind == 'O' ? prop(k, "Group") : 0;
+          if (g && s_eq(g, c.id)) any = 1;
+        }
+        if (!any) return fail(i, "no opponent is in the group: ", c.id);
+      } else if (c.kind != 'E' && b_find(c.kind, c.id) < 0) return fail(i, "this does not exist: ", c.id);
+      const char *to[3] = {c.win, c.lose, c.flee};
+      for (int k = 0; k < 3; k++)
+        if (to[k][0] && b_find('S', to[k]) < 0) return fail(i, "this scene does not exist: ", to[k]);
+    }
+  }
+  return 0;
+}
+
+/* ---- playing ---- */
+
+static void show_choices(void) {
+  char t[LINE_MAX];
+  static choice c;
+  say("");
+  for (int i = 0; i < g_nch; i++) {
+    t[0] = 0;
+    s_cat(t, "  ", sizeof t);
+    s_num(t, i + 1, sizeof t);
+    s_cat(t, ". ", sizeof t);
+    unsigned l = s_len(t);
+    if (g_fight >= 0) {
+      const char *lab = prop(g_act[i], "Label");
+      fmt(t + l, sizeof t - l, lab ? lab : g_bl[g_act[i]].id);
+    } else if (parse_choice(g_ch[i], &c)) fmt(t + l, sizeof t - l, c.label);
+    say(t);
+  }
+}
+
+static void ended(void) {
+  g_over = 1;
+  g_nch = 0;
+  say("");
+  say(story_tr("story.end", "THE END"));
+}
+
+/* Enter [si] ([act]: its Do and Random lines run) or only show it again. */
+static void scene(int si, int act) {
+  static choice c;
+  for (int hops = 0; hops < 20; hops++) {
+    int mode = 0, art = 0, next = -1, acc = 0, roll = -1;
+    g_scene = si;
+    g_fight = -1;
+    g_nch = 0;
+    g_ntmp = 0;
+    for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
+      const char *l = g_ln[i];
+      if (s_pre(l, "```")) { art = !art; continue; }
+      if (art) { say(l); continue; }
+      if (s_pre(l, "## ")) {
+        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 : 0;
+        continue;
+      }
+      if (l[0] == '>') { say_fmt(l[1] == ' ' ? l + 2 : l + 1); continue; }
+      if (l[0] != '-') continue;
+      if (mode == 3 && act) {
+        if (exec(l + 1) == X_GO) next = b_find('S', g_go);
+      } else if (mode == 2 && act) {
+        const char *p = skip(l + 1);
+        int pct = 0;
+        while (is_digit(*p)) pct = pct * 10 + (*p++ - '0');
+        if (roll < 0) roll = g_rnd ? (int)g_rnd(100) + 1 : 100;
+        acc += pct;
+        const char *at = find(p, "[");
+        if (roll <= acc && at && parse_choice(at, &c)) {
+          say_fmt(c.label);
+          next = b_find('S', c.id);
+          roll = 1000;
+        }
+      } else if (mode == 1 && g_nch < CH_MAX && parse_choice(l, &c)) {
+        if (!c.cond[0] || calc(c.cond)) g_ch[g_nch++] = l;
+      }
+    }
+    if (next < 0) break;
+    si = next;
+    act = 1;
+    say("");
+  }
+  if (g_nch) show_choices(); else ended();
+}
+
+static void fight_menu(void) {
+  char t[LINE_MAX];
+  t[0] = 0;
+  s_cat(t, story_tr("story.you", "You"), sizeof t);
+  s_cat(t, ": ", sizeof t);
+  s_num(t, v_get("Health"), sizeof t);
+  if (v_get("MaxHealth")) { s_cat(t, "/", sizeof t); s_num(t, v_get("MaxHealth"), sizeof t); }
+  s_cat(t, "    ", sizeof t);
+  s_cat(t, b_name(g_fight), sizeof t);
+  s_cat(t, ": ", sizeof t);
+  s_num(t, v_get("B.Health"), sizeof t);
+  say("");
+  say(t);
+  g_nch = 0;
+  for (int i = 0; i < g_nb && g_nch < CH_MAX; i++) {
+    if (g_bl[i].kind != 'A') continue;
+    const char *who = prop(i, "Who"), *cond = prop(i, "If");
+    if (who && s_eq(who, "opponent")) continue;
+    if (cond && !calc(cond)) continue;
+    g_act[g_nch++] = i;
+  }
+  show_choices();
+}
+
+static void fight_start(int oi, const choice *c) {
+  g_from = g_scene;
+  g_fight = oi;
+  s_cpy(g_win, c->win, sizeof g_win);
+  s_cpy(g_lose, c->lose, sizeof g_lose);
+  s_cpy(g_flee, c->flee, sizeof g_flee);
+  g_nbv = 0;
+  int at = 0; char key[24]; long long v;
+  while (each_num(oi, &at, key, sizeof key, &v)) {
+    char n[28] = "B.";
+    s_cat(n, key, sizeof n);
+    v_set(n, v);
+  }
+  int art = 0;
+  for (int i = g_bl[oi].a; i < g_bl[oi].b; i++) {
+    const char *l = g_ln[i];
+    if (s_pre(l, "```")) { art = !art; continue; }
+    if (art) say(l);
+    else if (l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
+  }
+  const char *d = prop(oi, "Description");
+  if (d) say_fmt(d);
+  fight_menu();
+}
+
+/* One of the group [g] at the character's Level, or the nearest below. */
+static int pick(const char *g) {
+  long long lv = v_get("Level"), best = -1;
+  int n = 0, found = -1;
+  for (int pass = 0; pass < 2; pass++) {
+    for (int i = 0; i < g_nb; i++) {
+      const char *og = g_bl[i].kind == 'O' ? prop(i, "Group") : 0;
+      if (!og || !s_eq(og, g)) continue;
+      long long l = prop_num(i, "Level");
+      if (!pass) { if (l <= lv && l > best) best = l; if (found < 0) found = i; continue; }
+      if (l != best) continue;
+      n++;
+      if (!g_rnd || g_rnd((unsigned)n) == 0) found = i;
+    }
+    if (best < 0) return found;
+  }
+  return found;
+}
+
+static void go_or_back(const char *id, int act) {
+  int si = id[0] ? b_find('S', id) : -1;
+  if (si >= 0) scene(si, 1);
+  else if (g_from >= 0) scene(g_from, act);
+  else ended();
+}
+
+static void fight_end(int kind) {
+  char t[LINE_MAX];
+  int oi = g_fight;
+  t[0] = 0;
+  if (kind == 1) {
+    s_cat(t, story_tr("story.won", "You defeated"), sizeof t);
+    s_cat(t, " ", sizeof t);
+    s_cat(t, b_name(oi), sizeof t);
+    s_cat(t, ".", sizeof t);
+    say(t);
+    /* What it carried is the character's now: every number of the opponent
+     * that is not its fighting strength. */
+    t[0] = 0;
+    for (int i = 0; i < g_nbv; i++) {
+      const char *k = g_bv[i].name;
+      if (s_eq(k, "Health") || s_eq(k, "Attack") || s_eq(k, "Defense") || s_eq(k, "Level") || g_bv[i].v <= 0) continue;
+      v_set(k, v_get(k) + g_bv[i].v);
+      s_cat(t, t[0] ? ", " : "", sizeof t);
+      s_num(t, g_bv[i].v, sizeof t);
+      s_cat(t, " ", sizeof t);
+      s_cat(t, k, sizeof t);
+    }
+    if (t[0]) {
+      char u[LINE_MAX];
+      s_cpy(u, story_tr("story.gain", "You gain"), sizeof u);
+      s_cat(u, ": ", sizeof u);
+      s_cat(u, t, sizeof u);
+      say(u);
+    }
+  } else if (kind == 2) {
+    s_cat(t, b_name(oi), sizeof t);
+    s_cat(t, " ", sizeof t);
+    s_cat(t, story_tr("story.lost", "has defeated you."), sizeof t);
+    say(t);
+  }
+  g_fight = -1;
+  g_nbv = 0;
+  say("");
+  if (kind == 1) go_or_back(g_win, 0);
+  else if (kind == 2) { if (g_lose[0] && b_find('S', g_lose) >= 0) scene(b_find('S', g_lose), 1); else ended(); }
+  else go_or_back(g_flee, 0);
+}
+
+/* The lines of an action: what is said, and its Do list. */
+static int act_run(int ai) {
+  int mode = 0;
+  for (int i = g_bl[ai].a; i < g_bl[ai].b; i++) {
+    const char *l = g_ln[i];
+    if (s_pre(l, "## ")) { mode = s_pre(l + 3, "Do"); continue; }
+    if (l[0] == '>') { say_fmt(l[1] == ' ' ? l + 2 : l + 1); continue; }
+    if (l[0] != '-' || !mode) continue;
+    int r = exec(l + 1);
+    if (r == X_STOP) return X_OK;
+    if (r == X_END) return X_END;
+  }
+  return X_OK;
+}
+
+static void fight_round(int ai) {
+  int oi = g_fight;
+  g_ntmp = 0;
+  say("");
+  if (act_run(ai) == X_END) return fight_end(g_endk);
+  if (v_get("B.Health") <= 0) return fight_end(1);
+  if (v_get("Health") <= 0) return fight_end(2);
+  const char *an = prop(oi, "Action");
+  int ri = an ? b_find('A', an) : -1;
+  for (int i = 0; i < g_nb && ri < 0; i++) {
+    const char *who = g_bl[i].kind == 'A' ? prop(i, "Who") : 0;
+    if (who && s_eq(who, "opponent")) ri = i;
+  }
+  if (ri >= 0 && act_run(ri) == X_END) return fight_end(g_endk);
+  if (v_get("Health") <= 0) return fight_end(2);
+  if (v_get("B.Health") <= 0) return fight_end(1);
+  fight_menu();
+}
+
+/* Take or buy an item: one of each Type is held, the old one goes back for
+ * half its price. 1 when the character has it now. */
+static int take(int ii) {
+  char t[LINE_MAX];
+  const char *type = prop(ii, "Type");
+  long long price = prop_num(ii, "Price");
+  int slot = -1;
+  if (!type) type = "";
+  for (int k = 0; k < SLOTS; k++) {
+    if (g_slot[k] == ii) { say(story_tr("story.have", "You have this already.")); return 0; }
+    const char *ot = g_slot[k] >= 0 ? prop(g_slot[k], "Type") : 0;
+    if (g_slot[k] >= 0 && type[0] && ot && s_eq(ot, type)) slot = k;
+  }
+  if (v_get("Gold") < price) { say(story_tr("story.poor", "You do not have enough gold.")); return 0; }
+  for (int k = 0; k < SLOTS && slot < 0; k++) if (g_slot[k] < 0) slot = k;
+  if (slot < 0) { say(story_tr("story.full", "You cannot carry more.")); return 0; }
+  int at = 0; char key[24]; long long v;
+  if (g_slot[slot] >= 0) {
+    int old = g_slot[slot];
+    while (each_num(old, &at, key, sizeof key, &v))
+      if (!s_eq(key, "Price")) v_set(key, v_get(key) - v);
+    long long back = prop_num(old, "Price") / 2;
+    if (back > 0) {
+      v_set("Gold", v_get("Gold") + back);
+      s_cpy(t, story_tr("story.sold", "You hand back your old one and get gold"), sizeof t);
+      s_cat(t, ": ", sizeof t);
+      s_num(t, back, sizeof t);
+      say(t);
+    }
+  }
+  at = 0;
+  while (each_num(ii, &at, key, sizeof key, &v))
+    if (!s_eq(key, "Price")) v_set(key, v_get(key) + v);
+  v_set("Gold", v_get("Gold") - price);
+  g_slot[slot] = ii;
+  s_cpy(t, story_tr("story.got", "You now have"), sizeof t);
+  s_cat(t, ": ", sizeof t);
+  s_cat(t, b_name(ii), sizeof t);
+  say(t);
+  return 1;
+}
+
+void story_begin(void) {
+  g_nvar = g_ntmp = g_nbv = g_over = g_nch = 0;
+  g_fight = g_from = -1;
+  for (int k = 0; k < SLOTS; k++) g_slot[k] = -1;
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'P') continue;
+    int at = 0; char key[24]; long long v;
+    while (each_num(i, &at, key, sizeof key, &v)) v_set(key, v);
+  }
+  g_scene = b_find('S', g_start);
+  g_fresh = 1;
+}
+
+void story_day(long long day) {
+  if (g_over || v_get("Day") == day) return;
+  v_set("Day", day);
+  g_ntmp = 0;
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'D') continue;
+    for (int k = g_bl[i].a; k < g_bl[i].b; k++) {
+      const char *l = g_ln[k];
+      if (l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
+      else if (l[0] == '-') exec(l + 1);
+    }
+  }
+}
+
+void story_look(void) {
+  if (g_over) { ended(); return; }
+  if (g_fight >= 0) { fight_menu(); return; }
+  if (g_scene < 0) g_scene = b_find('S', g_start);
+  int act = g_fresh;
+  g_fresh = 0;
+  scene(g_scene, act);
+}
+
+int story_choose(int n) {
+  static choice c;
+  if (g_over || n < 1 || n > g_nch) return 0;
+  if (g_fight >= 0) { fight_round(g_act[n - 1]); return 1; }
+  if (!parse_choice(g_ch[n - 1], &c)) return 0;
+  say("");
+  if (c.kind == 'E') { ended(); return 1; }
+  if (c.kind == 'I') {
+    int ii = b_find('I', c.id);
+    if (ii >= 0 && take(ii) && c.doo[0]) exec(c.doo);
+    scene(g_scene, 0);
+    return 1;
+  }
+  int to = -1;
+  if (c.doo[0] && exec(c.doo) == X_GO) to = b_find('S', g_go);
+  if (to >= 0) { scene(to, 1); return 1; }
+  if (c.kind == 'S') {
+    to = b_find('S', c.id);
+    if (to >= 0) scene(to, 1); else scene(g_scene, 0);
+    return 1;
+  }
+  to = c.kind == 'O' ? b_find('O', c.id) : pick(c.id);
+  if (to >= 0) fight_start(to, &c); else scene(g_scene, 0);
+  return 1;
+}
+
+void story_stats(void) {
+  char t[LINE_MAX];
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'P') continue;
+    int at = 0; char key[24]; long long v;
+    while (each_num(i, &at, key, sizeof key, &v)) {
+      s_cpy(t, "  ", sizeof t);
+      s_cat(t, key, sizeof t);
+      s_cat(t, ": ", sizeof t);
+      s_num(t, v_get(key), sizeof t);
+      say(t);
+    }
+  }
+  for (int k = 0; k < SLOTS; k++) {
+    if (g_slot[k] < 0) continue;
+    const char *type = prop(g_slot[k], "Type");
+    s_cpy(t, "  ", sizeof t);
+    s_cat(t, type ? type : "item", sizeof t);
+    s_cat(t, ": ", sizeof t);
+    s_cat(t, b_name(g_slot[k]), sizeof t);
+    say(t);
+  }
+}
+
+/* ---- keeping the character ---- */
+
+static void put(char *o, unsigned cap, const char *k, const char *v) {
+  s_cat(o, k, cap);
+  s_cat(o, v, cap);
+  s_cat(o, "\n", cap);
+}
+
+int story_save(char *o, unsigned cap) {
+  char n[28];
+  o[0] = 0;
+  put(o, cap, "story=", g_title);
+  put(o, cap, "scene=", g_scene >= 0 ? g_bl[g_scene].id : "");
+  if (g_over) put(o, cap, "over=", "1");
+  if (g_fresh) put(o, cap, "fresh=", "1");
+  for (int k = 0; k < SLOTS; k++) if (g_slot[k] >= 0) put(o, cap, "slot=", g_bl[g_slot[k]].id);
+  if (g_fight >= 0) {
+    put(o, cap, "fight=", g_bl[g_fight].id);
+    put(o, cap, "from=", g_from >= 0 ? g_bl[g_from].id : "");
+    put(o, cap, "win=", g_win);
+    put(o, cap, "lose=", g_lose);
+    put(o, cap, "flee=", g_flee);
+  }
+  for (int pass = 0; pass < 2; pass++) {
+    var *t = pass ? g_bv : g_var;
+    int cnt = pass ? (g_fight >= 0 ? g_nbv : 0) : g_nvar;
+    for (int i = 0; i < cnt; i++) {
+      s_cat(o, pass ? "b=" : "v=", cap);
+      s_cat(o, t[i].name, cap);
+      s_cat(o, "=", cap);
+      n[0] = 0;
+      s_num(n, t[i].v, sizeof n);
+      put(o, cap, "", n);
+    }
+  }
+  unsigned l = s_len(o);
+  return l + 1 < cap ? (int)l : 0;
+}
+
+int story_restore(const char *s) {
+  char line[200];
+  int first = 1, fight = -1;
+  story_begin();
+  g_fresh = 0;
+  while (*s) {
+    unsigned n = 0;
+    while (*s && *s != '\n') { if (n + 1 < sizeof line) line[n++] = *s; s++; }
+    if (*s) s++;
+    line[n] = 0;
+    char *v = line;
+    while (*v && *v != '=') v++;
+    if (!*v) continue;
+    *v++ = 0;
+    if (first) {
+      if (!s_eq(line, "story") || !s_eq(v, g_title)) { story_begin(); return 0; }
+      first = 0;
+    } else if (s_eq(line, "scene")) { int si = b_find('S', v); if (si >= 0) g_scene = si; }
+    else if (s_eq(line, "over")) g_over = 1;
+    else if (s_eq(line, "fresh")) g_fresh = 1;
+    else if (s_eq(line, "slot")) {
+      int ii = b_find('I', v);
+      for (int k = 0; k < SLOTS && ii >= 0; k++) if (g_slot[k] < 0) { g_slot[k] = ii; break; }
+    }
+    else if (s_eq(line, "fight")) fight = b_find('O', v);
+    else if (s_eq(line, "from")) g_from = b_find('S', v);
+    else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);
+    else if (s_eq(line, "lose")) s_cpy(g_lose, v, sizeof g_lose);
+    else if (s_eq(line, "flee")) s_cpy(g_flee, v, sizeof g_flee);
+    else if (s_eq(line, "v") || s_eq(line, "b")) {
+      char *x = v;
+      while (*x && *x != '=') x++;
+      if (!*x) continue;
+      *x++ = 0;
+      long long num = 0;
+      if (!numeric(x, &num)) continue;
+      char nm[28] = "";
+      if (line[0] == 'b') s_cpy(nm, "B.", sizeof nm);
+      else if (!(v[0] >= 'A' && v[0] <= 'Z')) continue;
+      s_cat(nm, v, sizeof nm);
+      v_set(nm, num);
+    }
+  }
+  if (first) { story_begin(); return 0; }
+  g_fight = fight;
+  if (fight < 0) g_nbv = 0;
+  return 1;
+}

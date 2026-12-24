@@ -579,3 +579,16 @@ only when one cheap read says the table is not in today's shape.
 `wst_db_calls()` lets a test count statements (mesh `test_mesh.c`, the last
 block). `tests/native/run.sh` needs `DART=<sdk>/bin/dart` when dart is not
 on PATH, or the zx bridge does not start and the store checks fail.
+
+### Storycraft: a game as one text file (games/story.c, games/docs/storycraft.md)
+
+`games/story.c` plays a Markdown script (scenes, choices, random lines, items,
+opponents, fight actions) and knows nothing of the HAL: text in, lines out
+through a function, the character kept as a short text. Its statement language
+(`Gold += 5`, `if Level > 3: say ...`, `go #scene-x`) only calculates with whole
+numbers, so a script from a stranger is safe to run. Reuse it for anything a
+person steps through by numbered choices: a tutorial, a quiz, a setup guide.
+`tools/embed.py` turns `stories/*.md` into `stories.h`; `tests/native/run.sh`
+loads a script and lets players pick at random under the address sanitizer.
+A whole line that is a command by its form (`2`) is declared with `"bare"` in
+`screens/terminal.ui.json` (wapps.md 6.1).

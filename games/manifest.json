@@ -1,0 +1,49 @@
+{
+  "id": "tools.xprs.games",
+  "version": "0.1.0",
+  "background": false,
+  "kind": "app",
+  "title": "Games",
+  "description": "Text games played by choosing numbered lines.",
+  "summary": "Text games in the style of the old bulletin boards. Each game is a story file that anybody can read and change. The first one is The Wyrm of Cinder Peak: fight in the wood, grow stronger day by day, and climb the mountain. Your character is kept on this device.",
+  "icon": "media/icons/games.svg",
+  "color": "#B45309",
+  "tags": [
+    "games",
+    "story",
+    "text",
+    "adventure"
+  ],
+  "entry_ui": "screens/home.ui.json",
+  "tick_interval_ms": 0,
+  "permissions": [],
+  "platforms": [
+    "linux",
+    "windows",
+    "macos",
+    "android"
+  ],
+  "hardware": [
+    "N/A",
+    "intel",
+    "arm"
+  ],
+  "provides": {
+    "functions": [],
+    "events": [],
+    "variables": [],
+    "functionalities": [],
+    "intents": []
+  },
+  "requires": {
+    "hal": [
+      "log",
+      "msg",
+      "kv",
+      "time"
+    ],
+    "events": [],
+    "libraries": [],
+    "variables": []
+  }
+}

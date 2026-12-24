@@ -962,6 +962,7 @@ knows no command of any wapp.
 | `confirm`, `confirm-label` | asks `[y/N]` first |
 | `form` | the form (a regular expression) that makes a line this command wherever people write, in any wapp: `message` |
 | `short` | another word for it (`msg`), which works the same and is not listed |
+| `bare` | the form (a regular expression) of a whole line that is this command in the folder of the wapp, though it begins with no command: a number alone picks a choice in Games. The wapp gets the line as the arguments |
 | `anywhere` | an act useful from every folder (`message`, `post`): `help` lists it there too |
 | `reads` | reads what the station keeps: the newest is written there first |
 | `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |

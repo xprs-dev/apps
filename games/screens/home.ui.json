@@ -1,0 +1,34 @@
+[
+  {
+    "$": "screen",
+    "name": "@screen.games",
+    "icon": "sports_esports",
+    "tip": "@screen.games_tip",
+    "children": [
+      {
+        "$": "field",
+        "name": "game_log",
+        "$type": "log",
+        "label": "@field.game_log",
+        "terminal": false
+      },
+      {
+        "$": "field",
+        "name": "game_input",
+        "$type": "string",
+        "label": "@field.game_input",
+        "hint": "@field.game_input_hint",
+        "apply": "game_send",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "game_send",
+        "label": "@action.game_send",
+        "icon": "send",
+        "style": "primary",
+        "terminal": false
+      }
+    ]
+  }
+]

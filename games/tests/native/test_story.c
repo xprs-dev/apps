@@ -1,0 +1,206 @@
+/* Native test of the Storycraft engine with the bundled game: every line of
+ * the script leads somewhere, a character can be kept and brought back, and
+ * a player that picks at random for a long time breaks nothing. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../../story.h"
+
+static int g_fail, g_checks, g_quiet = 1, g_lines;
+static char g_last[16384];
+#define CHECK(c, what) do { g_checks++; if (!(c)) { g_fail++; printf("FAIL %s\n", what); } } while (0)
+
+static void out(const char *l) {
+  g_lines++;
+  if (strlen(g_last) + strlen(l) + 2 < sizeof g_last) { strcat(g_last, l); strcat(g_last, "\n"); }
+  if (!g_quiet) printf("%s\n", l);
+}
+static unsigned g_seed = 1;
+static unsigned rnd(unsigned n) { g_seed = g_seed * 1103515245u + 12345u; return n ? (g_seed >> 8) % n : 0; }
+const char *story_tr(const char *k, const char *en) { (void)k; return en; }
+
+static char *slurp(const char *p) {
+  FILE *f = fopen(p, "rb");
+  if (!f) { printf("cannot read %s\n", p); exit(2); }
+  static char b[200000];
+  size_t n = fread(b, 1, sizeof b - 1, f);
+  b[n] = 0;
+  fclose(f);
+  return b;
+}
+/* How many numbered choices the last screen ended with. */
+static int choices(void) {
+  int n = 0;
+  for (char *p = g_last; *p; p++) {
+    if ((p == g_last || p[-1] == '\n') && p[0] == ' ' && p[1] == ' ' && atoi(p + 2) == n + 1) n++;
+  }
+  return n;
+}
+static void look(void) { g_last[0] = 0; story_look(); }
+static int pick(int n) { g_last[0] = 0; return story_choose(n); }
+/* The number of the choice whose label has [words], 0 when none. */
+static int find(const char *words) {
+  for (char *p = g_last; (p = strstr(p, words)); p++) {
+    char *q = p;
+    while (q > g_last && q[-1] != '\n') q--;
+    if (q[0] == ' ' && q[1] == ' ' && atoi(q + 2) > 0) return atoi(q + 2);
+  }
+  return 0;
+}
+static int said(const char *words) { return strstr(g_last, words) != NULL; }
+
+int main(int argc, char **argv) {
+  const char *path = argc > 1 ? argv[1] : "stories/cinder.md";
+  if (argc > 2) g_quiet = 0;
+  int bad = story_load(slurp(path));
+  if (bad) printf("line %d: %s\n", bad, story_error());
+  CHECK(bad == 0, "the script loads");
+  CHECK(strlen(story_title()) > 3, "it has a title");
+  story_io(out, rnd, "X1TEST");
+
+  /* a formula language that only calculates */
+  CHECK(story_load("# Scene: a\n> hi\n## Choice:\n- [go](#scene-nowhere)\n") == 4, "a choice to a missing scene is told with its line");
+  CHECK(story_load("# Scene: a\n## Do:\n- X = 7; y = X * 2\n- if y == 14: say fourteen\n- if y == 15: say fifteen\n> {2 + 3 * 4} {max(3, 9)} {10 / 0} {not 0 and 2 > 1} {Name}\n## Choice:\n- [more {X}](#scene-a) if X > 5 do X -= 5\n- [never](#scene-a) if X > 100\n") == 0, "a small script loads");
+  story_begin(); look();
+  CHECK(said("14 9 0 1 X1TEST"), "formulas: order, max, division by zero, logic, the name");
+  CHECK(said("fourteen") && !said("fifteen"), "if runs only when true");
+  CHECK(choices() == 1 && find("more 7") == 1, "a choice whose condition fails is not offered");
+  pick(1);
+  CHECK(story_value("X") == 7, "entering a scene runs its Do list again");
+
+  CHECK(story_load(slurp(path)) == 0, "the game loads again");
+  story_begin();
+  story_day(100);
+  look();
+  CHECK(said("Which kind of fighter"), "the first scene is shown");
+  CHECK(story_value("Fights") == 15, "the first day gives its fights");
+  CHECK(choices() == 3, "three paths to choose from");
+  pick(1);
+  CHECK(said("town square"), "the square after choosing a path");
+  CHECK(story_value("Attack") == 12, "the Blade begins with attack 12");
+  CHECK(!find("Sunken Mine") && !find("Cinder Peak"), "the mine and the peak are closed at level 1");
+
+  pick(find("ironmonger"));
+  pick(find("Knife"));
+  CHECK(said("You do not have enough gold"), "60 gold does not buy a knife of 80");
+  CHECK(story_value("Gold") == 60 && story_value("Attack") == 12, "and nothing changed");
+  pick(find("Return"));
+
+  pick(find("Darkwood"));
+  CHECK(find("Look for a fight") > 0, "the wood offers a fight");
+  g_seed = 99;
+  pick(find("Look for a fight"));
+  CHECK(story_value("Fights") == 14, "looking for a fight costs one");
+  for (int i = 0; i < 20 && !find("Face it"); i++) {       /* past any event of the wood */
+    int c = find("Look for a fight");
+    pick(c ? c : 1);
+  }
+  CHECK(find("Face it") > 0, "something to face");
+  pick(find("Face it"));
+  CHECK(find("Strike") == 1 && find("Run away") > 0, "the fight offers its actions");
+  CHECK(find("Cleaving blow") > 0 && !find("Shield bash") && !find("Vanish"), "only the skill of the chosen path");
+  CHECK(!find("potion"), "no potion offered without one");
+  static char saved[8192];
+  CHECK(story_save(saved, sizeof saved) > 0, "the character is kept");
+  long long hp = story_value("Health");
+  story_begin();
+  CHECK(story_restore(saved) == 1, "and brought back");
+  look();
+  CHECK(story_value("Health") == hp && find("Strike") == 1, "in the same fight, with the same health");
+  CHECK(story_restore("story=Another game\nscene=x\n") == 0, "a character of another game is refused");
+  CHECK(story_restore(saved) == 1, "brought back again");
+  look();
+  int won = 0;
+  for (int i = 0; i < 60 && find("Strike") == 1; i++) { pick(1); if (said("You defeated")) won = 1; }
+  CHECK(won || said("Darkness"), "the fight ends");
+  if (won) CHECK(said("You gain") && story_value("Experience") > 0, "a won fight pays gold and experience");
+
+  /* a new day only once */
+  long long f = story_value("Fights");
+  story_day(100);
+  CHECK(story_value("Fights") == f, "the same day changes nothing");
+  story_day(101);
+  CHECK(story_value("Fights") == 15, "the next day gives the fights back");
+
+  /* a player that picks at random for a long time */
+  int stuck = 0, over = 0, negative = 0;
+  for (int run = 0; run < 30; run++) {
+    g_seed = 1000u + (unsigned)run;
+    story_begin();
+    long long day = 1;
+    story_day(day);
+    look();
+    for (int step = 0; step < 5000 && !story_over(); step++) {
+      int c = choices();
+      if (!c) { stuck++; break; }
+      pick(1 + (int)rnd((unsigned)c));
+      if (story_value("Gold") < 0 || story_value("Bank") < 0 || story_value("Fights") < 0 || story_value("Potions") < 0) negative++;
+      if (step % 120 == 119) { story_day(++day); look(); }
+    }
+    if (story_over()) over++;
+  }
+  CHECK(!stuck, "a scene always has a choice");
+  CHECK(!over, "the world does not end by itself");
+  CHECK(!negative, "gold, bank, fights and potions never go below zero");
+
+  /* a sensible player: how many days to each level */
+  g_seed = 7;
+  story_begin();
+  long long day = 1;
+  story_day(day);
+  look();
+  pick(1);
+  int lastlv = 1, phase = 0, deaths = 0;
+  for (int guard = 0; guard < 400000 && day < 120 && story_value("Renown") == 0; guard++) {
+    int c = 0;
+    long long h = story_value("Health"), mx = story_value("MaxHealth"), lv = story_value("Level");
+    if (said("Darkness")) deaths++;
+    if (lv != lastlv) {
+      printf("  level %lld on day %lld: attack %lld defense %lld health %lld gold %lld deaths %d\n", lv, day,
+             story_value("Attack"), story_value("Defense"), mx, story_value("Gold"), deaths);
+      lastlv = (int)lv;
+    }
+    if (find("Strike") == 1) {
+      if (h * 3 < mx && find("Drink a healing potion")) c = find("Drink a healing potion");
+      else if (find("Cleaving")) c = find("Cleaving");
+      else if (h * 4 < mx && !said("Morgrath")) c = find("Run away");
+      else c = 1;
+    } else if (said("town square")) {
+      if (phase == 0) { c = find("healer"); phase = 1; }
+      else if (phase == 1) { c = find("ironmonger"); phase = 2; }
+      else if (phase == 2) { c = find("armourer"); phase = 3; }
+      else if (phase == 3) { c = find("training yard"); phase = 4; }
+      else if (phase == 4) { c = find("notice board"); phase = 5; }
+      else if (phase == 5 && find("Climb Cinder Peak") && h == mx && story_value("Potions") >= 4) { c = find("Climb Cinder Peak"); phase = 6; }
+      else if (phase <= 6 && story_value("Fights") > 0) { c = find("Darkwood"); phase = 0; }
+      else { story_day(++day); phase = 0; look(); continue; }
+    }
+    else if ((c = find("Heal every wound"))) {}
+    else if ((c = find("Heal as much"))) {}
+    else if (said("hut smells") && lv >= 2 && (c = find("Buy a healing potion"))) {}
+    else if ((c = find("Step into the ring"))) {}
+    else if ((c = find("Claim the bounty"))) {}
+    else if ((c = find("Enter the cave"))) {}
+    else if (said("Racks of iron") || said("armourer measures")) {
+      /* the dearest one that can be paid */
+      int n = choices(), got = 0;
+      for (int i = n - 1; i >= 1 && !got; i--) {
+        pick(i);
+        if (said("You now have") || said("have this already")) got = 1;
+      }
+      c = find("Return");
+    }
+    else if ((c = find("Face it"))) {}
+    else if (h * 2 >= mx && (c = find("Look for a"))) {}
+    else if ((c = find("Return to"))) {}
+    else c = 1;
+    if (c < 1) c = 1;
+    pick(c);
+  }
+  printf("  after %lld days: level %lld, renown %lld, kills %lld, deaths %d\n", day, story_value("Level"),
+         story_value("Renown"), story_value("Kills"), deaths);
+  CHECK(story_value("Level") >= 8, "a sensible player reaches level 8 within 120 days");
+
+  printf("%d checks, %d failed, %d lines written\n", g_checks, g_fail, g_lines);
+  return g_fail ? 1 : 0;
+}

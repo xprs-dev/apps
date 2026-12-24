@@ -1,0 +1,156 @@
+# Storycraft: writing a game
+
+A game is one text file in Markdown. The Games wapp reads it and plays it by
+showing text and numbered choices. A story cannot do anything but calculate
+with whole numbers, say a line and go to a scene, so a story from a stranger
+is safe to play. `stories/cinder.md` is a complete example.
+
+Storycraft comes from the Nostrium and Geogram projects. This engine reads the
+same parts (scenes, choices, random lines, items, opponents, actions) and
+replaces the small programs of the original with plain formulas.
+
+## The parts
+
+Each part begins with a line `# Kind: name`.
+
+| part | what it is |
+|---|---|
+| `# Title: ...`, `# About: ...` | the name of the game and one line about it |
+| `# Start: name` | the first scene. Without it the first scene of the file |
+| `# Player` | the values a new character begins with. `stats` shows these |
+| `# Daily` | statements that run once on each new day |
+| `# Scene: name` | a place: text, things that happen, choices |
+| `# Item: name` | something to carry |
+| `# Opponent: name` | something to fight |
+| `# Action: name` | a move in a fight |
+
+## A scene
+
+    # Scene: gate
+    ```
+      a drawing in characters, shown as it is
+    ```
+    > The gate is closed. You carry {Gold} gold.
+
+    ## Do:
+    - Visits += 1
+    - if Visits == 1: say A guard looks down at you.
+
+    ## Random:
+    - 20% [A cart rolls up behind you.](#scene-cart)
+
+    ## Choice:
+    - [Knock](#scene-yard)
+    - [Pay the guard 5 gold](#scene-yard) if Gold >= 5 do Gold -= 5
+    - [Fight the guard](#opponent-guard) -> win:#scene-yard; lose:#scene-cell; flee:#scene-gate
+
+The lines are read from top to bottom when the character enters.
+
+- `> text` is shown. `{Gold}` and `{Gold * 2}` show a value. `{Name}` is the
+  callsign of the player and `{B.Name}` the opponent in a fight.
+- `## Do:` holds statements, one per line.
+- `## Random:` rolls once from 1 to 100. The lines add up: with 20% and 10% the
+  first happens on 1 to 20 and the second on 21 to 30. When one happens its
+  text is shown and the character goes to that scene.
+- `## Choice:` holds the numbered choices. A scene without a choice the
+  character may take ends the story.
+
+A choice is `- [text](#target) if CONDITION do STATEMENTS -> win:...; lose:...; flee:...`.
+Only the text and the target are needed.
+
+| target | what happens |
+|---|---|
+| `#scene-name` | go to that scene |
+| `#item-name` | take or buy the item, and stay |
+| `#opponent-name` | fight that opponent |
+| `#fight-group` | fight one opponent of the group, picked by the Level of the character |
+| `#end` | the story ends |
+
+## Values
+
+A name that begins with a capital letter is a value of the character and is
+kept: `Gold`, `Level`. A name in small letters is a note for this scene or this
+round of a fight and is forgotten afterwards: `dmg`. In a fight `B.Health` is a
+value of the opponent. A value nobody set is 0.
+
+Four names mean something to the engine: `Health` (a fight is lost at 0),
+`MaxHealth` (shown beside it), `Gold` (pays for items) and `Level` (picks the
+opponent of a group). `Day` is set by the engine.
+
+## Statements
+
+    Gold += 50
+    Health = min(MaxHealth, Health + 10)
+    if Gold > 100: Gold = 100
+    a = 1; b = 2
+    say You find {found} coins.
+    go #scene-cellar
+    drop
+
+- `=`, `+=`, `-=`, `*=`, `/=` set a value.
+- `if CONDITION:` runs the rest of the line only when the condition holds.
+- `say` shows the rest of the line.
+- `go` leaves for another scene.
+- `drop` lays down every item.
+- In an action: `end win`, `end lose`, `end flee` end the fight, and `stop`
+  ends the action.
+
+Formulas use `+ - * / %`, brackets, `== != < <= > >=`, `and`, `or`, `not`,
+and `min(a, b)`, `max(a, b)`, `abs(a)`, `random(a, b)` (a whole number from a
+to b). Division by zero gives 0.
+
+## Items
+
+    # Item: sword
+    - Name: Short sword
+    - Type: weapon
+    - Price: 900
+    - Attack: +20
+
+Every number except `Price` is added to the value of the same name while the
+item is carried. One item of each `Type` is carried: a new one replaces the
+old one, which goes back for half its price.
+
+## Opponents and fights
+
+    # Opponent: wolf
+    - Name: Grey wolf
+    - Group: wood
+    - Level: 2
+    - Health: 28
+    - Attack: 15
+    - Defense: 2
+    - Gold: 70
+    - Experience: 30
+    - Description: It circles you slowly.
+
+When the character wins, every number of the opponent except `Health`,
+`Attack`, `Defense` and `Level` is added to the character: here gold and
+experience. `- Action: name` gives the opponent a move of its own.
+
+    # Action: strike
+    - Label: Strike
+    - If: Health > 0
+    ## Do:
+    - dmg = max(1, Attack - B.Defense)
+    - B.Health -= dmg
+    - say You hit {B.Name} for {dmg}.
+
+    # Action: bite
+    - Who: opponent
+    ## Do:
+    - Health -= max(1, B.Attack - Defense)
+
+Each round the player picks an action, then the opponent answers with its own
+(`Who: opponent`). `If` hides an action that cannot be used now. The fight is
+won when `B.Health` reaches 0 and lost when `Health` does.
+
+## Limits
+
+About 120,000 characters, 5,000 lines, 420 parts, 96 values, 24 choices in a
+scene. A file with a choice that leads nowhere is refused, with the line.
+
+## Adding a game to the wapp
+
+Put the file in `stories/`, run `python3 tools/embed.py`, and build. The test
+`sh tests/native/run.sh` loads the game and lets players pick at random.
