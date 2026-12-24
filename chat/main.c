@@ -1458,10 +1458,23 @@ static void on_core_packet(const char *topic, const char *row) {
   char parent[8] = ""; pkt_get(row, "r", parent, sizeof(parent));
   uint64_t ts = 0;
   { char t[24]; if (pkt_get(row, "ts", t, sizeof(t))) ts = xprs_parse_stamp(t); }
+  /* What the core says of it beyond the packet, as on the opened shape
+   * (on_core_message): `replaces`, the copy it takes the place of (a
+   * gateway's copy of what this device read from the person's own account
+   * of that network: the same message, said as every member holds it);
+   * `own`, the person wrote it themselves, there; `history`, said earlier
+   * and fetched now. Without them a group of the person's own Telegram
+   * that an X5 states rang for their own words and for every old message
+   * a folder was opened with (2026-12-24). */
+  { char rep[12] = ""; jstr(row, "replaces", rep, sizeof(rep));
+    if (rep[0] && room_replace(room, rep, id, m)) return; }
+  if (jbool(row, "own")) mine = 1;
+  int said_before = g_refilling || jbool(row, "history");
   /* Somebody outside a closed group asking to join (10.3): the core hands it
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
-  admit(room, id, mine ? "out" : "in", from, m, parent, bearer, auth, 0, ts, "", "", g_refilling, obf, path);
+  admit(room, id, mine ? "out" : "in", mine ? g_call : from, m, parent, bearer, auth, 0, ts, "", "",
+        said_before, obf, path);
 }
 
 /* A group room made now (a folder found under one of our groups, a group

@@ -1771,10 +1771,12 @@ int room_replace(const char *room, const char *old, const char *mid, const char 
   if (!room || !old[0] || !mid[0] || s_eq(old, mid)) return 0;
   int h = room_handle(room);
   if (h < 0) return 0;
-  { pj_t p; pj_init(&p); pj_str(&p, old);
-    if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) != 1) return 0; }
+  /* Noted whether or not the old copy is here: it may still come (read back
+   * from what the core keeps), and must not stand beside the new one then. */
   { pj_t p; pj_init(&p); pj_str(&p, old); pj_str(&p, mid);
     db_exec(h, "INSERT OR REPLACE INTO replaced(mid,new_mid) VALUES(?,?)", pj_done(&p)); }
+  { pj_t p; pj_init(&p); pj_str(&p, old);
+    if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) != 1) return 0; }
   { pj_t p; pj_init(&p); pj_str(&p, mid);
     if (db_int(h, "SELECT 1 AS n FROM messages WHERE mid=? LIMIT 1", pj_done(&p), 0) == 1) {
       /* Both are here already: the old one goes. */

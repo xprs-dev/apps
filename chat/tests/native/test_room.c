@@ -1383,6 +1383,70 @@ TEST(a_link_from_telegram_gets_its_card_later) {
   mock_set_groups("[]");
 }
 
+/* A group of the person's own Telegram account that an X5 states reaches
+ * the phone twice, from the account and from the group's gateway, and the
+ * core says what it knows on the row (2026-12-24, the owner's phone and
+ * Embaixada: their own words of three days before rang as somebody's news;
+ * a link stayed without the card the gateway's copy has). */
+static void marked_packet(const char *from, const char *id, const char *text,
+                          const char *marks, const char *bearer, const char *ts) {
+  char row[1600];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"X5GRPA\",\"carried\":\"telegram\",\"via\":\"X2KARM\","
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"%s\"],[\"ts\",\"%s\"],[\"m\",\"%s\"]],"
+    "\"forUs\":false,\"sealed\":false,\"scope\":\"global\",\"bearer\":\"%s\",\"sig\":\"unsigned\"%s}",
+    id, from, from, ts, text, bearer, marks);
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+TEST(my_own_words_from_telegram_in_a_group_ring_nothing) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"News\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  mock_set_roles("X1TEST=2,X2KARM=4");
+  cap_clear();
+  /* Somebody else, now: it rings (so the checks below mean something). */
+  marked_packet("TG1732480042", "ba0001", "hello all", "", "rns", "2023-11-14_22:13:20");
+  CHECK(cap_count("\"type\":\"notify\"") == 1);
+  cap_clear();
+  /* The person's own words, written on Telegram: theirs, no ring. */
+  marked_packet("TG980000001", "ba0002", "It is a bridge", ",\"own\":true", "rns", "2023-11-14_22:13:21");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  /* Said earlier, fetched now: no ring either, whoever wrote it. */
+  marked_packet("TG1732480042", "ba0003", "said before", ",\"history\":true", "telegram", "2023-11-14_22:13:22");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  CHECK(cap_contains("It is a bridge") && cap_contains("said before"));
+  { const char *b = cap_find("ba0002"); CHECK(b && strstr(b, "\"dir\":\"out\"")); }
+  { const char *b = cap_find("ba0003"); CHECK(b && strstr(b, "\"dir\":\"in\"")); }
+  mock_set_roles("");
+  mock_set_groups("[]");
+}
+TEST(the_gateway_copy_with_the_card_takes_the_place_of_mine) {
+  fresh();
+  mock_set_groups("[{\"call\":\"X5GRPA\",\"nick\":\"News\",\"role\":\"member\"}]");
+  event_push("core.groups", "{}"); module_handle_event();
+  mock_set_roles("X1TEST=2,X2KARM=4");
+  marked_packet("TG1732480042", "ca0001", "https://a.example/x", "", "telegram", "2023-11-14_22:13:20");
+  cap_clear();
+  marked_packet("TG1732480042", "ca0002", CARD, ",\"replaces\":\"ca0001\"", "rns", "2023-11-14_22:13:20");
+  CHECK(cap_count("\"type\":\"notify\"") == 0);          /* the same message */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  CHECK(cap_contains("Two held"));
+  CHECK(cap_contains("ca0002") && !cap_contains("ca0001"));
+  CHECK(cap_count("ui.convo.msg") == 1);
+  /* The gateway's copy first, mine read back from the archive after. */
+  marked_packet("TG1732480042", "da0002", "second", ",\"replaces\":\"da0001\"", "rns", "2023-11-14_22:14:20");
+  marked_packet("TG1732480042", "da0001", "second", ",\"history\":true", "telegram", "2023-11-14_22:14:20");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#X5GRPA\"}"); module_handle_event();
+  CHECK(cap_contains("da0002") && !cap_contains("da0001"));
+  mock_set_roles("");
+  mock_set_groups("[]");
+}
+
 /* 10.4.1: a moderator or the admin acting on somebody else's post. */
 static void moderated_group(int my_role) {
   fresh();
@@ -4575,6 +4639,8 @@ int main(void) {
   run_a_one_to_one_is_sealed_by_default_and_every_bubble_shows_its_lock();
   run_a_group_joined_is_told_from_then_on();
   run_a_link_from_telegram_gets_its_card_later();
+  run_my_own_words_from_telegram_in_a_group_ring_nothing();
+  run_the_gateway_copy_with_the_card_takes_the_place_of_mine();
   run_a_station_is_never_offered_as_a_group_to_join();
   run_a_correction_replaces_what_is_shown_and_keeps_the_original();
   run_only_the_author_can_correct_and_only_if_verified_and_later();
