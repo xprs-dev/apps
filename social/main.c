@@ -185,12 +185,13 @@ static int status_text(const char *pkt, char *out, unsigned cap) {
 }
 
 /* ── State ───────────────────────────────────────────────────────────── */
-#define SEEN_MAX    256
+#define SEEN_MAX    512
 #define FOLLOW_MAX   64
 #define CALL_MAX     16
+#define NOTIFY_MAX_AGE_S (7ULL * 86400ULL)
 #define PART_MAX      8
 
-static char g_hist[60000];              /* one hal_xprs_history reply        */
+static char g_hist[160000];             /* one hal_xprs_history reply        */
 static char g_row[2048];                /* one row out of it                 */
 static char g_msg[16384];               /* outbound UI message               */
 static char g_seen[SEEN_MAX][40];       /* ids and post keys shown (ring)    */
@@ -1061,6 +1062,17 @@ static void row_from_event(const char *row, int live, int draw) {
     char type[24] = "";
     json_raw(row, "type", type, sizeof(type));
 
+    /* An archive hands over what was said while this device was away, up to a
+     * month of it the first time. An answer from yesterday is still news; one
+     * from weeks ago is drawn and not announced. */
+    {
+        char wts[24] = "", ets[24] = "";
+        json_raw(row, "ts", wts, sizeof(wts));
+        epoch_from_ts(wts, ets, sizeof(ets));
+        unsigned long long said = (unsigned long long)num(ets), now = hal_time_epoch();
+        if (said && now > said + NOTIFY_MAX_AGE_S) live = 0;
+    }
+
     char id[20] = "", from[CALL_MAX] = "", pkt[1100] = "";
     json_raw(row, "id", id, sizeof(id));
     json_raw(row, "from", from, sizeof(from));
@@ -1302,6 +1314,19 @@ int32_t module_init(void) {
     return 0;
 }
 
+/* The newest [limit] posts, then the newest [limit] likes. Read apart: in one
+ * window a busy week of likes left no room for the posts themselves. */
+static void feed_window(int limit) {
+    static const char *kinds[2] = { "status", "reaction" };
+    for (int i = 0; i < 2; i++) {
+        char q[96];
+        str_copy(q, limit > 60 ? "{\"limit\":120,\"types\":[\"" : "{\"limit\":60,\"types\":[\"", sizeof(q));
+        str_cat(q, kinds[i], sizeof(q));
+        str_cat(q, "\"]}", sizeof(q));
+        feed_from_spool("activity", q, "");
+    }
+}
+
 /* The page is (re)attached and its buffer starts empty: forget what we think
  * it has already been shown and fill it from the spool. */
 static void fill_page(void) {
@@ -1310,8 +1335,7 @@ static void fill_page(void) {
     push_follows();
     g_nseen = 0;
     g_ngrp = 0;
-    feed_from_spool("activity",
-        "{\"limit\":120,\"types\":[\"status\",\"reaction\"]}", "");
+    feed_window(120);
 }
 
 /* Something happened: a packet arrived, or the spool grew.
@@ -1338,8 +1362,7 @@ static void drain_core_events(void) {
     }
     mine_save();
     if (!refill || !attached) return;
-    feed_from_spool("activity",
-        "{\"limit\":60,\"types\":[\"status\",\"reaction\"]}", "");
+    feed_window(60);
     mine_save();
 }
 

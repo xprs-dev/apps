@@ -788,6 +788,22 @@ int main(void) {
     module_handle_event();
     check(!cap_contains("mentioned you"), "a longer callsign is not us");
 
+    /* ── what an archive brings later: weeks old is drawn, not announced ── */
+    reset();
+    set_now(1789031160 + 40 * 86400);
+    deliver("xprs.status", "mn0003", "X1FRND",
+            "t:status f:X1FRND ts:2026-09-10_09:06:00 m:thanks @X1SELF again");
+    module_handle_event();
+    check(cap_contains("thanks @X1SELF again"), "a post from weeks ago is drawn");
+    check(!cap_contains("mentioned you"), "and raises no notification");
+    reset();
+    set_now(1789031160 + 86400);
+    deliver("xprs.status", "mn0004", "X1FRND",
+            "t:status f:X1FRND ts:2026-09-10_09:06:10 m:hello @X1SELF there");
+    module_handle_event();
+    check(cap_contains("mentioned you"), "one from yesterday still does");
+    set_now(0);
+
     /* ── search: when asks the core for a window, find picks posts or people ── */
     reset();
     set_now(1788000000);
