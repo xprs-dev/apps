@@ -2,6 +2,7 @@
 # About: A town under a burning mountain. Fight in the wood, rise through twelve levels, and climb the peak to slay the dragon.
 # Color: #9A3412
 # Picture: media/covers/cinder.svg
+# Name: Cinder Peak
 # Short: Fight in the wood, rise through twelve levels and slay the dragon.
 # Start: start
 

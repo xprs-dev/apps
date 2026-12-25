@@ -159,6 +159,7 @@ int main(int argc, char **argv) {
   keep("rats-bet");
   play("n", 25);
   ok(on("\"race\"") && on("\"me\":true") && on("\"after\":6150"), "the race runs before its end is told");
+  ok(strstr(page[1], "\"chips\"") > strstr(page[1], "\"race\""), "the coins do not tell the end either");
   keep("rats-race");
   tap("screen_closed", "", 0);
 

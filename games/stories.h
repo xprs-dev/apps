@@ -7,6 +7,7 @@ static const char story_cinder[] =
   "# About: A town under a burning mountain. Fight in the wood, rise through twelve levels, and climb the peak to slay the dragon.\n"
   "# Color: #9A3412\n"
   "# Picture: media/covers/cinder.svg\n"
+  "# Name: Cinder Peak\n"
   "# Short: Fight in the wood, rise through twelve levels and slay the dragon.\n"
   "# Start: start\n"
   "\n"

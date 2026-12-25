@@ -264,7 +264,8 @@ drawings, both healths of a fight and every choice as a button. A label with a
 sentence behind it, `[Biscuit. Pays 4 times](...)` or `[Guard (a blow hurts less)](...)`,
 becomes a button with a line under it. A few things make it a better screen:
 
-- At the top of the script: `# Short:` one line for the tile, `# Color: #1D4ED8`,
+- At the top of the script: `# Short:` one line for the tile, `# Name:` a short
+  name for the title bar when the title is long, `# Color: #1D4ED8`,
   `# Picture: media/covers/name.svg`.
 - `# Screen` says what stands on every page:
   `- chips {Gold} Gold, {Level} Level` and `- meter Health|{Health}|{MaxHealth}`.

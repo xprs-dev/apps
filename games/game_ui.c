@@ -299,6 +299,11 @@ static void number(const char *ask) {
 static char g_para[3000];
 static void para_flush(void) { sc_text(g_para, ""); g_para[0] = 0; }
 
+/* What stands on every page (`# Screen`). */
+static void top_draw(int fight) {
+  for (int i = 0; i < g_np; i++) if (g_p[i].kind == 't' && !(fight && cli__pre(g_p[i].t, "meter "))) view_block(g_p[i].t);
+}
+
 static void play_draw(void) {
   char key[24] = "p";
   int fight = count('m') > 0, n = count('c'), ask = -1;
@@ -306,7 +311,9 @@ static void play_draw(void) {
   for (int t = ++g_turn; t && l < 12; t /= 10) key[l++] = (char)('0' + t % 10);
   key[l] = 0;
   sc_begin(key, g_color);
-  for (int i = 0; i < g_np; i++) if (g_p[i].kind == 't' && !(fight && cli__pre(g_p[i].t, "meter "))) view_block(g_p[i].t);
+  /* Before a race is run nobody reads in the numbers how it ends. */
+  int raced = view("race") != 0;
+  if (!raced) top_draw(fight);
   if (fight) {
     int k = 0;
     sc_block("meters"); sc_items();
@@ -339,6 +346,7 @@ static void play_draw(void) {
       default: break;
     }
   }
+  if (raced) top_draw(0);
   /* A few choices stay under the thumb; a long list belongs to the page. */
   if (n > 5) choices(fight);
   int held = sc_after;
@@ -430,7 +438,10 @@ int gui_command(const char *c, const char *id, long long n) {
     g_story = i;
     about(i, "# Color: ", g_color, sizeof g_color);
     menu(story_restarts());
-    open_play(story_title());
+    /* The title bar has room for a short name only. */
+    char name[80];
+    about(i, "# Name: ", name, sizeof name);
+    open_play(name[0] ? name : story_title());
     look_at(game_enter, 0);
     return 1;
   }
