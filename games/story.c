@@ -45,6 +45,8 @@ static const char *g_ch[CH_MAX];
 static int g_act[CH_MAX];
 static int g_who[CH_MAX];        /* the player a choice is about, or -1 */
 static int g_nch;
+static const char *g_ask, *g_asked;   /* the `## Ask:` of the scene and its line, or none */
+static int g_norestart;
 
 /* Other players: the card each of them shows, and the one a line is about. */
 typedef struct { char name[24]; var v[CARD_MAX]; int n; } card;
@@ -91,6 +93,8 @@ const char *story_error(void) { return g_err; }
 const char *story_title(void) { return g_title; }
 const char *story_about(void) { return g_about; }
 int story_over(void) { return g_over; }
+int story_asking(void) { return !g_over && g_fight < 0 && g_ask && g_asked; }
+int story_restarts(void) { return !g_norestart; }
 
 void story_io(story_out out, unsigned (*rnd)(unsigned), const char *name) {
   g_out = out;
@@ -367,8 +371,8 @@ static void fmt(char *d, unsigned cap, const char *s) {
   while (*s && l + 1 < cap) {
     const char *e = s + 1;
     if (*s == '{') while (*e && *e != '}' && *e != '{') e++;
-    if (*s != '{' || *e != '}' || e - s > 120) { d[l++] = *s++; d[l] = 0; continue; }
-    char in[124];
+    if (*s != '{' || *e != '}' || e - s > 240) { d[l++] = *s++; d[l] = 0; continue; }
+    char in[244];
     unsigned n = (unsigned)(e - s - 1);
     for (unsigned i = 0; i < n; i++) in[i] = s[1 + i];
     in[n] = 0;
@@ -376,7 +380,25 @@ static void fmt(char *d, unsigned cap, const char *s) {
     if (s_eq(t, "B.Name")) s_cat(d, g_fight >= 0 ? foe_name() : "", cap);
     else if (s_eq(t, "T.Name")) s_cat(d, g_tc.name, cap);
     else if (s_eq(t, "Name") || s_eq(t, "A.Name")) s_cat(d, g_name, cap);
-    else s_num(d, calc(in), cap);
+    else if (*t == '"') {
+      /* `{"-" * Gold}`: a text as many times as the number says. */
+      const char *q = ++t;
+      while (*q && *q != '"') q++;
+      const char *x = *q ? skip(q + 1) : q;
+      long long times = *x == '*' ? calc(x + 1) : 1;
+      for (long long k = 0; k < times && k < 80; k++)
+        for (const char *c = t; c < q && l + 1 < cap; c++) { d[l++] = *c; d[l] = 0; }
+    } else {
+      long long v = calc(in);
+      ep = skip(ep);
+      if (*ep != ':') s_num(d, v, cap);
+      else {
+        /* `{Card: ace|two|three}`: the word with this number, from 1. */
+        const char *w = ep[1] == ' ' ? ep + 2 : ep + 1;
+        while (*w && v > 1) if (*w++ == '|') v--;
+        while (v == 1 && *w && *w != '|' && l + 1 < cap) { d[l++] = *w++; d[l] = 0; }
+      }
+    }
     l = s_len(d);
     s = e + 1;
   }
@@ -554,6 +576,9 @@ static void fmt(char *d, unsigned cap, const char *s);
 static void players_show(void) {
   int bi = my_block();
   const char *line = bi >= 0 ? prop(bi, "List") : 0, *rank = bi >= 0 ? prop(bi, "Rank") : 0;
+  const char *cond = bi >= 0 ? prop(bi, "If") : 0;
+  long long top = bi >= 0 ? prop_num(bi, "Top") : 0;
+  int shown = 0;
   static long long score[ROSTER_MAX];
   static int done[ROSTER_MAX];
   char t[LINE_MAX];
@@ -563,17 +588,22 @@ static void players_show(void) {
   for (int i = 0; i < g_nroster; i++) {
     target_set(&g_roster[i]);
     score[i] = rank ? calc(rank) : 0;
-    done[i] = 0;
+    done[i] = cond && !calc(cond);
+    if (!done[i]) shown++;
   }
-  for (int k = 0; k < g_nroster; k++) {
+  for (int k = 0; k < shown; k++) {
     int best = -1;
     for (int i = 0; i < g_nroster; i++) if (!done[i] && (best < 0 || score[i] > score[best])) best = i;
     done[best] = 1;
+    /* Below the `Top` only the one who reads, with their own place. */
+    if (top > 0 && k >= top && !s_eq(g_roster[best].name, g_name)) continue;
     target_set(&g_roster[best]);
+    v_set("place", k + 1);
     s_cpy(t, "  ", sizeof t);
     fmt(t + 2, sizeof t - 2, line);
     say(t);
   }
+  if (g_nroster && !shown) say(story_tr("story.noplace", "  Nobody is on the board yet."));
   if (!g_nroster) say(story_tr("story.nobody", "  Nobody else has come yet."));
 }
 /* What others left for this character while it was away: statements, run now. */
@@ -727,7 +757,8 @@ int story_load(const char *text) {
   g_title = g_about = g_start = "";
   g_err[0] = 0;
   g_scene = g_fight = g_from = -1;
-  g_nvar = g_ntmp = g_nbv = g_over = g_nch = 0;
+  g_nvar = g_ntmp = g_nbv = g_over = g_nch = g_norestart = 0;
+  g_ask = g_asked = 0;
   while (text[n] && n + 1 < SRC_MAX) { g_src[n] = text[n]; n++; }
   if (text[n]) return fail(0, "the script is too long", "");
   g_src[n] = 0;
@@ -758,6 +789,7 @@ int story_load(const char *text) {
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
+    else if (s_eq(l, "Restart")) g_norestart = word(id, "no");
     if (g_nb >= BLOCKS_MAX) return fail(i, "the script has too many parts", "");
     if (kind != '?' && kind != 'P' && kind != 'D' && b_find(kind, id) >= 0) return fail(i, "this name is used twice: ", id);
     g_bl[g_nb].kind = kind;
@@ -774,7 +806,7 @@ int story_load(const char *text) {
   /* Every place a line leads to exists, said now and not in the middle of a game. */
   for (int bi = 0; bi < g_nb; bi++) {
     if (g_bl[bi].kind != 'S') continue;
-    int mode = 0;
+    int mode = 0, asks = 0, picks = 0;
     art = 0;
     for (int i = g_bl[bi].a; i < g_bl[bi].b; i++) {
       const char *l = g_ln[i];
@@ -782,7 +814,14 @@ int story_load(const char *text) {
       if (art) continue;
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
-               s_pre(l + 3, "Attack") ? 5 : 0;
+               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : 0;
+        if (mode == 1 || mode == 5) picks = 1;
+        if (mode == 6) {
+          const char *a = skip(l + 7);
+          asks++;
+          if (!(*a >= 'A' && *a <= 'Z') || !find(a, " to ")) return fail(i, "an ask reads ## Ask: Guess 1 to 100, not: ", l);
+        }
+        if (asks > 1 || (asks && picks)) return fail(i, "a scene asks one number or offers choices, not both: ", g_bl[bi].id);
         continue;
       }
       if (l[0] != '-' || !mode) continue;
@@ -790,6 +829,7 @@ int story_load(const char *text) {
       static choice c;
       if (!at || !parse_choice(at, &c)) return fail(i, "this line is not a choice: ", l);
       if (mode == 2 && c.kind != 'S') return fail(i, "a random line leads to a scene: ", l);
+      if (mode == 6 && c.kind != 'S') return fail(i, "an ask line leads to a scene: ", l);
       if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
       if (mode == 5 && c.kind != 'O') return fail(i, "an attack line leads to an opponent: ", l);
       if (c.kind == 'F') {
@@ -831,6 +871,13 @@ static void show_choices(void) {
   }
 }
 
+/* `## Ask: Guess 1 to 100`: the words of its line, and a number is waited for. */
+static void ask_show(void) {
+  static choice c;
+  say("");
+  if (parse_choice(g_asked, &c)) say_fmt(c.label);
+}
+
 static void ended(void) {
   g_over = 1;
   g_nch = 0;
@@ -851,6 +898,7 @@ static void scene(int si, int act) {
     g_scene = si;
     g_fight = -1;
     g_nch = 0;
+    g_ask = g_asked = 0;
     g_talk = 0;
     if (act) g_ntmp = 0;          /* shown again, its notes still count */
     for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
@@ -864,7 +912,8 @@ static void scene(int si, int act) {
       }
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
-               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : 0;
+               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : 0;
+        if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
@@ -904,6 +953,8 @@ static void scene(int si, int act) {
           g_who[g_nch] = k;
           g_ch[g_nch++] = l;
         }
+      } else if (mode == 6 && !g_asked) {
+        g_asked = l;
       } else if (mode == 1 && g_nch < CH_MAX && parse_choice(l, &c)) {
         if (!c.cond[0] || calc(c.cond)) { g_who[g_nch] = -1; g_ch[g_nch++] = l; }
       }
@@ -914,7 +965,9 @@ static void scene(int si, int act) {
     say("");
   }
   if (foe >= 0) { if (fc.label[0]) say_fmt(fc.label); fight_start(foe, &fc); return; }
-  if (g_nch) show_choices(); else ended();
+  if (story_asking()) ask_show();
+  else if (g_nch) show_choices();
+  else ended();
 }
 
 static void bar(char *t, long long v, long long full, int w, unsigned cap);
@@ -1174,6 +1227,7 @@ static int take(int ii) {
 }
 
 void story_begin(void) {
+  g_ask = g_asked = 0;
   g_nvar = g_ntmp = g_nbv = g_over = g_nch = 0;
   g_fight = g_from = -1;
   g_pvp[0] = 0;
@@ -1236,8 +1290,40 @@ int story_write(const char *text) {
 
 static int choose_plain(const choice *cp);
 
+/* The number typed where the scene asks for one: kept under its name when it
+ * is in the range (a formula on each side), else asked again. */
+static int answer(long long n) {
+  static choice c;
+  char name[24];
+  unsigned k = 0;
+  const char *a = g_ask;
+  while (is_id(*a) && k + 1 < sizeof name) name[k++] = *a++;
+  name[k] = 0;
+  long long lo = calc(a), hi = lo;
+  ep = skip(ep);
+  if (word(ep, "to")) hi = calc(ep + 2);
+  say("");
+  if (n < lo || n > hi) {
+    char t[LINE_MAX];
+    s_cpy(t, story_tr("story.ask_range", "That number is not in the range"), sizeof t);
+    s_cat(t, " ", sizeof t);
+    s_num(t, lo, sizeof t);
+    s_cat(t, " - ", sizeof t);
+    s_num(t, hi, sizeof t);
+    s_cat(t, ".", sizeof t);
+    say(t);
+    ask_show();
+    return 1;
+  }
+  if (!parse_choice(g_asked, &c)) return 0;
+  inbox_run();
+  v_set(name, n);
+  return choose_plain(&c);
+}
+
 int story_choose(int n) {
   static choice c;
+  if (story_asking()) { int ok = answer(n); target_flush(); return ok; }
   if (g_over || n < 1 || n > g_nch) return 0;
   if (g_fight >= 0) { fight_round(g_act[n - 1]); target_flush(); return 1; }
   if (!parse_choice(g_ch[n - 1], &c)) return 0;

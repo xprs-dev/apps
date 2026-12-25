@@ -125,10 +125,19 @@ static int load(int i) {
 }
 
 static void play(const char *name, int anew) {
+  char last[40] = "";
+  if (!name[0] && g_cur < 0) {
+    /* No name: the game this person played last. */
+    uint32_t l = hal_kv_get("last", 4, last, sizeof last - 1);
+    last[l < sizeof last ? l : 0] = 0;
+    if (last[0] && which(last) >= 0) name = last;
+  }
   if (!name[0] && STORIES != 1 && g_cur < 0) { out(wtr("cli.which", "Please add the name of a game. Example: play cinder")); return; }
   int i = name[0] || g_cur < 0 ? which(name) : g_cur;
   if (i < 0) { out(wtr("cli.unknown", "There is no game with this name. Type ls to see the games.")); return; }
   if (!load(i)) return;
+  if (anew && !story_restarts()) { out(wtr("cli.no_restart", "This game has no character to begin again. Type play to go on.")); return; }
+  hal_kv_set("last", 4, g_stories[i].id, cli__len(g_stories[i].id));
   char k[64];
   key_of(k, sizeof k, i);
   uint32_t n = anew ? 0 : hal_kv_get(k, cli__len(k), g_save, sizeof g_save - 1);
@@ -138,6 +147,7 @@ static void play(const char *name, int anew) {
   out("");
   story_day(today());
   story_look();
+  if (story_asking()) { keep(); return; }
   out("");
   out(wtr("cli.how", "Type the number of a choice and press Enter. Type look to see this again and stats to see your character."));
   keep();
@@ -152,7 +162,7 @@ static int open_game(void) {
 static void choose(const char *args) {
   int n = 0;
   while (*args == ' ') args++;
-  for (int k = 0; k < 3 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
+  for (int k = 0; k < 9 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
   if (!open_game()) return;
   if (story_over()) { out(wtr("cli.again", "The story is over. Type play to begin again.")); return; }
   story_day(today());

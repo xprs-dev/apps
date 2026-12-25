@@ -40,5 +40,8 @@
   "story.poor": "Sie haben nicht genug Gold.",
   "story.full": "Sie können nicht mehr tragen.",
   "story.sold": "Sie geben das alte Stück zurück und erhalten Gold",
-  "story.got": "Sie haben jetzt"
+  "story.got": "Sie haben jetzt",
+  "story.ask_range": "Diese Zahl liegt nicht im Bereich",
+  "cli.no_restart": "Dieses Spiel hat keine Figur, mit der man neu beginnt. Mit play geht es weiter.",
+  "story.noplace": "  Noch niemand steht auf der Tafel."
 }

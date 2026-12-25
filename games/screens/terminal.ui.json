@@ -17,7 +17,7 @@
     "$": "command",
     "name": "choose",
     "tip": "@cli.choose",
-    "bare": "^[0-9]{1,2}$",
+    "bare": "^[0-9]{1,9}$",
     "intro": true
   },
   {

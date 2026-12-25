@@ -3,7 +3,8 @@
 A game is one text file in Markdown. The Games wapp reads it and plays it by
 showing text and numbered choices. A story cannot do anything but calculate
 with whole numbers, say a line and go to a scene, so a story from a stranger
-is safe to play. `stories/cinder.md` is a complete example.
+is safe to play. `stories/guess.md` is a
+short example and `stories/cinder.md` a long one.
 
 Storycraft comes from the Nostrium and Geogram projects. This engine reads the
 same parts (scenes, choices, random lines, items, opponents, actions) and
@@ -19,6 +20,7 @@ Each part begins with a line `# Kind: name`.
 | `# Start: name` | the first scene. Without it the first scene of the file |
 | `# Player` | the values a new character begins with. `stats` shows these |
 | `# Daily` | statements that run once on each new day |
+| `# Restart: no` | there is no character to begin again: `restart` is refused. For short games with a day that must not be begun twice |
 | `# Scene: name` | a place: text, things that happen, choices |
 | `# Item: name` | something to carry |
 | `# Opponent: name` | something to fight |
@@ -64,6 +66,17 @@ The lines are read from top to bottom when the character enters.
 A choice is `- [text](#target) if CONDITION do STATEMENTS -> win:...; lose:...; flee:...`.
 Only the text and the target are needed.
 
+**A typed number.** Instead of choices a scene may ask for a number:
+
+    ## Ask: Guess 1 to 100
+    - [Type your number and press Enter.](#scene-check)
+
+The number is kept in the value named (`Guess`, with a capital letter, so
+that the next scene still knows it) and the character goes to the scene of
+the line. Each end of the range may be a formula: `## Ask: Bet 0 to Coins`.
+A number outside is refused and asked again. A scene has an ask or choices,
+never both, because `2` could mean either.
+
 | target | what happens |
 |---|---|
 | `#scene-name` | go to that scene |
@@ -82,6 +95,17 @@ value of the opponent. A value nobody set is 0.
 Four names mean something to the engine: `Health` (a fight is lost at 0),
 `MaxHealth` (shown beside it), `Gold` (pays for items) and `Level` (picks the
 opponent of a group). `Day` is set by the engine.
+
+## Words and repeats inside {}
+
+- `{Suit: hearts|diamonds|spades|clubs}` shows the word with that number,
+  the first for 1. Spaces count, one after the colon does not, so a drawing
+  made of `>` lines can hold a card or a face that changes.
+- `{"." * Steps}` shows a text as many times as the formula says, 80 at
+  most: a bar, a track, a row of coins. `{" 1st" * (Won == 2)}` shows it only
+  when the condition holds.
+
+`stories/higher.md` and `stories/rats.md` draw with these.
 
 ## Statements
 
@@ -198,6 +222,12 @@ own. A story can let them see each other, fight each other and talk.
 `Card` names the values that are shown. `T.x` is such a value of another
 player, the one a line is about, and `{T.Name}` is their name. `T.Away` is how
 many minutes ago they last did something.
+
+Two more lines make a board of scores: `- If: T.Best > 0` leaves out who does
+not belong on it, and `- Top: 10` shows the first ten, and below them the one
+who reads with their own place. `{place}` in the `List` line is the place.
+Give a day a fixed number of games that count (`# Daily` sets the number
+back), or whoever plays all night wins the board.
 
 **In a scene:**
 

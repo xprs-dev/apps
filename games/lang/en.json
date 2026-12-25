@@ -40,5 +40,8 @@
   "story.poor": "You do not have enough gold.",
   "story.full": "You cannot carry more.",
   "story.sold": "You hand back your old one and get gold",
-  "story.got": "You now have"
+  "story.got": "You now have",
+  "story.ask_range": "That number is not in the range",
+  "cli.no_restart": "This game has no character to begin again. Type play to go on.",
+  "story.noplace": "  Nobody is on the board yet."
 }

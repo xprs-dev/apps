@@ -40,5 +40,8 @@
   "story.poor": "No tiene suficiente oro.",
   "story.full": "No puede llevar más.",
   "story.sold": "Devuelve el antiguo y recibe oro",
-  "story.got": "Ahora tiene"
+  "story.got": "Ahora tiene",
+  "story.ask_range": "Ese número no está en el rango",
+  "cli.no_restart": "Este juego no tiene un personaje para empezar de nuevo. Escribe play para seguir.",
+  "story.noplace": "  Todavía no hay nadie en la tabla."
 }

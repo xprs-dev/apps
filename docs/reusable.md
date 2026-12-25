@@ -592,6 +592,9 @@ person steps through by numbered choices: a tutorial, a quiz, a setup guide.
 loads a script and lets players pick at random under the address sanitizer.
 A whole line that is a command by its form (`2`) is declared with `"bare"` in
 `screens/terminal.ui.json` (wapps.md 6.1).
+A scene may ask for a number instead of a choice (`## Ask: Bet 0 to Coins`), and
+text holds `{N: one|two|three}` (a word by its number) and `{"#" * N}` (a bar, a
+track). `# Players` with `If` and `Top` is a ready score board with places.
 Other players: `story_shared(get, put)` + `story_clock` give a story the roll
 of players, attacks on one who is away, word left for them (`tell`), `news`
 and talk (`say`); the wapp keeps these under `all/<story>/` keys, which a

@@ -55,8 +55,13 @@ void story_day(long long day);
 
 /* Show where the character is, with the choices. */
 void story_look(void);
-/* Pick choice [n] (from 1). 0 when there is no such choice. */
+/* Pick choice [n] (from 1), or give the number the scene asks for. 0 when
+ * there is no such choice. */
 int story_choose(int n);
+/* 1 where the scene waits for a number (`## Ask:`) and not for a choice. */
+int story_asking(void);
+/* 0 when the script says `# Restart: no`: it has no character to begin again. */
+int story_restarts(void);
 void story_stats(void);
 /* 1 when the story came to its end: the next play begins a new character. */
 int story_over(void);

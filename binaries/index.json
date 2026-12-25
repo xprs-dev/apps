@@ -531,6 +531,7 @@
   {"file":"games/games-0.3.0.wapp","id":"tools.xprs.games","version":"0.3.0","size":55427,"title":"Games","description":"Text games played by choosing numbered lines."},
   {"file":"games/games-0.3.1.wapp","id":"tools.xprs.games","version":"0.3.1","size":57600,"title":"Games","description":"Text games played by choosing numbered lines."},
   {"file":"games/games-0.4.0.wapp","id":"tools.xprs.games","version":"0.4.0","size":65788,"title":"Games","description":"Text games played by choosing numbered lines."},
+  {"file":"games/games-0.5.0.wapp","id":"tools.xprs.games","version":"0.5.0","size":75345,"title":"Games","description":"Text games played by choosing numbered lines."},
   {"file":"homepage/homepage-1.0.0.wapp","id":"tools.xprs.homepage","version":"1.0.0","size":19888,"title":"Homepage","description":"Your page at xprs.dev/<callsign>: its text, sections and recommendations."},
   {"file":"homepage/homepage-1.0.1.wapp","id":"tools.xprs.homepage","version":"1.0.1","size":19876,"title":"Homepage","description":"Your page at xprs.dev/<callsign>: its text, sections and recommendations."},
   {"file":"homepage/homepage-1.0.2.wapp","id":"tools.xprs.homepage","version":"1.0.2","size":19950,"title":"Homepage","description":"Your page at xprs.dev/<callsign>: its text, sections and recommendations."},

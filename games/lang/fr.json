@@ -40,5 +40,8 @@
   "story.poor": "Vous manquez de pièces.",
   "story.full": "Vous ne pouvez rien porter de plus.",
   "story.sold": "Vous rendez votre ancien objet et recevez",
-  "story.got": "Vous avez maintenant"
+  "story.got": "Vous avez maintenant",
+  "story.ask_range": "Ce nombre ne se trouve pas dans la plage",
+  "cli.no_restart": "Ce jeu ne comporte pas de personnage à recommencer. Tapez play pour continuer.",
+  "story.noplace": "  Personne ne figure encore au tableau."
 }
