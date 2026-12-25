@@ -124,5 +124,6 @@ the measurement in step 1 asks for it, and it has two parts:
 - Both phones need Bluetooth 5 extended advertising. Many cheap phones lack it.
 - Everybody needs XPRS with Games, and has the game open. A phone in a pocket
   is not invited: a notification for every race nearby would be a nuisance.
-- iPhones are out: there is no XPRS app for them.
+- Planned and tested for Android only. The Bluetooth 5 sending code read for
+  this plan (`Ble5.kt`) is Android code; iPhones are not covered.
 - n5 has no part in this. People over SSH keep the solo games and the board.
