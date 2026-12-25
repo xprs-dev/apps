@@ -228,7 +228,7 @@ static void next(void) {
   if (!story_keys(keys, sizeof keys)) return;
   cli__cat(keys, sizeof keys, story_talks() ? "slt" : "sl");
   label[0] = 0;
-  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s you, l look, t talk, 0 leave") : wtr("cli.keys", "s you, l look, 0 leave"));
+  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s stats, l look, t talk, 0 leave") : wtr("cli.keys", "s stats, l look, 0 leave"));
   cli__cat(label, sizeof label, " > ");
   out("");
   cli_next_key(keys, "choose", label, bye);
