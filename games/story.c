@@ -84,7 +84,16 @@ static int is_id(char c) { return is_alpha(c) || is_digit(c) || c == '.'; }
 /* [s] begins with the word [w]. */
 static int word(const char *s, const char *w) { return s_pre(s, w) && !is_id(s[s_len(w)]); }
 
-static void say(const char *line) { if (g_out) g_out(line); }
+static story_view g_view;
+static int g_place = 1;
+void story_viewer(story_view v) { g_view = v; }
+void story_shared_place(int shared) { g_place = shared; }
+static void show(const char *kind, const char *text) { if (g_view) g_view(kind, text); }
+
+static void say(const char *line) {
+  if (g_view) { show("line", line); return; }
+  if (g_out) g_out(line);
+}
 static int g_cols;
 void story_cols(int cols) { g_cols = cols; }
 static int cols(void) { return g_cols > 0 ? g_cols : 80; }
@@ -175,7 +184,7 @@ static long long e_prim(void) {
         v = a[1] < a[0] ? a[0] : a[0] + (g_rnd ? (long long)g_rnd((unsigned)(a[1] - a[0] + 1)) : 0);
     } else {
       var *x = v_at(n, len, 0);
-      v = x ? x->v : 0;
+      v = x ? x->v : len == 6 && s_pre(n, "shared") ? g_place : 0;
     }
   }
   e_depth--;
@@ -295,6 +304,13 @@ static int art_w(int a, int b) {
 /* Shown as it is when the screen is wide enough, else not at all: a drawing
  * folded by the terminal is worse than none. */
 static void draw(int a, int b) {
+  if (g_view) {
+    static char d[3000];
+    d[0] = 0;
+    for (int i = a; i < b; i++) { if (i > a) s_cat(d, "\n", sizeof d); s_cat(d, g_ln[i], sizeof d); }
+    show("draw", d);
+    return;
+  }
   if (art_w(a, b) >= cols()) return;
   for (int i = a; i < b; i++) say(g_ln[i]);
 }
@@ -404,6 +420,39 @@ static void fmt(char *d, unsigned cap, const char *s) {
   }
 }
 static void say_fmt(const char *s) { char t[LINE_MAX]; fmt(t, sizeof t, s); say(t); }
+
+/* A line with a tone: `+` good news, `-` bad news, `|` only for a terminal
+ * (a picture made of letters, where a screen has a `## View:`). */
+static void say_toned(const char *s) {
+  char t[LINE_MAX];
+  char tone = *s == '+' || *s == '-' || *s == '|' ? *s++ : 0;
+  if (*s == ' ') s++;
+  if (tone == '|' && g_view) return;
+  fmt(t, sizeof t, s);
+  if (g_view && (tone == '+' || tone == '-')) show(tone == '+' ? "good" : "bad", t);
+  else say(t);
+}
+
+/* A line of a `## View:` or `# Screen` block, `if` and all. */
+static void view_line(const char *kind, const char *l) {
+  char t[LINE_MAX];
+  if (!g_view) return;
+  l = skip(l + 1);
+  if (word(l, "if")) {
+    long long c = calc(l + 2);
+    ep = skip(ep);
+    if (*ep != ':' || !c) return;
+    l = skip(ep + 1);
+  }
+  fmt(t, sizeof t, l);
+  show(kind, t);
+}
+/* What stands on every page (`# Screen`). */
+static void view_top(void) {
+  for (int i = 0; i < g_nb && g_view; i++)
+    if (g_bl[i].kind == 'V')
+      for (int k = g_bl[i].a; k < g_bl[i].b; k++) if (g_ln[k][0] == '-') view_line("top", g_ln[k]);
+}
 
 /* ---- statements ---- */
 
@@ -601,7 +650,7 @@ static void players_show(void) {
     v_set("place", k + 1);
     s_cpy(t, "  ", sizeof t);
     fmt(t + 2, sizeof t - 2, line);
-    say(t);
+    if (g_view) show(s_eq(g_roster[best].name, g_name) ? "myrow" : "row", t + 2); else say(t);
   }
   if (g_nroster && !shown) say(story_tr("story.noplace", "  Nobody is on the board yet."));
   if (!g_nroster) say(story_tr("story.nobody", "  Nobody else has come yet."));
@@ -646,7 +695,7 @@ static int exec(const char *s) {
       s = ep + 1;
       continue;
     }
-    if (word(s, "say")) { say_fmt(skip(s + 3)); return X_OK; }
+    if (word(s, "say")) { s += 3; if (*s == '+' || *s == '-') say_toned(s); else say_fmt(skip(s)); return X_OK; }
     /* `news text`: a line everybody reads. `tell statements`: left for the
      * player the line is about, and run for them when they come back. */
     if (word(s, "news")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 4)); ring_add("news", t, 24); return X_OK; }
@@ -785,7 +834,7 @@ int story_load(const char *text) {
     if (*v) { *v = 0; id = skip(v + 1); }
     char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
               : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D'
-              : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : '?';
+              : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : s_eq(l, "Screen") ? 'V' : '?';
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
@@ -853,7 +902,7 @@ int story_load(const char *text) {
 static void show_choices(void) {
   char t[LINE_MAX];
   static choice c;
-  say("");
+  if (!g_view) say("");
   for (int i = 0; i < g_nch; i++) {
     t[0] = 0;
     s_cat(t, "  ", sizeof t);
@@ -867,13 +916,37 @@ static void show_choices(void) {
       if (g_who[i] >= 0) target_set(&g_roster[g_who[i]]);
       fmt(t + l, sizeof t - l, c.label);
     }
-    say(t);
+    if (g_view) show("choice", t + l); else say(t);
   }
+  view_top();
 }
 
 /* `## Ask: Guess 1 to 100`: the words of its line, and a number is waited for. */
+static void ask_range(long long *lo, long long *hi) {
+  const char *a = g_ask;
+  while (is_id(*a)) a++;
+  *lo = *hi = calc(a);
+  ep = skip(ep);
+  if (word(ep, "to")) *hi = calc(ep + 2);
+}
 static void ask_show(void) {
   static choice c;
+  if (g_view) {
+    char t[LINE_MAX], w[LINE_MAX];
+    long long lo, hi;
+    if (!parse_choice(g_asked, &c)) return;
+    ask_range(&lo, &hi);
+    t[0] = 0;
+    s_num(t, lo, sizeof t);
+    s_cat(t, "|", sizeof t);
+    s_num(t, hi, sizeof t);
+    s_cat(t, "|", sizeof t);
+    fmt(w, sizeof w, c.label);
+    s_cat(t, w, sizeof t);
+    show("ask", t);
+    view_top();
+    return;
+  }
   say("");
   if (parse_choice(g_asked, &c)) say_fmt(c.label);
 }
@@ -881,6 +954,7 @@ static void ask_show(void) {
 static void ended(void) {
   g_over = 1;
   g_nch = 0;
+  if (g_view) { show("end", story_tr("story.end", "THE END")); view_top(); return; }
   say("");
   say(story_tr("story.end", "THE END"));
 }
@@ -893,8 +967,9 @@ static void scene(int si, int act) {
   static choice c, fc;
   int foe = -1;
   for (int hops = 0; hops < 20; hops++) {
-    int mode = 0, next = -1, acc = 0, roll = -1;
+    int mode = 0, next = -1, acc = 0, roll = -1, viewed = 0;
     foe = -1;
+    for (int i = g_bl[si].a; i < g_bl[si].b; i++) if (s_pre(g_ln[i], "## View")) viewed = 1;
     g_scene = si;
     g_fight = -1;
     g_nch = 0;
@@ -906,13 +981,13 @@ static void scene(int si, int act) {
       if (s_pre(l, "```")) {
         int e = i + 1;
         while (e < g_bl[si].b && !s_pre(g_ln[e], "```")) e++;
-        draw(i + 1, e);
+        if (!g_view || !viewed) draw(i + 1, e);
         i = e;
         continue;
       }
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
-               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : 0;
+               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
@@ -920,8 +995,9 @@ static void scene(int si, int act) {
         else if (mode == 5) roster_load();
         continue;
       }
-      if (l[0] == '>') { say_fmt(l[1] == ' ' ? l + 2 : l + 1); continue; }
+      if (l[0] == '>') { say_toned(l + 1); continue; }
       if (l[0] != '-') continue;
+      if (mode == 7) { view_line("view", l); continue; }
       if (mode == 3 && act) {
         if (exec(l + 1) == X_GO) next = b_find('S', g_go);
       } else if (mode == 2 && act) {
@@ -978,11 +1054,22 @@ static void fight_menu(void) {
    *   You         [##########------]  45/62
    *   Grey wolf   [####------------]  9        */
   const char *you = story_tr("story.you", "You"), *foe = foe_name();
+  if (g_view) {
+    for (int side = 0; side < 2; side++) {
+      long long v = v_get(side ? "B.Health" : "Health"), full = v_get(side ? "B.Full" : "MaxHealth");
+      s_cpy(t, side ? foe : you, sizeof t);
+      s_cat(t, "|", sizeof t);
+      s_num(t, v < 0 ? 0 : v, sizeof t);
+      s_cat(t, "|", sizeof t);
+      s_num(t, full, sizeof t);
+      show("meter", t);
+    }
+  }
   int w = cols() >= 60 ? 20 : 10, nw = (int)(s_len(you) > s_len(foe) ? s_len(you) : s_len(foe));
   if (nw > cols() - w - 16) nw = cols() - w - 16;
   if (nw < 3) nw = 3;
-  say("");
-  for (int side = 0; side < 2; side++) {
+  if (!g_view) say("");
+  for (int side = 0; side < 2 && !g_view; side++) {
     const char *n = side ? foe : you;
     long long v = v_get(side ? "B.Health" : "Health"), full = v_get(side ? "B.Full" : "MaxHealth");
     t[0] = 0;
@@ -1015,7 +1102,7 @@ static void versus(int oi) {
   if (!art_of(src, &oa, &ob)) return;
   for (int i = 0; i < g_nb && pi < 0; i++) if (g_bl[i].kind == 'P') pi = i;
   int ow = art_w(oa, ob), pw = pi >= 0 && art_of(pi, &pa, &pb) ? art_w(pa, pb) : 0;
-  if (!pw || pw + 4 + ow >= cols()) { draw(oa, ob); return; }
+  if (g_view || !pw || pw + 4 + ow >= cols()) { draw(oa, ob); return; }
   int ph = pb - pa, oh = ob - oa, h = ph > oh ? ph : oh;
   char t[LINE_MAX];
   for (int r = 0; r < h; r++) {
@@ -1168,7 +1255,7 @@ static int act_run(int ai) {
 static void fight_round(int ai) {
   int oi = g_fight;
   g_ntmp = 0;
-  say("");
+  if (g_view) versus(oi); else say("");      /* a screen begins each round anew */
   if (act_run(ai) == X_END) return fight_end(g_endk);
   if (v_get("B.Health") <= 0) return fight_end(1);
   if (v_get("Health") <= 0) return fight_end(2);
@@ -1299,10 +1386,10 @@ static int answer(long long n) {
   const char *a = g_ask;
   while (is_id(*a) && k + 1 < sizeof name) name[k++] = *a++;
   name[k] = 0;
-  long long lo = calc(a), hi = lo;
-  ep = skip(ep);
-  if (word(ep, "to")) hi = calc(ep + 2);
-  say("");
+  long long lo, hi;
+  ask_range(&lo, &hi);
+  if (!g_view) say("");
+  if ((n < lo || n > hi) && g_view) { scene(g_scene, 0); return 1; }
   if (n < lo || n > hi) {
     char t[LINE_MAX];
     s_cpy(t, story_tr("story.ask_range", "That number is not in the range"), sizeof t);

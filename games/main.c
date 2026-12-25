@@ -13,7 +13,7 @@
 #include "../sdk/wapp_cli.h"
 #include "story.h"
 #include "stories.h"
-#include "nearby_ui.h"
+#include "game_ui.h"
 
 static int g_cur = -1;      /* the story that is loaded, or none */
 static int g_term;          /* 1 in a terminal, 0 on a screen */
@@ -23,15 +23,8 @@ const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
 /* ---- out ---- */
 
 static void out(const char *line) {
-  if (g_term) { cli_print(line); return; }
-  static char m[1400];
-  m[0] = 0;
-  cli__cat(m, sizeof m, "{\"type\":\"ui.log.append\",\"field\":\"game_log\",\"line\":\"");
-  cli__esc(m, sizeof m - 4, line);
-  cli__cat(m, sizeof m, "\"}");
-  hal_msg_send(m, cli__len(m));
+  if (g_term) cli_print(line);
 }
-
 static unsigned rnd(unsigned n) {
   unsigned char b[4] = {0, 0, 0, 0};
   hal_crypto_random((char *)b, 4);
@@ -123,6 +116,7 @@ static int load(int i) {
   me[n < sizeof me ? n : sizeof me - 1] = 0;
   story_io(out, rnd, me);
   story_shared(all_get, all_put);
+  story_shared_place(g_term);
   g_cur = i;
   return 1;
 }
@@ -239,55 +233,45 @@ static void tab(const cli_t *c) {
   cli_tab_end();
 }
 
-/* A line typed on the phone's page is a line of the terminal: `play cinder`,
- * `2`, `look`. */
-static void typed(const char *line) {
-  char name[24];
-  unsigned n = 0;
-  while (*line == ' ') line++;
-  if (*line >= '0' && *line <= '9') { choose(line); return; }
-  while (line[n] && line[n] != ' ' && n + 1 < sizeof name) {
-    char ch = line[n];
-    name[n++] = ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : ch;
-  }
-  name[n] = 0;
-  if (!n) { if (open_game()) { story_look(); } return; }
-  run(name, line + n);
+/* ---- for the page of a phone (game_ui.c) ---- */
+
+int game_count(void) { return STORIES; }
+const char *game_text(int i) { return g_stories[i].text; }
+int game_saved(int i) { return saved(i); }
+int game_load(int i) { return load(i); }
+/* Into the game that is loaded: where the person stopped, or from the start. */
+void game_enter(int anew) {
+  char k[64];
+  key_of(k, sizeof k, g_cur);
+  uint32_t n = anew ? 0 : hal_kv_get(k, cli__len(k), g_save, sizeof g_save - 1);
+  g_save[n < sizeof g_save ? n : 0] = 0;
+  if (!n || !story_restore(g_save)) story_begin();
+  story_clock((long long)hal_time_epoch());
+  story_day(today());
+  story_look();
+  keep();
+}
+void game_pick(int n) {
+  story_clock((long long)hal_time_epoch());
+  story_day(today());
+  story_choose(n);
+  keep();
 }
 
 /* ---- the wapp ---- */
-
-static int g_filled;
-
-/* The page's first lines: the games, and how to begin. */
-static void fill(void) {
-  g_filled = 1;
-  static char t[500];
-  for (int i = 0; i < STORIES; i++) {
-    t[0] = 0;
-    cli__cat(t, sizeof t, "play ");
-    cli__cat(t, sizeof t, g_stories[i].id);
-    out(t);
-  }
-  out(wtr("cli.how", "Type the number of a choice and press Enter. Type look to see this again and stats to see your character."));
-}
 
 int32_t module_init(void) {
   g_term = hal_ui_attached() == 2;
   return 0;
 }
 
-int32_t module_tick(void) { nbui_tick(); return 0; }
+int32_t module_tick(void) { gui_tick(); return 0; }
 
 int32_t module_handle_event(void) {
   static char buf[8192];
   static cli_t c;
   g_term = hal_ui_attached() == 2;
-  if (hal_ui_attached() == 1) {
-    if (!g_filled) fill();
-    nbui_open();
-    nbui_tick();
-  }
+  if (hal_ui_attached() == 1) { gui_open(); gui_tick(); }
   uint32_t n = hal_msg_recv(buf, sizeof buf - 1);
   if (n == 0) return 0;
   buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
@@ -297,19 +281,14 @@ int32_t module_handle_event(void) {
     else { story_cols(c.cols); run(c.name, c.args); }
     return 0;
   }
-  char what[24], line[80];
+  if (g_term) return 0;
+  char what[32], id[32] = "", n10[16] = "";
   cli__str(buf, "command", what, sizeof what);
-  if (!g_term && nbui_command(what)) return 0;
-  if (cli__eq(what, "game_send")) {
-    cli__str(buf, "game_input", line, sizeof line);
-    static const char clear[] = "{\"type\":\"ui.field.set\",\"field\":\"game_input\",\"value\":\"\"}";
-    hal_msg_send(clear, sizeof clear - 1);
-    char echo[100] = "> ";
-    cli__cat(echo, sizeof echo, line);
-    out(echo);
-    story_cols(44);             /* a phone held upright */
-    typed(line);
-  }
+  cli__str(buf, cli__pre(what, "home") ? "home_id" : "play_id", id, sizeof id);
+  long long v = 0;
+  cli__str(buf, "play_n", n10, sizeof n10);
+  for (const char *p = n10; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
+  gui_command(what, id, v);
   return 0;
 }
 

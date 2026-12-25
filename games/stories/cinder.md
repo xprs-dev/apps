@@ -1,5 +1,8 @@
 # Title: The Wyrm of Cinder Peak
 # About: A town under a burning mountain. Fight in the wood, rise through twelve levels, and climb the peak to slay the dragon.
+# Color: #9A3412
+# Picture: media/covers/cinder.svg
+# Short: Fight in the wood, rise through twelve levels and slay the dragon.
 # Start: start
 
 # Player
@@ -33,6 +36,10 @@
 - Raids: 2
 - Lore: 0
 - Renown: 0
+
+# Screen
+- meter Health|{Health}|{MaxHealth}
+- chips {Level} Level, {Gold} Gold, {Fights} Fights left, {Potions} Potions
 
 # Players
 - Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck
@@ -109,7 +116,7 @@
 - [The counting house](#scene-bank)
 - [The Crooked Lantern inn](#scene-inn)
 - [Read the notice board](#scene-board)
-- [Go out to the fields where fighters sleep](#scene-fields)
+- [Go out to the fields where fighters sleep](#scene-fields) if shared
 - [Find the hermit who trades in gems](#scene-hermit) if Gems > 0 or Level >= 4
 - [Climb Cinder Peak](#scene-peak) if Level >= 12
 
@@ -760,7 +767,7 @@
 - [Flirt with Corin, the bard with the easy smile](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 2) do Love = 2; Flirted = 1
 - [Bet on the rat race ({20 * Level} gold, {Races} left today)](#scene-ratpick) if Races > 0 and Gold >= 20 * Level
 - [Arm wrestle Big Odo for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
-- [Sit at the long table and talk with the other fighters](#scene-table)
+- [Sit at the long table and talk with the other fighters](#scene-table) if shared
 - [Buy the keeper a drink and ask for rumours (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Return to the square](#scene-square)
 
@@ -976,7 +983,7 @@
 - [Creep up on {T.Name}, level {T.Level}](#opponent-sleeper) if Raids > 0 and Fights > 0 and T.Away >= 10 and T.Rested == 0 and T.Level >= Level - 1 and T.Struck != Day do Raids -= 1; Fights -= 1 -> win:#scene-raid-won; lose:#scene-raid-lost; flee:#scene-raid-fled
 
 ## Choice:
-- [Look over the hedge again](#scene-fields)
+- [Look over the hedge again](#scene-fields) if shared
 - [Go back to the square](#scene-square)
 
 # Scene: raid-won
@@ -1059,7 +1066,7 @@
 
 ## Choice:
 - [Claim the bounty](#scene-board) if Bounty <= 0 and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
-- [Read the roll of fighters](#scene-roll)
+- [Read the roll of fighters](#scene-roll) if shared
 - [Return to the square](#scene-square)
 
 # Scene: hermit

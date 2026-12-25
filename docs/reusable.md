@@ -616,3 +616,17 @@ test_nearby.c` a simulated room with lost, late and repeated packets.
 `nearby_ui.c` has the packets, the time stamp and the page. While an exchange
 is on the page a wapp sends `{"type":"page.live","on":true}`: the host keeps
 the radio attentive until the page is left (app `lib/services/live_radio.dart`).
+
+## A page that is played by tapping: `scene.h`, `game_ui.c` (games, 2026-12-25)
+
+`games/scene.h` / `scene.c` build the value of a `$type:"scene"` field block by
+block (`sc_begin`, `sc_block`, `sc_item`, `sc_dock`, `sc_show`): tiles, words with
+a tone, health bars, playing cards, a race, a number picker without a keyboard,
+buttons that stay at the bottom. `sc_show` sends nothing when nothing moved. Use it
+for any wapp a person steps through (a tutorial, a quiz, a setup guide), never a log
+with a box to type numbers in. `game_ui.c` draws every Storycraft story with it:
+`story_viewer()` hands over the parts of a scene instead of lines of text, and a
+story adds what is special with `## View:` and `# Screen` (games/docs/storycraft.md).
+`tests/native/test_ui.c` plays the whole wapp by taps with a mock HAL and can keep
+every page; `app/tool/scratch/scene_shots_test.dart` turns those pages into
+pictures in seconds, without building the app: look at them before anybody else does.

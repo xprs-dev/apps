@@ -3,104 +3,44 @@
     "$": "screen",
     "name": "@screen.games",
     "icon": "sports_esports",
-    "tip": "@screen.games_tip",
     "children": [
       {
         "$": "field",
-        "name": "nb_view",
-        "$type": "details",
-        "empty": "",
-        "layout": "rows",
+        "name": "home",
+        "$type": "scene",
         "terminal": false
-      },
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "play",
+    "hidden": true,
+    "children": [
       {
-        "$": "action",
-        "name": "nb_start",
-        "label": "@action.nb_start",
-        "icon": "groups",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_join",
-        "label": "@action.nb_join",
-        "icon": "groups",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_rat1",
-        "label": "@action.nb_rat1",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_rat2",
-        "label": "@action.nb_rat2",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_rat3",
-        "label": "@action.nb_rat3",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_rat4",
-        "label": "@action.nb_rat4",
-        "style": "primary",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_rat5",
-        "label": "@action.nb_rat5",
-        "style": "primary",
-        "terminal": false
+        "$": "group",
+        "$type": "header-actions",
+        "appbar": true,
+        "children": [
+          {
+            "$": "group",
+            "$type": "menu",
+            "icon": "more_vert",
+            "children": [
+              {
+                "$": "action",
+                "name": "restart",
+                "label": "@ui.anew",
+                "icon": "restart_alt"
+              }
+            ]
+          }
+        ]
       },
       {
         "$": "field",
-        "name": "nb_points",
-        "$type": "details",
-        "empty": "",
-        "layout": "rows",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "nb_leave",
-        "label": "@action.nb_leave",
-        "icon": "close",
-        "terminal": false
-      },
-      {
-        "$": "field",
-        "name": "game_log",
-        "$type": "log",
-        "label": "@field.game_log",
-        "terminal": false
-      },
-      {
-        "$": "field",
-        "name": "game_input",
-        "$type": "string",
-        "label": "@field.game_input",
-        "hint": "@field.game_input_hint",
-        "apply": "game_send",
-        "terminal": false
-      },
-      {
-        "$": "action",
-        "name": "game_send",
-        "label": "@action.game_send",
-        "icon": "send",
-        "style": "primary",
+        "name": "play",
+        "$type": "scene",
         "terminal": false
       }
     ]

@@ -12,12 +12,11 @@
 #include "../sdk/wapp_xprs.h"
 #include "nearby.h"
 #include "nearby_ui.h"
+#include "scene.h"
 
-#define LANE 14                 /* steps of the track */
-#define RUN_MS 9000             /* how long the rats run */
+#define RUN_MS 7000             /* how long the rats run */
 
-static int g_open, g_in, g_shown = -1;
-static char g_was[2400], g_pts[1400];
+static int g_open, g_in;
 
 static long long now(void) { return (long long)hal_time_ms(); }
 
@@ -125,107 +124,6 @@ void nbui_events(void) {
 
 /* ---- the screen ---- */
 
-static void set(const char *field, const char *value, int quoted) {
-  static char o[2800];
-  o[0] = 0;
-  cli__cat(o, sizeof o, "{\"type\":\"ui.field.set\",\"field\":\"");
-  cli__cat(o, sizeof o, field);
-  cli__cat(o, sizeof o, quoted ? "\",\"value\":\"" : "\",\"value\":");
-  cli__cat(o, sizeof o, value);
-  cli__cat(o, sizeof o, quoted ? "\"}" : "}");
-  hal_msg_send(o, cli__len(o));
-}
-static void show(const char *name, int on) {
-  char f[40] = "";
-  cli__cat(f, sizeof f, name);
-  cli__cat(f, sizeof f, "__hidden");
-  set(f, on ? "false" : "true", 0);
-}
-
-static const char *name_of(int rat) {
-  static const char *const N[] = {"", "Bolt", "Biscuit", "Duchess", "Pickle", "Old Tom"};
-  return N[rat];
-}
-
-static char g_v[2400];
-static void v(const char *t) { cli__cat(g_v, sizeof g_v, t); }
-static void v_esc(const char *t) { cli__esc(g_v, sizeof g_v, t); }
-static void v_num(int n) { num(g_v, sizeof g_v, n); }
-static int g_items, g_secs;
-static void section(const char *title) {
-  if (g_secs) v("]},");
-  v("{\"title\":\"");
-  v_esc(title);
-  v("\",\"items\":[");
-  g_secs++;
-  g_items = 0;
-}
-static void item(const char *label, int mono) {
-  if (g_items++) v(",");
-  v("{\"label\":\"");
-  v_esc(label);
-  v(mono ? "\",\"mono\":true,\"value\":\"" : "\",\"value\":\"");
-}
-static void item_end(void) { v("\"}"); }
-
-/* Where a rat is [ms] into the race: place 0 is home at two thirds of the
- * time, the last just at its end. A little unevenness, the same on every
- * phone, so that the lead changes. */
-static int step_of(int place, int rat, int ms, const char *poll) {
-  int home = RUN_MS * (62 + 9 * place) / 100;
-  if (ms >= home) return LANE;
-  int at = ms * LANE / home;
-  int k = ms / 2000 + rat * 3 + poll[place % 6];
-  if (ms > 1500 && home - ms > 1500) at += (k * 7 % 5) - 2;
-  return at < 0 ? 0 : at >= LANE ? LANE - 1 : at;
-}
-
-static void lanes(const nb_table *t) {
-  long long in = now() - t->since;
-  int ms = in > RUN_MS || t->phase == NB_OVER ? RUN_MS : (int)in;
-  for (int rat = 1; rat <= NB_RATS; rat++) {
-    int place = 0;
-    while (place < NB_RATS - 1 && t->order[place] != rat) place++;
-    int at = step_of(place, rat, ms, t->poll);
-    char l[32] = "";
-    if (rat == t->mine) cli__cat(l, sizeof l, "* ");
-    cli__cat(l, sizeof l, name_of(rat));
-    item(l, 1);
-    for (int i = 0; i < LANE; i++) v(i < at ? "-" : i == at ? ">" : ".");
-    v("|");
-    if (at >= LANE) { v(" "); v_num(place + 1); }
-    item_end();
-  }
-}
-
-static void bets(const nb_table *t) {
-  for (int rat = 1; rat <= NB_RATS; rat++) {
-    int k = 0;
-    item(name_of(rat), 0);
-    for (int i = 0; i < t->n; i++) {
-      if (t->p[i].rat != rat) continue;
-      if (k++) v(", ");
-      v_esc(t->p[i].call);
-    }
-    if (!k) v("-");
-    item_end();
-  }
-}
-
-static void points(const nb_table *t) {
-  int done[NB_PLAYERS] = {0};
-  if (!t->n) return;
-  section(wtr("nb.points", "Points"));
-  for (int k = 0; k < t->n && k < 12; k++) {
-    int best = -1;
-    for (int i = 0; i < t->n; i++) if (!done[i] && (best < 0 || t->p[i].points > t->p[best].points)) best = i;
-    done[best] = 1;
-    item(t->p[best].call, 0);
-    v_num(t->p[best].points);
-    item_end();
-  }
-}
-
 /* While this person is at a table the page is live: the host keeps the radio
  * attentive, and lets it go by itself when the page is left. */
 static void live(void) {
@@ -237,99 +135,121 @@ static void live(void) {
   hal_msg_send(m, cli__len(m));
 }
 
-static void draw(void) {
-  live();
+static const char *const NAME[] = {"", "Bolt", "Biscuit", "Duchess", "Pickle", "Old Tom"};
+static const char *const COLOR[] = {"", "#C2410C", "#B45309", "#0E7490", "#4D7C0F", "#7E22CE"};
+
+/* Everybody at the table, the best first. */
+static void points(const nb_table *t) {
+  int done[NB_PLAYERS] = {0};
+  char me[24] = "", v[16];
+  uint32_t n = hal_identity(me, sizeof me - 1);
+  me[n < sizeof me ? n : sizeof me - 1] = 0;
+  if (!t->n) return;
+  sc_block("head"); sc_str("title", wtr("nb.points", "Points")); sc_end();
+  sc_block("rows"); sc_items();
+  for (int k = 0; k < t->n; k++) {
+    int best = -1;
+    for (int i = 0; i < t->n; i++) if (!done[i] && (best < 0 || t->p[i].points > t->p[best].points)) best = i;
+    done[best] = 1;
+    const nb_player *p = &t->p[best];
+    v[0] = 0;
+    num(v, sizeof v, p->points);
+    sc_item(); sc_str("title", p->call); sc_str("trail", v);
+    if (t->phase == NB_BETS && p->rat) sc_str("sub", NAME[p->rat]);
+    if (cli__eq(p->call, me)) sc_yes("me");
+  }
+  sc_end();
+}
+
+static void one(const char *id, const char *label, int plain) {
+  sc_block("choices"); sc_items();
+  sc_item(); sc_str("id", id); sc_str("label", label);
+  if (plain) sc_yes("plain");
+  sc_end();
+}
+
+void nbui_draw(void) {
   const nb_table *t = nb_now();
-  int view = !g_in ? (t->phase == NB_NONE || t->phase == NB_OVER ? 0 : 1)
-             : t->phase == NB_BETS ? 2 : t->phase == NB_NONE ? 4 : t->phase == NB_OVER ? 5 : 3;
-  char title[200] = "";
-  g_v[0] = 0;
-  g_items = g_secs = 0;
-  v("[");
-  if (view == 0) {
-    section(wtr("nb.title", "Rat Race with people nearby"));
-    item(wtr("nb.now", "Right now"), 0);
-    v_esc(wtr("nb.none", "No race nearby. Start one and the phones around you can join."));
-    item_end();
-  } else if (view == 1) {
-    section(wtr("nb.title", "Rat Race with people nearby"));
-    item(wtr("nb.open", "A race is open"), 0);
-    v_esc(t->at);
-    item_end();
-  } else if (view == 4) {
-    section(wtr("nb.title", "Rat Race with people nearby"));
-    item(wtr("nb.now", "Right now"), 0);
-    v_esc(wtr("nb.gone", "The host cannot be heard any more. You can start a new race."));
-    item_end();
-  } else {
-    cli__cat(title, sizeof title, wtr("nb.race", "Race"));
-    cli__cat(title, sizeof title, " ");
-    num(title, sizeof title, t->race);
-    cli__cat(title, sizeof title, "/");
-    num(title, sizeof title, NB_RACES);
-    cli__cat(title, sizeof title, ". ");
-    int in = (int)(now() - t->since);
-    if (view == 2) {
-      cli__cat(title, sizeof title, t->mine ? wtr("nb.bet_on", "Your rat is") : wtr("nb.pick", "Pick your rat"));
-      if (t->mine) { cli__cat(title, sizeof title, " "); cli__cat(title, sizeof title, name_of(t->mine)); }
-      cli__cat(title, sizeof title, ". ");
-      num(title, sizeof title, nb_left(now()));
-      cli__cat(title, sizeof title, " s");
-    } else if (t->phase == NB_CLOSED) {
-      cli__cat(title, sizeof title, wtr("nb.closed", "The bets are closed"));
-    } else if (t->phase == NB_RACE && in < RUN_MS) {
-      cli__cat(title, sizeof title, wtr("nb.run", "They are off!"));
-    } else {
-      int me = -1;
-      char mine[24] = "";
-      uint32_t n = hal_identity(mine, sizeof mine - 1);
-      mine[n < sizeof mine ? n : sizeof mine - 1] = 0;
-      for (int i = 0; i < t->n; i++) if (cli__eq(t->p[i].call, mine)) me = i;
-      cli__cat(title, sizeof title, name_of(t->order[0]));
-      cli__cat(title, sizeof title, " ");
-      cli__cat(title, sizeof title, wtr("nb.wins", "wins"));
-      cli__cat(title, sizeof title, ". ");
-      if (t->mine && (me < 0 || !t->p[me].counted)) cli__cat(title, sizeof title, wtr("nb.unheard", "Your bet did not reach the host."));
-      else if (t->mine && t->mine == t->order[0]) {
-        cli__cat(title, sizeof title, wtr("nb.you_win", "Points for you"));
-        cli__cat(title, sizeof title, ": ");
-        num(title, sizeof title, nb_pays(t->mine));
+  live();
+  char key[32] = "nb", w[120] = "";
+  int bets = t->phase == NB_BETS || t->phase == NB_CLOSED;
+  num(key, sizeof key, g_in * 10 + (bets ? 1 : t->phase == NB_RACE || t->phase == NB_OVER ? 2 : 0));
+  if (g_in) cli__cat(key, sizeof key, t->poll);
+  sc_begin(key, "#7E22CE");
+  if (!g_in || t->phase == NB_NONE) {
+    int open = t->phase != NB_NONE && t->phase != NB_OVER;
+    sc_block("pic"); sc_str("pic", "media/covers/nearby.svg"); sc_num("height", 180); sc_end();
+    if (open) {
+      cli__cat(w, sizeof w, t->at);
+      cli__cat(w, sizeof w, " ");
+      cli__cat(w, sizeof w, wtr("nb.runs", "has a race open"));
+      sc_text(w, "big");
+    } else sc_text(g_in ? wtr("nb.gone", "The host cannot be heard any more.") : wtr("nb.none", "No race nearby yet"), "big");
+    sc_text(wtr("nb.how", "Everybody bets on the same five rats. The winning rat pays points, and after eight races the most points win."), "quiet");
+    sc_dock();
+    one(open ? "join" : "start", open ? wtr("ui.join", "Join the race") : wtr("ui.start", "Start a race"), 0);
+    sc_show("play");
+    return;
+  }
+  if (bets) {
+    char left[12] = "", rat[24] = "-";
+    num(left, sizeof left, nb_left(now()));
+    if (t->mine) { rat[0] = 0; cli__cat(rat, sizeof rat, NAME[t->mine]); }
+    char r[16] = "";
+    num(r, sizeof r, t->race); cli__cat(r, sizeof r, "/"); num(r, sizeof r, NB_RACES);
+    sc_block("chips"); sc_items();
+    sc_item(); sc_str("value", r); sc_str("label", wtr("nb.race", "Race"));
+    sc_item(); sc_str("value", left); sc_str("label", wtr("nb.secs", "Seconds left"));
+    sc_item(); sc_str("value", rat); sc_str("label", wtr("nb.yours", "Your rat"));
+    sc_end();
+    sc_text(t->phase == NB_CLOSED ? wtr("nb.closed", "The bets are closed") : wtr("nb.pick", "Which rat is yours?"), "big");
+    if (t->phase == NB_BETS) {
+      sc_block("choices"); sc_items();
+      for (int i = 1; i <= NB_RATS; i++) {
+        char id[4] = "r0", x[24] = "+", who[80] = "";
+        id[1] = (char)('0' + i);
+        num(x, sizeof x, nb_pays(i));
+        for (int k = 0; k < t->n; k++) if (t->p[k].rat == i) { if (who[0]) cli__cat(who, sizeof who, ", "); cli__cat(who, sizeof who, t->p[k].call); }
+        sc_item(); sc_str("id", id); sc_str("label", NAME[i]); sc_str("trail", x); sc_str("color", COLOR[i]);
+        if (who[0]) sc_str("sub", who);
+        if (i != t->mine) sc_yes("plain");
       }
+      sc_end();
     }
-    section(title);
-    if (t->phase == NB_RACE || t->phase == NB_OVER) lanes(t);
-    else bets(t);
+    points(t);
+  } else {
+    sc_block("race"); sc_num("ms", RUN_MS); sc_str("pic", "media/rat.svg");
+    sc_items();
+    for (int rat = 1; rat <= NB_RATS; rat++) {
+      int place = 0;
+      while (place < NB_RATS - 1 && t->order[place] != rat) place++;
+      char pl[4] = "1.";
+      pl[0] = (char)('1' + place);
+      sc_item(); sc_str("title", NAME[rat]); sc_str("color", COLOR[rat]);
+      sc_num("end", 74 + 6 * place); sc_str("place", pl);
+      if (rat == t->mine) sc_yes("me");
+    }
+    sc_end();
+    sc_after = RUN_MS + 150;
+    int won = t->mine && t->mine == t->order[0], me = -1;
+    char mine[24] = "";
+    uint32_t n = hal_identity(mine, sizeof mine - 1);
+    mine[n < sizeof mine ? n : sizeof mine - 1] = 0;
+    for (int i = 0; i < t->n; i++) if (cli__eq(t->p[i].call, mine)) me = i;
+    int unheard = t->mine && (me < 0 || !t->p[me].counted);
+    char r[160] = "";
+    cli__cat(r, sizeof r, NAME[t->order[0]]);
+    cli__cat(r, sizeof r, " ");
+    cli__cat(r, sizeof r, wtr("nb.wins", "wins"));
+    cli__cat(r, sizeof r, ".");
+    if (unheard) { cli__cat(r, sizeof r, " "); cli__cat(r, sizeof r, wtr("nb.unheard", "Your bet did not reach the host.")); }
+    else if (won) { cli__cat(r, sizeof r, " +"); num(r, sizeof r, nb_pays(t->mine)); }
+    sc_text(r, unheard || (t->mine && !won) ? "bad" : won ? "good" : "big");
+    points(t);
   }
-  v("]}]");
-  if (view != g_shown) {
-    g_shown = view;
-    show("nb_start", view == 0 || view == 4 || view == 5);
-    show("nb_join", view == 1);
-    show("nb_leave", view >= 2);
-    static char b[] = "nb_rat1";
-    for (int i = 1; i <= NB_RATS; i++) { b[6] = (char)('0' + i); show(b, view == 2); }
-    show("game_log", view < 2);
-    show("game_input", view < 2);
-    show("game_send", view < 2);
-    g_was[0] = 0;
-  }
-  if (!cli__eq(g_v, g_was)) {
-    g_was[0] = 0;
-    cli__cat(g_was, sizeof g_was, g_v);
-    set("nb_view", g_v, 0);
-  }
-  /* The points stand under the buttons, so that these never move. Nobody
-   * reads who won before the rats are home. */
-  if (t->phase == NB_RACE && now() - t->since < RUN_MS && view >= 2) return;
-  g_v[0] = 0;
-  g_items = g_secs = 0;
-  v("[");
-  if (view >= 2 && view != 4) points(t);
-  v(g_secs ? "]}]" : "]");
-  if (cli__eq(g_v, g_pts)) return;
-  g_pts[0] = 0;
-  cli__cat(g_pts, sizeof g_pts, g_v);
-  set("nb_points", g_v, 0);
+  sc_dock();
+  if (t->phase == NB_OVER) one("start", wtr("ui.newgame", "New game"), 0);
+  sc_show("play");
 }
 
 void nbui_open(void) {
@@ -342,22 +262,25 @@ void nbui_open(void) {
   hal_event_subscribe("xprs.poll", 9);
   hal_event_subscribe("xprs.reaction", 13);
   hal_event_subscribe("xprs.message", 12);
-  draw();
 }
 
-int nbui_command(const char *c) {
-  if (cli__eq(c, "nb_start")) { g_in = 1; nb_start(now()); }
-  else if (cli__eq(c, "nb_join")) g_in = 1;
-  else if (cli__eq(c, "nb_leave")) { g_in = 0; if (nb_now()->host) nb_leave(); }
-  else if (cli__pre(c, "nb_rat") && c[6] >= '1' && c[6] <= '5' && !c[7]) nb_bet(c[6] - '0', now());
-  else return 0;
-  draw();
+int nbui_tap(const char *id) {
+  if (cli__eq(id, "start")) { g_in = 1; nb_start(now()); }
+  else if (cli__eq(id, "join")) g_in = 1;
+  else if (id[0] == 'r' && id[1] >= '1' && id[1] <= '5') nb_bet(id[1] - '0', now());
+  nbui_draw();
   return 1;
+}
+
+/* The arrow of the page is the way out; a table without its host closes. */
+void nbui_leave(void) {
+  g_in = 0;
+  if (nb_now()->host) nb_leave();
+  live();
 }
 
 void nbui_tick(void) {
   if (!g_open) return;
   nbui_events();
   nb_tick(now());
-  draw();
 }

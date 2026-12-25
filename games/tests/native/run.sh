@@ -11,7 +11,11 @@ for t in test_short test_story; do
 done
 cc -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I"$SRC" \
   "$HERE/test_nearby.c" -o "$OUT.test_nearby"
+cc -O1 -g -Wall -Wextra -Wno-attributes -fsanitize=address,undefined -I"$SRC" -I"$SRC/../hal" \
+  "$HERE/test_ui.c" "$SRC/main.c" "$SRC/story.c" "$SRC/nearby.c" "$SRC/nearby_ui.c" "$SRC/game_ui.c" "$SRC/scene.c" \
+  -o "$OUT.test_ui" 2>/dev/null
 cd "$SRC"
+"$OUT.test_ui"
 "$OUT.test_nearby"
 "$OUT.test_short"
 exec "$OUT.test_story" stories/cinder.md "$@"

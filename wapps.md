@@ -193,6 +193,7 @@ A `.ui.json` file may contain a single `app` block (full definition) or one or m
 | `enum` | `--mode [a\|b\|c]` | `<select>` | `lv_roller` | Predefined options |
 | `image` | `--avatar path` | file picker | `lv_img` upload | Image file |
 | `file` | `--attach path` | file picker | file icon | Binary attachment |
+| `scene` | none | the page of a game | none | A whole page played by tapping: pictures, words, cards, a race, a number picker, choices (app `lib/wapp/geoui/widgets/scene_field.dart` lists the blocks; `games/scene.h` builds them in C). Fills the screen. A tap sends `<field>_tap` with `<field>_id` and `<field>_n` |
 | `secret` | `--pass value` | `<input type=password>` | `lv_textarea` password mode | A password or a private key: obscured, never stored |
 
 **`enum` options are `option` CHILDREN, never an `options` array.** The

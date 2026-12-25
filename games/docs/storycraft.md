@@ -256,3 +256,31 @@ back), or whoever plays all night wins the board.
 
 A story alone on a phone has no other players: the lists are empty and no
 attack is offered.
+
+## On a phone
+
+The same script is played on a phone by tapping, with nothing to add: words,
+drawings, both healths of a fight and every choice as a button. A label with a
+sentence behind it, `[Biscuit. Pays 4 times](...)` or `[Guard (a blow hurts less)](...)`,
+becomes a button with a line under it. A few things make it a better screen:
+
+- At the top of the script: `# Short:` one line for the tile, `# Color: #1D4ED8`,
+  `# Picture: media/covers/name.svg`.
+- `# Screen` says what stands on every page:
+  `- chips {Gold} Gold, {Level} Level` and `- meter Health|{Health}|{MaxHealth}`.
+- `## View:` in a scene, for a screen only. The drawing of that scene is then
+  left to the terminal. Each line may begin with `if ...:`
+  - `- title Which rat is yours?`
+  - `- pic media/track.svg`, a colour after it paints `#RUNNER` in the picture
+  - `- cards 7 hearts, back`
+  - `- range 1 100 {Low} {High}` and `- dots {Tries} 5 Tries left`
+  - `- race 6000 {Won} {Mine} #C2410C Bolt, #B45309 Biscuit`: the time it takes, who
+    wins, who is mine; everything after it waits for the finish
+  - for `## Ask:` `- number 50 Guess` (where it starts, the button),
+    `- quick 5, 10, {Coins}` and `- zero Pick another` (a button that answers 0)
+  - for `## Choice:` `- buttons 2 arrow_upward arrow_downward` (side by side, with
+    icons) and `- colors #C2410C #B45309`
+- `>| text` is for the terminal only (a picture made of letters). `>+ text`,
+  `>- text`, `say+` and `say-` are good and bad news.
+- `shared` is 1 where many people play on one machine and 0 on a phone: use
+  `if shared` for the board, the talk and everything that needs other players.

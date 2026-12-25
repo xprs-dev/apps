@@ -43,6 +43,25 @@ void story_clock(long long now);
 /* A line the player writes where the scene has a `## Talk:`. 0 when it has none. */
 int story_write(const char *text);
 
+/* A screen instead of a terminal: what the story shows is handed over in
+ * parts, and nothing goes to [out]. [kind] is
+ *   "draw"    a drawing, its lines in one text
+ *   "line"    a line of the scene ("" ends a paragraph)
+ *   "good", "bad"   a line said with `say+` or `say-` (`>+`, `>-`)
+ *   "view"    a line of a `## View:` block with its values filled in
+ *   "top"     the same of the `# Screen` block: what stands on every page
+ *   "row"     a player of the board, a piece of news
+ *   "meter"   name|value|full: who is in the fight
+ *   "choice"  the words of the next choice (they are numbered from 1)
+ *   "ask"     from|to|words: a number is waited for
+ *   "end"     the story is over
+ * Null goes back to text. */
+typedef void (*story_view)(const char *kind, const char *text);
+void story_viewer(story_view view);
+/* 1 where many people play on one machine (the default), 0 on a phone of
+ * one's own: the word `shared` in a story, for what needs other players. */
+void story_shared_place(int shared);
+
 /* A new character at the first scene. */
 void story_begin(void);
 /* The character kept by story_save; 0 when the text is not one of this script. */
