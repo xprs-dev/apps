@@ -5,15 +5,20 @@ Status 2026-12-25: Rat Race is built (Games 0.6.1, `nearby.c` the rules,
 reticulum-dart. Played as a whole game by two desktop copies over a private
 LAN. NOT played over Bluetooth by two phones yet. What was measured:
 
-| TANK2 sends, n5 listens | heard directly within 5 s |
+| TANK2 sends, n5 listens, packets up to 222 bytes | heard directly within 5 s |
 |---|---|
-| app as released, any packet | 12 of 34 |
-| game packets with the live radio (section 5) | 8 of 15 |
+| app as released, any packet | 11 of 22 (20 of 22 within 2 minutes) |
+| game packets with the live radio (section 5) | 8 of 13 |
 
-The target of section 6 is 95 percent, so the radio is not good enough yet.
-During the game 175 of the 313 frames TANK2 aired were Reticulum: the next
-thing to look at. n5 can listen but phones do not hear it send. Copies that
-came over Wi-Fi and a board do not count.
+So the live radio has NOT been shown to help: the samples are too small to
+tell these two apart. The target of section 6 is 95 percent.
+
+Corrected the same day: n5's Bluetooth chip never reports more than 222 bytes
+of payload (0 of 1304 frames), so longer packets looked lost and an earlier
+"12 of 34" was wrong. Of the 313 frames heard from TANK2 during the game 175
+were Reticulum; longer XPRS packets are missing from that count, so the true
+share is lower. Phones do not hear n5 send. Copies that came over Wi-Fi and a
+board do not count.
 
 ## 1. The goal
 
