@@ -972,7 +972,11 @@ knows no command of any wapp.
 
 The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
 `sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. Each of them says how
-wide the terminal is (`cols`, in `cli_t`), for a wapp that draws.
+large the terminal is (`cols`, `rows`, in `cli_t`), for a wapp that draws, and whether it
+has colours (`colors`: 256 or 0). `cli_print_ink(line, ink)` prints a line in colours: `ink`
+has two hex digits for each character, one of the 256 colours of a terminal, `00` for none.
+Only colours can be asked for: control characters in a line are dropped as in any other.
+Draw with plain ASCII: the terminal of a phone has no block or line characters.
 
 **What all visitors share.** In a terminal each person has a copy of the wapp
 and its `hal_kv_*` values of their own. A key that begins with `all/` is one

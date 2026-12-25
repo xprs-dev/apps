@@ -111,12 +111,12 @@ int main(int argc, char **argv) {
   folder = argc > 1 ? argv[1] : 0;
   module_init();
   module_handle_event();
-  ok(strstr(page[0], "Higher or Lower") && strstr(page[0], "Cinder Peak") && strstr(page[0], "\"near\""), "the page shows the games");
+  ok(strstr(page[0], "Higher or Lower") && strstr(page[0], "\"Dragon\"") && strstr(page[0], "\"near\""), "the page shows the games");
   keep("home");
 
   /* Which tile is which: by the titles, in order. */
   static char g[4][4];
-  const char *T[4] = {"Cinder Peak", "Guess the Number", "Higher or Lower", "\"Rat Race\""};
+  const char *T[4] = {"\"Dragon\"", "Guess the Number", "Higher or Lower", "\"Rat Race\""};
   for (int i = 0; i < 4; i++) {
     int at = 0;
     const char *t = strstr(page[0], T[i]);
@@ -164,20 +164,26 @@ int main(int argc, char **argv) {
   tap("screen_closed", "", 0);
 
   tap("home_tap", g[0], 0);
-  keep("cinder-start");
+  keep("dragon-start");
   play("c1", 0);
-  keep("cinder-square");
+  keep("dragon-square");
   play("c1", 0);
-  keep("cinder-wood");
+  keep("dragon-wood");
   for (int k = 0; k < 300 && !on("\"label\":\"You\""); k++) {
     if (on("Look for a fight")) { play("c1", 0); continue; }
     tap("restart", "", 0);
     play("again", 0); play("c1", 0); play("c1", 0);
   }
   ok(on("\"label\":\"You\""), "a fight shows both healths");
-  keep("cinder-fight");
+  keep("dragon-fight");
   play("c1", 0);
-  keep("cinder-round");
+  keep("dragon-round");
+  /* The tavern, the bank and the race, by tapping only. */
+  for (int k = 0; k < 40 && !on("Fight monsters for gold"); k++) play(on("Run away") ? "c4" : on("Go back to town") ? "c2" : "c1", 0);
+  play("c2", 0); keep("dragon-bank"); play("c2", 0); ok(on("\"id\":\"n\"") || on("The bank"), "a sum is picked"); keep("dragon-sum"); play("zero", 0);
+  tap("restart", "", 0); play("again", 0); play("c1", 0); play("c7", 0); keep("dragon-tavern");
+  play("c1", 0); keep("dragon-lucia"); play("c2", 0); keep("dragon-answer"); play("c1", 0);
+  play("c1", 0); keep("dragon-rats"); play("c2", 0); keep("dragon-bet"); play("n", 10); ok(on("\"race\""), "the same race as on the track"); keep("dragon-race");
   tap("restart", "", 0);
   ok(on("will be lost"), "beginning again is asked twice");
   play("stay", 0);
@@ -201,6 +207,29 @@ int main(int argc, char **argv) {
   ok(raced && over, "eight races are run and a new game is offered");
   keep("near-over");
   tap("screen_closed", "", 0);
+
+  /* A game with a new name keeps its players: the character, and what all share. */
+  {
+    static const struct { const char *k, *v; } was[] = {
+      {"save.cinder", "story=The Wyrm of Cinder Peak\nscene=square\nslot=knife\nv=Level=4\nv=Gold=77\nv=Bank=500\nv=Attack=44\nv=Health=30\nv=MaxHealth=60\nv=Day=1\nv=Love=1\nv=Heart=2\n"},
+      {"all/cinder/players", "X1OLDA,X1OLDB"}, {"all/cinder/p.X1OLDA", "seen=5;Level=3;Gold=9"}, {"all/cinder/m.X1OLDB", "Gold -= 5; say hello"}};
+    nkv = 0;
+    for (int i = 0; i < 4; i++) hal_kv_set(was[i].k, (uint32_t)strlen(was[i].k), was[i].v, (uint32_t)strlen(was[i].v));
+    /* The story in memory is this one already: another first, so that it is loaded again. */
+    attached = 2;
+    snprintf(box, sizeof box, "{\"command\":\"cli.run\",\"cli\":\"play\",\"args\":\"guess\",\"cols\":\"40\",\"rows\":\"24\",\"colors\":\"256\"}"); have = 1; module_handle_event();
+    snprintf(box, sizeof box, "{\"command\":\"cli.run\",\"cli\":\"play\",\"args\":\"dragon\",\"cols\":\"40\",\"rows\":\"24\",\"colors\":\"256\"}"); have = 1; module_handle_event();
+    char v[7000];
+    uint32_t n = hal_kv_get("save.dragon", 11, v, sizeof v - 1); v[n] = 0;
+    ok(!strncmp(v, "story=Dragon\nscene=square\nslot=knife\n", 37) && strstr(v, "v=Bank=525") && strstr(v, "v=Level=4") && strstr(v, "v=Heart=2"), "the character of Cinder goes on in Dragon");
+    ok(hal_kv_get("save.cinder", 11, v, sizeof v) == 0, "and is not kept twice");
+    n = hal_kv_get("all/dragon/players", 18, v, sizeof v - 1); v[n] = 0;
+    ok(!strcmp(v, "X1OLDA,X1OLDB,X1TEST"), "the players are still on the list");
+    ok(hal_kv_get("all/dragon/p.X1OLDA", 19, v, sizeof v) > 0 && hal_kv_get("all/dragon/m.X1OLDB", 19, v, sizeof v) > 0, "with their cards and letters");
+    attached = 1;
+    tap("home_tap", g[1], 0);
+    tap("screen_closed", "", 0);
+  }
 
   srand(4);
   for (int k = 0; k < 12; k++) for (int i = 0; i < 4; i++) wander(g[i], 400);

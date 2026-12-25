@@ -2,7 +2,7 @@
  * play.c -- play a Storycraft file on your own computer, to try a story
  * while writing it. Not part of the wapp.
  *
- *   sh tools/play.sh stories/cinder.md [save file]
+ *   sh tools/play.sh stories/dragon.md [save file]
  *
  * Type the number of a choice. Other words: look, stats, sleep (the next
  * day begins), new (a new character), say and a line, quit. With a save
@@ -11,6 +11,10 @@
  * Several players: give each a name (PLAYER=X1AAAA), a save file of their
  * own and one folder they share (SHARED=/tmp/town). AHEAD=900 sets the clock
  * of this run 900 seconds ahead, so the others have been away for a while.
+ *
+ * COLUMNS and LINES say how large the terminal is, PLAIN=1 leaves the colours
+ * out, SEED=7 plays the same luck again. The pictures come from the .art file
+ * beside the story.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,19 +23,31 @@
 #include "../story.h"
 
 const char *story_tr(const char *k, const char *en) { (void)k; return en; }
-/* Lines of text are folded at spaces; a drawing (it begins with a space) is not. */
-static void out(const char *s) {
-  enum { W = 78 };
-  if (s[0] == ' ') { puts(s); return; }
-  while (strlen(s) > W) {
-    int cut = W;
+static int g_w = 80;
+static void hued(const char *s, const char *ink, int n) {
+  char now[3] = "00";
+  for (int i = 0; i < n; i++) {
+    if (ink && strncmp(now, ink + 2 * i, 2)) {
+      memcpy(now, ink + 2 * i, 2);
+      if (!strcmp(now, "00")) printf("\033[0m"); else printf("\033[38;5;%ldm", strtol(now, 0, 16));
+    }
+    putchar(s[i]);
+  }
+  puts(strcmp(now, "00") ? "\033[0m" : "");
+}
+/* Lines are folded at spaces, as a station does. */
+static void out_ink(const char *s, const char *ink) {
+  while ((int)strlen(s) > g_w) {
+    int cut = g_w;
     while (cut > 0 && s[cut] != ' ') cut--;
     if (!cut) break;
-    printf("%.*s\n", cut, s);
+    hued(s, ink, cut);
     s += cut + 1;
+    if (ink) ink += 2 * (cut + 1);
   }
-  puts(s);
+  hued(s, ink, (int)strlen(s));
 }
+static void out(const char *s) { out_ink(s, 0); }
 static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
 
 static const char *g_dir;
@@ -83,7 +99,14 @@ int main(int argc, char **argv) {
   int bad = story_load(g_text);
   if (bad) { fprintf(stderr, "%s line %d: %s\n", argv[1], bad, story_error()); return 1; }
   const char *who = getenv("PLAYER");
-  srand((unsigned)time(0));
+  srand(getenv("SEED") ? (unsigned)atoi(getenv("SEED")) : (unsigned)time(0));
+  if (getenv("COLUMNS")) g_w = atoi(getenv("COLUMNS"));
+  story_size(g_w, getenv("LINES") ? atoi(getenv("LINES")) : 24);
+  static char art[400000], file[600];
+  snprintf(file, sizeof file, "%s", argv[1]);
+  if (strlen(file) > 3) strcpy(file + strlen(file) - 3, ".art");
+  if ((f = fopen(file, "r"))) { art[fread(art, 1, sizeof art - 1, f)] = 0; fclose(f); story_art(art); }
+  if (!getenv("PLAIN")) story_painter(out_ink);
   story_io(out, rnd, who ? who : "you");
   g_dir = getenv("SHARED");
   story_shared(sh_get, sh_put);

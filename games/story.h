@@ -24,10 +24,19 @@ const char *story_about(void);
 /* Where lines go, random numbers come from (0..n-1), and the player's name. */
 void story_io(story_out out, unsigned (*rnd)(unsigned n), const char *name);
 
-/* How many columns the screen has (0: not known, 80 is taken). A drawing
- * that does not fit is left out, and the two fighters stand side by side
- * only where there is room. */
-void story_cols(int cols);
+/* How large the terminal is (0: not known, 80 by 24 is taken). A drawing that
+ * does not fit is left out. */
+void story_size(int cols, int rows);
+
+/* Lines in colours, for a terminal that has them: [ink] is as long as the
+ * line, two hex digits for each character, one of the 256 colours of a
+ * terminal (`00`: its own). Null, or without this, lines go to [out]. */
+typedef void (*story_ink)(const char *line, const char *ink);
+void story_painter(story_ink ink);
+
+/* The pictures made of letters a story names with `photo` (tools/art/make.py).
+ * Not copied. Null when it has none. */
+void story_art(const char *art);
 
 /* Other players. What everybody who plays this story on one machine shares
  * is kept by the host as short texts under short keys: [get] writes the text
@@ -48,7 +57,8 @@ int story_write(const char *text);
  *   "draw"    a drawing, its lines in one text
  *   "line"    a line of the scene ("" ends a paragraph)
  *   "good", "bad"   a line said with `say+` or `say-` (`>+`, `>-`)
- *   "view"    a line of a `## View:` block with its values filled in
+ *   "view"    a line of a `## View:` block with its values filled in, and
+ *             `photo FILE` for the picture of an opponent
  *   "top"     the same of the `# Screen` block: what stands on every page
  *   "row"     a player of the board, a piece of news
  *   "meter"   name|value|full: who is in the fight

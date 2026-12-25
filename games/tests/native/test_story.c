@@ -76,7 +76,7 @@ static void seat(int who) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = argc > 1 ? argv[1] : "stories/cinder.md";
+  const char *path = argc > 1 ? argv[1] : "stories/dragon.md";
   if (argc > 2) g_quiet = 0;
   int bad = story_load(slurp(path));
   if (bad) printf("line %d: %s\n", bad, story_error());
@@ -121,19 +121,19 @@ int main(int argc, char **argv) {
                    "# Opponent: rat\n- Name: Rat\n- Art: beast\n- Health: 9\n- Attack: 1\n"
                    "# Action: hit\n- Label: Hit\n## Do:\n- B.Health -= Attack\n"
                    "# Action: bite\n- Who: opponent\n## Do:\n- Health -= 1\n") == 0, "a script with drawings loads");
-  story_cols(80);
+  story_size(80, 24);
   story_begin(); look();
   CHECK(said(" ~~wide~~") && said("\n         /\\_/\\\n O      ( o.o )\n/|\\      > ^ <\n"), "the character stands left of the opponent, feet on one line");
   CHECK(said("  You  [####################]  10/10\n  Rat  [####################]  9\n"), "a bar of health for each");
   pick(1);
   CHECK(said("  You  [##################--]  9/10\n  Rat  [################----]  7\n"), "the bars follow the fight");
-  story_cols(12);
+  story_size(12, 24);
   look();
   CHECK(said("  /\\_/\\\n ( o.o )\n") && !said(" O\n") && !said("O      ("), "on a narrow screen the opponent stands alone");
-  story_cols(6);
+  story_size(6, 24);
   story_begin(); look();
   CHECK(!said("wide") && !said("o.o") && find("Hit") == 1, "a drawing wider than the screen is left out");
-  story_cols(0);
+  story_size(0, 0);
 
   /* two players on one station: the roll, an attack on one who is away, word left for them, news, talk */
   CHECK(story_load("# Player\n- Health: 10\n- MaxHealth: 10\n- Attack: 4\n- Gold: 100\n- Level: 1\n"
@@ -160,8 +160,8 @@ int main(int argc, char **argv) {
   pick(1);
   CHECK(said("X1AAAA") && find("Hit") == 1, "the fight is against that player by name");
   pick(1); pick(1); pick(1);
-  if (!(said("You defeated X1AAAA") && said("took 50 from X1AAAA"))) printf("----\n%s\n----\n", g_last);
-  CHECK(said("You defeated X1AAAA") && said("took 50 from X1AAAA") && story_value("Gold") == 150, "the story says what a win takes");
+  if (!(said("You win against X1AAAA") && said("took 50 from X1AAAA"))) printf("----\n%s\n----\n", g_last);
+  CHECK(said("You win against X1AAAA") && said("took 50 from X1AAAA") && story_value("Gold") == 150, "the story says what a win takes");
   pick(1);
   CHECK(said("X1BBBB robbed X1AAAA") && !find("Rob X1AAAA"), "it is in the news, and the card says at once that they were struck");
   seat(0); look();
@@ -177,31 +177,31 @@ int main(int argc, char **argv) {
   story_begin();
   story_day(100);
   look();
-  CHECK(said("Which kind of fighter"), "the first scene is shown");
+  CHECK(said("What kind of fighter"), "the first scene is shown");
   CHECK(story_value("Fights") == 15, "the first day gives its fights");
   CHECK(choices() == 3, "three paths to choose from");
   pick(1);
-  CHECK(said("town square"), "the square after choosing a path");
-  CHECK(story_value("Attack") == 12, "the Blade begins with attack 12");
-  CHECK(!find("Sunken Mine") && !find("Cinder Peak"), "the mine and the peak are closed at level 1");
+  CHECK(said("You are in the town"), "the square after choosing a path");
+  CHECK(story_value("Attack") == 12, "the Warrior begins with attack 12");
+  CHECK(!find("old mine") && !find("The mountain"), "the mine and the peak are closed at level 1");
 
-  pick(find("ironmonger"));
+  pick(find("weapon shop"));
   pick(find("Knife"));
   CHECK(said("You do not have enough gold"), "60 gold does not buy a knife of 80");
   CHECK(story_value("Gold") == 60 && story_value("Attack") == 12, "and nothing changed");
-  pick(find("Return"));
+  pick(find("Go back to town"));
 
-  pick(find("Darkwood"));
-  CHECK(find("Look for a fight") > 0, "the wood offers a fight");
+  pick(find("The forest"));
+  CHECK(find("Look for") > 0, "the wood offers a fight");
   g_seed = 99;
-  pick(find("Look for a fight"));
+  pick(find("Look for"));
   CHECK(story_value("Fights") == 14, "looking for a fight costs one");
-  for (int i = 0; i < 20 && !find("Strike"); i++) {        /* past any event of the wood */
-    int c = find("Look for a fight");
+  for (int i = 0; i < 20 && !find("Hit"); i++) {        /* past any event of the wood */
+    int c = find("Look for");
     pick(c ? c : 1);
   }
-  CHECK(find("Strike") == 1 && find("Run away") > 0, "the fight offers its actions");
-  CHECK(find("Cleaving blow") > 0 && !find("Shield bash") && !find("Vanish"), "only the skill of the chosen path");
+  CHECK(find("Hit") == 1 && find("Run away") > 0, "the fight offers its actions");
+  CHECK(find("Power hit") > 0 && !find("Shield hit") && !find("Steal the gold"), "only the skill of the chosen path");
   CHECK(!find("potion"), "no potion offered without one");
   static char saved[8192];
   CHECK(story_save(saved, sizeof saved) > 0, "the character is kept");
@@ -209,13 +209,13 @@ int main(int argc, char **argv) {
   story_begin();
   CHECK(story_restore(saved) == 1, "and brought back");
   look();
-  CHECK(story_value("Health") == hp && find("Strike") == 1, "in the same fight, with the same health");
+  CHECK(story_value("Health") == hp && find("Hit") == 1, "in the same fight, with the same health");
   CHECK(story_restore("story=Another game\nscene=x\n") == 0, "a character of another game is refused");
   CHECK(story_restore(saved) == 1, "brought back again");
   look();
   int won = 0;
-  for (int i = 0; i < 60 && find("Strike") == 1; i++) { pick(1); if (said("You defeated")) won = 1; }
-  CHECK(won || said("Darkness"), "the fight ends");
+  for (int i = 0; i < 60 && find("Hit") == 1; i++) { pick(1); if (said("You win against")) won = 1; }
+  CHECK(won || said("Everything is black"), "the fight ends");
   if (won) CHECK(said("You gain") && story_value("Experience") > 0, "a won fight pays gold and experience");
 
   /* a new day only once */
@@ -235,8 +235,8 @@ int main(int argc, char **argv) {
     look();
     for (int step = 0; step < 5000 && !story_over(); step++) {
       int c = choices();
-      if (!c) { stuck++; break; }
-      pick(1 + (int)rnd((unsigned)c));
+      if (!c && !story_asking()) { stuck++; break; }
+      pick(c ? 1 + (int)rnd((unsigned)c) : (int)rnd(200));
       if (story_value("Gold") < 0 || story_value("Bank") < 0 || story_value("Fights") < 0 || story_value("Potions") < 0) negative++;
       if (step % 120 == 119) { story_day(++day); look(); }
     }
@@ -245,6 +245,66 @@ int main(int argc, char **argv) {
   CHECK(!stuck, "a scene always has a choice");
   CHECK(!over, "the world does not end by itself");
   CHECK(!negative, "gold, bank, fights and potions never go below zero");
+
+  /* gold: all that is carried is lost, what is in the bank never is */
+  g_nall = 0;
+  g_at = -1;
+  g_seat[0][0] = g_seat[1][0] = 0;
+  story_shared(all_get, all_put);
+  story_clock(100000);
+  seat(0); story_day(5); look(); pick(1);
+  pick(find("The bank")); pick(find("Put some gold")); 
+  CHECK(story_asking(), "the bank asks how much");
+  pick(1000); CHECK(story_asking() && story_value("Bank") == 0, "not more than is carried");
+  pick(45);
+  CHECK(story_value("Gold") == 15 && story_value("Bank") == 45 && said("THE BANK OF"), "a sum is put in the bank");
+  pick(find("Take some gold")); pick(5);
+  CHECK(story_value("Gold") == 20 && story_value("Bank") == 40, "and a sum is taken out");
+  pick(find("Go back to town"));
+  seat(1); story_clock(100000 + 3600); story_day(5); look(); pick(1);
+  long long own = story_value("Gold");
+  pick(find("The camp"));
+  CHECK(find("Rob X1AAAA. Level 1, carries 20 gold") > 0, "one sees what a sleeper carries");
+  pick(find("Rob X1AAAA"));
+  for (int i = 0; i < 80 && find("Hit") == 1; i++) { pick(find("Guard")); if (find("Hit") == 1) pick(find("Power hit") ? find("Power hit") : 1); }
+  int robbed = said("You take all the gold of X1AAAA");
+  CHECK(robbed || said("You lose all the gold you carried"), "the robbery ends one way or the other");
+  CHECK(story_value("Gold") == (robbed ? own + 20 : 0), "the winner has it all");
+  seat(0); look();
+  if (robbed) CHECK(said("X1BBBB robbed you") && story_value("Gold") == 0 && story_value("Bank") == 40, "all that was carried is gone, the bank is untouched");
+  else CHECK(story_value("Gold") == 20 + own && story_value("Bank") == 40, "the purse of the robber is yours");
+  story_shared(0, 0);
+  g_at = -1;
+  story_io(out, rnd, "X1TEST");
+
+  /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */
+  for (int love = 1; love < 3; love++) {
+    g_seed = 11;
+    story_begin();
+    long long d = 10;
+    int parts = 0, guard = 0;
+    for (; story_value("Married") == 0 && guard < 60; guard++) {
+      static char s2[8192];
+      story_day(++d);
+      if (story_save(s2, sizeof s2) > 0) { strcat(s2, "v=Gold=9000\nv=Path=1\nv=Attack=90\nv=Health=90\nv=MaxHealth=90\n"); char *sc = strstr(s2, "scene="); memmove(sc + 9, strchr(sc, '\n'), strlen(strchr(sc, '\n')) + 1); memcpy(sc, "scene=inn", 9); story_restore(s2); }
+      look();
+      pick(find(love == 1 ? "Talk to Lucia" : "Talk to Daniel"));
+      CHECK(choices() == 5, "four things to say, or go");
+      long long was = story_value("Heart"), mood = story_value("Mood");
+      if (guard == 3) mood = mood % 4 + 1;          /* once the wrong one */
+      pick((int)mood);
+      if (story_value("Heart") > was) parts++;
+      if (love == 1) CHECK(!strstr(g_last, "Daniel"), "it is about her");
+      if (find("Fight him")) { pick(find("Fight him")); for (int i = 0; i < 60 && find("Hit") == 1; i++) pick(1); CHECK(said("hat") || said("under a table"), "the man in black"); }
+      if (find("Quietly")) { pick(find("Quietly")); CHECK(said("Your half is") || said("one shoe"), "the job ends well or badly"); }
+      if (find("Will you marry me")) { pick(find("Will you marry me")); CHECK(said("Yes. Of course yes."), "yes"); }
+    }
+    CHECK(parts >= 7 && story_value("Married") == 1 && story_value("Partner") == 1, "eight evenings to the wedding");
+    printf("  %s: married after %d evenings\n", love == 1 ? "Lucia" : "Daniel", guard);
+    story_day(++d);
+    CHECK(story_value("Fights") == 18 && story_value("Help") == 1, "a home: three more fights, and somebody to call");
+  }
+  story_begin();
 
   /* a sensible player: how many days to each level */
   g_seed = 7;
@@ -257,44 +317,52 @@ int main(int argc, char **argv) {
   for (int guard = 0; guard < 400000 && day < 120 && story_value("Renown") == 0; guard++) {
     int c = 0;
     long long h = story_value("Health"), mx = story_value("MaxHealth"), lv = story_value("Level");
-    if (said("Darkness")) deaths++;
+    if (said("Everything is black")) deaths++;
     if (lv != lastlv) {
       printf("  level %lld on day %lld: attack %lld defense %lld health %lld gold %lld deaths %d\n", lv, day,
              story_value("Attack"), story_value("Defense"), mx, story_value("Gold"), deaths);
       lastlv = (int)lv;
     }
-    if (find("Strike") == 1) {
-      if (h * 3 < mx && find("Drink a healing potion")) c = find("Drink a healing potion");
-      else if (find("Cleaving")) c = find("Cleaving");
-      else if (h * 4 < mx && !said("Morgrath")) c = find("Run away");
+    if (find("Hit") == 1) {
+      if (said("Guard now")) c = find("Guard");
+      else if (h * 3 < mx && find("Drink a healing potion")) c = find("Drink a healing potion");
+      else if (find("Power hit")) c = find("Power hit");
+      else if (h * 4 < mx && !said("The dragon")) c = find("Run away");
       else c = 1;
-    } else if (said("town square")) {
-      if (phase == 0) { c = find("healer"); phase = 1; }
-      else if (phase == 1) { c = find("ironmonger"); phase = 2; }
-      else if (phase == 2) { c = find("armourer"); phase = 3; }
-      else if (phase == 3) { c = find("training yard"); phase = 4; }
-      else if (phase == 4) { c = find("notice board"); phase = 5; }
-      else if (phase == 5 && find("Climb Cinder Peak") && h == mx && story_value("Potions") >= 4) { c = find("Climb Cinder Peak"); phase = 6; }
-      else if (phase <= 6 && story_value("Fights") > 0 && h * 2 >= mx) { c = find("Darkwood"); phase = 0; }
+    } else if (said("You are in the town")) {
+      if (phase == 0) { c = find("The bank"); phase = 10; }
+      else if (phase == 10) { c = find("The healer"); phase = 1; }
+      else if (phase == 1) { c = find("weapon shop"); phase = 2; }
+      else if (phase == 2) { c = find("armour shop"); phase = 3; }
+      else if (phase == 3) { c = find("Old Ben"); phase = 4; }
+      else if (phase == 4) { c = find("news board"); phase = 11; }
+      else if (phase == 11) { c = find("The bank"); phase = 5; }
+      else if (phase == 5 && find("The mountain") && h == mx && story_value("Potions") >= 4) { c = find("The mountain"); phase = 6; }
+      else if (phase <= 6 && story_value("Fights") > 0 && h * 2 >= mx) { c = find("The forest"); phase = 0; }
       else { story_day(++day); phase = 0; look(); continue; }
     }
-    else if ((c = find("Heal every wound"))) {}
-    else if ((c = find("Heal as much"))) {}
-    else if (said("hut smells") && lv >= 2 && (c = find("Buy a healing potion"))) {}
-    else if ((c = find("Step into the ring"))) {}
-    else if ((c = find("Claim the bounty"))) {}
-    else if ((c = find("Enter the cave"))) {}
-    else if (said("Racks of iron") || said("armourer measures")) {
+    else if (said("THE BANK OF")) {
+      c = phase == 10 ? find("Take all my gold out") : find("Put all my gold");
+      if (!c) c = find("Go back to town");
+      else { pick(c); c = find("Go back to town"); }
+    }
+    else if ((c = find("Heal me completely"))) {}
+    else if ((c = find("Heal me for all"))) {}
+    else if (said("THE HEALER") && lv >= 2 && (c = find("Buy a healing potion"))) {}
+    else if ((c = find("Fight the teacher"))) {}
+    else if ((c = find("Take the money"))) {}
+    else if ((c = find("Fight the dragon"))) {}
+    else if (said("THE WEAPON SHOP") || said("THE ARMOUR SHOP")) {
       /* the dearest one that can be paid */
       int n = choices(), got = 0;
       for (int i = n - 1; i >= 1 && !got; i--) {
         pick(i);
         if (said("You now have") || said("have this already")) got = 1;
       }
-      c = find("Return");
+      c = find("Go back to town");
     }
-    else if (h * 2 >= mx && (c = find("Look for a"))) {}
-    else if ((c = find("Return to"))) {}
+    else if (h * 2 >= mx && (c = find("Look for"))) {}
+    else if ((c = find("Go back to town"))) {}
     else c = 1;
     if (c < 1) c = 1;
     pick(c);

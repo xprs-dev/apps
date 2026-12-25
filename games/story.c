@@ -94,9 +94,84 @@ static void say(const char *line) {
   if (g_view) { show("line", line); return; }
   if (g_out) g_out(line);
 }
-static int g_cols;
-void story_cols(int cols) { g_cols = cols; }
+static int g_cols, g_rows;
+void story_size(int cols, int rows) { g_cols = cols; g_rows = rows; }
 static int cols(void) { return g_cols > 0 ? g_cols : 80; }
+
+/* ---- colours ---- */
+
+#define YELLOW 11
+#define GREEN 10
+#define RED 9
+#define GREY 245
+static story_ink g_ink;
+void story_painter(story_ink ink) { g_ink = ink; }
+
+static char g_hue[2 * 1810];     /* the ink of the line being said */
+static unsigned g_hl;
+static void hue(int color) {
+  static const char hex[] = "0123456789abcdef";
+  if (g_hl + 3 > sizeof g_hue) return;
+  g_hue[g_hl++] = hex[color >> 4 & 15];
+  g_hue[g_hl++] = hex[color & 15];
+  g_hue[g_hl] = 0;
+}
+/* One more byte of a character is not one more character. */
+static int more_of(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
+static void say_hued(const char *line) { if (g_ink) g_ink(line, g_hue); else say(line); }
+/* A line whose words go on under its own words: [in] is where they begin.
+ * With [hued] its ink is in g_hue. */
+static void say_folded(char *t, int in, int hued) {
+  static char full[sizeof g_hue], part[700];
+  int n = (int)s_len(t), at = 0;
+  if (n <= cols() || cols() < 24) { if (hued) say_hued(t); else say(t); return; }
+  if (hued) s_cpy(full, g_hue, sizeof full);
+  while (at < n) {
+    int lead = at ? in : 0, room = cols() - lead, to = n - at <= room ? n : at + room;
+    if (to < n) { int k = to; while (k > at && t[k] != ' ') k--; if (k > at) to = k; }
+    int l = 0;
+    while (l < lead) part[l++] = ' ';
+    for (int k = at; k < to; k++) part[l++] = t[k];
+    part[l] = 0;
+    if (hued) {
+      g_hl = 0;
+      for (int k = 0; k < lead; k++) hue(0);
+      for (int k = 2 * at; k < 2 * to && g_hl + 2 < sizeof g_hue; k++) g_hue[g_hl++] = full[k];
+      g_hue[g_hl] = 0;
+      say_hued(part);
+    } else say(part);
+    at = to;
+    while (at < n && t[at] == ' ') at++;
+  }
+}
+/* A whole line in one colour. */
+static void say_in(const char *line, int color) {
+  if (g_view || !g_ink || !color) { say(line); return; }
+  g_hl = 0;
+  for (const char *p = line; *p; p++) if (!more_of(*p)) hue(color);
+  say_hued(line);
+}
+/* Prose: what somebody says stands out from what is told. */
+static void say_prose(const char *line) {
+  int in = 0, any = 0;
+  if (g_view || !g_ink) { say(line); return; }
+  g_hl = 0;
+  for (const char *p = line; *p; p++) {
+    if (*p == '"') { if (!in) { hue(14); in = any = 1; continue; } hue(14); in = 0; continue; }
+    if (!more_of(*p)) hue(in ? 14 : 0);
+  }
+  if (any) say_hued(line); else say(line);
+}
+/* `red`, `green`, ... at [s]: the colour, and [s] behind the word. */
+static int color_word(const char **s) {
+  static const struct { const char *w; int c; } t[] = {{"red", 9}, {"green", 10}, {"yellow", 11},
+    {"blue", 12}, {"pink", 13}, {"cyan", 14}, {"orange", 208}, {"grey", 245}};
+  for (unsigned i = 0; i < sizeof t / sizeof *t; i++) {
+    unsigned n = s_len(t[i].w);
+    if (s_pre(*s, t[i].w) && (*s)[n] == ' ') { *s += n; return t[i].c; }
+  }
+  return 0;
+}
 
 const char *story_error(void) { return g_err; }
 const char *story_title(void) { return g_title; }
@@ -422,21 +497,92 @@ static void fmt(char *d, unsigned cap, const char *s) {
 static void say_fmt(const char *s) { char t[LINE_MAX]; fmt(t, sizeof t, s); say(t); }
 
 /* A line with a tone: `+` good news, `-` bad news, `|` only for a terminal
- * (a picture made of letters, where a screen has a `## View:`). */
+ * (a picture made of letters, where a screen has a `## View:`), with a
+ * colour when its first word is one. */
 static void say_toned(const char *s) {
   char t[LINE_MAX];
   char tone = *s == '+' || *s == '-' || *s == '|' ? *s++ : 0;
-  if (*s == ' ') s++;
   if (tone == '|' && g_view) return;
+  int c = tone == '+' ? GREEN : tone == '-' ? RED : tone == '|' ? color_word(&s) : 0;
+  if (*s == ' ') s++;
   fmt(t, sizeof t, s);
   if (g_view && (tone == '+' || tone == '-')) show(tone == '+' ? "good" : "bad", t);
-  else say(t);
+  else if (tone) say_in(t, c);
+  else say_prose(t);
+}
+
+/* ---- pictures ---- */
+
+static const char *g_art;
+static int g_turns, g_again;       /* choices made; 1: show the picture whatever was seen */
+static struct { char name[24]; int at; } g_seen[12];
+void story_art(const char *art) { g_art = art; }
+
+static const char *line_end(const char *p) { while (*p && *p != '\n') p++; return *p ? p + 1 : p; }
+static int num_of(const char **p) { int v = 0; *p = skip(*p); while (is_digit(**p)) v = v * 10 + (*(*p)++ - '0'); return v; }
+static int hex1(char c) { return c >= 'a' ? c - 'a' + 10 : c - '0'; }
+
+/* `photo dragon/town`: on a screen media/dragon/town.svg, in a terminal the
+ * picture of that name in letters: the large one where there is room for it.
+ * A place seen a few steps ago is not drawn again, a fight always is. */
+static void photo(const char *what, int always) {
+  char t[LINE_MAX];
+  const char *name = what, *best = 0;
+  if (g_view) {
+    s_cpy(t, "photo media/", sizeof t);
+    s_cat(t, what, sizeof t);
+    s_cat(t, ".svg", sizeof t);
+    show("view", t);
+    return;
+  }
+  for (const char *p = what; *p; p++) if (*p == '/') name = p + 1;
+  unsigned n = s_len(name);
+  for (const char *p = g_art; p && *p; p = line_end(p)) {
+    if (*p != '@' || !s_pre(p + 1, name) || p[1 + n] != ' ') continue;
+    const char *q = p + 1 + n;
+    int w = num_of(&q), h = num_of(&q);
+    if (w <= cols() && (!best || h + 16 <= g_rows)) best = p;
+  }
+  if (!best) return;
+  int at = 0;
+  for (int i = 0; i < 12; i++) {
+    if (s_eq(g_seen[i].name, name)) { at = i; break; }
+    if (g_seen[i].at < g_seen[at].at) at = i;
+  }
+  int known = s_eq(g_seen[at].name, name) && g_turns - g_seen[at].at < 12;
+  if (known && !always && !g_again) return;
+  s_cpy(g_seen[at].name, name, sizeof g_seen[at].name);
+  g_seen[at].at = g_turns;
+  /* `@name w h`, the colours, then two lines a row: the signs and their ink. */
+  const char *q = best + 1 + n;
+  num_of(&q);
+  int h = num_of(&q);
+  const char *pal = line_end(best), *row = line_end(pal);
+  for (int k = 0; k < h; k++) {
+    const char *in = line_end(row);
+    unsigned l = 0;
+    g_hl = 0;
+    if (!row[1] || row[1] == '\n') t[l++] = ' ';
+    for (const char *a = row + 1, *b = in + 1; *a && *a != '\n' && l + 1 < sizeof t; a++) {
+      t[l++] = *a;
+      int c = 0;
+      if (*b && *b != '\n') {
+        /* The ink letters are the signs from 0 to z without those a text file dislikes. */
+        int i = *b - '0' - (*b > '\\') - (*b > '`');
+        if (*b != ' ') c = hex1(pal[2 * i]) * 16 + hex1(pal[2 * i + 1]);
+        b++;
+      }
+      hue(c);
+    }
+    t[l] = 0;
+    say_hued(t);
+    row = line_end(in);
+  }
 }
 
 /* A line of a `## View:` or `# Screen` block, `if` and all. */
 static void view_line(const char *kind, const char *l) {
   char t[LINE_MAX];
-  if (!g_view) return;
   l = skip(l + 1);
   if (word(l, "if")) {
     long long c = calc(l + 2);
@@ -445,7 +591,8 @@ static void view_line(const char *kind, const char *l) {
     l = skip(ep + 1);
   }
   fmt(t, sizeof t, l);
-  show(kind, t);
+  if (word(t, "photo")) photo(skip(t + 5), 0);
+  else if (g_view) show(kind, t);
 }
 /* What stands on every page (`# Screen`). */
 static void view_top(void) {
@@ -620,7 +767,6 @@ static void ring_show(const char *key, const char *lead, const char *none) {
     p = was ? e + 1 : e;
   }
 }
-static void fmt(char *d, unsigned cap, const char *s);
 /* The players, the best first, each as the `- List:` line of `# Players` says. */
 static void players_show(void) {
   int bi = my_block();
@@ -650,7 +796,8 @@ static void players_show(void) {
     v_set("place", k + 1);
     s_cpy(t, "  ", sizeof t);
     fmt(t + 2, sizeof t - 2, line);
-    if (g_view) show(s_eq(g_roster[best].name, g_name) ? "myrow" : "row", t + 2); else say(t);
+    int me = s_eq(g_roster[best].name, g_name);
+    if (g_view) show(me ? "myrow" : "row", t + 2); else say_in(t, me ? YELLOW : 0);
   }
   if (g_nroster && !shown) say(story_tr("story.noplace", "  Nobody is on the board yet."));
   if (!g_nroster) say(story_tr("story.nobody", "  Nobody else has come yet."));
@@ -695,7 +842,7 @@ static int exec(const char *s) {
       s = ep + 1;
       continue;
     }
-    if (word(s, "say")) { s += 3; if (*s == '+' || *s == '-') say_toned(s); else say_fmt(skip(s)); return X_OK; }
+    if (word(s, "say")) { s += 3; say_toned(*s == ' ' ? skip(s) : s); return X_OK; }
     /* `news text`: a line everybody reads. `tell statements`: left for the
      * player the line is about, and run for them when they come back. */
     if (word(s, "news")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 4)); ring_add("news", t, 24); return X_OK; }
@@ -808,6 +955,8 @@ int story_load(const char *text) {
   g_scene = g_fight = g_from = -1;
   g_nvar = g_ntmp = g_nbv = g_over = g_nch = g_norestart = 0;
   g_ask = g_asked = 0;
+  g_turns = 0;
+  for (int i = 0; i < 12; i++) { g_seen[i].name[0] = 0; g_seen[i].at = -100; }
   while (text[n] && n + 1 < SRC_MAX) { g_src[n] = text[n]; n++; }
   if (text[n]) return fail(0, "the script is too long", "");
   g_src[n] = 0;
@@ -916,7 +1065,16 @@ static void show_choices(void) {
       if (g_who[i] >= 0) target_set(&g_roster[g_who[i]]);
       fmt(t + l, sizeof t - l, c.label);
     }
-    if (g_view) show("choice", t + l); else say(t);
+    if (g_view) { show("choice", t + l); continue; }
+    if (!g_ink) { say_folded(t, (int)l, 0); continue; }
+    /* The number, what it is, and a word more about it. */
+    int more = 0, quoted = t[l] == '"';
+    g_hl = 0;
+    for (const char *p = t; *p; p++) {
+      if (p > t + l && ((*p == '(' && p[-1] == ' ') || (*p == ' ' && p[-1] == '.' && p > t + l + 1 && !quoted))) more = 1;
+      if (!more_of(*p)) hue(p < t + l ? YELLOW : more ? GREY : 0);
+    }
+    say_folded(t, (int)l, 1);
   }
   view_top();
 }
@@ -948,7 +1106,7 @@ static void ask_show(void) {
     return;
   }
   say("");
-  if (parse_choice(g_asked, &c)) say_fmt(c.label);
+  if (parse_choice(g_asked, &c)) { char t[LINE_MAX]; fmt(t, sizeof t, c.label); say_in(t, YELLOW); }
 }
 
 static void ended(void) {
@@ -962,6 +1120,20 @@ static void ended(void) {
 /* Enter [si] ([act]: its Do and Random lines run) or only show it again. */
 static void fight_start(int oi, const choice *c);
 static int pick(const char *g);
+
+/* In a terminal the lines of a paragraph run together and are broken where
+ * the terminal ends, however the writer broke them. */
+static char g_par[1800];
+static void par_end(void) { if (g_par[0]) { say_prose(g_par); g_par[0] = 0; } }
+static void par_line(const char *s) {
+  char t[LINE_MAX];
+  int free = *s == '+' || *s == '-' || *s == '|' || !*skip(s) || (s[0] == ' ' && s[1] == ' ');
+  if (g_view || free) { par_end(); say_toned(s); return; }
+  fmt(t, sizeof t, *s == ' ' ? s + 1 : s);
+  if (s_len(g_par) + s_len(t) + 2 > sizeof g_par) par_end();
+  if (g_par[0]) s_cat(g_par, " ", sizeof g_par);
+  s_cat(g_par, t, sizeof g_par);
+}
 
 static void scene(int si, int act) {
   static choice c, fc;
@@ -978,6 +1150,8 @@ static void scene(int si, int act) {
     if (act) g_ntmp = 0;          /* shown again, its notes still count */
     for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
       const char *l = g_ln[i];
+      if (l[0] == '>') { par_line(l + 1); continue; }
+      par_end();
       if (s_pre(l, "```")) {
         int e = i + 1;
         while (e < g_bl[si].b && !s_pre(g_ln[e], "```")) e++;
@@ -995,7 +1169,6 @@ static void scene(int si, int act) {
         else if (mode == 5) roster_load();
         continue;
       }
-      if (l[0] == '>') { say_toned(l + 1); continue; }
       if (l[0] != '-') continue;
       if (mode == 7) { view_line("view", l); continue; }
       if (mode == 3 && act) {
@@ -1035,6 +1208,7 @@ static void scene(int si, int act) {
         if (!c.cond[0] || calc(c.cond)) { g_who[g_nch] = -1; g_ch[g_nch++] = l; }
       }
     }
+    par_end();
     if (next < 0) break;
     si = next;
     act = 1;
@@ -1079,7 +1253,10 @@ static void fight_menu(void) {
     if (full > 0) { bar(t, v, full, w, sizeof t); s_cat(t, "  ", sizeof t); }
     s_num(t, v, sizeof t);
     if (!side && full > 0) { s_cat(t, "/", sizeof t); s_num(t, full, sizeof t); }
-    say(t);
+    g_hl = 0;
+    for (const char *p = t; *p; p++)
+      if (!more_of(*p)) hue(*p == '#' ? (side ? 13 : v * 4 <= full ? RED : v * 2 <= full ? YELLOW : GREEN) : *p == '-' ? GREY : 0);
+    say_hued(t);
   }
   g_nch = 0;
   for (int i = 0; i < g_nb && g_nch < CH_MAX; i++) {
@@ -1096,6 +1273,8 @@ static void fight_menu(void) {
  * when both have a drawing and the screen has the room; else the opponent
  * alone; else nothing. An opponent draws itself or names a shared `# Art:`. */
 static void versus(int oi) {
+  const char *ph = prop(oi, "Photo");
+  if (ph && (g_view || g_art)) { photo(ph, 1); return; }
   int pa = 0, pb = 0, oa = 0, ob = 0, pi = -1, src = oi;
   const char *an = prop(oi, "Art");
   if (an && b_find('R', an) >= 0) src = b_find('R', an);
@@ -1103,10 +1282,10 @@ static void versus(int oi) {
   for (int i = 0; i < g_nb && pi < 0; i++) if (g_bl[i].kind == 'P') pi = i;
   int ow = art_w(oa, ob), pw = pi >= 0 && art_of(pi, &pa, &pb) ? art_w(pa, pb) : 0;
   if (g_view || !pw || pw + 4 + ow >= cols()) { draw(oa, ob); return; }
-  int ph = pb - pa, oh = ob - oa, h = ph > oh ? ph : oh;
+  int fh = pb - pa, oh = ob - oa, h = fh > oh ? fh : oh;
   char t[LINE_MAX];
   for (int r = 0; r < h; r++) {
-    const char *l = r >= h - ph ? g_ln[pa + r - (h - ph)] : "";
+    const char *l = r >= h - fh ? g_ln[pa + r - (h - fh)] : "";
     const char *o = r >= h - oh ? g_ln[oa + r - (h - oh)] : "";
     s_cpy(t, l, sizeof t);
     if (*o) { s_fill(t, ' ', pw + 4 - (int)s_len(l), sizeof t); s_cat(t, o, sizeof t); }
@@ -1159,7 +1338,7 @@ static void fight_start(int oi, const choice *c) {
     if (!art && l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
   }
   const char *d = prop(oi, "Description");
-  if (d) say_fmt(d);
+  if (d) say_toned(d);
   fight_menu();
 }
 
@@ -1194,11 +1373,11 @@ static void fight_end(int kind) {
   int oi = g_fight;
   t[0] = 0;
   if (kind == 1) {
-    s_cat(t, story_tr("story.won", "You defeated"), sizeof t);
+    s_cat(t, story_tr("story.won", "You win against"), sizeof t);
     s_cat(t, " ", sizeof t);
     s_cat(t, foe_name(), sizeof t);
     s_cat(t, ".", sizeof t);
-    say(t);
+    say_in(t, GREEN);
     /* What it carried is the character's now: every number of the opponent
      * that is not its fighting strength. */
     t[0] = 0;
@@ -1220,13 +1399,13 @@ static void fight_end(int kind) {
       s_cpy(u, story_tr("story.gain", "You gain"), sizeof u);
       s_cat(u, ": ", sizeof u);
       s_cat(u, t, sizeof u);
-      say(u);
+      say_in(u, GREEN);
     }
   } else if (kind == 2) {
     s_cat(t, foe_name(), sizeof t);
     s_cat(t, " ", sizeof t);
-    s_cat(t, story_tr("story.lost", "has defeated you."), sizeof t);
-    say(t);
+    s_cat(t, story_tr("story.lost", "wins the fight."), sizeof t);
+    say_in(t, RED);
   }
   g_fight = -1;
   g_nbv = 0;
@@ -1338,7 +1517,7 @@ void story_day(long long day) {
     if (g_bl[i].kind != 'D') continue;
     for (int k = g_bl[i].a; k < g_bl[i].b; k++) {
       const char *l = g_ln[k];
-      if (l[0] == '>') say_fmt(l[1] == ' ' ? l + 2 : l + 1);
+      if (l[0] == '>') say_toned(l + 1);
       else if (l[0] == '-') exec(l + 1);
     }
   }
@@ -1351,7 +1530,9 @@ void story_look(void) {
   int act = g_fresh;
   g_fresh = 0;
   inbox_run();
+  g_again = 1;
   scene(g_scene, act);
+  g_again = 0;
   target_flush();
 }
 
@@ -1410,6 +1591,7 @@ static int answer(long long n) {
 
 int story_choose(int n) {
   static choice c;
+  g_turns++;
   if (story_asking()) { int ok = answer(n); target_flush(); return ok; }
   if (g_over || n < 1 || n > g_nch) return 0;
   if (g_fight >= 0) { fight_round(g_act[n - 1]); target_flush(); return 1; }

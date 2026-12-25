@@ -14,12 +14,18 @@ for path in sorted(glob.glob(os.path.join(here, "stories", "*.md"))):
     names.append(name)
     out.append("static const char story_%s[] =" % name)
     for line in open(path, encoding="utf-8").read().split("\n"):
-        esc = line.replace("\\", "\\\\").replace('"', '\\"').replace("??", "?\\?")
+        esc = line.replace("\\", "\\\\").replace('"', '\\"').replace("?", "\\?")
         out.append('  "%s\\n"' % esc)
     out.append("  ;")
+    pics = path[:-3] + ".art"
+    if os.path.exists(pics):          # its pictures in letters (tools/art/make.py)
+        out.append("static const char art_%s[] =" % name)
+        for line in open(pics, encoding="utf-8").read().split("\n"):
+            out.append('  "%s\\n"' % line.replace("\\", "\\\\").replace('"', '\\"').replace("?", "\\?"))
+        out.append("  ;")
     out.append("")
-out.append("static const struct { const char *id, *text; } g_stories[] = {")
-out += ['  {"%s", story_%s},' % (n, n) for n in names]
+out.append("static const struct { const char *id, *text, *art; } g_stories[] = {")
+out += ['  {"%s", story_%s, %s},' % (n, n, "art_" + n if os.path.exists(os.path.join(here, "stories", n + ".art")) else "0") for n in names]
 out += ["};", "#define STORIES ((int)(sizeof g_stories / sizeof g_stories[0]))", "", "#endif", ""]
 text = "\n".join(out)
 target = os.path.join(here, "stories.h")

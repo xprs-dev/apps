@@ -49,7 +49,8 @@ typedef struct {
   char name[24];            /* the command */
   char room[48];            /* the conversation the person is in, or "" */
   char args[CLI_ARGS_MAX];  /* the rest of the line, exactly as typed */
-  int cols;                 /* how wide the terminal is, 0 when not said */
+  int cols, rows;           /* how large the terminal is, 0 when not said */
+  int colors;               /* 256 when lines may be printed with cli_print_ink, else 0 */
 } cli_t;
 
 static inline unsigned cli__len(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
@@ -103,6 +104,14 @@ static inline int cli__str(const char *buf, const char *key, char *out, unsigned
   return 0;
 }
 
+static inline int cli__num(const char *msg, const char *key) {
+  char w[8];
+  int v = 0;
+  cli__str(msg, key, w, sizeof w);
+  for (const char *p = w; *p >= '0' && *p <= '9'; p++) v = v * 10 + (*p - '0');
+  return v;
+}
+
 /* Is [msg] one of the two? Then it is in [c]. */
 static inline int cli_read(const char *msg, cli_t *c) {
   char what[12];
@@ -113,15 +122,27 @@ static inline int cli_read(const char *msg, cli_t *c) {
   cli__str(msg, "cli", c->name, sizeof c->name);
   cli__str(msg, "room", c->room, sizeof c->room);
   cli__str(msg, "args", c->args, sizeof c->args);
-  char w[8];
-  cli__str(msg, "cols", w, sizeof w);
-  c->cols = 0;
-  for (const char *p = w; *p >= '0' && *p <= '9'; p++) c->cols = c->cols * 10 + (*p - '0');
+  c->cols = cli__num(msg, "cols");
+  c->rows = cli__num(msg, "rows");
+  c->colors = cli__num(msg, "colors");
   return 1;
 }
 
+/* A line in colours, where cli_t.colors says so: [ink] has two hex digits for
+ * each character of [text], one of the 256 colours of a terminal (`00`: the
+ * colour the line would have). */
+static inline void cli_print_ink(const char *text, const char *ink) {
+  static char m[7600];
+  m[0] = 0;
+  cli__cat(m, sizeof m, "{\"type\":\"cli.print\",\"text\":\"");
+  cli__esc(m, sizeof m - 3700, text);
+  cli__cat(m, sizeof m, "\",\"ink\":\"");
+  cli__cat(m, sizeof m - 4, ink);
+  cli__cat(m, sizeof m, "\"}");
+  hal_msg_send(m, cli__len(m));
+}
 static inline void cli_print(const char *text) {
-  static char m[1200];
+  static char m[2400];
   m[0] = 0;
   cli__cat(m, sizeof m, "{\"type\":\"cli.print\",\"text\":\"");
   cli__esc(m, sizeof m - 4, text);

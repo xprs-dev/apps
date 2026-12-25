@@ -1,7 +1,7 @@
 /*
  * Games -- text games played by choosing numbered lines, written in Storycraft
  * (story.h, docs/storycraft.md). One program for the terminal and the phone:
- * a line comes in (`play cinder`, `2`, `look`), lines of text go out.
+ * a line comes in (`play dragon`, `2`, `look`), lines of text go out.
  *
  * The wapp keeps one character per game in its own storage, and says nothing
  * of it to anybody. The one thing that goes on the air is the race with the
@@ -25,6 +25,7 @@ const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
 static void out(const char *line) {
   if (g_term) cli_print(line);
 }
+static void out_ink(const char *line, const char *ink) { if (g_term) cli_print_ink(line, ink); }
 static unsigned rnd(unsigned n) {
   unsigned char b[4] = {0, 0, 0, 0};
   hal_crypto_random((char *)b, 4);
@@ -86,6 +87,67 @@ static void keep(void) {
   if (n > 0) hal_kv_set(k, cli__len(k), g_save, (uint32_t)n);
 }
 
+/* A game that got another name keeps its players: `# Was: cinder` in its
+ * script. What was kept under the old name moves to the new one, once. */
+static void was_called(int i) {
+  static const char tag[] = "\n# Was: ";
+  static char v[4200];
+  char old[24], k[64], to[96], title[80];
+  const char *p = g_stories[i].text;
+  unsigned n = 0, j;
+  for (int lines = 0; *p && lines < 12; p++) {
+    for (j = 0; tag[j] && p[j] == tag[j]; j++) {}
+    if (!tag[j]) break;
+    if (*p == '\n') lines++;
+  }
+  for (j = 0; tag[j] && p[j] == tag[j]; j++) {}
+  if (tag[j]) return;
+  for (p += j; *p && *p != '\n' && n + 1 < sizeof old; p++) old[n++] = *p;
+  old[n] = 0;
+  /* The character: its first line names the game. */
+  k[0] = 0; cli__cat(k, sizeof k, "save."); cli__cat(k, sizeof k, old);
+  n = hal_kv_get(k, cli__len(k), g_save, sizeof g_save - 1);
+  if (n > 0 && n < sizeof g_save && !saved(i)) {
+    static char now[6000];
+    g_save[n] = 0;
+    title[0] = 0;
+    cli__cat(title, sizeof title, "story=");
+    p = g_stories[i].text + 9;                 /* behind "# Title: " */
+    for (j = cli__len(title); *p && *p != '\n' && j + 2 < sizeof title; p++) title[j++] = *p;
+    title[j++] = '\n'; title[j] = 0;
+    now[0] = 0;
+    cli__cat(now, sizeof now, title);
+    p = g_save;
+    while (*p && *p != '\n') p++;
+    cli__cat(now, sizeof now, *p ? p + 1 : p);
+    key_of(to, sizeof to, i);
+    hal_kv_set(to, cli__len(to), now, cli__len(now));
+    hal_kv_delete(k, cli__len(k));
+  }
+  /* The list of players, the card and the letters of each of them. */
+  static char list[2400];
+  if (all_get("players", v, sizeof v) > 0) return;
+  k[0] = 0; cli__cat(k, sizeof k, "all/"); cli__cat(k, sizeof k, old); cli__cat(k, sizeof k, "/players");
+  n = hal_kv_get(k, cli__len(k), list, sizeof list - 1);
+  if (n == 0 || n >= sizeof list) return;
+  list[n] = 0;
+  all_put("players", list);
+  for (p = list; *p;) {
+    char name[24];
+    for (n = 0; *p && *p != ','; p++) if (n + 1 < sizeof name) name[n++] = *p;
+    name[n] = 0;
+    if (*p) p++;
+    for (int kind = 0; kind < 2; kind++) {
+      k[0] = 0; cli__cat(k, sizeof k, "all/"); cli__cat(k, sizeof k, old); cli__cat(k, sizeof k, kind ? "/m." : "/p."); cli__cat(k, sizeof k, name);
+      n = hal_kv_get(k, cli__len(k), v, sizeof v - 1);
+      if (n == 0 || n >= sizeof v) continue;
+      v[n] = 0;
+      to[0] = 0; cli__cat(to, sizeof to, kind ? "m." : "p."); cli__cat(to, sizeof to, name);
+      all_put(to, v);
+    }
+  }
+}
+
 /* ---- the commands ---- */
 
 /* The game [name] names: its whole name, or the only one that begins so. */
@@ -117,7 +179,9 @@ static int load(int i) {
   story_io(out, rnd, me);
   story_shared(all_get, all_put);
   story_shared_place(g_term);
+  story_art(g_stories[i].art);
   g_cur = i;
+  was_called(i);
   return 1;
 }
 
@@ -129,7 +193,7 @@ static void play(const char *name, int anew) {
     last[l < sizeof last ? l : 0] = 0;
     if (last[0] && which(last) >= 0) name = last;
   }
-  if (!name[0] && STORIES != 1 && g_cur < 0) { out(wtr("cli.which", "Please add the name of a game. Example: play cinder")); return; }
+  if (!name[0] && STORIES != 1 && g_cur < 0) { out(wtr("cli.which", "Please add the name of a game. Example: play dragon")); return; }
   int i = name[0] || g_cur < 0 ? which(name) : g_cur;
   if (i < 0) { out(wtr("cli.unknown", "There is no game with this name. Type ls to see the games.")); return; }
   if (!load(i)) return;
@@ -152,7 +216,7 @@ static void play(const char *name, int anew) {
 
 static int open_game(void) {
   if (g_cur >= 0) return 1;
-  out(wtr("cli.first", "No game is open. Type play with the name of a game. Example: play cinder"));
+  out(wtr("cli.first", "No game is open. Type play with the name of a game. Example: play dragon"));
   return 0;
 }
 
@@ -172,7 +236,7 @@ static void run(const char *name, const char *args) {
   story_clock((long long)hal_time_epoch());
   if (cli__eq(name, "play")) play(args, 0);
   else if (cli__eq(name, "restart")) {
-    if (!args[0] && g_cur < 0 && STORIES != 1) out(wtr("cli.which", "Please add the name of a game. Example: play cinder"));
+    if (!args[0] && g_cur < 0 && STORIES != 1) out(wtr("cli.which", "Please add the name of a game. Example: play dragon"));
     else play(args, 1);
   }
   else if (cli__eq(name, "choose")) choose(args);
@@ -181,7 +245,7 @@ static void run(const char *name, const char *args) {
   else if (cli__eq(name, "say")) {
     if (!open_game()) return;
     if (!args[0]) out(wtr("cli.say_what", "Add your words. Example: say good evening to all"));
-    else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table of the inn."));
+    else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table in the tavern."));
     keep();
   }
 }
@@ -278,7 +342,11 @@ int32_t module_handle_event(void) {
   if (cli_read(buf, &c)) {
     if (c.ls) list(c.args);
     else if (c.tab) tab(&c);
-    else { story_cols(c.cols); run(c.name, c.args); }
+    else {
+      story_size(c.cols, c.rows);
+      story_painter(c.colors ? out_ink : 0);
+      run(c.name, c.args);
+    }
     return 0;
   }
   if (g_term) return 0;

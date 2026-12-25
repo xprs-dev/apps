@@ -4,7 +4,7 @@ A game is one text file in Markdown. The Games wapp reads it and plays it by
 showing text and numbered choices. A story cannot do anything but calculate
 with whole numbers, say a line and go to a scene, so a story from a stranger
 is safe to play. `stories/guess.md` is a
-short example and `stories/cinder.md` a long one.
+short example and `stories/dragon.md` a long one.
 
 Storycraft comes from the Nostrium and Geogram projects. This engine reads the
 same parts (scenes, choices, random lines, items, opponents, actions) and
@@ -17,6 +17,7 @@ Each part begins with a line `# Kind: name`.
 | part | what it is |
 |---|---|
 | `# Title: ...`, `# About: ...` | the name of the game and one line about it |
+| `# Was: name` | the file name this game had before: characters kept under it go on here |
 | `# Start: name` | the first scene. Without it the first scene of the file |
 | `# Player` | the values a new character begins with. `stats` shows these |
 | `# Daily` | statements that run once on each new day |
@@ -48,7 +49,9 @@ Each part begins with a line `# Kind: name`.
 
 The lines are read from top to bottom when the character enters.
 
-- `> text` is shown. `{Gold}` and `{Gold * 2}` show a value. `{Name}` is the
+- `> text` is shown. Lines that follow each other are one paragraph, broken
+  where the screen ends; an empty `>` begins the next one.
+  `{Gold}` and `{Gold * 2}` show a value. `{Name}` is the
   callsign of the player and `{B.Name}` the opponent in a fight.
 - `## Do:` holds statements, one per line.
 - `## Random:` rolls once from 1 to 100. The lines add up: with 20% and 10% the
@@ -187,6 +190,24 @@ Each round the player picks an action, then the opponent answers with its own
 (`Who: opponent`). `If` hides an action that cannot be used now. The fight is
 won when `B.Health` reaches 0 and lost when `Health` does.
 
+## Pictures
+
+`- photo dragon/town` in a `## View:` shows a picture: on a phone the file
+`media/dragon/town.svg`, in a terminal the picture `town` of
+`stories/dragon.art`, made of coloured letters. An opponent has one with
+`- Photo: dragon/wolf`. A place seen a few steps ago is not drawn again in a
+terminal; `look` always draws it.
+
+Both files come from one drawing: `tools/art/dragon_places.py` and
+`dragon_beasts.py` draw at 800 x 560, `python3 tools/art/make.py dragon` writes
+them. Each picture is there in two sizes, 40 signs wide for a phone and 64 for
+a large window, and uses plain ASCII only, because the font of a phone
+terminal has no blocks. For letters a drawing is made with `INK` set: on black,
+with only what matters in the light. Draw for that: one large thing, strong
+colours, a bright edge.
+
+A fenced drawing made by hand works as before.
+
 ## Limits
 
 About 120,000 characters, 5,000 lines, 420 parts, 96 values, 24 choices in a
@@ -281,7 +302,9 @@ becomes a button with a line under it. A few things make it a better screen:
     `- quick 5, 10, {Coins}` and `- zero Pick another` (a button that answers 0)
   - for `## Choice:` `- buttons 2 arrow_upward arrow_downward` (side by side, with
     icons) and `- colors #C2410C #B45309`
-- `>| text` is for the terminal only (a picture made of letters). `>+ text`,
+- `>| text` is for the terminal only (a picture made of letters), and
+  `>|green text` in a colour: red, green, yellow, blue, pink, cyan, orange,
+  grey. `say|green text` is the same in a list of statements. `>+ text`,
   `>- text`, `say+` and `say-` are good and bad news.
 - `shared` is 1 where many people play on one machine and 0 on a phone: use
   `if shared` for the board, the talk and everything that needs other players.

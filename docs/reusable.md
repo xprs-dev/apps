@@ -617,6 +617,20 @@ test_nearby.c` a simulated room with lost, late and repeated packets.
 is on the page a wapp sends `{"type":"page.live","on":true}`: the host keeps
 the radio attentive until the page is left (app `lib/services/live_radio.dart`).
 
+## Pictures as coloured letters: `games/tools/art/ink.py`, `cli_print_ink` (2026-12-25)
+
+`ink.py` draws shapes with light on them (blobs, tapered strokes, glows, bright
+edges) and turns a picture into plain ASCII in the 256 colours of a terminal,
+matching each sign by how full it is and by the edge that runs through it.
+`make.py` writes a game's pictures twice from one drawing: letters for a
+terminal (`stories/<game>.art`, 40 and 64 wide) and an SVG with a photograph
+for a phone page. A phone terminal has no block characters: draw with ASCII
+and never wider than 40.
+
+`cli_print_ink(line, ink)` (`sdk/wapp_cli.h`) prints a line in colours in the
+terminal, two hex digits a character; ask `cli_t.colors` first, and
+`cli_t.cols` / `rows` for the size.
+
 ## A page that is played by tapping: `scene.h`, `game_ui.c` (games, 2026-12-25)
 
 `games/scene.h` / `scene.c` build the value of a `$type:"scene"` field block by

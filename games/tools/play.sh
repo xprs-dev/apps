@@ -1,5 +1,5 @@
 #!/bin/sh
-# Play a story on your own computer:  sh tools/play.sh stories/cinder.md [save file]
+# Play a story on your own computer:  sh tools/play.sh stories/dragon.md [save file]
 set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${TMPDIR:-/tmp}/storycraft_play"

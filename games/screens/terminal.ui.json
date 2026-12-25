@@ -10,7 +10,7 @@
     "name": "play",
     "tip": "@cli.play",
     "start": "@cli.play_start",
-    "start_as": "play cinder",
+    "start_as": "play dragon",
     "intro": true
   },
   {

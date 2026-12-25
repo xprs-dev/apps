@@ -161,14 +161,18 @@ int main(void) {
     ok(story_value("Coins") == c - bet + (w == rat ? bet * pays[w] : 0), "paid what was promised");
     /* The winner alone is at the line. */
     const char *f = strstr(g_last, "The finish!");
-    int at = 0, first = 0;
-    for (int k = 0; f && k < 6; k++) {
+    int at = 0, first = 0, named = 0;
+    for (int k = 0; f && k < 11; k++) {
       const char *e = strchr(f, '\n');
       if (k && e) {
         char l[80]; snprintf(l, sizeof l, "%.*s", (int)(e - f), f);
-        if (strstr(l, "~~(_^>|")) { at++; if (k == w && strstr(l, "1st")) first = 1; }
-        ok(strlen(l) <= 44, "it fits a phone");
-        ok(strchr(l, '|') && strrchr(l, '|') - strchr(l, '|') == 25, "every track is as long");
+        /* The name stands above its track, never behind it. */
+        if (k % 2) { ok(!strchr(l, '|'), "the name has a line of its own"); if (strstr(l, "1st")) named = (k + 1) / 2; }
+        else {
+          if (strstr(l, "~~~(_^>|")) { at++; if (k / 2 == w) first = named == w; }
+          ok(strchr(l, '|') && strrchr(l, '|') - strchr(l, '|') == 26, "every track is as long");
+        }
+        ok(strlen(l) <= 38, "it fits a phone");
       }
       f = e ? e + 1 : 0;
     }

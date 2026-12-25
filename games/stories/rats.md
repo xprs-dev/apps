@@ -87,12 +87,18 @@
 - luck = random(1, 100)
 - Won = 1 + (luck > 30) + (luck > 54) + (luck > 73) + (luck > 88)
 - ra = random(4, 15); rb = random(4, 15); rc = random(4, 15); rd = random(4, 15); re = random(4, 15)
->| Round the bend!
->|   Bolt    |{"." * ra}~~(_^>{"." * (18 - ra)}|
->|   Biscuit |{"." * rb}~~(_^>{"." * (18 - rb)}|
->|   Duchess |{"." * rc}~~(_^>{"." * (18 - rc)}|
->|   Pickle  |{"." * rd}~~(_^>{"." * (18 - rd)}|
->|   Old Tom |{"." * re}~~(_^>{"." * (18 - re)}|
+>|yellow The rats run!
+>|orange   Bolt
+>|orange   |{"." * ra}~~~(_^>{"." * (18 - ra)}|
+>|yellow   Biscuit
+>|yellow   |{"." * rb}~~~(_^>{"." * (18 - rb)}|
+>|cyan   Duchess
+>|cyan   |{"." * rc}~~~(_^>{"." * (18 - rc)}|
+>|green   Pickle
+>|green   |{"." * rd}~~~(_^>{"." * (18 - rd)}|
+>|pink   Old Tom
+>|pink   |{"." * re}~~~(_^>{"." * (18 - re)}|
+>|
 ## Do:
 - ra += random(0, 2); rb += random(0, 2); rc += random(0, 2); rd += random(0, 2); re += random(0, 2)
 - if Won == 1: ra = 18
@@ -102,12 +108,17 @@
 - if Won == 5: re = 18
 ## View:
 - race 6000 {Won} {Rat} #C2410C Bolt, #B45309 Biscuit, #0E7490 Duchess, #4D7C0F Pickle, #7E22CE Old Tom
->| The finish!
->|   Bolt    |{"." * ra}~~(_^>{"." * (18 - ra)}|{" 1st" * (Won == 1)}
->|   Biscuit |{"." * rb}~~(_^>{"." * (18 - rb)}|{" 1st" * (Won == 2)}
->|   Duchess |{"." * rc}~~(_^>{"." * (18 - rc)}|{" 1st" * (Won == 3)}
->|   Pickle  |{"." * rd}~~(_^>{"." * (18 - rd)}|{" 1st" * (Won == 4)}
->|   Old Tom |{"." * re}~~(_^>{"." * (18 - re)}|{" 1st" * (Won == 5)}
+>|yellow The finish!
+>|orange   Bolt{"  * * * 1st * * *" * (Won == 1)}
+>|orange   |{"." * ra}~~~(_^>{"." * (18 - ra)}|
+>|yellow   Biscuit{"  * * * 1st * * *" * (Won == 2)}
+>|yellow   |{"." * rb}~~~(_^>{"." * (18 - rb)}|
+>|cyan   Duchess{"  * * * 1st * * *" * (Won == 3)}
+>|cyan   |{"." * rc}~~~(_^>{"." * (18 - rc)}|
+>|green   Pickle{"  * * * 1st * * *" * (Won == 4)}
+>|green   |{"." * rd}~~~(_^>{"." * (18 - rd)}|
+>|pink   Old Tom{"  * * * 1st * * *" * (Won == 5)}
+>|pink   |{"." * re}~~~(_^>{"." * (18 - re)}|
 ## Do:
 - go #scene-pay
 

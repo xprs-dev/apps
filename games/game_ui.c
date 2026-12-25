@@ -90,6 +90,8 @@ static const char *view(const char *w) {
 
 /* ---- the blocks a View line can ask for ---- */
 
+static int count(char kind);
+
 static void chips(const char *s) {
   char v[40];
   sc_block("chips");
@@ -177,6 +179,7 @@ static void view_block(const char *l) {
     if (*s) sc_str("color", s);
     sc_end();
   }
+  else if (cli__pre(l, "photo ")) { sc_block("pic"); sc_str("pic", sp(l + 6)); if (count('m')) sc_num("height", 170); else sc_yes("wide"); sc_end(); }
   else if (cli__pre(l, "range ")) {
     const char *s = l + 6;
     sc_block("range");
@@ -205,7 +208,7 @@ static void choice_id(int n) {
  * line under it. */
 static void choice_words(const char *t) {
   char a[200];
-  int split = 1;
+  int split = t[0] != '"';      /* what is said stays in one piece */
   unsigned n = cli__len(t);
   for (unsigned i = 1; t[i] && n < sizeof a; i++) {
     if (t[i] != '(' || t[i - 1] != ' ' || t[n - 1] != ')') continue;
@@ -348,12 +351,13 @@ static void play_draw(void) {
   }
   if (raced) top_draw(0);
   /* A few choices stay under the thumb; a long list belongs to the page. */
-  if (n > 5) choices(fight);
+  int below = n > 5 || (n == 5 && !fight && view("photo"));
+  if (below) choices(fight);
   int held = sc_after;
   sc_dock();
   sc_after = held;
   if (ask >= 0) number(g_p[ask].t);
-  else if (n && n <= 5) choices(fight);
+  else if (n && !below) choices(fight);
   else if (!n) {
     sc_block("choices"); sc_items();
     sc_item(); sc_str("id", "again"); sc_str("label", wtr("ui.again", "Play again"));
