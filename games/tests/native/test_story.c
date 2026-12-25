@@ -49,6 +49,32 @@ static int find(const char *words) {
 }
 static int said(const char *words) { return strstr(g_last, words) != NULL; }
 
+/* What two players share, as a station keeps it. */
+static struct { char k[40]; char v[4200]; } g_all[40];
+static int g_nall;
+static int all_get(const char *k, char *o, unsigned cap) {
+  for (int i = 0; i < g_nall; i++)
+    if (!strcmp(g_all[i].k, k)) { size_t n = strlen(g_all[i].v); if (n >= cap) return 0; strcpy(o, g_all[i].v); return (int)n; }
+  return 0;
+}
+static void all_put(const char *k, const char *v) {
+  for (int i = 0; i < g_nall; i++) if (!strcmp(g_all[i].k, k)) { strcpy(g_all[i].v, v); return; }
+  strcpy(g_all[g_nall].k, k);
+  strcpy(g_all[g_nall++].v, v);
+}
+static unsigned rnd0(unsigned n) { (void)n; return 0; }
+/* One of two players takes the seat: what the other kept is put away. */
+static char g_seat[2][8000];
+static const char *g_names[2] = {"X1AAAA", "X1BBBB"};
+static int g_at = -1;
+static void out(const char *line);
+static void seat(int who) {
+  if (g_at >= 0) story_save(g_seat[g_at], sizeof g_seat[0]);
+  story_io(out, rnd0, g_names[who]);
+  if (g_seat[who][0]) story_restore(g_seat[who]); else story_begin();
+  g_at = who;
+}
+
 int main(int argc, char **argv) {
   const char *path = argc > 1 ? argv[1] : "stories/cinder.md";
   if (argc > 2) g_quiet = 0;
@@ -108,6 +134,44 @@ int main(int argc, char **argv) {
   story_begin(); look();
   CHECK(!said("wide") && !said("o.o") && find("Hit") == 1, "a drawing wider than the screen is left out");
   story_cols(0);
+
+  /* two players on one station: the roll, an attack on one who is away, word left for them, news, talk */
+  CHECK(story_load("# Player\n- Health: 10\n- MaxHealth: 10\n- Attack: 4\n- Gold: 100\n- Level: 1\n"
+                   "# Players\n- Card: Level, MaxHealth, Attack, Gold, Struck\n- Rank: T.Gold\n- List: {T.Name} has {T.Gold}\n"
+                   "# Scene: a\n> here {Gold}\n## Players:\n## News:\n## Talk:\n"
+                   "## Attack:\n- [Rob {T.Name}](#opponent-sleeper) if T.Away >= 10 and T.Struck == 0 -> win:#scene-won; lose:#scene-a; flee:#scene-a\n"
+                   "## Choice:\n- [wait](#scene-a)\n"
+                   "# Scene: won\n## Do:\n- took = T.Gold / 2\n- Gold += took\n- T.Struck = 1\n"
+                   "- tell Gold -= {took}; Struck = 1; say {Name} robbed you of {took}.\n- news {Name} robbed {T.Name}.\n"
+                   "> took {took} from {T.Name}\n## Choice:\n- [back](#scene-a)\n"
+                   "# Opponent: sleeper\n- Health: 1\n- Attack: 1\n"
+                   "# Action: hit\n- Label: Hit\n## Do:\n- B.Health -= Attack\n"
+                   "# Action: bite\n- Who: opponent\n## Do:\n- Health -= 1\n") == 0, "a script with other players loads");
+  story_shared(all_get, all_put);
+  story_clock(1000);
+  seat(0); look(); seat(1); look();
+  CHECK(said("X1AAAA has 100") && said("X1BBBB has 100") && said("Nothing has happened yet"), "the roll lists both, and there is no news yet");
+  CHECK(choices() == 1, "one who was here a moment ago cannot be attacked");
+  CHECK(!story_write("") && story_write("hello\x01 there"), "a line can be said where people talk");
+  CHECK(said("X1BBBB: hello there"), "and is read there, without what is not text");
+  story_clock(1000 + 900);
+  look();
+  CHECK(find("Rob X1AAAA") == 1 && choices() == 2 && !find("Rob X1BBBB"), "after a while away the other can be attacked, never oneself");
+  pick(1);
+  CHECK(said("X1AAAA") && find("Hit") == 1, "the fight is against that player by name");
+  pick(1); pick(1); pick(1);
+  if (!(said("You defeated X1AAAA") && said("took 50 from X1AAAA"))) printf("----\n%s\n----\n", g_last);
+  CHECK(said("You defeated X1AAAA") && said("took 50 from X1AAAA") && story_value("Gold") == 150, "the story says what a win takes");
+  pick(1);
+  CHECK(said("X1BBBB robbed X1AAAA") && !find("Rob X1AAAA"), "it is in the news, and the card says at once that they were struck");
+  seat(0); look();
+  CHECK(said("X1BBBB robbed you of 50.") && story_value("Gold") == 50 && story_value("Struck") == 1, "the one robbed hears of it on coming back, and the gold is gone");
+  CHECK(said("X1BBBB: hello there") && said("X1BBBB has 150") && said("X1AAAA has 50"), "and reads the talk and the roll as they are now");
+  look();
+  CHECK(!said("robbed you"), "word left is heard once");
+  story_shared(0, 0);
+  g_at = -1;
+  story_io(out, rnd, "X1TEST");
 
   CHECK(story_load(slurp(path)) == 0, "the game loads again");
   story_begin();

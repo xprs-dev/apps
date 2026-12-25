@@ -182,3 +182,47 @@ compiler. A number picks a choice. `look` and `stats` are as on a station,
 `sleep` begins the next day, `new` begins a new character. With a save file
 the character is kept between runs. A mistake in the file is told with its
 line before the game starts.
+
+## Other players
+
+On a station many people play the same story, each with a character of their
+own. A story can let them see each other, fight each other and talk.
+
+**The card.** A `# Players` block says what everybody may see of a character:
+
+    # Players
+    - Card: Level, MaxHealth, Attack, Defense, Gold, Rested, Struck
+    - Rank: T.Level * 1000 + T.Gold
+    - List: {T.Name}: level {T.Level}
+
+`Card` names the values that are shown. `T.x` is such a value of another
+player, the one a line is about, and `{T.Name}` is their name. `T.Away` is how
+many minutes ago they last did something.
+
+**In a scene:**
+
+- `## Players:` lists everybody with the `List` line, the highest `Rank` first.
+- `## News:` shows the latest news. A statement `news text` adds a line.
+- `## Talk:` shows what players said there lately. Where a scene has it, a
+  player may type `say` and a line, and the others read it.
+- `## Attack:` with one line like a choice makes one choice for every other
+  player for whom the condition holds:
+
+      ## Attack:
+      - [Creep up on {T.Name}](#opponent-sleeper) if T.Away >= 10 and T.Rested == 0 -> win:#scene-won; lose:#scene-lost
+
+  The fight is against the opponent block named, with the health (their
+  `MaxHealth`), attack, defense and every other value of that card. Keep
+  `T.Away >= 10` or so in the condition: a player who is at the keyboard
+  cannot answer a fight.
+
+**After the fight** the scenes it leads to still know the other player:
+
+- `T.Gold -= 50` changes their card at once, for everybody who looks.
+- `tell Gold -= 50; say {Name} robbed you.` leaves statements for them. They
+  run for that player the next time they do something, so their real gold
+  changes and they read the line. What stands in `{}` is filled in now, with
+  the values of the one who writes.
+
+A story alone on a phone has no other players: the lists are empty and no
+attack is offered.

@@ -971,7 +971,13 @@ knows no command of any wapp.
 
 The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
 `sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. Each of them says how
-wide the terminal is (`cols`, in `cli_t`), for a wapp that draws. It may also send
+wide the terminal is (`cols`, in `cli_t`), for a wapp that draws.
+
+**What all visitors share.** In a terminal each person has a copy of the wapp
+and its `hal_kv_*` values of their own. A key that begins with `all/` is one
+value for everybody who uses the wapp on that station (at most 16 KB, a key
+of at most 96 characters): the players of a game see each other through it.
+It is read from the station each time. On a phone such a key is like any other. It may also send
 anything a screen takes (`ui.people.set`, `ui.prompt`).
 
 A command without `room` works from any folder. `@cli.enter` in the lang files says

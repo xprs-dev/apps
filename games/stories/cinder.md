@@ -30,8 +30,14 @@
 - Gems: 0
 - Luck: 0
 - Charm: 0
+- Raids: 2
 - Lore: 0
 - Renown: 0
+
+# Players
+- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck
+- Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
+- List: {T.Name}: level {T.Level}, {T.Kills} beasts slain, the dragon {T.Renown} times
 
 # Daily
 > A new day begins in Harrowmere.
@@ -45,6 +51,7 @@
 - Races = 3
 - Arm = 0
 - Flirted = 0
+- Raids = 2
 - Tried = 0
 - Bounty = 3 + Level / 2
 - BountyPaid = 0
@@ -102,6 +109,7 @@
 - [The counting house](#scene-bank)
 - [The Crooked Lantern inn](#scene-inn)
 - [Read the notice board](#scene-board)
+- [Go out to the fields where fighters sleep](#scene-fields)
 - [Find the hermit who trades in gems](#scene-hermit) if Gems > 0 or Level >= 4
 - [Climb Cinder Peak](#scene-peak) if Level >= 12
 
@@ -626,6 +634,7 @@
 > You are stronger: health {MaxHealth}, attack {Attack}, defense {Defense}.
 
 ## Do:
+- news {Name} has beaten a master and stands at level {Level}.
 - if Level == 4: say "The Sunken Mine is open to you now. And look for the hermit: he pays in strength for gems."
 - if Level == 12: say "There is nobody left in this yard who can stand against you. Climb the peak."
 
@@ -744,13 +753,14 @@
 > she was polishing yesterday. You carry {Gold} gold. Charm {Charm}.
 
 ## Choice:
-- [Take a room for the night ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
+- [Take a room for the night, safe from other fighters ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
 - [Listen to the bard](#scene-bard) if Song == 0 do Song = 1
 - [Throw dice for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Flirt with Mirela, who carries six tankards at once](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 1) do Love = 1; Flirted = 1
 - [Flirt with Corin, the bard with the easy smile](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 2) do Love = 2; Flirted = 1
 - [Bet on the rat race ({20 * Level} gold, {Races} left today)](#scene-ratpick) if Races > 0 and Gold >= 20 * Level
 - [Arm wrestle Big Odo for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
+- [Sit at the long table and talk with the other fighters](#scene-table)
 - [Buy the keeper a drink and ask for rumours (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Return to the square](#scene-square)
 
@@ -825,6 +835,8 @@
 - if ok and stage == 3: say A kiss in the doorway of the inn, quick. Then a second one that is not quick at all.
 - if ok and stage == 4 and Love == 1: say Mirela ties a red ribbon round your wrist. "So the wood gives you back."
 - if ok and stage == 4 and Love == 2: say Corin ties a lute string round your wrist. "So the wood gives you back."
+- if ok and stage == 4 and Love == 1: news {Name} wears the red ribbon of Mirela.
+- if ok and stage == 4 and Love == 2: news {Name} wears the lute string of Corin.
 - if ok and stage == 4: Luck += 3
 - if ok and stage == 4: say You feel very lucky indeed. Luck +3.
 - if ok and stage >= 5: say The evening is yours together, and the whole inn knows better than to interrupt.
@@ -913,6 +925,101 @@
 ## Choice:
 - [Go back to your table](#scene-inn)
 
+# Scene: roll
+```
+        ___________________________________
+       /                                   \
+      |     THE ROLL OF HARROWMERE          |
+       \___________________________________/
+```
+> Every fighter who ever came to Harrowmere, the best first:
+
+## Players:
+
+## Choice:
+- [Back to the notice board](#scene-board)
+- [Return to the square](#scene-square)
+
+# Scene: table
+```
+          _________________________________________
+         /  o     ___        o      ___      o     \
+        /________|___|_____________|___|____________\
+        |  |                                     |  |
+```
+> The long table by the fire, where fighters boast and lie. This is what
+> was said here lately:
+
+## Talk:
+
+> To add your own words type say and then your line. Example: say who dares the mine
+
+## Choice:
+- [Listen again](#scene-table)
+- [Go back to the bar](#scene-inn)
+
+# Scene: fields
+```
+                     .         *            .
+          *                 .         *
+                /\                  /\             .
+       .       /  \     (        ) /  \
+              /    \     )  /\  ( /    \
+        _____/______\___(__/__\__)______\_______
+```
+> Fighters who paid for no room sleep out here by the hedge, each with a
+> purse for a pillow. A fighter who is awake, or abed at the inn, or was
+> already fallen upon today, is not for you. Nor is one far weaker than you.
+> You have the nerve for {Raids} more raids today.
+
+## Attack:
+- [Creep up on {T.Name}, level {T.Level}](#opponent-sleeper) if Raids > 0 and Fights > 0 and T.Away >= 10 and T.Rested == 0 and T.Level >= Level - 1 and T.Struck != Day do Raids -= 1; Fights -= 1 -> win:#scene-raid-won; lose:#scene-raid-lost; flee:#scene-raid-fled
+
+## Choice:
+- [Look over the hedge again](#scene-fields)
+- [Go back to the square](#scene-square)
+
+# Scene: raid-won
+## Do:
+- took = T.Gold / 2
+- gain = 25 * T.Level * T.Level
+- Gold += took
+- Experience += gain
+- T.Gold -= took
+- T.Struck = Day
+- tell Gold -= {took}; Struck = {Day}; Health = max(1, Health / 2); say While you slept in the fields {Name} fell on you, beat you and took {took} gold. A room at the inn would have kept you safe.
+- news {Name} fell on {T.Name} in the fields and took {took} gold.
+> {T.Name} goes down and stays down. You take half of the purse:
+> {took} gold. Experience +{gain}. They will hear of it when they wake.
+
+## Choice:
+- [Slip away to the square](#scene-square)
+
+# Scene: raid-lost
+## Do:
+- lost = Gold / 2
+- Gold -= lost
+- Health = 1
+- Fights = 0
+- T.Struck = Day
+- tell Gold += {lost}; Struck = {Day}; say {Name} crept up on you while you slept in the fields. You woke in time, beat them, and kept their purse: {lost} gold.
+- news {Name} crept up on {T.Name} in the fields and was beaten bloody.
+> {T.Name} was not as fast asleep as it seemed. You crawl back to town
+> without {lost} gold and with every bone aching. You will not fight
+> again today.
+
+## Choice:
+- [Limp to the square](#scene-square)
+
+# Scene: raid-fled
+## Do:
+- T.Struck = Day
+- tell Struck = {Day}; say Somebody crept up on you in the fields while you slept, and ran when you stirred.
+> You run. Behind you {T.Name} is already asleep again.
+
+## Choice:
+- [Back to the square](#scene-square)
+
 # Scene: rumour
 ## Do:
 - r = random(1, 10)
@@ -940,6 +1047,9 @@
             ||           ||
 ```
 > Notices are nailed to an old oak board beside the well.
+> The town crier has chalked the news of Harrowmere under them:
+
+## News:
 
 ## Do:
 - if Bounty > 0: say BOUNTY: the council pays for {Bounty} more beasts slain today.
@@ -949,6 +1059,7 @@
 
 ## Choice:
 - [Claim the bounty](#scene-board) if Bounty <= 0 and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
+- [Read the roll of fighters](#scene-roll)
 - [Return to the square](#scene-square)
 
 # Scene: hermit
@@ -996,6 +1107,7 @@
 # Scene: victory
 ## Do:
 - Renown += 1
+- news {Name} has slain the dragon of Cinder Peak! The bells of Harrowmere ring.
 
 ```
                  .    *    .
@@ -1629,6 +1741,14 @@
 | |       | |
 |_|_______|_|
 ```
+
+# Opponent: sleeper
+- Name: A sleeping fighter
+- Art: guard
+- Health: 20
+- Attack: 5
+- Defense: 1
+- Description: {B.Name} wakes with a hand already on the hilt.
 
 # Opponent: wyrm
 ```

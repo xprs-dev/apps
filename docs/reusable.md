@@ -592,6 +592,10 @@ person steps through by numbered choices: a tutorial, a quiz, a setup guide.
 loads a script and lets players pick at random under the address sanitizer.
 A whole line that is a command by its form (`2`) is declared with `"bare"` in
 `screens/terminal.ui.json` (wapps.md 6.1).
+Other players: `story_shared(get, put)` + `story_clock` give a story the roll
+of players, attacks on one who is away, word left for them (`tell`), `news`
+and talk (`say`); the wapp keeps these under `all/<story>/` keys, which a
+station shares among all visitors of a wapp (wapps.md).
 A `# Player` drawing and an opponent drawing (its own or a shared `# Art:`) are
 shown side by side at the start of a fight, by the width the terminal reports
 (`cli_t.cols`, sdk/wapp_cli.h).

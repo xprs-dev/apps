@@ -5,8 +5,12 @@
  *   sh tools/play.sh stories/cinder.md [save file]
  *
  * Type the number of a choice. Other words: look, stats, sleep (the next
- * day begins), new (a new character), quit. With a save file the character
- * is kept between runs, as on a station.
+ * day begins), new (a new character), say and a line, quit. With a save
+ * file the character is kept between runs, as on a station.
+ *
+ * Several players: give each a name (PLAYER=X1AAAA), a save file of their
+ * own and one folder they share (SHARED=/tmp/town). AHEAD=900 sets the clock
+ * of this run 900 seconds ahead, so the others have been away for a while.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +33,33 @@ static void out(const char *s) {
   puts(s);
 }
 static unsigned rnd(unsigned n) { return n ? (unsigned)rand() % n : 0; }
+
+static const char *g_dir;
+static void path_of(char *p, size_t cap, const char *key) {
+  snprintf(p, cap, "%s/%s", g_dir, key);
+  for (char *q = p + strlen(g_dir) + 1; *q; q++) if (*q == '/') *q = '_';
+}
+static int sh_get(const char *key, char *o, unsigned cap) {
+  char p[600];
+  if (!g_dir) return 0;
+  path_of(p, sizeof p, key);
+  FILE *f = fopen(p, "r");
+  if (!f) return 0;
+  size_t n = fread(o, 1, cap, f);
+  fclose(f);
+  o[n < cap ? n : 0] = 0;
+  return n < cap ? (int)n : 0;
+}
+static void sh_put(const char *key, const char *v) {
+  char p[600];
+  if (!g_dir) return;
+  path_of(p, sizeof p, key);
+  FILE *f = fopen(p, "w");
+  if (!f) return;
+  fputs(v, f);
+  fclose(f);
+}
+static long long clock_now(void) { const char *a = getenv("AHEAD"); return (long long)time(0) + (a ? atoll(a) : 0); }
 
 static char g_text[200000], g_save[16384];
 static const char *g_file;
@@ -54,6 +85,9 @@ int main(int argc, char **argv) {
   const char *who = getenv("PLAYER");
   srand((unsigned)time(0));
   story_io(out, rnd, who ? who : "you");
+  g_dir = getenv("SHARED");
+  story_shared(sh_get, sh_put);
+  story_clock(clock_now());
   g_file = argc > 2 ? argv[2] : 0;
   g_day = (long long)(time(0) / 86400);
   int had = 0;
@@ -85,10 +119,12 @@ int main(int argc, char **argv) {
     line[strcspn(line, "\r\n")] = 0;
     if (!*line) continue;
     if (!strcmp(line, "quit")) break;
+    story_clock(clock_now());
     if (!strcmp(line, "look")) story_look();
     else if (!strcmp(line, "stats")) story_stats();
     else if (!strcmp(line, "sleep")) { printf("(the next day)\n"); story_day(++g_day); story_look(); }
     else if (!strcmp(line, "new")) { story_begin(); story_day(g_day); story_look(); }
+    else if (!strncmp(line, "say ", 4)) { if (!story_write(line + 4)) printf("Nobody would hear you here.\n"); }
     else if (line[0] >= '0' && line[0] <= '9') {
       if (story_over()) { story_begin(); story_day(g_day); story_look(); }
       else if (!story_choose(atoi(line))) printf("There is no choice %s here.\n", line);

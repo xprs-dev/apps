@@ -29,6 +29,20 @@ void story_io(story_out out, unsigned (*rnd)(unsigned n), const char *name);
  * only where there is room. */
 void story_cols(int cols);
 
+/* Other players. What everybody who plays this story on one machine shares
+ * is kept by the host as short texts under short keys: [get] writes the text
+ * of [key] into [out] and returns its length (0: none), [put] keeps one.
+ * With these a story can list the players, let one attack another who is
+ * away, leave them word of it, and keep the news and the talk of a place.
+ * Without them the character is alone and those parts show nothing. */
+typedef int (*story_get)(const char *key, char *out, unsigned cap);
+typedef void (*story_put)(const char *key, const char *value);
+void story_shared(story_get get, story_put put);
+/* The time now in seconds: how long a player has been away. */
+void story_clock(long long now);
+/* A line the player writes where the scene has a `## Talk:`. 0 when it has none. */
+int story_write(const char *text);
+
 /* A new character at the first scene. */
 void story_begin(void);
 /* The character kept by story_save; 0 when the text is not one of this script. */

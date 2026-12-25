@@ -42,6 +42,30 @@ static long long today(void) {
   return s / 86400;
 }
 
+/* ---- what all players of a game on this station share ----
+ * Keys that begin with `all/` are kept by the station for everybody who uses
+ * the wapp there (wapps.md); on a phone they are the owner's alone. */
+static void all_key(char *k, unsigned cap, const char *key) {
+  k[0] = 0;
+  cli__cat(k, cap, "all/");
+  cli__cat(k, cap, g_cur >= 0 ? g_stories[g_cur].id : "");
+  cli__cat(k, cap, "/");
+  cli__cat(k, cap, key);
+}
+static int all_get(const char *key, char *o, unsigned cap) {
+  char k[96];
+  all_key(k, sizeof k, key);
+  uint32_t n = hal_kv_get(k, cli__len(k), o, cap);
+  if (n >= cap) n = 0;
+  o[n] = 0;
+  return (int)n;
+}
+static void all_put(const char *key, const char *value) {
+  char k[96];
+  all_key(k, sizeof k, key);
+  hal_kv_set(k, cli__len(k), value, cli__len(value));
+}
+
 /* ---- keeping ---- */
 
 static char g_save[6000];
@@ -95,6 +119,7 @@ static int load(int i) {
   uint32_t n = hal_identity(me, sizeof me - 1);
   me[n < sizeof me ? n : sizeof me - 1] = 0;
   story_io(out, rnd, me);
+  story_shared(all_get, all_put);
   g_cur = i;
   return 1;
 }
@@ -137,6 +162,7 @@ static void choose(const char *args) {
 
 static void run(const char *name, const char *args) {
   while (*args == ' ') args++;
+  story_clock((long long)hal_time_epoch());
   if (cli__eq(name, "play")) play(args, 0);
   else if (cli__eq(name, "restart")) {
     if (!args[0] && g_cur < 0 && STORIES != 1) out(wtr("cli.which", "Please add the name of a game. Example: play cinder"));
@@ -145,6 +171,12 @@ static void run(const char *name, const char *args) {
   else if (cli__eq(name, "choose")) choose(args);
   else if (cli__eq(name, "look")) { if (open_game()) { story_day(today()); story_look(); keep(); } }
   else if (cli__eq(name, "stats")) { if (open_game()) story_stats(); }
+  else if (cli__eq(name, "say")) {
+    if (!open_game()) return;
+    if (!args[0]) out(wtr("cli.say_what", "Add your words. Example: say good evening to all"));
+    else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table of the inn."));
+    keep();
+  }
 }
 
 /* The games as files of the folder: `ls` shows each with what it is. */

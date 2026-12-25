@@ -32,6 +32,11 @@
   },
   {
     "$": "command",
+    "name": "say",
+    "tip": "@cli.say"
+  },
+  {
+    "$": "command",
     "name": "restart",
     "tip": "@cli.restart",
     "confirm": true,

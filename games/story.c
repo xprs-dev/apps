@@ -12,7 +12,9 @@
 #define BLOCKS_MAX 420
 #define VARS_MAX 96
 #define TMP_MAX 24
-#define BV_MAX 16
+#define BV_MAX 40
+#define CARD_MAX 20
+#define ROSTER_MAX 60
 #define CH_MAX 24
 #define SLOTS 8
 #define ID_MAX 48
@@ -41,7 +43,17 @@ static char g_win[ID_MAX], g_lose[ID_MAX], g_flee[ID_MAX];
 static int g_slot[SLOTS];
 static const char *g_ch[CH_MAX];
 static int g_act[CH_MAX];
+static int g_who[CH_MAX];        /* the player a choice is about, or -1 */
 static int g_nch;
+
+/* Other players: the card each of them shows, and the one a line is about. */
+typedef struct { char name[24]; var v[CARD_MAX]; int n; } card;
+static card g_roster[ROSTER_MAX], g_tc;
+static int g_nroster, g_tdirty, g_talk;
+static char g_pvp[24];
+static story_get g_get;
+static story_put g_put;
+static long long g_now;
 
 /* ---- text ---- */
 
@@ -101,8 +113,9 @@ static var *v_find(var *t, int n, const char *name, unsigned len) {
  * (kept), small letters a note for this scene or round (forgotten). */
 static var *v_at(const char *name, unsigned len, int make) {
   var *t = g_var; int *n = &g_nvar, max = VARS_MAX;
-  if (len > 2 && name[1] == '.' && (name[0] == 'A' || name[0] == 'B')) {
+  if (len > 2 && name[1] == '.' && (name[0] == 'A' || name[0] == 'B' || name[0] == 'T')) {
     if (name[0] == 'B') { t = g_bv; n = &g_nbv; max = BV_MAX; }
+    if (name[0] == 'T') { t = g_tc.v; n = &g_tc.n; max = CARD_MAX; if (make) g_tdirty = 1; }
     name += 2; len -= 2;
   } else if (!(name[0] >= 'A' && name[0] <= 'Z')) { t = g_tmp; n = &g_ntmp; max = TMP_MAX; }
   var *v = v_find(t, *n, name, len);
@@ -343,6 +356,9 @@ static char target(const char *t, char *id) {
   return word(t, "#end") ? 'E' : 0;
 }
 
+/* Who the fight is against: another player by name, else the opponent. */
+static const char *foe_name(void) { return g_pvp[0] ? g_pvp : b_name(g_fight); }
+
 /* ---- text with {values} ---- */
 
 static void fmt(char *d, unsigned cap, const char *s) {
@@ -357,7 +373,8 @@ static void fmt(char *d, unsigned cap, const char *s) {
     for (unsigned i = 0; i < n; i++) in[i] = s[1 + i];
     in[n] = 0;
     const char *t = skip(in);
-    if (s_eq(t, "B.Name")) s_cat(d, g_fight >= 0 ? b_name(g_fight) : "", cap);
+    if (s_eq(t, "B.Name")) s_cat(d, g_fight >= 0 ? foe_name() : "", cap);
+    else if (s_eq(t, "T.Name")) s_cat(d, g_tc.name, cap);
     else if (s_eq(t, "Name") || s_eq(t, "A.Name")) s_cat(d, g_name, cap);
     else s_num(d, calc(in), cap);
     l = s_len(d);
@@ -379,6 +396,208 @@ static void drop_all(void) {
   }
 }
 
+/* ---- other players ---- */
+
+void story_shared(story_get get, story_put put) { g_get = get; g_put = put; }
+void story_clock(long long now) { g_now = now; }
+
+static char g_big[4200];
+
+static void key2(char *k, unsigned cap, const char *a, const char *b) { s_cpy(k, a, cap); s_cat(k, b, cap); }
+
+/* `seen=17;Level=3;Gold=40` -> a card. */
+static int card_read(const char *name, card *c) {
+  char k[40], t[900];
+  key2(k, sizeof k, "p.", name);
+  if (!g_get || g_get(k, t, sizeof t - 1) <= 0) return 0;
+  s_cpy(c->name, name, sizeof c->name);
+  c->n = 0;
+  for (char *p = t; *p && c->n < CARD_MAX;) {
+    char *e = p, *q = p;
+    while (*e && *e != ';') e++;
+    while (q < e && *q != '=') q++;
+    char was = *e;
+    *e = 0;
+    long long num = 0;
+    if (*q == '=' && (unsigned)(q - p) < sizeof c->v[0].name && numeric(q + 1, &num)) {
+      *q = 0;
+      s_cpy(c->v[c->n].name, p, sizeof c->v[0].name);
+      c->v[c->n++].v = num;
+    }
+    p = was ? e + 1 : e;
+  }
+  return 1;
+}
+static void card_write(const card *c) {
+  char k[40], t[900];
+  if (!g_put) return;
+  t[0] = 0;
+  for (int i = 0; i < c->n; i++) {
+    if (s_eq(c->v[i].name, "Away")) continue;
+    if (t[0]) s_cat(t, ";", sizeof t);
+    s_cat(t, c->v[i].name, sizeof t);
+    s_cat(t, "=", sizeof t);
+    s_num(t, c->v[i].v, sizeof t);
+  }
+  key2(k, sizeof k, "p.", c->name);
+  g_put(k, t);
+}
+static long long card_get(const card *c, const char *name) {
+  for (int i = 0; i < c->n; i++) if (s_eq(c->v[i].name, name)) return c->v[i].v;
+  return 0;
+}
+static void card_set(card *c, const char *name, long long v) {
+  for (int i = 0; i < c->n; i++) if (s_eq(c->v[i].name, name)) { c->v[i].v = v; return; }
+  if (c->n >= CARD_MAX) return;
+  s_cpy(c->v[c->n].name, name, sizeof c->v[0].name);
+  c->v[c->n++].v = v;
+}
+/* The one a line is about: `T.x` reads this card, `Away` is minutes since seen. */
+static void target_set(const card *c) {
+  g_tc = *c;
+  card_set(&g_tc, "Away", g_now > 0 ? (g_now - card_get(c, "seen")) / 60 : 0);
+  g_tdirty = 0;
+}
+/* What a statement changed on that card is shown to everybody at once. */
+static void target_flush(void) {
+  if (g_tdirty && g_tc.name[0]) card_write(&g_tc);
+  g_tdirty = 0;
+}
+/* Everybody who plays, self too. */
+static void roster_load(void) {
+  g_nroster = 0;
+  if (!g_get || g_get("players", g_big, sizeof g_big - 1) <= 0) return;
+  for (char *p = g_big; *p && g_nroster < ROSTER_MAX;) {
+    char *e = p;
+    while (*e && *e != ',') e++;
+    char was = *e, name[24];
+    *e = 0;
+    s_cpy(name, p, sizeof name);
+    p = was ? e + 1 : e;
+    if (name[0] && card_read(name, &g_roster[g_nroster])) g_nroster++;
+  }
+}
+static int my_block(void) {
+  for (int i = 0; i < g_nb; i++) if (g_bl[i].kind == 'L') return i;
+  return -1;
+}
+/* The character's own card: the values the `# Players` block names. */
+static void publish(void) {
+  int bi = my_block();
+  if (bi < 0 || !g_put || !g_name[0]) return;
+  card c;
+  s_cpy(c.name, g_name, sizeof c.name);
+  c.n = 0;
+  card_set(&c, "seen", g_now);
+  const char *l = prop(bi, "Card");
+  while (l && *l) {
+    char n[24]; unsigned k = 0;
+    l = skip(l);
+    while (is_id(*l) && k + 1 < sizeof n) n[k++] = *l++;
+    n[k] = 0;
+    if (k) card_set(&c, n, v_get(n));
+    while (*l && *l != ',') l++;
+    if (*l) l++;
+  }
+  card_write(&c);
+  /* In the list of players once. */
+  int n = g_get ? g_get("players", g_big, sizeof g_big - 30) : 0;
+  if (n < 0) n = 0;
+  g_big[n] = 0;
+  unsigned nl = s_len(g_name);
+  for (const char *p = g_big; *p;) {
+    if (s_pre(p, g_name) && (p[nl] == ',' || !p[nl])) return;
+    while (*p && *p != ',') p++;
+    if (*p) p++;
+  }
+  if (g_big[0]) s_cat(g_big, ",", sizeof g_big);
+  s_cat(g_big, g_name, sizeof g_big);
+  g_put("players", g_big);
+}
+/* One more line under [key], the newest [keep] of them kept. */
+static void ring_add(const char *key, const char *line, int keep) {
+  if (!g_put) return;
+  int n = g_get ? g_get(key, g_big, sizeof g_big - LINE_MAX - 2) : 0;
+  if (n < 0) n = 0;
+  g_big[n] = 0;
+  if (n) s_cat(g_big, "\n", sizeof g_big);
+  s_cat(g_big, line, sizeof g_big);
+  int lines = 1;
+  for (const char *p = g_big; *p; p++) if (*p == '\n') lines++;
+  const char *from = g_big;
+  while (lines > keep || s_len(from) > sizeof g_big - LINE_MAX - 8) {
+    while (*from && *from != '\n') from++;
+    if (!*from) break;
+    from++;
+    lines--;
+  }
+  g_put(key, from);
+}
+static void ring_show(const char *key, const char *lead, const char *none) {
+  int n = g_get ? g_get(key, g_big, sizeof g_big - 1) : 0;
+  char t[LINE_MAX];
+  if (n <= 0) { if (none[0]) say(none); return; }
+  g_big[n] = 0;
+  for (char *p = g_big; *p;) {
+    char *e = p;
+    while (*e && *e != '\n') e++;
+    char was = *e;
+    *e = 0;
+    s_cpy(t, lead, sizeof t);
+    s_cat(t, p, sizeof t);
+    say(t);
+    p = was ? e + 1 : e;
+  }
+}
+static void fmt(char *d, unsigned cap, const char *s);
+/* The players, the best first, each as the `- List:` line of `# Players` says. */
+static void players_show(void) {
+  int bi = my_block();
+  const char *line = bi >= 0 ? prop(bi, "List") : 0, *rank = bi >= 0 ? prop(bi, "Rank") : 0;
+  static long long score[ROSTER_MAX];
+  static int done[ROSTER_MAX];
+  char t[LINE_MAX];
+  if (!line) return;
+  publish();                      /* the one who reads is on the roll too, as they are now */
+  roster_load();
+  for (int i = 0; i < g_nroster; i++) {
+    target_set(&g_roster[i]);
+    score[i] = rank ? calc(rank) : 0;
+    done[i] = 0;
+  }
+  for (int k = 0; k < g_nroster; k++) {
+    int best = -1;
+    for (int i = 0; i < g_nroster; i++) if (!done[i] && (best < 0 || score[i] > score[best])) best = i;
+    done[best] = 1;
+    target_set(&g_roster[best]);
+    s_cpy(t, "  ", sizeof t);
+    fmt(t + 2, sizeof t - 2, line);
+    say(t);
+  }
+  if (!g_nroster) say(story_tr("story.nobody", "  Nobody else has come yet."));
+}
+/* What others left for this character while it was away: statements, run now. */
+static int exec(const char *s);
+static void inbox_run(void) {
+  char k[40];
+  static char mail[2400];
+  if (!g_get || !g_put || !g_name[0]) return;
+  key2(k, sizeof k, "m.", g_name);
+  int n = g_get(k, mail, sizeof mail - 1);
+  if (n <= 0) return;
+  mail[n] = 0;
+  g_put(k, "");
+  for (char *p = mail; *p;) {
+    char *e = p;
+    while (*e && *e != '\n') e++;
+    char was = *e;
+    *e = 0;
+    exec(p);
+    p = was ? e + 1 : e;
+  }
+  say("");
+}
+
 enum { X_OK, X_STOP, X_GO, X_END };
 static char g_go[ID_MAX];
 static int g_endk;
@@ -398,6 +617,17 @@ static int exec(const char *s) {
       continue;
     }
     if (word(s, "say")) { say_fmt(skip(s + 3)); return X_OK; }
+    /* `news text`: a line everybody reads. `tell statements`: left for the
+     * player the line is about, and run for them when they come back. */
+    if (word(s, "news")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 4)); ring_add("news", t, 24); return X_OK; }
+    if (word(s, "tell")) {
+      char t[LINE_MAX], k[40];
+      if (!g_tc.name[0]) return X_OK;
+      fmt(t, sizeof t, skip(s + 4));
+      key2(k, sizeof k, "m.", g_tc.name);
+      ring_add(k, t, 12);
+      return X_OK;
+    }
     if (word(s, "stop")) return X_STOP;
     if (word(s, "drop")) { drop_all(); return X_OK; }
     if (word(s, "go")) { return target(s + 2, g_go) == 'S' ? X_GO : X_OK; }
@@ -524,7 +754,7 @@ int story_load(const char *text) {
     if (*v) { *v = 0; id = skip(v + 1); }
     char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
               : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D'
-              : s_eq(l, "Art") ? 'R' : '?';
+              : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : '?';
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
@@ -551,7 +781,8 @@ int story_load(const char *text) {
       if (s_pre(l, "```")) { art = !art; continue; }
       if (art) continue;
       if (s_pre(l, "## ")) {
-        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 : 0;
+        mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
+               s_pre(l + 3, "Attack") ? 5 : 0;
         continue;
       }
       if (l[0] != '-' || !mode) continue;
@@ -560,6 +791,7 @@ int story_load(const char *text) {
       if (!at || !parse_choice(at, &c)) return fail(i, "this line is not a choice: ", l);
       if (mode == 2 && c.kind != 'S') return fail(i, "a random line leads to a scene: ", l);
       if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
+      if (mode == 5 && c.kind != 'O') return fail(i, "an attack line leads to an opponent: ", l);
       if (c.kind == 'F') {
         int any = 0;
         for (int k = 0; k < g_nb; k++) {
@@ -591,7 +823,10 @@ static void show_choices(void) {
     if (g_fight >= 0) {
       const char *lab = prop(g_act[i], "Label");
       fmt(t + l, sizeof t - l, lab ? lab : g_bl[g_act[i]].id);
-    } else if (parse_choice(g_ch[i], &c)) fmt(t + l, sizeof t - l, c.label);
+    } else if (parse_choice(g_ch[i], &c)) {
+      if (g_who[i] >= 0) target_set(&g_roster[g_who[i]]);
+      fmt(t + l, sizeof t - l, c.label);
+    }
     say(t);
   }
 }
@@ -616,6 +851,7 @@ static void scene(int si, int act) {
     g_scene = si;
     g_fight = -1;
     g_nch = 0;
+    g_talk = 0;
     if (act) g_ntmp = 0;          /* shown again, its notes still count */
     for (int i = g_bl[si].a; i < g_bl[si].b && next < 0; i++) {
       const char *l = g_ln[i];
@@ -628,7 +864,11 @@ static void scene(int si, int act) {
       }
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
-               s_pre(l + 3, "Fight") ? 4 : 0;
+               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : 0;
+        if (s_pre(l + 3, "Players")) players_show();
+        else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
+        else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
+        else if (mode == 5) roster_load();
         continue;
       }
       if (l[0] == '>') { say_fmt(l[1] == ' ' ? l + 2 : l + 1); continue; }
@@ -655,8 +895,17 @@ static void scene(int si, int act) {
         if (parse_choice(l, &fc) && (!fc.cond[0] || calc(fc.cond)))
           foe = fc.kind == 'O' ? b_find('O', fc.id) : pick(fc.id);
         if (foe >= 0 && fc.doo[0]) exec(fc.doo);
+      } else if (mode == 5 && parse_choice(l, &c)) {
+        /* One choice for every other player the condition lets be attacked. */
+        for (int k = 0; k < g_nroster && g_nch < CH_MAX - 4; k++) {
+          if (s_eq(g_roster[k].name, g_name)) continue;
+          target_set(&g_roster[k]);
+          if (c.cond[0] && !calc(c.cond)) continue;
+          g_who[g_nch] = k;
+          g_ch[g_nch++] = l;
+        }
       } else if (mode == 1 && g_nch < CH_MAX && parse_choice(l, &c)) {
-        if (!c.cond[0] || calc(c.cond)) g_ch[g_nch++] = l;
+        if (!c.cond[0] || calc(c.cond)) { g_who[g_nch] = -1; g_ch[g_nch++] = l; }
       }
     }
     if (next < 0) break;
@@ -675,7 +924,7 @@ static void fight_menu(void) {
   /* Two lines, the bars under each other:
    *   You         [##########------]  45/62
    *   Grey wolf   [####------------]  9        */
-  const char *you = story_tr("story.you", "You"), *foe = b_name(g_fight);
+  const char *you = story_tr("story.you", "You"), *foe = foe_name();
   int w = cols() >= 60 ? 20 : 10, nw = (int)(s_len(you) > s_len(foe) ? s_len(you) : s_len(foe));
   if (nw > cols() - w - 16) nw = cols() - w - 16;
   if (nw < 3) nw = 3;
@@ -752,6 +1001,15 @@ static void fight_start(int oi, const choice *c) {
     s_cat(n, key, sizeof n);
     v_set(n, v);
   }
+  if (g_pvp[0]) {
+    /* Another player: the card is the opponent, at full health. */
+    for (int i = 0; i < g_tc.n; i++) {
+      char n[28] = "B.";
+      s_cat(n, g_tc.v[i].name, sizeof n);
+      v_set(n, g_tc.v[i].v);
+    }
+    if (card_get(&g_tc, "MaxHealth") > 0) v_set("B.Health", card_get(&g_tc, "MaxHealth"));
+  }
   v_set("B.Full", v_get("B.Health"));
   versus(oi);
   int art = 0;
@@ -798,7 +1056,7 @@ static void fight_end(int kind) {
   if (kind == 1) {
     s_cat(t, story_tr("story.won", "You defeated"), sizeof t);
     s_cat(t, " ", sizeof t);
-    s_cat(t, b_name(oi), sizeof t);
+    s_cat(t, foe_name(), sizeof t);
     s_cat(t, ".", sizeof t);
     say(t);
     /* What it carried is the character's now: every number of the opponent
@@ -825,13 +1083,14 @@ static void fight_end(int kind) {
       say(u);
     }
   } else if (kind == 2) {
-    s_cat(t, b_name(oi), sizeof t);
+    s_cat(t, foe_name(), sizeof t);
     s_cat(t, " ", sizeof t);
     s_cat(t, story_tr("story.lost", "has defeated you."), sizeof t);
     say(t);
   }
   g_fight = -1;
   g_nbv = 0;
+  g_pvp[0] = 0;
   say("");
   if (kind == 1) go_or_back(g_win, 0);
   else if (kind == 2) { if (g_lose[0] && b_find('S', g_lose) >= 0) scene(b_find('S', g_lose), 1); else ended(); }
@@ -917,6 +1176,9 @@ static int take(int ii) {
 void story_begin(void) {
   g_nvar = g_ntmp = g_nbv = g_over = g_nch = 0;
   g_fight = g_from = -1;
+  g_pvp[0] = 0;
+  g_tc.name[0] = 0;
+  g_tc.n = g_tdirty = 0;
   for (int k = 0; k < SLOTS; k++) g_slot[k] = -1;
   for (int i = 0; i < g_nb; i++) {
     if (g_bl[i].kind != 'P') continue;
@@ -947,15 +1209,66 @@ void story_look(void) {
   if (g_scene < 0) g_scene = b_find('S', g_start);
   int act = g_fresh;
   g_fresh = 0;
+  inbox_run();
   scene(g_scene, act);
+  target_flush();
 }
+
+int story_write(const char *text) {
+  char t[200];
+  if (g_over || g_fight >= 0 || !g_talk || !g_put) return 0;
+  s_cpy(t, g_name, sizeof t);
+  s_cat(t, ": ", sizeof t);
+  unsigned l = s_len(t), any = 0;
+  while (*text == ' ') text++;
+  for (; *text && l + 1 < 160; text++) {
+    unsigned char ch = (unsigned char)*text;
+    if (ch < 32 || ch == 127) continue;
+    t[l++] = (char)ch;
+    any = 1;
+  }
+  t[l] = 0;
+  if (!any) return 0;
+  ring_add("wall", t, 14);
+  scene(g_scene, 0);
+  return 1;
+}
+
+static int choose_plain(const choice *cp);
 
 int story_choose(int n) {
   static choice c;
   if (g_over || n < 1 || n > g_nch) return 0;
-  if (g_fight >= 0) { fight_round(g_act[n - 1]); return 1; }
+  if (g_fight >= 0) { fight_round(g_act[n - 1]); target_flush(); return 1; }
   if (!parse_choice(g_ch[n - 1], &c)) return 0;
   say("");
+  inbox_run();
+  int who = g_who[n - 1];
+  if (who >= 0) {
+    /* Still there, and still to be attacked? Others play at the same time. */
+    static card fresh;
+    int ok = card_read(g_roster[who].name, &fresh);
+    if (ok) target_set(&fresh);
+    if (!ok || (c.cond[0] && !calc(c.cond))) {
+      say(story_tr("story.gone", "That one is no longer there."));
+      scene(g_scene, 0);
+      return 1;
+    }
+    int to = b_find('O', c.id);
+    if (c.doo[0]) exec(c.doo);
+    s_cpy(g_pvp, g_tc.name, sizeof g_pvp);
+    if (to >= 0) fight_start(to, &c); else scene(g_scene, 0);
+    target_flush();
+    return 1;
+  }
+  int done = choose_plain(&c);
+  target_flush();
+  return done;
+}
+
+static int choose_plain(const choice *cp) {
+  static choice c;
+  c = *cp;
   if (c.kind == 'E') { ended(); return 1; }
   if (c.kind == 'I') {
     int ii = b_find('I', c.id);
@@ -1022,7 +1335,9 @@ int story_save(char *o, unsigned cap) {
     put(o, cap, "win=", g_win);
     put(o, cap, "lose=", g_lose);
     put(o, cap, "flee=", g_flee);
+    if (g_pvp[0]) put(o, cap, "pvp=", g_pvp);
   }
+  if (!g_over) publish();
   for (int pass = 0; pass < 3; pass++) {
     var *t = pass == 2 ? g_tmp : pass ? g_bv : g_var;
     int cnt = pass == 2 ? (g_fight >= 0 ? 0 : g_ntmp) : pass ? (g_fight >= 0 ? g_nbv : 0) : g_nvar;
@@ -1068,6 +1383,7 @@ int story_restore(const char *s) {
     else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);
     else if (s_eq(line, "lose")) s_cpy(g_lose, v, sizeof g_lose);
     else if (s_eq(line, "flee")) s_cpy(g_flee, v, sizeof g_flee);
+    else if (s_eq(line, "pvp")) { s_cpy(g_pvp, v, sizeof g_pvp); static card c; if (card_read(v, &c)) target_set(&c); }
     else if (s_eq(line, "v") || s_eq(line, "b") || s_eq(line, "t")) {
       char *x = v;
       while (*x && *x != '=') x++;
