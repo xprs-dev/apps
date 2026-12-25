@@ -7,6 +7,80 @@
     "children": [
       {
         "$": "field",
+        "name": "nb_view",
+        "$type": "details",
+        "empty": "",
+        "layout": "rows",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_start",
+        "label": "@action.nb_start",
+        "icon": "groups",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_join",
+        "label": "@action.nb_join",
+        "icon": "groups",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_rat1",
+        "label": "@action.nb_rat1",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_rat2",
+        "label": "@action.nb_rat2",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_rat3",
+        "label": "@action.nb_rat3",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_rat4",
+        "label": "@action.nb_rat4",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_rat5",
+        "label": "@action.nb_rat5",
+        "style": "primary",
+        "terminal": false
+      },
+      {
+        "$": "field",
+        "name": "nb_points",
+        "$type": "details",
+        "empty": "",
+        "layout": "rows",
+        "terminal": false
+      },
+      {
+        "$": "action",
+        "name": "nb_leave",
+        "label": "@action.nb_leave",
+        "icon": "close",
+        "terminal": false
+      },
+      {
+        "$": "field",
         "name": "game_log",
         "$type": "log",
         "label": "@field.game_log",

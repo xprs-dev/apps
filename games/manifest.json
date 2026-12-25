@@ -1,11 +1,11 @@
 {
   "id": "tools.xprs.games",
-  "version": "0.5.0",
+  "version": "0.6.1",
   "background": false,
   "kind": "app",
   "title": "Games",
   "description": "Text games played by choosing numbered lines.",
-  "summary": "Text games in the style of the old bulletin boards. Each game is a story file that anybody can read and change. Short ones for a minute: Higher or Lower, Rat Race and Guess the Number. A long one: The Wyrm of Cinder Peak, where you grow stronger day by day and climb the mountain. Your games are kept on this device.",
+  "summary": "Text games in the style of the old bulletin boards. Each game is a story file that anybody can read and change. Short ones for a minute: Higher or Lower, Rat Race and Guess the Number. A long one: The Wyrm of Cinder Peak, where you grow stronger day by day and climb the mountain. On a phone: a Rat Race with the people around you, over Bluetooth and without internet. Your games are kept on this device.",
   "icon": "media/icons/games.svg",
   "color": "#B45309",
   "tags": [
@@ -40,7 +40,9 @@
       "log",
       "msg",
       "kv",
-      "time"
+      "time",
+      "event",
+      "xprs"
     ],
     "events": [],
     "libraries": [],

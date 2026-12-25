@@ -1,6 +1,19 @@
 # Plan: games with the people nearby
 
-Status: plan, nothing built (2026-12-25). First game: Rat Race.
+Status 2026-12-25: Rat Race is built (Games 0.6.1, `nearby.c` the rules,
+`nearby_ui.c` the page) and lives on the branch `games-live` of apps, app and
+reticulum-dart. Played as a whole game by two desktop copies over a private
+LAN. NOT played over Bluetooth by two phones yet. What was measured:
+
+| TANK2 sends, n5 listens | heard directly within 5 s |
+|---|---|
+| app as released, any packet | 12 of 34 |
+| game packets with the live radio (section 5) | 8 of 15 |
+
+The target of section 6 is 95 percent, so the radio is not good enough yet.
+During the game 175 of the 313 frames TANK2 aired were Reticulum: the next
+thing to look at. n5 can listen but phones do not hear it send. Copies that
+came over Wi-Fi and a board do not count.
 
 ## 1. The goal
 
@@ -69,7 +82,11 @@ Rules that make loss harmless:
 - **The host leaves:** after a silent round the phones say so and offer to
   start a new game. Handing the table over comes later, if it is missed.
 - **Countdowns start when a packet is heard**, because phone clocks differ
-  offline. `until:` is on the wire because polls need it.
+  offline. The host waits 25 seconds and the others can bet for 15, so that
+  hearing late and being heard late cost nobody a bet.
+- **Old races are ignored.** Stations hand kept packets on (a history
+  answer): nothing older than the last word of that host counts, and nothing
+  older than five minutes. `until:` is on the wire because polls need it.
 - No bets of any size and no coins here: a typed amount has no field in a
   vote, and one tap is quicker. The daily hundred coins stay in the solo game.
 

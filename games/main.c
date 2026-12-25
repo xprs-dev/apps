@@ -3,14 +3,17 @@
  * (story.h, docs/storycraft.md). One program for the terminal and the phone:
  * a line comes in (`play cinder`, `2`, `look`), lines of text go out.
  *
- * The wapp keeps one character per game in its own storage. It says nothing
- * to anybody: no packet leaves it.
+ * The wapp keeps one character per game in its own storage, and says nothing
+ * of it to anybody. The one thing that goes on the air is the race with the
+ * people nearby, on a phone and only when a person starts or joins one
+ * (nearby_ui.c, docs/plan-nearby.md).
  */
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_i18n.h"
 #include "../sdk/wapp_cli.h"
 #include "story.h"
 #include "stories.h"
+#include "nearby_ui.h"
 
 static int g_cur = -1;      /* the story that is loaded, or none */
 static int g_term;          /* 1 in a terminal, 0 on a screen */
@@ -274,13 +277,17 @@ int32_t module_init(void) {
   return 0;
 }
 
-int32_t module_tick(void) { return 0; }
+int32_t module_tick(void) { nbui_tick(); return 0; }
 
 int32_t module_handle_event(void) {
   static char buf[8192];
   static cli_t c;
   g_term = hal_ui_attached() == 2;
-  if (!g_term && !g_filled && hal_ui_attached() == 1) fill();
+  if (hal_ui_attached() == 1) {
+    if (!g_filled) fill();
+    nbui_open();
+    nbui_tick();
+  }
   uint32_t n = hal_msg_recv(buf, sizeof buf - 1);
   if (n == 0) return 0;
   buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
@@ -292,6 +299,7 @@ int32_t module_handle_event(void) {
   }
   char what[24], line[80];
   cli__str(buf, "command", what, sizeof what);
+  if (!g_term && nbui_command(what)) return 0;
   if (cli__eq(what, "game_send")) {
     cli__str(buf, "game_input", line, sizeof line);
     static const char clear[] = "{\"type\":\"ui.field.set\",\"field\":\"game_input\",\"value\":\"\"}";
@@ -307,5 +315,6 @@ int32_t module_handle_event(void) {
 
 void module_destroy(void) {}
 
-/* No clock: a game moves when the person does. */
-int32_t module_tick_interval_ms(void) { return 0; }
+/* A game moves when the person does, and a terminal has no clock at all. The
+ * race with the people nearby counts down and runs while its page is open. */
+int32_t module_tick_interval_ms(void) { return hal_ui_attached() == 1 ? 1000 : 0; }

@@ -605,3 +605,14 @@ shown side by side at the start of a fight, by the width the terminal reports
 `tools/play.sh story.md [save]` plays a script in a plain terminal on the
 writer's own computer (`tools/play.c`): reuse it to try any script before it
 is built into a wapp.
+
+## A game or exchange with the people around (games/nearby.c, nearby_ui.c)
+
+Rounds as XPRS polls: the question is a `t:poll`, an answer a `t:reaction`
+with `vote:`, the outcome a signed `t:message` with `r:`, all `scope:local` to
+an open group. `nearby.c` has the rules without HAL (one host, lost packets
+harmless, two tables become one, old packets ignored) and `tests/native/
+test_nearby.c` a simulated room with lost, late and repeated packets.
+`nearby_ui.c` has the packets, the time stamp and the page. While an exchange
+is on the page a wapp sends `{"type":"page.live","on":true}`: the host keeps
+the radio attentive until the page is left (app `lib/services/live_radio.dart`).
