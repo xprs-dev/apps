@@ -40,10 +40,15 @@ static void look(void) { g_last[0] = 0; story_look(); }
 static int pick(int n) { g_last[0] = 0; return story_choose(n); }
 /* The number of the choice whose label has [words], 0 when none. */
 static int find(const char *words) {
-  for (char *p = g_last; (p = strstr(p, words)); p++) {
-    char *q = p;
-    while (q > g_last && q[-1] != '\n') q--;
-    if (q[0] == ' ' && q[1] == ' ' && atoi(q + 2) > 0) return atoi(q + 2);
+  for (int part = 0; part < 4; part++) {
+    for (char *p = g_last; (p = strstr(p, words)); p++) {
+      char *q = p;
+      while (q > g_last && q[-1] != '\n') q--;
+      if (q[0] == ' ' && q[1] == ' ' && atoi(q + 2) > 0) return atoi(q + 2);
+    }
+    if (!strstr(g_last, "  9. More choices") && !strstr(g_last, "  9. Back to the first")) break;
+    g_last[0] = 0;
+    story_choose(9);                    /* the next part of a long list */
   }
   return 0;
 }
@@ -371,6 +376,24 @@ int main(int argc, char **argv) {
   printf("  after %lld days: level %lld, renown %lld, kills %lld, deaths %d\n", day, story_value("Level"),
          story_value("Renown"), story_value("Kills"), deaths);
   CHECK(story_value("Level") >= 8, "a sensible player reaches level 8 within 120 days");
+
+  /* One key for each choice, however many there are. */
+  {
+    static const char many[] = "# Title: Many\n# Scene: a\n> Pick.\n## Choice:\n"
+      "- [c1](#scene-a) do N = 1\n- [c2](#scene-a) do N = 2\n- [c3](#scene-a) do N = 3\n- [c4](#scene-a) do N = 4\n"
+      "- [c5](#scene-a) do N = 5\n- [c6](#scene-a) do N = 6\n- [c7](#scene-a) do N = 7\n- [c8](#scene-a) do N = 8\n"
+      "- [c9](#scene-a) do N = 9\n- [c10](#scene-a) do N = 10\n- [out](#scene-a) do N = 99\n"
+      "# Stats:\n- N: 0\n";
+    char k[16];
+    story_load(many);
+    story_begin(); look();
+    CHECK(story_keys(k, sizeof k) == 9 && find("c7") == 7 && strstr(g_last, "  8. out") && !strstr(g_last, "c8"), "eleven choices: seven, the way out and the rest");
+    CHECK(pick(9) && find("c8") == 1 && find("c10") == 3 && strstr(g_last, "  8. out") && story_keys(k, sizeof k) == 5 && !strcmp(k, "12389"), "9 shows the rest");
+    CHECK(!pick(4), "a key without a choice does nothing");
+    CHECK(pick(2) && story_value("N") == 9 && find("c1") == 1, "the rest can be chosen, and the next page begins at the start");
+    CHECK(pick(8) && story_value("N") == 99, "8 is the way out");
+    CHECK(pick(9) && pick(9) && strstr(g_last, "  1. c1"), "9 again comes back to the first");
+  }
 
   printf("%d checks, %d failed, %d lines written\n", g_checks, g_fail, g_lines);
   return g_fail ? 1 : 0;

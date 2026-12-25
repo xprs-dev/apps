@@ -208,10 +208,30 @@ static void play(const char *name, int anew) {
   out("");
   story_day(today());
   story_look();
-  if (story_asking()) { keep(); return; }
-  out("");
-  out(wtr("cli.how", "Type the number of a choice and press Enter. Type look to see this again and stats to see your character."));
   keep();
+}
+
+/* What the person can press now: a choice is one key, a number is a line. */
+static const char *goodbye(void) {
+  static char bye[200];
+  bye[0] = 0;
+  cli__cat(bye, sizeof bye, wtr("cli.left", "Your game is saved. To go on, type: play"));
+  cli__cat(bye, sizeof bye, " ");
+  cli__cat(bye, sizeof bye, g_stories[g_cur].id);
+  return bye;
+}
+static void next(void) {
+  char keys[16], label[120];
+  if (g_cur < 0 || story_over()) return;
+  const char *bye = goodbye();
+  if (story_asking()) { cli_next_line(wtr("cli.number", "Number: "), "choose", bye); return; }
+  if (!story_keys(keys, sizeof keys)) return;
+  cli__cat(keys, sizeof keys, story_talks() ? "slt" : "sl");
+  label[0] = 0;
+  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s you, l look, t talk, 0 leave") : wtr("cli.keys", "s you, l look, 0 leave"));
+  cli__cat(label, sizeof label, " > ");
+  out("");
+  cli_next_key(keys, "choose", label, bye);
 }
 
 static int open_game(void) {
@@ -223,8 +243,11 @@ static int open_game(void) {
 static void choose(const char *args) {
   int n = 0;
   while (*args == ' ') args++;
-  for (int k = 0; k < 9 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
   if (!open_game()) return;
+  if (*args == 's') { out(""); story_stats(); return; }
+  if (*args == 'l') { story_day(today()); story_look(); keep(); return; }
+  if (*args == 't' && story_talks()) return;   /* run() asks for the words */
+  for (int k = 0; k < 9 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
   if (story_over()) { out(wtr("cli.again", "The story is over. Type play to begin again.")); return; }
   story_day(today());
   if (!story_choose(n)) out(wtr("cli.no_choice", "There is no choice with this number. Type look to see the choices."));
@@ -234,6 +257,10 @@ static void choose(const char *args) {
 static void run(const char *name, const char *args) {
   while (*args == ' ') args++;
   story_clock((long long)hal_time_epoch());
+  if (cli__eq(name, "choose") && args[0] == 't' && g_cur >= 0 && story_talks()) {
+    cli_next_line(wtr("cli.words", "Your words: "), "say", goodbye());
+    return;
+  }
   if (cli__eq(name, "play")) play(args, 0);
   else if (cli__eq(name, "restart")) {
     if (!args[0] && g_cur < 0 && STORIES != 1) out(wtr("cli.which", "Please add the name of a game. Example: play dragon"));
@@ -244,10 +271,11 @@ static void run(const char *name, const char *args) {
   else if (cli__eq(name, "stats")) { if (open_game()) story_stats(); }
   else if (cli__eq(name, "say")) {
     if (!open_game()) return;
-    if (!args[0]) out(wtr("cli.say_what", "Add your words. Example: say good evening to all"));
+    if (!args[0]) { out(wtr("cli.say_what", "Add your words. Example: say good evening to all")); next(); return; }
     else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table in the tavern."));
     keep();
   }
+  next();
 }
 
 /* The games as files of the folder: `ls` shows each with what it is. */

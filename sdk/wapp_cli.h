@@ -19,6 +19,12 @@
  *       The same rows in answer to cli.run are shown as `ls` shows a folder.
  *
  *   cli_print("...")    a line of answer
+ *   cli_next_key("123l", "choose", "Your choice: ", "")
+ *                       one key goes on from here, without Enter: the key that
+ *                       is pressed comes back as `cli.run` of that command.
+ *                       0, q and Ctrl-C leave. Said again in each answer:
+ *                       when it is not, the command line is back
+ *   cli_next_line("Your bet: ", "choose", "")   the same with a whole line
  *   everything a screen is sent (ui.people.set, ui.prompt, ui.convo.*, notify)
  *   is drawn as text by the host
  *
@@ -210,6 +216,27 @@ static inline void cli_ls_none(void) {
   static const char m[] = "{\"type\":\"cli.ls\",\"none\":true}";
   hal_msg_send(m, sizeof m - 1);
 }
+
+/* ---- what the person does next ---- */
+static inline void cli__next(const char *keys, const char *cmd, const char *label, const char *bye) {
+  static char m[900];
+  m[0] = 0;
+  cli__cat(m, sizeof m, "{\"type\":\"cli.next\",\"keys\":\"");
+  cli__esc(m, sizeof m, keys);
+  cli__cat(m, sizeof m, "\",\"cli\":\"");
+  cli__esc(m, sizeof m, cmd);
+  cli__cat(m, sizeof m, "\",\"label\":\"");
+  cli__esc(m, sizeof m, label);
+  cli__cat(m, sizeof m, "\",\"bye\":\"");
+  cli__esc(m, sizeof m, bye);
+  cli__cat(m, sizeof m, "\"}");
+  hal_msg_send(m, cli__len(m));
+}
+/* One key of [keys] is the argument of the next [cmd]. [bye] is said to the
+ * person who leaves instead ("": nothing). */
+static inline void cli_next_key(const char *keys, const char *cmd, const char *label, const char *bye) { cli__next(keys, cmd, label, bye); }
+/* A line, ended with Enter, is the argument of the next [cmd]. */
+static inline void cli_next_line(const char *label, const char *cmd, const char *bye) { cli__next("", cmd, label, bye); }
 
 /* ---- naming by the moment ---- */
 typedef struct { char day[11], time[9]; } cli_moment;   /* 2026-12-21, 13:23:59 */

@@ -49,6 +49,12 @@ Each part begins with a line `# Kind: name`.
 
 The lines are read from top to bottom when the character enters.
 
+**One key for each choice.** In a terminal a choice is taken when its key is
+pressed, without Enter, and 0 leaves the game. A page shows nine choices at most.
+With more of them the keys 1 to 7 are a part of the list, 8 is always the last
+choice (write the way out last) and 9 shows the rest. Put what people need most
+at the top, and offer only what makes sense now (`if`).
+
 - `> text` is shown. Lines that follow each other are one paragraph, broken
   where the screen ends; an empty `>` begins the next one.
   `{Gold}` and `{Gold * 2}` show a value. `{Name}` is the
@@ -72,7 +78,7 @@ Only the text and the target are needed.
 **A typed number.** Instead of choices a scene may ask for a number:
 
     ## Ask: Guess 1 to 100
-    - [Type your number and press Enter.](#scene-check)
+    - [Type your number and press Enter](#scene-check)
 
 The number is kept in the value named (`Guess`, with a capital letter, so
 that the next scene still knows it) and the character goes to the scene of
@@ -198,13 +204,26 @@ won when `B.Health` reaches 0 and lost when `Health` does.
 `- Photo: dragon/wolf`. A place seen a few steps ago is not drawn again in a
 terminal; `look` always draws it.
 
-Both files come from one drawing: `tools/art/dragon_places.py` and
-`dragon_beasts.py` draw at 800 x 560, `python3 tools/art/make.py dragon` writes
-them. Each picture is there in two sizes, 40 signs wide for a phone and 64 for
-a large window, and uses plain ASCII only, because the font of a phone
-terminal has no blocks. For letters a drawing is made with `INK` set: on black,
-with only what matters in the light. Draw for that: one large thing, strong
-colours, a bright edge.
+**The picture for a terminal** is drawn by hand, sign by sign, in
+`tools/art/dragon.txt`. `python3 tools/art/make.py dragon letters` turns it into
+`stories/dragon.art`, then `tools/embed.py` puts it into the wapp. A row is its
+signs, then `§`, the colour of the row and the colour of some columns:
+
+    @wolf mirror  @y Vw
+           '.   \(@) \  § w 13-15y
+
+`mirror`: only the left half is written (20 signs), the right half is the same
+in a mirror. `@y` gives a sign one colour in the whole picture. The colours are
+in `tools/art/letters.py`. How to draw so that it looks right:
+
+- Outlines first, with signs that go the way of the line: `/ \ | _ - . ' \``.
+- No letters and no `# % & 8` as grey: they are read, not seen.
+- A sign may stand for a thing: `(@)` an eye, `VVVV` teeth, `[]` a window.
+- The inside stays nearly empty: a few `.` and `'`. The colour does the rest.
+- 40 signs wide at most, plain ASCII: a phone terminal has no blocks.
+
+**The picture for a phone** is drawn by `tools/art/dragon_places.py` and
+`dragon_beasts.py` at 800 x 560; `make.py dragon` writes `media/dragon`.
 
 A fenced drawing made by hand works as before.
 

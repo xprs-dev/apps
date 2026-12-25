@@ -87,6 +87,11 @@ void story_look(void);
 /* Pick choice [n] (from 1), or give the number the scene asks for. 0 when
  * there is no such choice. */
 int story_choose(int n);
+/* The keys that choose something now in a terminal, "1" to "9" (nine choices
+ * at most stand on a page, the last key shows the rest); returns how many. */
+int story_keys(char *out, unsigned cap);
+/* 1 where a line of the player's own can be said (story_write). */
+int story_talks(void);
 /* 1 where the scene waits for a number (`## Ask:`) and not for a choice. */
 int story_asking(void);
 /* 0 when the script says `# Restart: no`: it has no character to begin again. */

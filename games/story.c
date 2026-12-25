@@ -45,6 +45,7 @@ static const char *g_ch[CH_MAX];
 static int g_act[CH_MAX];
 static int g_who[CH_MAX];        /* the player a choice is about, or -1 */
 static int g_nch;
+static int g_more;            /* a terminal shows nine choices at once: which part of them */
 static const char *g_ask, *g_asked;   /* the `## Ask:` of the scene and its line, or none */
 static int g_norestart;
 
@@ -1048,17 +1049,43 @@ int story_load(const char *text) {
 
 /* ---- playing ---- */
 
+/* In a terminal one key is one choice. With more than nine of them the keys 1
+ * to 7 are a part of the list, 8 is always the last one (the way out of most
+ * places) and 9 shows the next part. */
+enum { PART = 7, KEY_LAST = 8, KEY_MORE = 9 };
+static int parts(void) { return g_view || g_nch <= 9 ? 1 : (g_nch - 1 + PART - 1) / PART; }
+/* The choice behind [key], or -1. */
+static int choice_of(int key) {
+  if (parts() == 1) return key >= 1 && key <= g_nch ? key - 1 : -1;
+  if (key == KEY_LAST) return g_nch - 1;
+  int i = g_more * PART + key - 1;
+  return key >= 1 && key <= PART && i < g_nch - 1 ? i : -1;
+}
+int story_keys(char *out, unsigned cap) {
+  int n = 0;
+  if (!g_over && !story_asking())
+    for (int k = 1; k <= 9 && (unsigned)n + 1 < cap; k++)
+      if (choice_of(k) >= 0 || (k == KEY_MORE && parts() > 1)) out[n++] = (char)('0' + k);
+  out[n] = 0;
+  return n;
+}
+int story_talks(void) { return !g_over && g_fight < 0 && g_talk && g_put; }
+
 static void show_choices(void) {
   char t[LINE_MAX];
   static choice c;
   if (!g_view) say("");
-  for (int i = 0; i < g_nch; i++) {
+  for (int key = 1; key <= (g_view ? g_nch : 9); key++) {
+    int i = g_view ? key - 1 : choice_of(key), next = !g_view && key == KEY_MORE && parts() > 1;
+    if (i < 0 && !next) continue;
     t[0] = 0;
     s_cat(t, "  ", sizeof t);
-    s_num(t, i + 1, sizeof t);
+    s_num(t, key, sizeof t);
     s_cat(t, ". ", sizeof t);
     unsigned l = s_len(t);
-    if (g_fight >= 0) {
+    if (next) {
+      s_cat(t, g_more + 1 < parts() ? story_tr("story.more", "More choices") : story_tr("story.first", "Back to the first choices"), sizeof t);
+    } else if (g_fight >= 0) {
       const char *lab = prop(g_act[i], "Label");
       fmt(t + l, sizeof t - l, lab ? lab : g_bl[g_act[i]].id);
     } else if (parse_choice(g_ch[i], &c)) {
@@ -1144,7 +1171,7 @@ static void scene(int si, int act) {
     for (int i = g_bl[si].a; i < g_bl[si].b; i++) if (s_pre(g_ln[i], "## View")) viewed = 1;
     g_scene = si;
     g_fight = -1;
-    g_nch = 0;
+    g_nch = g_more = 0;
     g_ask = g_asked = 0;
     g_talk = 0;
     if (act) g_ntmp = 0;          /* shown again, its notes still count */
@@ -1258,7 +1285,7 @@ static void fight_menu(void) {
       if (!more_of(*p)) hue(*p == '#' ? (side ? 13 : v * 4 <= full ? RED : v * 2 <= full ? YELLOW : GREEN) : *p == '-' ? GREY : 0);
     say_hued(t);
   }
-  g_nch = 0;
+  g_nch = g_more = 0;
   for (int i = 0; i < g_nb && g_nch < CH_MAX; i++) {
     if (g_bl[i].kind != 'A') continue;
     const char *who = prop(i, "Who"), *cond = prop(i, "If");
@@ -1593,7 +1620,16 @@ int story_choose(int n) {
   static choice c;
   g_turns++;
   if (story_asking()) { int ok = answer(n); target_flush(); return ok; }
-  if (g_over || n < 1 || n > g_nch) return 0;
+  if (g_over) return 0;
+  if (n == KEY_MORE && parts() > 1) {
+    g_more = (g_more + 1) % parts();
+    show_choices();
+    target_flush();
+    return 1;
+  }
+  n = g_view ? (n < 1 || n > g_nch ? 0 : n) : choice_of(n) + 1;
+  if (n < 1) return 0;
+  g_more = 0;
   if (g_fight >= 0) { fight_round(g_act[n - 1]); target_flush(); return 1; }
   if (!parse_choice(g_ch[n - 1], &c)) return 0;
   say("");

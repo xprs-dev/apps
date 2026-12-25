@@ -978,6 +978,12 @@ has two hex digits for each character, one of the 256 colours of a terminal, `00
 Only colours can be asked for: control characters in a line are dropped as in any other.
 Draw with plain ASCII: the terminal of a phone has no block or line characters.
 
+A wapp a person goes through step by step (a game, a setup) need not make them press
+Enter: `cli_next_key(keys, command, label, bye)` in an answer waits for one key of `keys`
+and runs `command` with it, `cli_next_line(label, command, bye)` waits for a whole line. The
+person leaves with 0, q or Ctrl-C and reads `bye`. An answer without either gives the
+command line back.
+
 **What all visitors share.** In a terminal each person has a copy of the wapp
 and its `hal_kv_*` values of their own. A key that begins with `all/` is one
 value for everybody who uses the wapp on that station (at most 16 KB, a key

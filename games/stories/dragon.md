@@ -623,7 +623,7 @@
 > You carry {Gold} gold, and there is {Bank} in the bank. You get half of the price back for your old weapon.
 
 ## Choice:
-- [Knife: attack +4 (80 gold)](#item-knife)
+- [Knife: attack +4 (80 gold)](#item-knife) if Level < 3
 - [Small axe: attack +10 (300 gold)](#item-hatchet)
 - [Short sword: attack +20 (900 gold)](#item-shortsword)
 - [Hammer: attack +34 (2400 gold)](#item-mace)
@@ -641,7 +641,7 @@
 > You carry {Gold} gold, and there is {Bank} in the bank. You get half of the price back for your old armour.
 
 ## Choice:
-- [Thick coat: defense +2 (80 gold)](#item-padded)
+- [Thick coat: defense +2 (80 gold)](#item-padded) if Level < 3
 - [Leather armour: defense +5 (300 gold)](#item-leather)
 - [Ring armour: defense +9 (900 gold)](#item-ringmail)
 - [Iron armour: defense +14 (2400 gold)](#item-scale)

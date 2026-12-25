@@ -67,7 +67,7 @@
 - dots {Tries} 5 Tries left
 - number {(Low + High) / 2} Guess
 ## Ask: Guess Low to High
-- [Type your number and press Enter.](#scene-check)
+- [Type your number and press Enter](#scene-check)
 
 # Scene: check
 ## Do:

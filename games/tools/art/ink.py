@@ -1,16 +1,11 @@
-"""Drawing for the games: shapes with light on them, and their conversion to
-coloured text. Needs numpy and pillow.
-
-A picture is drawn at 800 x 560, for the page of a phone as it is, and for a
-terminal with INK set: on black, where only what matters is lit. `cells` turns
-that into letters. Only plain ASCII signs are used: the font of a phone
-terminal has no blocks."""
+"""Drawing for the games: shapes with light on them, for the page of a phone.
+A picture is 800 x 560. `nearest` finds the colours a terminal has. Needs
+numpy and pillow."""
 import math, random
 import numpy as np
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
 
 W, H = 800, 560
-INK = [False]          # drawing for letters: the sky is black
 YY, XX = np.mgrid[0:H, 0:W].astype(np.float32)
 
 def rgb(c):
@@ -31,10 +26,8 @@ def curve(pts, closed=True, n=10):
     return out
 
 class Pic:
-    def __init__(s, *stops, ink=None):
-        """A sky from top to bottom: colours at equal steps, or (place, colour).
-        For letters it is black, or what [ink] says."""
-        if INK[0]: stops = ink or ['#000000']
+    def __init__(s, *stops):
+        """A sky from top to bottom: colours at equal steps, or (place, colour)."""
         st = [(i/(max(1, len(stops)-1)), c) if not isinstance(c, tuple) else c for i, c in enumerate(stops or ['#000000'])]
         s.a = np.zeros((H, W, 3), np.float32)
         t = np.arange(H) / (H-1)
@@ -106,25 +99,10 @@ class Pic:
         s.a = s.a*(1-m[..., None]) + b*m[..., None]
     def image(s): return Image.fromarray(np.clip(s.a, 0, 255).astype('uint8'))
 
-# ---- into letters ----
-SIGNS = " .'`,:;-_~=+*\"^/\\|()<>[]{}!ivxcoOnuszT7LJYXVAUHN08#%&@MW$"
-CW, CH = 8, 16
+# ---- the colours of a terminal ----
 LUM = np.array([.299, .587, .114], np.float32)
 LEVEL = [0, 95, 135, 175, 215, 255]
 XT = np.array([[LEVEL[i//36], LEVEL[i//6 % 6], LEVEL[i % 6]] for i in range(216)] + [[8+10*i]*3 for i in range(24)], np.float32)
-
-def _soft(m):
-    q = m.reshape(-1, CH, CW)
-    for _ in range(2): q = (q+np.roll(q, 1, 1)+np.roll(q, -1, 1)+np.roll(q, 1, 2)+np.roll(q, -1, 2))/5
-    return q.reshape(len(m), -1)
-def _signs():
-    out = []
-    f = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', 52)
-    for ch in SIGNS:
-        i = Image.new('L', (31, 62)); ImageDraw.Draw(i).text((0, 0), ch, font=f, fill=255)
-        out.append(np.asarray(i.resize((CW, CH), Image.BOX), np.float32)/255)
-    return _soft(np.stack(out).reshape(len(SIGNS), -1)/.62)
-MASK = _signs()
 
 def nearest(c, wc=2.2):
     """The closest of the 240 fixed colours of a terminal; its hue counts more
@@ -133,33 +111,3 @@ def nearest(c, wc=2.2):
         l = x @ LUM; return np.stack([l, (x[:, 0]-l)*wc*.7, (x[:, 2]-l)*wc*.55], 1)
     a, b = lab(c.astype(np.float32)), lab(XT)
     return ((a[:, None]-b[None])**2).sum(2).argmin(1)+16
-
-def cells(img, cols, rows, gamma=1.1, floor=.06):
-    """Letters on black: how full a sign is stands for the light, its shape for
-    the edge that runs through it, its colour for the colour there."""
-    im = ImageEnhance.Color(img).enhance(1.3).resize((cols*CW, rows*CH), Image.LANCZOS).filter(ImageFilter.UnsharpMask(5, 130, 1))
-    a = np.asarray(im, np.float32).reshape(rows, CH, cols, CW, 3).transpose(0, 2, 1, 3, 4).reshape(rows*cols, CH*CW, 3)
-    L = np.clip((a @ LUM)/255-floor, 0, 1)/(1-floor); T = L**gamma*.92
-    e = ((T[:, None]-MASK[None])**2).sum(2) + .6*CH*CW*(T.mean(1)[:, None]-MASK.mean(1)[None])**2
-    g = e.argmin(1)
-    w = (L+.02)[..., None]; col = (a*w).sum(1)/w.sum(1); mx = np.maximum(col.max(1, keepdims=True), 1)
-    col = np.clip(col*np.minimum(255/mx, 1.15+1.1*(1-mx/255)), 0, 255)
-    F = nearest(col)
-    return [(''.join(SIGNS[x] for x in g[r*cols:(r+1)*cols]), F[r*cols:(r+1)*cols]) for r in range(rows)]
-
-def show(cs, font='/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf', size=20):
-    """The letters as a terminal shows them, to look at."""
-    f = ImageFont.truetype(font, size); w = f.getlength('M'); h = int(size*1.17)
-    i = Image.new('RGB', (int(w*len(cs[0][0])), h*len(cs)), (12, 12, 12)); d = ImageDraw.Draw(i)
-    for r, (t, F) in enumerate(cs):
-        for c, ch in enumerate(t):
-            if ch != ' ': d.text((w*c, h*r), ch, font=f, fill=tuple(int(v) for v in XT[F[c]-16]))
-    return i
-
-SMALL, LARGE = (40, 17), (64, 24)
-FACE = (40, 23)            # a face needs more room than a place
-def frame(img, size, look=(W/2, H/2, 1.0)):
-    """The part of the picture that fits a screen of [size] signs."""
-    x, y, z = look; ar = size[0]/(2*size[1]); h = H/z; w = min(W, h*ar); h = w/ar
-    x = min(max(x, w/2), W-w/2); y = min(max(y, h/2), H-h/2)
-    return img.crop((int(x-w/2), int(y-h/2), int(x+w/2), int(y+h/2)))
