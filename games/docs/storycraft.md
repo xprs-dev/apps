@@ -358,8 +358,7 @@ the points of all games on its billboard, and what was won today.
 
 **A hall of the best.** `# Hall: gold` is a board of ten names, with `- Name:`,
 `- Score:` (a formula) and `- Letter:` for whoever is passed, where `{mine}` and
-`{theirs}` are the two scores. `- Others:` is the same formula with `T.` and brings in
-who played before the board existed. A name stays until somebody has more:
+`{theirs}` are the two scores. A name stays until somebody has more:
 neither time nor a score that falls takes it away. In a scene `## Hall: gold`
 shows the ten and how far it is to the next place, `## Hall:` the first of every board.
 `- Total: Earned = Gold + Bank` in `# Players` makes a value that grows with every

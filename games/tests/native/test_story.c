@@ -497,7 +497,7 @@ int main(int argc, char **argv) {
     story_io(out, rnd, nm[0]); story_begin(); story_day(5); look(); pick(1);
     CHECK(said("GREENHILL"), "the first player of all is not asked who sent them"); KEEP(0);
     story_io(out, rnd, nm[1]); story_begin(); story_day(5); look(); pick(1);
-    CHECK(said("Who told you about this place"), "the second one is"); pick(2); pick(find("X1HALA"));
+    CHECK(said("Who told you about this place"), "the second one is"); all_put("p.X1OLDT", "seen=8999999;Level=2;Kills=9"); all_put("players", "X1HALA,X1HALB,X1OLDT"); pick(2); CHECK(!find("X1OLDT"), "who played before there were days is not offered"); pick(find("X1HALA"));
     CHECK(said("Good friends") && strstr(g_post_all, "X1HALA<Dragon: I am in Greenhill now"), "and the friend hears of it");
     pick(1); KEEP(1);
     CHECK(!said("Nobody else"), "in town");
@@ -542,7 +542,7 @@ int main(int argc, char **argv) {
     LOAD(0, "square", ""); CHECK(said("is level 3 now. You get a gem") && story_value("Gems") == gems + 1 && story_value("Invited") == 1, "thanked");
     KEEP(0); LOAD(1, "raised", "fresh=1\nv=Level=2\n"); KEEP(1); LOAD(0, "square", ""); CHECK(story_value("Invited") == 1, "once");
     /* The gate. */
-    for (int i = 0; i < 9; i++) { char k[24], v[80]; snprintf(k, sizeof k, "p.X1GAT%d", i); snprintf(v, sizeof v, "seen=%lld;Level=1;Kills=3", 9000000 + 900 * 86400ll); all_put(k, v); }
+    for (int i = 0; i < 9; i++) { char k[24], v[80]; snprintf(k, sizeof k, "p.X1GAT%d", i); snprintf(v, sizeof v, "seen=%lld;Level=1;Days=1;Kills=3", 9000000 + 900 * 86400ll); all_put(k, v); }
     { char l[200]; all_get("players", l, sizeof l); for (int i = 0; i < 7; i++) { char x[24]; snprintf(x, sizeof x, ",X1GAT%d", i); strcat(l, x); } all_put("players", l);
       LOAD(0, "gate", "fresh=1\n"); CHECK(said("9 of 10 players"), "nine this week");
       strcat(l, ",X1GAT7"); all_put("players", l); LOAD(0, "wood-won", "fresh=1\nv=Chain=0\n"); }

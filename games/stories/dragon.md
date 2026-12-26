@@ -36,23 +36,21 @@
 - chips {Level} Level, {Gold} Gold, {Bank} Bank, {Fights} Fights left, {Potions} Potions
 
 # Players
-- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given, Quiet
+- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given, Quiet, Days
 - Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
 - Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
 - Total: Earned = Gold + Bank
-- Active: T.Kills >= 3 or T.Level > 1 or T.Renown > 0
+- Active: T.Days > 0 and (T.Kills >= 3 or T.Level > 1 or T.Renown > 0)
 - List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown > 0)}
 
 # Hall: points
 - Name: Most points
 - Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
-- Others: T.Kills * 10 + (T.Level - 1) * T.Level * 100 + T.Renown * 20000
 - Letter: Dragon: I passed you in the Hall of Heroes. I have {mine} points, you have {theirs}. Come and take your place back!
 
 # Hall: fights
 - Name: Most fights won
 - Score: Kills
-- Others: T.Kills
 - Letter: Dragon: I passed you in the Hall of Heroes. I won {mine} fights, you won {theirs}. Come and take your place back!
 
 # Hall: gold
@@ -142,7 +140,7 @@
 > The guard opens his book. "Show me the name."
 
 ## Player:
-- [{T.Name}, level {T.Level}](#scene-arrived-did) if T.Level >= 1 do remember; tell say+ {Name} came to town because of you. You get a gem when they reach level 3.
+- [{T.Name}, level {T.Level}](#scene-arrived-did) if T.Days > 0 do remember; tell say+ {Name} came to town because of you. You get a gem when they reach level 3.
 
 ## Choice:
 - [Nobody. I found it myself](#scene-square) do forget
@@ -158,6 +156,7 @@
 # Scene: square
 ## Do:
 - Chain = 0
+- Days = max(Days, 1)
 ## View:
 - photo dragon/town
 - if Level < 12: meter Experience|{min(Experience, Need)}|{Need}

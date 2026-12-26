@@ -1242,19 +1242,9 @@ static void hall_check(void) {
   card keep = g_tc;
   int dirty = g_tdirty, told = 0;
   for (int bi = 0; bi < g_nb; bi++) {
-    const char *f = g_bl[bi].kind == 'H' ? prop(bi, "Score") : 0, *others = f ? prop(bi, "Others") : 0;
+    const char *f = g_bl[bi].kind == 'H' ? prop(bi, "Score") : 0;
     if (!f) continue;
     int n = hall_read(bi, b);
-    if (!n && others) {
-      /* The first time: whoever played before there was a hall. */
-      roster_load();
-      for (int i = 0; i < g_nroster; i++) {
-        if (s_eq(g_roster[i].name, g_name)) continue;
-        target_set(&g_roster[i]);
-        long long v = calc(others);
-        if (v > 0) n = hall_put(b, n, g_roster[i].name, v);
-      }
-    }
     long long v = calc(f);
     int at = hall_at(b, n, g_name), had = n;
     if (v <= 0 || (at >= 0 && b[at].v >= v)) continue;
@@ -2151,13 +2141,15 @@ static void scene(int si, int act) {
       } else if ((mode == 14 || (mode == 10 && g_mail && !g_view)) && parse_choice(l, &c)) {
         /* One choice for each other player, who was here last first. */
         char done[ROSTER_MAX] = {0};
-        for (int n = 0; n < 20 && g_nch < CH_MAX - 4; n++) {
+        for (int n = 0; n < ROSTER_MAX && g_nch < 24; n++) {
           int best = -1;
           for (int k = 0; k < g_nroster; k++)
             if (!done[k] && !s_eq(g_roster[k].name, g_name) &&
                 (best < 0 || card_get(&g_roster[k], "seen") > card_get(&g_roster[best], "seen"))) best = k;
           if (best < 0) break;
           done[best] = 1;
+          target_set(&g_roster[best]);
+          if (c.cond[0] && !calc(c.cond)) continue;
           g_thing[g_nch] = mode == 14 ? -2 : -1;      /* -2: about the player, no letter */
           g_who[g_nch] = best;
           g_ch[g_nch++] = l;
