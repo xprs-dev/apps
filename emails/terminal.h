@@ -345,7 +345,7 @@ static int which(const char *args, char *id, size_t cap, const char **rest)
         *rest += k;
         while (**rest == ' ') (*rest)++;
     } else if (n > 1) {
-        cli_print("More than one message has this time. Add the seconds or the address:");
+        cli_print("More than one message came at this time. Type the address after it, as in this list:");
         it = sb_str(&rows);
         while ((o = next_obj(&it, e)) != 0) {
             sb_t l = {0};

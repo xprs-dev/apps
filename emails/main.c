@@ -1337,12 +1337,20 @@ static int take_mail(const char *file)
 static void auto_next(void)
 {
     /* In a terminal a mail is fetched when somebody reads it: the module goes
-     * with the login, and would fetch everything again at the next one. */
-    if (in_terminal()) return;
+     * with the login, and would fetch everything again at the next one. Only
+     * one whose notice had no room for the whole subject is, for the list to
+     * name it: the newest, not a whole year of them. */
+    int nameless = in_terminal();
+    static int named;
+    if (nameless && !g_auto[0] && named++ > 25) return;
     /* What is already on the device is ready at once: a few in one go. */
     for (int guard = 0; guard < 20 && !g_auto[0]; guard++) {
         sb_t rows = {0}, file = {0}, gw = {0}, b = {0};
-        db_query("SELECT file, gateway, size FROM mail WHERE whole = 0 AND file <> ''"
+        db_query(nameless
+                 ? "SELECT file, gateway, size FROM mail WHERE whole = 0 AND file <> ''"
+                   " AND size > 0 AND size <= 1048576 AND tries < 3 AND (subject = '' OR subject LIKE '%...')"
+                   " AND folder NOT IN ('trash', 'spam', 'x') ORDER BY ts DESC LIMIT 1"
+                 : "SELECT file, gateway, size FROM mail WHERE whole = 0 AND file <> ''"
                  " AND size > 0 AND size <= 1048576 AND tries < 3"
                  " AND folder NOT IN ('trash', 'spam') ORDER BY ts DESC LIMIT 1", 0, &rows);
         const char *it = sb_str(&rows), *e = it + rows.n, *o = next_obj(&it, e);
