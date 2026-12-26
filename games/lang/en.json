@@ -8,7 +8,6 @@
   "cli.enter": "play text games",
   "cli.games": "Each file here is a game. Type play with its name to begin or to go on where you stopped. Inside a game press the number of a choice, without Enter. 0 brings you back here.",
   "cli.play": "begins a game or goes on where you stopped. Example: play dragon",
-  "cli.play_start": "Play a text game",
   "cli.choose": "picks a choice of the game. Example: 2",
   "cli.look": "shows again where you are in the game.",
   "cli.stats": "shows your character.",

@@ -42,7 +42,6 @@
   "cli.several": "More than one post matches:",
   "cli.enter": "read and write short public posts",
   "cli.post": "writes a public post that everybody can read. Example: post Good morning from the hill",
-  "cli.post_start": "write a public post",
   "cli.post_what": "Please add your text. Example: post Good morning from the hill",
   "cli.reply": "reply 13:23:59 I agree. Tab shows the posts.",
   "cli.show": "show 13:23:59 shows a post with all replies.",

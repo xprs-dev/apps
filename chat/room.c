@@ -2843,9 +2843,10 @@ void room_init(const char *self) {
   /* The global room was taken out once (meta global_gone) and is back: a
    * station that ran that removal still has the room's file, and the room
    * reopens on it. */
-  room_ensure(LOCAL, "Local chat");
-  room_ensure(REGIONAL, "Regional chat");
-  room_ensure(GLOBAL, "Global chat");
+  int typed = hal_ui_attached() == 2; /* a terminal: their names are typed */
+  room_ensure(LOCAL, typed ? "local" : "Local chat");
+  room_ensure(REGIONAL, typed ? "regional" : "Regional chat");
+  room_ensure(GLOBAL, typed ? "global" : "Global chat");
   previews_redo();
   kids_redo();
 }

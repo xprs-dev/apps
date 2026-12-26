@@ -257,8 +257,16 @@ static int asked_get(const char *call) {
   char b[4];
   return hal_kv_get(k, s_len(k), b, 3) >= 1;
 }
+/* Drawn as text (hal_ui_attached: 2). */
+static int chat_terminal(void) { return hal_ui_attached() == 2; }
 /* What a room is called on the rail. */
 static void room_title(const char *id, char *out, unsigned osz) {
+  /* In a terminal a name is typed: one word, small letters. */
+  if (chat_terminal()) {
+    if (s_eq(id, XROOM_LOCAL)) { s_cpy(out, wtr("cli.room.local", "local"), osz); return; }
+    if (s_eq(id, XROOM_REGIONAL)) { s_cpy(out, wtr("cli.room.regional", "regional"), osz); return; }
+    if (s_eq(id, XROOM_GLOBAL)) { s_cpy(out, wtr("cli.room.global", "global"), osz); return; }
+  }
   if (s_eq(id, XROOM_LOCAL)) { s_cpy(out, wtr("room.local", "Local chat"), osz); return; }
   if (s_eq(id, XROOM_REGIONAL)) { s_cpy(out, wtr("room.regional", "Regional chat"), osz); return; }
   if (s_eq(id, XROOM_GLOBAL)) { s_cpy(out, wtr("room.global", "Global chat"), osz); return; }

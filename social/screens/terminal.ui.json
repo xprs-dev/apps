@@ -2,11 +2,8 @@
   {
     "$": "command",
     "name": "post",
-    "anywhere": true,
     "tip": "@cli.post",
     "says": true,
-    "start": "@cli.post_start",
-    "start_as": "post hello",
     "intro": true
   },
   {
