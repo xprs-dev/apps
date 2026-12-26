@@ -967,6 +967,7 @@ knows no command of any wapp.
 | `reads` | reads what the station keeps: the newest is written there first |
 | `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |
 | `intro` | shown once when somebody enters the wapp |
+| `hint` | not a command: its `tip` is shown above those of `intro`, for what to do first (`Type cd global ...`) |
 
 The wapp gets `cli.run` for Enter and `cli.tab` for Tab and answers with
 `sdk/wapp_cli.h`: `cli_print`, `cli_tab_add(value, who, label)`. Each of them says how

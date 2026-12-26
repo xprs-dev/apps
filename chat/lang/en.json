@@ -271,6 +271,7 @@
   "msg.ho_refused": "Only the admin of the group can hand it over",
   "msg.ho_asked": "Handover offered to ",
   "cli.enter": "start talking",
+  "cli.begin": "Type cd global to enter the main chat and talk with everybody.\ncd regional and cd local are the chats of the people around this station.\nType ls to see all chats and groups. Type help for all commands. Also useful:",
   "cli.groups": "shows the most active public groups. Add members or growing to sort them differently.",
   "cli.msg": "writes to one person. Only the two of you can read it. Example: message CALLSIGN hello",
   "cli.groups_how": "Type groups or groups members or groups growing.",

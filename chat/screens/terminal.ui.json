@@ -1,6 +1,12 @@
 [
   {
     "$": "command",
+    "name": "begin",
+    "hint": true,
+    "tip": "@cli.begin"
+  },
+  {
+    "$": "command",
     "name": "say",
     "words": true,
     "says": true
@@ -71,14 +77,12 @@
   {
     "$": "command",
     "name": "find",
-    "tip": "@cli.find",
-    "intro": true
+    "tip": "@cli.find"
   },
   {
     "$": "command",
     "name": "open",
     "tip": "@cli.open",
-    "intro": true,
     "form": "^(#\\S+|[xX]\\d[A-Za-z0-9]{2,8})$",
     "opens": true
   }
