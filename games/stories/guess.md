@@ -16,6 +16,7 @@
 - Rounds = 0
 
 # Players
+- Score: Best * 25
 - Card: Best, Found, Day
 - If: T.Best > 0
 - Rank: (T.Day == Day) * T.Found * 1000 + T.Best

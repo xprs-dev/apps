@@ -988,6 +988,11 @@ The wapp says everything in one answer and the terminal takes its time. With `ag
 take the place of what was printed since `cli_frame()` or the last pause: a picture that
 moves.
 
+**A board of points.** What a wapp keeps under `all/board/NAME` is shown by the station in
+its folder `/stats` and at the login: the title on the first line, then a line for each person
+with callsign, points, points of that day and the day (days since 1970), between
+spaces.
+
 **What all visitors share.** In a terminal each person has a copy of the wapp
 and its `hal_kv_*` values of their own. A key that begins with `all/` is one
 value for everybody who uses the wapp on that station (at most 16 KB, a key

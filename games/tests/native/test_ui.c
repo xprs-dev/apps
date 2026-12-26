@@ -28,6 +28,8 @@ uint64_t hal_time_ms(void) { return ms; }
 uint64_t hal_time_epoch(void) { return 1798200000ull + ms / 1000; }
 int32_t hal_time_utc_offset(void) { return 0; }
 uint32_t hal_identity(char *b, uint32_t n) { snprintf(b, n, "X1TEST"); return 6; }
+int32_t hal_event_unsubscribe(const char *t, uint32_t n) { (void)t; (void)n; return 0; }
+int32_t hal_xprs_post(const char *j, uint32_t n, char *o, uint32_t c) { (void)j; (void)n; (void)o; (void)c; return 0; }
 int32_t hal_xprs_names(const char *q, uint32_t n, char *o, uint32_t cap) { (void)q; (void)n; (void)o; (void)cap; return 0; }
 static void rnd_fill(char *b, uint32_t n) { for (uint32_t i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; b[i] = (char)(seed >> 16); } }
 #include "ui_hal.h"

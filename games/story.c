@@ -15,9 +15,11 @@
 #define BV_MAX 40
 #define CARD_MAX 20
 #define ROSTER_MAX 60
-#define CH_MAX 24
+#define CH_MAX 48
 #define SLOTS 8
 #define BAG 8
+#define CHEST 30
+#define IN_CHEST 100     /* a place in the chest, among places in the bag */
 #define ID_MAX 48
 #define LINE_MAX 600
 
@@ -45,6 +47,9 @@ static int g_slot[SLOTS];
 /* The things carried in the bag, in the order they came; whether each works
  * now; the one a line is about; one that found the bag full. -1: none. */
 static int g_bag[BAG], g_works[BAG], g_it = -1, g_itat = -1, g_left = -1;
+static int g_chest[CHEST];       /* what lies in the chest and does nothing there */
+static char g_to[24];            /* a line to this player is waited for */
+static story_mail g_mail;
 static int g_thing[CH_MAX];      /* the place in the bag a choice is about, or -1 */
 static const char *g_ch[CH_MAX];
 static int g_act[CH_MAX];
@@ -231,6 +236,7 @@ static void v_set(const char *name, long long x) { var *v = v_at(name, s_len(nam
 
 long long story_value(const char *name) { return v_get(name); }
 
+static int chest_count(void) { int n = 0; for (int i = 0; i < CHEST; i++) if (g_chest[i] >= 0) n++; return n; }
 static int bag_count(void) { int n = 0; for (int i = 0; i < BAG; i++) if (g_bag[i] >= 0) n++; return n; }
 
 /* ---- formulas: whole numbers only ---- */
@@ -281,6 +287,7 @@ static long long e_prim(void) {
       var *x = v_at(n, len, 0);
       v = x ? x->v : len == 6 && s_pre(n, "shared") ? g_place
         : len == 6 && s_pre(n, "things") ? bag_count()         /* how many are in the bag */
+        : len == 6 && s_pre(n, "stored") ? chest_count()       /* and in the chest */
         : len == 7 && s_pre(n, "waiting") ? g_left >= 0 : 0;   /* one found the bag full */
     }
   }
@@ -525,6 +532,7 @@ static void bag_drop(int slot) {
   g_works[BAG - 1] = 0;
   bag_fit();
 }
+static int thing_at(int at) { return at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
 static int bag_at(int ti) { for (int i = 0; i < BAG; i++) if (g_bag[i] == ti) return i; return -1; }
 
 /* `attack +2, luck +1`: what a thing gives, in words. */
@@ -1011,9 +1019,9 @@ static int thing_take(int ti) {
  * `hold`: things come and go. Each leaves `got` (1 when there was one) and what
  * {I.Name} is. 0 when [s] is none of these; else [s] is behind it. */
 static int thing_word(const char **s) {
-  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold"};
+  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold", "store", "fetch", "empty"};
   int which = -1, ti = -1;
-  for (int i = 0; i < 7; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
+  for (int i = 0; i < 10; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
   if (which < 0) return 0;
   const char *p = skip(*s + s_len(w[which]));
   char id[ID_MAX];
@@ -1056,6 +1064,28 @@ static int thing_word(const char **s) {
   } else if (which == 4) {
     ti = bag_steal();
     if (ti >= 0) thing_take(ti); else thing_got(-1, -1);
+  } else if (which == 7) {
+    /* Out of the bag into the chest: the one a choice was about. */
+    int at = g_itat, n = chest_count();
+    ti = at >= 0 && at < BAG && g_bag[at] == g_it && n < CHEST ? g_it : -1;
+    if (ti >= 0) {
+      bag_drop(at);
+      g_chest[n] = ti;
+      if (g_left >= 0) { bag_add(g_left); g_left = -1; }
+    }
+    thing_got(ti, -1);
+  } else if (which == 8) {
+    int at = g_itat - IN_CHEST;
+    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && bag_count() < BAG ? g_it : -1;
+    if (ti >= 0) {
+      for (int i = at; i + 1 < CHEST; i++) g_chest[i] = g_chest[i + 1];
+      g_chest[CHEST - 1] = -1;
+      bag_add(ti);
+    }
+    thing_got(ti, -1);
+  } else if (which == 9) {
+    for (int i = 0; i < CHEST; i++) g_chest[i] = -1;
+    v_set("got", 1);
   } else if (which == 6) {
     thing_got(g_left, -1);               /* what waits is what the lines are about */
   } else {
@@ -1103,6 +1133,8 @@ static int exec(const char *s) {
       if (g_wait && !g_view && ms > 0) g_wait(ms, word(skip(s), "again"));
       return X_OK;
     }
+    /* `write`: a line to the player this is about. */
+    if (word(s, "write")) { if (g_mail && !g_view) s_cpy(g_to, g_tc.name, sizeof g_to); return X_OK; }
     if (word(s, "stop")) return X_STOP;
     if (word(s, "drop")) { drop_all(); return X_OK; }
     if (word(s, "go")) { return target(s + 2, g_go) == 'S' ? X_GO : X_OK; }
@@ -1262,8 +1294,8 @@ int story_load(const char *text) {
       if (art) continue;
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
-               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : 0;
-        if (mode == 1 || mode == 5 || mode == 8) picks = 1;
+               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : 0;
+        if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
           asks++;
@@ -1280,6 +1312,7 @@ int story_load(const char *text) {
       if (mode == 6 && c.kind != 'S') return fail(i, "an ask line leads to a scene: ", l);
       if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
       if (mode == 5 && c.kind != 'O') return fail(i, "an attack line leads to an opponent: ", l);
+      if (mode == 10 && c.kind != 'S') return fail(i, "a write line leads to a scene: ", l);
       if (c.kind == 'F') {
         int any = 0;
         for (int k = 0; k < g_nb; k++) {
@@ -1339,7 +1372,7 @@ static void show_choices(void) {
       fmt(t + l, sizeof t - l, lab ? lab : g_bl[g_act[i]].id);
     } else if (parse_choice(g_ch[i], &c)) {
       if (g_who[i] >= 0) target_set(&g_roster[g_who[i]]);
-      if (g_thing[i] >= 0) thing_is(g_bag[g_thing[i]], g_thing[i]);
+      if (g_thing[i] >= 0) thing_is(thing_at(g_thing[i]), g_thing[i]);
       fmt(t + l, sizeof t - l, c.label);
     }
     if (g_view) { show("choice", t + l); continue; }
@@ -1438,12 +1471,14 @@ static void scene(int si, int act) {
       }
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
-               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 : 0;
+               s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
+               s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
-        else if (mode == 5) roster_load();
+        else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view) g_mail(); }
+        else if (mode == 5 || mode == 10) roster_load();
         continue;
       }
       if (l[0] != '-') continue;
@@ -1480,16 +1515,31 @@ static void scene(int si, int act) {
           g_who[g_nch] = k;
           g_ch[g_nch++] = l;
         }
-      } else if (mode == 8 && parse_choice(l, &c)) {
+      } else if (mode == 10 && g_mail && !g_view && parse_choice(l, &c)) {
+        /* One choice for each other player, who was here last first. */
+        char done[ROSTER_MAX] = {0};
+        for (int n = 0; n < 20 && g_nch < CH_MAX - 4; n++) {
+          int best = -1;
+          for (int k = 0; k < g_nroster; k++)
+            if (!done[k] && !s_eq(g_roster[k].name, g_name) &&
+                (best < 0 || card_get(&g_roster[k], "seen") > card_get(&g_roster[best], "seen"))) best = k;
+          if (best < 0) break;
+          done[best] = 1;
+          g_thing[g_nch] = -1;
+          g_who[g_nch] = best;
+          g_ch[g_nch++] = l;
+        }
+      } else if ((mode == 8 || mode == 9) && parse_choice(l, &c)) {
         /* One choice for each thing in the bag. What the scene is about is
          * still that afterwards. */
         int it = g_it, itat = g_itat;
-        for (int k = 0; k < BAG && g_nch < CH_MAX - 4; k++) {
-          if (g_bag[k] < 0) continue;
-          thing_is(g_bag[k], k);
+        for (int k = 0; k < (mode == 9 ? CHEST : BAG) && g_nch < CH_MAX - 4; k++) {
+          int ti = mode == 9 ? g_chest[k] : g_bag[k], at = mode == 9 ? IN_CHEST + k : k;
+          if (ti < 0) continue;
+          thing_is(ti, at);
           if (c.cond[0] && !calc(c.cond)) continue;
           g_who[g_nch] = -1;
-          g_thing[g_nch] = k;
+          g_thing[g_nch] = at;
           g_ch[g_nch++] = l;
         }
         thing_is(it, itat);
@@ -1507,6 +1557,7 @@ static void scene(int si, int act) {
   }
   if (foe >= 0) { if (fc.label[0]) say_fmt(fc.label); fight_start(foe, &fc); return; }
   if (story_asking()) ask_show();
+  else if (g_to[0] && !g_view && g_nch) {}      /* a line is written first */
   else if (g_nch) show_choices();
   else ended();
 }
@@ -1792,6 +1843,8 @@ void story_begin(void) {
   g_tc.n = g_tdirty = 0;
   for (int k = 0; k < SLOTS; k++) g_slot[k] = -1;
   for (int k = 0; k < BAG; k++) { g_bag[k] = -1; g_works[k] = 0; }
+  for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
+  g_to[0] = 0;
   thing_is(-1, -1);
   g_left = -1;
   for (int i = 0; i < g_nb; i++) {
@@ -1854,6 +1907,16 @@ int story_write(const char *text) {
 
 static int choose_plain(const choice *cp);
 
+void story_letters(story_mail show) { g_mail = show; }
+const char *story_writing(void) { return g_fight < 0 && !g_over ? g_to : ""; }
+const char *story_named(const char *name) { return named(name); }
+void story_written(void) { g_to[0] = 0; }
+long long story_score(void) {
+  int bi = my_block();
+  const char *f = bi >= 0 ? prop(bi, "Score") : 0;
+  return f ? calc(f) : -1;
+}
+
 /* The number typed where the scene asks for one: kept under its name when it
  * is in the range (a formula on each side), else asked again. */
 static int answer(long long n) {
@@ -1887,6 +1950,7 @@ static int answer(long long n) {
 
 int story_choose(int n) {
   static choice c;
+  g_to[0] = 0;
   g_turns++;
   if (story_asking()) { int ok = answer(n); target_flush(); return ok; }
   if (g_over) return 0;
@@ -1914,6 +1978,13 @@ int story_choose(int n) {
       scene(g_scene, 0);
       return 1;
     }
+    if (c.kind == 'S') {
+      /* A choice of `## Write:`: the line to them is waited for in that scene. */
+      if (c.doo[0]) exec(c.doo);
+      s_cpy(g_to, g_tc.name, sizeof g_to);
+      scene(b_find('S', c.id), 1);
+      return 1;
+    }
     int to = b_find('O', c.id);
     if (c.doo[0]) exec(c.doo);
     s_cpy(g_pvp, g_tc.name, sizeof g_pvp);
@@ -1921,7 +1992,7 @@ int story_choose(int n) {
     target_flush();
     return 1;
   }
-  if (g_thing[n - 1] >= 0) thing_is(g_bag[g_thing[n - 1]], g_thing[n - 1]);
+  if (g_thing[n - 1] >= 0) thing_is(thing_at(g_thing[n - 1]), g_thing[n - 1]);
   int done = choose_plain(&c);
   bag_fit();
   target_flush();
@@ -2003,6 +2074,7 @@ int story_save(char *o, unsigned cap) {
   if (g_fresh) put(o, cap, "fresh=", "1");
   for (int k = 0; k < SLOTS; k++) if (g_slot[k] >= 0) put(o, cap, "slot=", g_bl[g_slot[k]].id);
   for (int k = 0; k < BAG; k++) if (g_bag[k] >= 0) put(o, cap, g_works[k] ? "bag=" : "idle=", g_bl[g_bag[k]].id);
+  for (int k = 0; k < CHEST; k++) if (g_chest[k] >= 0) put(o, cap, "chest=", g_bl[g_chest[k]].id);
   if (g_left >= 0) put(o, cap, "left=", g_bl[g_left].id);
   if (g_it >= 0) { put(o, cap, "it=", g_bl[g_it].id); n[0] = 0; s_num(n, g_itat, sizeof n); put(o, cap, "itat=", n); }
   if (g_fight >= 0) {
@@ -2059,9 +2131,10 @@ int story_restore(const char *s) {
       int ti = b_find('T', v), k = bag_count();
       if (ti >= 0 && k < BAG) { g_bag[k] = ti; g_works[k] = line[0] == 'b'; }
     }
+    else if (s_eq(line, "chest")) { int ti = b_find('T', v), k = chest_count(); if (ti >= 0 && k < CHEST) g_chest[k] = ti; }
     else if (s_eq(line, "left")) g_left = b_find('T', v);
     else if (s_eq(line, "it")) g_it = b_find('T', v);
-    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < BAG) g_itat = (int)at; }
+    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < IN_CHEST + CHEST) g_itat = (int)at; }
     else if (s_eq(line, "fight")) fight = b_find('O', v);
     else if (s_eq(line, "from")) g_from = b_find('S', v);
     else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);

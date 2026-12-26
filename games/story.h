@@ -58,6 +58,17 @@ void story_shared(story_get get, story_put put);
  * an empty answer: the name itself. */
 typedef const char *(*story_known)(const char *name);
 void story_namer(story_known known);
+/* Letters between players, which are the host's to carry. `## Letters:` in a
+ * scene calls [show]. `write` in a story, and a choice of `## Write:`, wait for
+ * a line to one player: story_writing names them ("" when nobody), the host asks for the
+ * line, sends it and calls story_written. Null: no letters. */
+typedef void (*story_mail)(void);
+void story_letters(story_mail show);
+const char *story_writing(void);
+const char *story_named(const char *name);
+void story_written(void);
+/* The points of the character (`- Score:` of `# Players`); -1: this story has none. */
+long long story_score(void);
 /* The time now in seconds: how long a player has been away. */
 void story_clock(long long now);
 /* A line the player writes where the scene has a `## Talk:`. 0 when it has none. */

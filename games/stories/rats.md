@@ -17,6 +17,7 @@
 - Bet = 0
 
 # Players
+- Score: Best
 - Card: Best, Coins, Races, Day
 - If: T.Best > 0
 - Rank: (T.Day == Day and T.Races > 0) * T.Coins * 1000 + min(T.Best, 999)

@@ -1,7 +1,9 @@
 # Plan: the bag, the chest and the market in Dragon
 
-Asked for by the owner on 2026-12-26, with the decisions of the same day. **Step 1 is
-built** (Games 0.10.0: the bag, 30 things, theft in the camp, nicknames); the rest is not. What the owner decided is marked with (o); the rest is proposed.
+Asked for by the owner on 2026-12-26, with the decisions of the same day. **Steps 1 and
+2 are built** (Games 0.10.0: the bag, 30 things, theft in the camp, nicknames; 0.11.0: the
+chest with rent, the post office); the market is not. Until it is, an unpaid chest is lost
+after 14 days without a yard sale, and old weapons go back to the shop. What the owner decided is marked with (o); the rest is proposed.
 
 ## The bag: 8 things you carry (o)
 

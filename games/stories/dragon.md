@@ -38,10 +38,18 @@
 # Players
 - Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck
 - Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
+- Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
 - List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown > 0)}
 
 # Daily
 >|yellow * * * A new day begins * * *
+- if Chest: gone = max(0, Day - Last); Owe += gone
+- if Chest: rent = 10 * Level * Level; ahead = min(Owe, Ahead); Ahead -= ahead; Owe -= ahead
+- if Chest: paid = min(Owe, Bank / rent); Bank -= paid * rent; Owe -= paid
+- if Chest: more = min(Owe, Gold / rent); Gold -= more * rent; Owe -= more; paid += more
+- if Chest and paid > 0: say The rent for your chest in the tavern was paid: {paid * rent} gold for {paid} day{"s" * (paid > 1)}.
+- if Chest and Owe > 14: empty; Chest = 0; Owe = 0; Ahead = 0; say- You did not pay the rent for your chest for two weeks. Everything in it is gone.
+- if Chest and Owe > 0: say- You owe the rent for your chest for {Owe} days: {Owe * rent} gold. It is locked until you pay. After 14 days everything in it is lost.
 - if Last == Day - 1: Streak += 1
 - if Last != Day - 1: Streak = 1
 - Last = Day
@@ -109,6 +117,7 @@
 - [The tavern. Lucia, music, rat races and a safe bed](#scene-inn)
 - [Your bag. {things} of 8 things in it](#scene-bag)
 - [The news board. News, best players and a job for today](#scene-board)
+- [The post office. Private letters to other players](#scene-post) if shared
 - [The camp. Rob players who sleep outside](#scene-fields) if shared
 - [The old mine. Strong monsters, and gems](#scene-mine) if Level >= 4
 - [The wise man. He makes you stronger for gems](#scene-hermit) if Gems > 0 or Level >= 4
@@ -792,10 +801,44 @@
 - [Dice. Play for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Arm wrestling. Try to beat Big Bob for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
 - [Listen to the music](#scene-bard) if Song == 0 do Song = 1
+- [Your chest upstairs. {stored} of 30 things in it](#scene-chest) if Chest
+- [Rent a chest for your things ({10 * Level * Level} gold a day)](#scene-chest-rent) if Chest == 0
 - [Sit down and talk with other players](#scene-table) if shared
 - [Buy somebody a drink and ask for advice (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Sleep here. Nobody can rob you, and you get 3 more fights tomorrow ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and not Married and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
 - [Go back to town](#scene-square)
+
+# Scene: chest-rent
+> A long room under the roof, with thirty chests and one very old woman who has the keys. "{10 * Level * Level} gold a day," she says. "I take it from your bank account every day, so you do not have to think of it. The price grows with your level."
+>
+> "Nobody steals from my chests. But things in a chest do not help you in a fight. And if you owe me the rent for two weeks, everything in it is gone."
+
+## Choice:
+- [Take the chest. The first day costs {10 * Level * Level} gold](#scene-chest) if Gold >= 10 * Level * Level do Gold -= 10 * Level * Level; Chest = 1; Owe = 0; Ahead = 0
+- [Go back to the bar](#scene-inn)
+
+# Scene: chest
+## View:
+- title Your chest
+>|yellow YOUR CHEST
+> There are {stored} of 30 things in your chest, and {things} of 8 in your bag. The rent is {10 * Level * Level} gold a day.
+## Do:
+- if Ahead > 0: say It is paid for {Ahead} more days.
+- if Owe > 0: say- It is locked. You owe the rent for {Owe} days: {Owe * 10 * Level * Level} gold. After 14 days everything in it is lost.
+
+## Choice:
+- [Pay what I owe ({Owe * 10 * Level * Level} gold)](#scene-chest) if Owe > 0 and Gold >= Owe * 10 * Level * Level do Gold -= Owe * 10 * Level * Level; Owe = 0
+- [Pay one week ahead ({70 * Level * Level} gold)](#scene-chest) if Owe == 0 and Ahead <= 23 and Gold >= 70 * Level * Level do Gold -= 70 * Level * Level; Ahead += 7
+
+## Bag:
+- [Put in: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and stored < 30 do store
+
+## Chest:
+- [Take out: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and things < 8 do fetch
+
+## Choice:
+- [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
+- [Go back to the bar](#scene-inn)
 
 # Scene: inn-room
 > You get the key of a small, clean room. The door has a good lock.
@@ -1247,6 +1290,26 @@
 - [Listen again](#scene-table)
 - [Go back to the bar](#scene-inn)
 
+# Scene: post
+>|cyan THE POST OFFICE
+> Behind the counter stands a man with ink on his nose. Letters here are private XPRS messages. Nobody else can read them, and they also arrive in the chat of the other player, on the phone too.
+
+## Letters:
+
+## Write:
+- [Write to {T.Name}](#scene-post-one)
+
+## Choice:
+- [Look for new letters](#scene-post)
+- [Go back to town](#scene-square)
+
+# Scene: post-one
+> The man with the ink on his nose gives you paper and a pen.
+
+## Choice:
+- [Go to the post office](#scene-post)
+- [Go back to town](#scene-square)
+
 # Scene: fields
 ## View:
 - photo dragon/fields
@@ -1282,6 +1345,7 @@
 
 ## Choice:
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+- [Leave a letter for {T.Name}](#scene-post-one) if shared do write
 - [Go back to town, quietly](#scene-square)
 
 # Scene: raid-lost

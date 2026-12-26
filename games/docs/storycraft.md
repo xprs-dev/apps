@@ -181,6 +181,10 @@ one line like a choice makes one choice for each thing:
     ## Bag:
     - [{I.Name}. {I.Gives}](#scene-bag-look)
 
+A chest holds 30 more, which do nothing there: `store` and `fetch` move the one a
+choice was about, `empty` clears it, `stored` is how many it has, and `## Chest:` is to
+the chest what `## Bag:` is to the bag.
+
 ## Opponents and fights
 
     # Opponent: wolf
@@ -325,6 +329,14 @@ back), or whoever plays all night wins the board.
   `MaxHealth`), attack, defense and every other value of that card. Keep
   `T.Away >= 10` or so in the condition: a player who is at the keyboard
   cannot answer a fight.
+
+- `## Letters:` shows the private letters of the player (their XPRS messages), and
+  `## Write:` with one line like a choice makes one choice for each other player:
+  the next line typed goes to them, sealed. The statement `write` asks for a line to
+  the player the scene is about.
+
+`- Score:` in `# Players` is a formula for the points of a character. A station adds up
+the points of all games on its billboard, and what was won today.
 
 **After the fight** the scenes it leads to still know the other player:
 

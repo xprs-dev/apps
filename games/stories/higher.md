@@ -16,6 +16,7 @@
 - Played = 0
 
 # Players
+- Score: Best * 25
 - Card: Best, Today, Day
 - If: T.Best > 0
 - Rank: (T.Day == Day) * T.Today * 1000 + T.Best

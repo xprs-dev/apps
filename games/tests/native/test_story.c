@@ -504,6 +504,42 @@ int main(int argc, char **argv) {
     CHECK(story_value("Luck") == 0 && story_value("Attack") == at + 2 && said("Goat bell"), "or the new one stays behind");
     pick(find("Look at the other"));
     CHECK(!find("Your bag is full"), "nothing waits any more");
+    /* The chest: safe, asleep, and paid for every day. */
+    story_begin(); story_day(1); look(); pick(1);
+    at = story_value("Attack");
+    GIVE("copper-ring"); GIVE("goat-bell");
+    pick(find("The tavern")); pick(find("Rent a chest"));
+    CHECK(said("one very old woman") && find("The first day costs 10 gold"), "a chest is offered");
+    pick(find("Take the chest"));
+    CHECK(story_value("Chest") == 1 && story_value("Gold") == 50 && said("0 of 30 things"), "and rented");
+    pick(find("Put in: Copper ring"));
+    CHECK(story_value("Attack") == at && said("1 of 30 things in your chest, and 1 of 8") && find("Take out: Copper ring"), "what lies there does nothing");
+    CHECK(story_save(kept, sizeof kept) > 0 && strstr(kept, "chest=copper-ring") && story_restore(kept), "and is kept");
+    look();
+    CHECK(find("Take out: Copper ring") > 0, "it still lies there");
+    pick(find("Take out: Copper ring"));
+    CHECK(story_value("Attack") == at + 2 && !find("Take out"), "back in the bag it works");
+    pick(find("Put in: Copper ring"));
+    CHECK(!find("Give the chest back"), "a chest with something in it is not given back");
+    g_last[0] = 0; story_day(3); look();
+    CHECK(story_value("Owe") == 0 && story_value("Gold") == 30 + 15 * 0, "two days cost twenty");
+    pick(find("Go back to the bar")); pick(find("Go back to town")); pick(find("The bank")); pick(find("Put all my gold"));
+    story_day(5); look();
+    CHECK(story_value("Bank") == 10 && story_value("Gold") == 0, "it is taken from the bank");
+    story_day(12); look();
+    CHECK(story_value("Bank") == 0 && story_value("Owe") == 6, "until there is no more");
+    pick(find("Go back to town")); pick(find("The tavern")); pick(find("Your chest upstairs"));
+    CHECK(said("It is locked") && !find("Take out"), "then it is locked");
+    CHECK(story_save(kept, sizeof kept) > 0, "kept");
+    { static char rich[16384]; strcpy(rich, kept); strcat(rich, "v=Gold=500\n"); CHECK(story_restore(rich), "with gold again"); look();
+      pick(find("Pay what I owe"));
+      CHECK(story_value("Owe") == 0 && story_value("Gold") == 440 && find("Take out: Copper ring"), "paid, it opens");
+      pick(find("Pay one week ahead"));
+      CHECK(story_value("Ahead") == 7 && story_value("Gold") == 370, "a week ahead");
+      story_day(17); look();
+      CHECK(story_value("Ahead") == 2 && story_value("Gold") >= 370, "and nothing more to pay in it"); }
+    story_restore(kept); g_last[0] = 0; story_day(21); look();
+    CHECK(story_value("Chest") == 0 && !find("Take out"), "after two weeks without rent all is gone");
 #undef GIVE
   }
 
