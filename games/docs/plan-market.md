@@ -1,74 +1,125 @@
-# Plan: a marketplace in Dragon
+# Plan: the bag, the chest and the market in Dragon
 
-Asked for by the owner on 2026-12-26. A plan to talk about, nothing is built.
+Asked for by the owner on 2026-12-26, with the decisions of the same day. Nothing
+of it is built yet. What the owner decided is marked with (o); the rest is proposed.
 
-## What players can do
+## The bag: 8 things you carry (o)
 
-1. **A bag.** A character carries things, not only numbers: at most 8. The bag is
-   the limit that makes people choose, sell and store.
-2. **Things worth having.** Found in fights and events, or bought:
-   - potions: small, big (the whole health), and one against fear of the dragon
-   - things to wear, one of each kind at a time: ring, amulet, cloak, belt. Each
-     adds a little attack, defense, health or luck
-   - things to trade only: a wolf skin, a dragon scale
-3. **The market in the town square.** A stall with what others offer. Put a thing
-   there with a price of your own, buy what others put there, take yours back.
-4. **Sending gold** to another player, at the bank.
+- What is in the bag works: attack, defense, luck, critical blows and health are
+  added up (o). The same thing twice counts once, or eight equal rings would be
+  the only sensible bag.
+- **It can be stolen (o).** A player who robs you in the camp and wins takes your gold, as
+  today, and one thing out of your bag, by chance. Never more than one in a
+  robbery. A room in the tavern keeps you safe, as today.
+- A robber who loses leaves one of their own things with you, by the same chance.
+- Monsters steal nothing, only people do. The man in black may be an exception.
+- Weapon and armour in use are not in the bag and are not stolen.
+- Potions keep their own place (5) and do not count as things.
 
-## How it stays fair
+**Critical blows** are new: a chance in a hundred that a blow counts double. Everybody has 5, things
+add to it, and 40 is the most.
 
-- **Things never double and gold never appears from nothing.** A sale moves one
-  thing one way and the price the other way, in one step, or not at all. Two
-  people who buy the same thing at the same moment: the first has it, the other
-  is told that it is gone.
-- **The price has limits:** from a quarter to four times what the thing is worth.
-  Otherwise people move all their gold to a friend with one wolf skin.
-- **The market keeps a tenth** of each sale. Gold must leave the game somewhere,
-  or prices rise for ever.
-- **New characters cost nothing here,** so anybody can make ten and send their 60
-  gold to one. Selling and sending gold begin at level 3, and at most 500 x level
-  gold a day can be received.
-- **Things have a level.** A beginner cannot wear the ring of a level 10 player.
-- At most 5 offers for one player and 60 in all. After 7 days an offer goes back
-  to its owner.
-- Gold for something sold goes to the bank account of the seller, where no robber
-  gets it, with a line to read at the next visit.
+## The chest in the tavern: 30 things (o)
 
-## What is there, and what is missing
+- Safe from robbers. What lies in it does not work (o).
+- **Rent (o):** 10 x level x level gold a day: 10 at level 1, 250 at level 5, 1,000 at
+  level 10. It is taken from the bank each day by itself, then from the gold you
+  carry. Up to 30 days can be paid ahead, for a holiday.
+- An old sword or armour goes into the chest when there is room. Today it is
+  sold back for half its price without a question; that stays as a choice.
 
-There: characters are kept one by one; the players of a station share a list of
-cards, the news and letters (`tell`), which are run when the other one comes back.
-Storycraft has `# Item:` with a type, a price and what it adds; one of each type is
-carried, and the old one goes back for half its price. Weapons and armour are made
-so. That is the start of a bag, without counts and without a limit.
+**When the rent is not paid (o):**
 
-Missing:
+| Day | What happens |
+|---|---|
+| 1 to 7 | the chest is locked, and a line at every visit says what is owed. Paying opens it |
+| 8 to 14 | yard sale: everything stands in the market for a tenth of its worth. Whoever comes first has it. The owner can still pay, and keeps what is left |
+| after 14 | what nobody took is gone for ever |
 
-1. **The bag** in the engine: things with a count, a limit, worn or not. About as
-   much work as the opponents were.
-2. **A sale in one step.** Today each game writes the shared texts by itself: two
-   buyers at once could both succeed. The station has to do the exchange, as one
-   act (`take this offer if it is still there`). This is a general ability of the
-   station for wapps, not something for one game.
-3. **Trust.** What a game says of itself is believed today, which is fine for a
-   board. With a market it matters: what is offered must leave the bag first, and
-   the station keeps it until it is sold or taken back.
+The gold of the yard sale pays the debt; what is over goes to the bank account
+of the owner.
 
-One market for each station. A market across stations and phones needs signed
-offers and somebody who decides who was first; that is a plan of its own.
+## The market in the town square (o)
+
+- Only what is in the chest can be offered, with a price of your own. It stays in the chest
+  while it is for sale and cannot be used (o). It can be taken back at any time.
+- Anything can be sold: rings, swords, shields, armour (o).
+- What is bought goes into the bag or the chest of the buyer; with no room in
+  either, no sale.
+- The gold goes to the bank account of the seller, with a line to read.
+- Prices from a quarter of the worth to four times; for the very rare things there is no upper
+  limit. The market keeps a tenth.
+- From level 3. An offer shows the callsign of the seller.
+- **Sending gold** to a player at the bank: from level 3, and nobody receives more than 500 x level a day.
+
+## The things
+
+Each has a name, a short story that is read when it is found and when it is looked at, and a
+level from which it works. How strong: a full bag of good things for a level adds
+about a quarter to what weapon and armour give. More, and nobody would need a
+better sword.
+
+Four kinds: common (every few days), good (about once a week), rare (once a
+month), and **one of a kind**.
+
+| Thing | Gives | Its story in short |
+|---|---|---|
+| Copper ring | attack | Somebody scratched a name on the inside, and scratched it out again |
+| Rope belt of Old Ben | defense | He says it saved his life. He does not say how |
+| Goat bell | luck | The goat is gone. The bell still rings when something is behind you |
+| Wolf tooth on a string | critical | Not from a wolf you killed. That one was bigger |
+| Baker's glove | health | It smells of bread. You feel better at once |
+| Tin medal | defense | For courage, it says. It was found under a bed |
+| Red scarf | luck, critical | Lucia lost one like this. She does not ask for it back |
+| Miner's lamp | critical | It burns without oil. The miners would not touch it |
+| Black glass earring | attack, critical | You hear the sea in it. There is no sea here |
+| Knight's spur | attack, defense | The other one is still on the knight |
+| Hermit's button | all, a little | He gave it to you without a word, and laughed for an hour |
+| Bridge toll coin | luck | It comes back into your pocket when you spend it |
+
+About 30 to begin with, some found in one place only: the mine, the pond, the
+grave, the fight with the man in black.
+
+**One of a kind.** Only one of each exists on a station. Whoever has it is named on the
+news board, and everybody can try to rob it or buy it:
+
+| Thing | Gives | Its story in short |
+|---|---|---|
+| The Ring that Counts | critical 12 | It grows warmer with each fight you win. It was very warm when you found it |
+| Tear of the First Dragon | defense and health | She cried once, they say. The stone is still hot |
+| The Thief's Left Hand | luck 10, and nothing is stolen from this bag | A glove. You hope it is a glove |
+| Crown of Nobody | attack and defense | Every king who wore it is forgotten. You have already forgotten where you found it |
+| The Last Candle | once a day you stand up again after a lost fight | It has burned since the first night of the town |
+
+A one of a kind thing that its owner does not carry into a fight for 30 days
+goes back into the world, or the one who stopped playing would keep it for ever.
+
+## What has to be built
+
+1. **Things in the story language:** counted, in bag or chest, by kind and chance. The state of
+   a character has room for 96 numbers today, of which Dragon uses most, so things
+   get a list of their own.
+2. **A sale in one step, in the station.** Today each game writes the shared texts by
+   itself, so two buyers at the same moment could both succeed, and a one of a
+   kind ring would exist twice. The station does it as one act: take this offer if it is
+   still there. A general ability for every wapp.
+3. **Rent and yard sale without the owner:** worked out when anybody opens the market, so
+   nothing has to run at night.
+4. On a phone there are no other players: bag and chest work, the market is a trader with changing goods.
 
 ## Steps
 
-1. The bag, big potions and four things to wear, with a test that plays 120 days
-   and shows that nobody becomes too strong.
-2. The exchange in one step in the station, with a test of many buyers at once.
-3. The market in the square, and sending gold at the bank.
-4. A week of watching prices and gold on xprs.chat, then the numbers are set.
+| Step | What players get |
+|---|---|
+| 1 | the bag, 30 things with their stories, critical blows, theft of one thing in the camp |
+| 2 | the chest with rent |
+| 3 | the market, the yard sale, sending gold |
+| 4 | the five that exist once |
+
+Each step is played through before the next, and a test plays 120 days with and without things
+to see that nobody becomes too strong.
 
 ## To decide
 
-- How many things a bag holds (8 here), and whether a chest in the tavern keeps more.
-- Whether things are lost with a lost fight. Suggested: no, only gold, as today.
-- Whether gold may be sent freely. Suggested: from level 3, with the daily limit.
-- Whether offers show the callsign of the seller. Suggested: yes, a market lives
-  from knowing each other.
+1. May the owner of an unpaid chest still save it during the yard sale? Suggested: yes.
+2. May a robber who loses also lose a thing? Suggested: yes, or robbing has no risk.
