@@ -356,6 +356,28 @@ back), or whoever plays all night wins the board.
 `- Score:` in `# Players` is a formula for the points of a character. A station adds up
 the points of all games on its billboard, and what was won today.
 
+**A hall of the best.** `# Hall: gold` is a board of ten names, with `- Name:`,
+`- Score:` (a formula) and `- Letter:` for whoever is passed, where `{mine}` and
+`{theirs}` are the two scores. `- Others:` is the same formula with `T.` and brings in
+who played before the board existed. A name stays until somebody has more:
+neither time nor a score that falls takes it away. In a scene `## Hall: gold`
+shows the ten and how far it is to the next place, `## Hall:` the first of every board.
+`- Total: Earned = Gold + Bank` in `# Players` makes a value that grows with every
+gain and never falls.
+
+**Letters of the game.** The statement `letter text` sends a private XPRS message to
+the player a scene is about, in the name of the one who plays, who is told of it.
+So whoever was robbed can answer. `## Answer:` makes a choice for the one who wrote
+last. A player who does not come gets five of them at most and one about the hall,
+the same player three in a day; `Quiet` on the card of a player stops them.
+
+**Who comes, and because of whom.** `count` sets `players` (all others), `heroes` (for
+whom `- Active:` of `# Players` holds, in the last 7 days), `most` (the highest that ever was)
+and `was` (that number before). `remember` writes down that the player a scene is about
+brought this one here, `recall` makes the lines be about them again (`got`; `asked` is 1
+when the question was answered before), `forget` ends it. All three count once for each person,
+also after a new beginning.
+
 **After the fight** the scenes it leads to still know the other player:
 
 - `T.Gold -= 50` changes their card at once, for everybody who looks.

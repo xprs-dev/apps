@@ -36,10 +36,44 @@
 - chips {Level} Level, {Gold} Gold, {Bank} Bank, {Fights} Fights left, {Potions} Potions
 
 # Players
-- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given
+- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given, Quiet
 - Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
 - Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
+- Total: Earned = Gold + Bank
+- Active: T.Kills >= 3 or T.Level > 1 or T.Renown > 0
 - List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown > 0)}
+
+# Hall: points
+- Name: Most points
+- Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
+- Others: T.Kills * 10 + (T.Level - 1) * T.Level * 100 + T.Renown * 20000
+- Letter: Dragon: I passed you in the Hall of Heroes. I have {mine} points, you have {theirs}. Come and take your place back!
+
+# Hall: fights
+- Name: Most fights won
+- Score: Kills
+- Others: T.Kills
+- Letter: Dragon: I passed you in the Hall of Heroes. I won {mine} fights, you won {theirs}. Come and take your place back!
+
+# Hall: gold
+- Name: Most gold earned
+- Score: Earned
+- Letter: Dragon: I passed you in the Hall of Heroes. I earned {mine} gold, you earned {theirs}. Come and take your place back!
+
+# Hall: days
+- Name: Most days in town
+- Score: Days
+- Letter: Dragon: I passed you in the Hall of Heroes. I was here on {mine} days, you on {theirs}. Come and take your place back!
+
+# Hall: thief
+- Name: Best thief, in stolen gold
+- Score: Stolen
+- Letter: Dragon: I passed you in the Hall of Heroes. I stole {mine} gold, you stole {theirs}. Come and take your place back!
+
+# Hall: friends
+- Name: Most players brought to town
+- Score: Invited
+- Letter: Dragon: I passed you in the Hall of Heroes. I brought {mine} players to town, you brought {theirs}. Come and take your place back!
 
 # Daily
 >|yellow * * * A new day begins * * *
@@ -53,6 +87,7 @@
 - if Last == Day - 1: Streak += 1
 - if Last != Day - 1: Streak = 1
 - Last = Day
+- Days = max(Days + 1, Streak)
 - Fights = 15
 - if Streak > 1: gift = 15 * Level * Level * min(Streak, 7); Gold += gift; say+ You are here {Streak} days in a row. The town gives you {gift} gold.
 - if Streak % 7 == 0: Gems += 1; say+ A full week! You also get a gem.
@@ -86,9 +121,39 @@
 > You are new in town. You have an old sword and 60 gold. Old Ben teaches people how to fight. He looks at you and says: "You are not strong yet. But I like your eyes. What kind of fighter are you?"
 
 ## Choice:
-- [Warrior. You hit hard](#scene-square) do Path = 1; Attack += 2
-- [Guardian. You have more health, and your shield stops enemies](#scene-square) do Path = 2; MaxHealth += 6; Health += 6
-- [Thief. You are lucky, and you can steal gold and run](#scene-square) do Path = 3; Luck += 5
+- [Warrior. You hit hard](#scene-arrived) do Path = 1; Attack += 2
+- [Guardian. You have more health, and your shield stops enemies](#scene-arrived) do Path = 2; MaxHealth += 6; Health += 6
+- [Thief. You are lucky, and you can steal gold and run](#scene-arrived) do Path = 3; Luck += 5
+
+# Scene: arrived
+## Do:
+- if not shared: go #scene-square
+- recall
+- if asked: go #scene-square
+- count
+- if players == 0: go #scene-square
+> A guard with a big book stands at the gate of the town. "One question before you go in," he says. "Who told you about this place? They get a gem when you reach level 3."
+
+## Choice:
+- [Nobody. I found it myself](#scene-square) do forget
+- [A friend, and I tell you who](#scene-arrived-who)
+
+# Scene: arrived-who
+> The guard opens his book. "Show me the name."
+
+## Player:
+- [{T.Name}, level {T.Level}](#scene-arrived-did) if T.Level >= 1 do remember; tell say+ {Name} came to town because of you. You get a gem when they reach level 3.
+
+## Choice:
+- [Nobody. I found it myself](#scene-square) do forget
+
+# Scene: arrived-did
+## Do:
+- letter Dragon: I am in Greenhill now, because of you. What do I have to know?
+> The guard writes it down. "Good friends are worth more than gold," he says, and opens the gate.
+
+## Choice:
+- [Go into the town](#scene-square)
 
 # Scene: square
 ## Do:
@@ -122,7 +187,12 @@
 - [The camp. Rob players who sleep outside](#scene-fields) if shared
 - [The old mine. Strong monsters, and gems](#scene-mine) if Level >= 4
 - [The wise man. He makes you stronger for gems](#scene-hermit) if Gems > 0 or Level >= 4
+- [The Hall of Heroes. The best of all players](#scene-hall) if shared
+- [The old gate. It opens when enough players come](#scene-gate) if shared
 - [The mountain. Fight the dragon](#scene-peak) if Level >= 12
+
+## Answer:
+- [Answer the letter from {T.Name}](#scene-post-one)
 
 # Scene: darkwood
 ## View:
@@ -171,6 +241,10 @@
 - Chain += 1
 - if Chain >= 3: bonus = 3 * Level * Level * min(Chain, 10); Gold += bonus; say+ {Chain} wins in a row! Bonus: {bonus} gold. The bonus grows until you go back to town.
 - if Chain == 2: say One more win in a row and you get a bonus.
+- if shared and (Chain == 1 or Kills == 3): count
+- if was < 10 and most >= 10: news Ten players in one week! The first lock of the old gate is open.
+- if was < 20 and most >= 20: news Twenty players in one week! The second lock of the old gate is open.
+- if was < 30 and most >= 30: news Thirty players in one week! The last lock of the old gate is open.
 - was = Bounty
 - if Bounty > 0: Bounty -= 1
 - if Job == 1 and was == 1: JobDone = 1; say+ You finished the job of today. Get your money at the news board.
@@ -632,6 +706,9 @@
 
 ## Do:
 - news {Name} reached level {Level}.
+- if Level == 3 and shared: recall
+- if Level == 3 and shared and got: forget; tell Invited += 1; Gems += 1; Bank += 100 * Level; say+ {Name} came to town because of you, and is level 3 now. You get a gem and gold for your bank account.
+- if Level == 3 and shared and got: letter Dragon: I am level 3 now! You brought me here, so you get a gem.
 - if Level == 2: say New: things happen in the forest now. Look for the smoke.
 - if Level == 3: say New: the shops can make your weapon and your armour better.
 - if Level == 4: say+ New: the old mine is open. The monsters there have gems, and the wise man makes you stronger for them.
@@ -807,8 +884,9 @@
 - Sum = min(Sum, max(0, room))
 - Gold -= Sum
 - T.Given += Sum
-- if Sum > 0: tell Bank += {Sum}; Gift = {Day}; Given += {Sum}; say+ {Name} sent you {Sum} gold. It is in your bank account.
+- if Sum > 0: tell Bank += {Sum}; Earned -= {Sum}; Gift = {Day}; Given += {Sum}; say+ {Name} sent you {Sum} gold. It is in your bank account.
 - if Sum > 0: say+ You sent {Sum} gold to {T.Name}.
+- if Sum > 0: letter Dragon: I sent you {Sum} gold. It is in your bank account.
 - Sum = 0
 
 ## Choice:
@@ -1363,6 +1441,7 @@
 - buy
 - if got and inbag: say+ {I.Name} is yours. It is in your bag.
 - if got and not inbag: say+ {I.Name} is yours. It is in your chest in the tavern.
+- if got: letter Dragon: I bought this from you in the market: {I.Name}. Do you have more?
 - if not got: say- That did not work. Somebody was faster, or you have no room for it. For swords and armour you need a chest in the tavern.
 
 ## Choice:
@@ -1441,11 +1520,20 @@
 
 ## Letters:
 
+## Do:
+- if Quiet == 0: say When something happens between you and another player, the game sends a letter in the name of who did it. You can stop these letters to you here.
+- if Quiet: say You get no letters from the game. Letters that players write themselves still come.
+
+## Answer:
+- [Answer {T.Name}, who wrote to you last](#scene-post-one)
+
 ## Write:
 - [Write to {T.Name}](#scene-post-one)
 
 ## Choice:
 - [Look for new letters](#scene-post)
+- [Stop the letters of the game to me](#scene-post) if Quiet == 0 do Quiet = 1
+- [Send me the letters of the game again](#scene-post) if Quiet do Quiet = 0
 - [Go back to town](#scene-square)
 
 # Scene: post-one
@@ -1460,7 +1548,7 @@
 - photo dragon/fields
 >|orange THE CAMP
 > Players who did not pay for a room sleep here. If you win against one of them, you take all the gold they carry. If you lose, they take all of yours. The winner also takes one thing out of the bag of the other, by chance.
-> You can do this {Raids} more times today. Gold in the bank and players in the tavern are safe, and so is anybody much weaker than you.
+> Whoever you rob gets a letter from you and can answer. You can do this {Raids} more times today. Gold in the bank and players in the tavern are safe, and so is anybody much weaker than you.
 
 ## Attack:
 - [Rob {T.Name}. Level {T.Level}, carries {T.Gold} gold](#opponent-sleeper) if Raids > 0 and Fights > 0 and T.Away >= 10 and T.Rested == 0 and T.Level >= Level - 1 and T.Struck != Day do Raids -= 1; Fights -= 1 -> win:#scene-raid-won; lose:#scene-raid-lost; flee:#scene-raid-fled
@@ -1474,6 +1562,7 @@
 - took = T.Gold
 - gain = 25 * T.Level * T.Level
 - Gold += took
+- Stolen += took
 - Experience += gain
 - T.Gold = 0
 - T.Struck = Day
@@ -1485,6 +1574,9 @@
 ## Do:
 - if got: say+ And you take a thing out of the bag of {T.Name}: {I.Name} ({I.Gives}).
 - if got: say {I.Story}
+- thing = got
+- if thing: letter Dragon: I robbed you in the camp. I have {took} of your gold and this: {I.Name}. What will you do about it?
+- if not thing: letter Dragon: I robbed you in the camp and took {took} gold. What will you do about it?
 - if got: news {Name} also took this from {T.Name}: {I.Name}.
 > Tomorrow {T.Name} will know that it was you. Put the gold in the bank before they come for you.
 
@@ -1507,6 +1599,7 @@
 >- {T.Name} was not asleep at all. You lose all the gold you carried: {lost} gold.
 ## Do:
 - if got: say- And {T.Name} took this out of your bag: {I.Name}.
+- letter Dragon: I tried to rob you in the camp and lost. {lost} of my gold is yours now. Well fought!
 > You cannot fight again today.
 
 ## Choice:
@@ -1559,7 +1652,103 @@
 ## Choice:
 - [Take the money](#scene-board) if JobDone and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
 - [The five wonders of the mountain, and who has them](#scene-wonders)
-- [See the best players](#scene-roll) if shared
+- [See all players](#scene-roll) if shared
+- [The Hall of Heroes](#scene-hall) if shared
+- [Go back to town](#scene-square)
+
+# Scene: hall
+>|yellow THE HALL OF HEROES
+> A long room with stone walls. Who has a name here keeps it until somebody does better. These are the first of each wall:
+
+## Hall:
+
+> Whoever you pass gets a letter from you.
+
+## Choice:
+- [Most points](#scene-hall-points)
+- [Most fights won](#scene-hall-fights)
+- [Most gold earned](#scene-hall-gold)
+- [Most days in town](#scene-hall-days)
+- [Best thief](#scene-hall-thief)
+- [Most players brought to town](#scene-hall-friends)
+- [Go back to town](#scene-square)
+
+# Scene: hall-points
+>|yellow MOST POINTS
+
+## Hall: points
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: hall-fights
+>|yellow MOST FIGHTS WON
+
+## Hall: fights
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: hall-gold
+>|yellow MOST GOLD EARNED
+
+## Hall: gold
+
+> All gold that you ever got counts, also what you spent or lost. Gifts of other players do not count.
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: hall-days
+>|yellow MOST DAYS IN TOWN
+
+## Hall: days
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: hall-thief
+>|yellow BEST THIEF
+
+## Hall: thief
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: hall-friends
+>|yellow MOST PLAYERS BROUGHT TO TOWN
+
+## Hall: friends
+
+> Tell your friends to type ssh xprs.chat and to say your name to the guard. When one of them reaches level 3, you get a gem and gold.
+
+## Choice:
+- [The other walls](#scene-hall)
+- [Go back to town](#scene-square)
+
+# Scene: gate
+## Do:
+- count
+- goal = 10
+- if most >= 10: goal = 20
+- if most >= 20: goal = 30
+- done = min(20, heroes * 20 / goal)
+>|orange THE OLD GATE
+> Behind the last houses stands a gate of black stone. Nobody knows who built it. It opens when enough players come to Greenhill in the same week.
+## Do:
+- if most < 30: say|green [{"#" * done}{"-" * (20 - done)}] {heroes} of {goal} players in the last 7 days
+- if most < 10: say With 10 players the first lock opens. Behind it is a town with a danger of its own every week, which all players fight together.
+- if most >= 10 and most < 20: say The first lock is open and stays open. The masons are at work behind it, and the news board tells you when the way is free. With 20 players the second lock opens: players can join together under a flag, with a hall of their own.
+- if most >= 20 and most < 30: say Two locks are open and stay open. The masons are at work behind them, and the news board tells you when the way is free. With 30 players the last lock opens: a new land behind the mountain.
+- if most >= 30: say All three locks are open and stay open. The masons are at work behind them, and the news board tells you when the way is free.
+> A player counts after three fights won. Bring your friends: they type ssh xprs.chat and choose Dragon.
+
+## Choice:
 - [Go back to town](#scene-square)
 
 # Scene: hermit
@@ -1631,6 +1820,7 @@
 - if have: say+ {I.Name} is yours. There is only one in the world.
 - if have: say {I.Story}
 - if have: say {I.Gives}
+- if have and T.Level > 0: letter Dragon: You were away too long. I killed the dragon, and this is mine now: {I.Name}.
 - if not have: say It is gone. Somebody was faster.
 
 ## Choice:

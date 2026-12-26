@@ -33,6 +33,15 @@ static int stolen, left;
 static const char *nick(const char *n) { return !strcmp(n, "X1AAAA") ? "Benny (X1AAAA)" : 0; }
 static char g_waits[200];
 static void waited(int ms, int again) { char t[32]; snprintf(t, sizeof t, "%d/%d ", ms, again); strncat(g_waits, t, sizeof g_waits - strlen(g_waits) - 1); }
+static char g_post_to[40], g_post_all[8000];
+static int g_posts;
+static int posted(const char *to, const char *text) {
+  g_posts++;
+  snprintf(g_post_to, sizeof g_post_to, "%s", to);
+  if (strlen(g_post_all) + strlen(text) + 60 < sizeof g_post_all) { strcat(g_post_all, to); strcat(g_post_all, "<"); strcat(g_post_all, text); strcat(g_post_all, "\n"); }
+  return 1;
+}
+static void nomail(void) {}
 static int choices(void) {
   int n = 0;
   for (char *p = g_last; *p; p++) {
@@ -41,7 +50,13 @@ static int choices(void) {
   return n;
 }
 static void look(void) { g_last[0] = 0; story_look(); }
-static int pick(int n) { g_last[0] = 0; return story_choose(n); }
+static int g_friend;             /* 1: the test itself answers who told them about the game */
+static int pick(int n) {
+  g_last[0] = 0;
+  int ok = story_choose(n);
+  if (!g_friend && strstr(g_last, "Who told you about this place")) { g_last[0] = 0; story_choose(1); }
+  return ok;
+}
 /* The number of the choice whose label has [words], 0 when none. */
 static int find(const char *words) {
   for (int part = 0; part < 4; part++) {
@@ -59,7 +74,7 @@ static int find(const char *words) {
 static int said(const char *words) { return strstr(g_last, words) != NULL; }
 
 /* What two players share, as a station keeps it. */
-static struct { char k[60]; char v[4200]; } g_all[200];
+static struct { char k[60]; char v[4200]; } g_all[600];
 static int g_nall;
 static int all_get(const char *k, char *o, unsigned cap) {
   for (int i = 0; i < g_nall; i++)
@@ -468,6 +483,74 @@ int main(int argc, char **argv) {
 #undef PUT
 #undef AT
     story_dropper(0); story_shared(0, 0);
+  }
+
+  /* The Hall of Heroes, the letters of the game, who brought whom, the gate. */
+  {
+    static char sv[3][16384], t[16384], rec[8000];
+    const char *nm[3] = {"X1HALA", "X1HALB", "X1HALC"};
+#define LOAD(i, sc, more) do { story_io(out, rnd, nm[i]); strcpy(t, sv[i]); { char *a = strstr(t, "scene="), *b = strchr(a, '\n'); char rest[16384]; strcpy(rest, b); strcpy(a, "scene=" sc); strcat(a, rest); } strcat(t, more); CHECK(story_restore(t), "loaded"); look(); } while (0)
+#define KEEP(i) story_save(sv[i], sizeof sv[0])
+    g_nall = 0; g_posts = 0; g_post_all[0] = 0; g_friend = 1;
+    story_shared(all_get, all_put); story_dropper(all_drop); story_poster(posted); story_letters(nomail);
+    story_clock(9000000);
+    story_io(out, rnd, nm[0]); story_begin(); story_day(5); look(); pick(1);
+    CHECK(said("GREENHILL"), "the first player of all is not asked who sent them"); KEEP(0);
+    story_io(out, rnd, nm[1]); story_begin(); story_day(5); look(); pick(1);
+    CHECK(said("Who told you about this place"), "the second one is"); pick(2); pick(find("X1HALA"));
+    CHECK(said("Good friends") && strstr(g_post_all, "X1HALA<Dragon: I am in Greenhill now"), "and the friend hears of it");
+    pick(1); KEEP(1);
+    CHECK(!said("Nobody else"), "in town");
+    LOAD(0, "square", "v=Kills=10\n");
+    CHECK(said("X1HALB came to town because of you"), "told in the game too");
+    CHECK(said("Hall of Heroes: you have place 1. Most fights won: 10"), "a place in the hall");
+    CHECK(find("Answer the letter from X1HALB"), "and it can be answered");
+    CHECK(find("The Hall of Heroes") > 0, "the way to the hall"); pick(find("Answer the letter"));
+    CHECK(!strcmp(story_writing(), "X1HALB"), "a line to them is waited for"); story_written(1); look();
+    pick(find("Go back to town")); CHECK(!find("Answer the letter"), "once answered it is gone"); KEEP(0);
+    g_posts = 0; g_post_all[0] = 0;
+    story_clock(9000000 + 60);
+    LOAD(1, "square", "v=Kills=11\n");
+    CHECK(said("X1HALA wrote you a private letter"), "a letter is announced");
+    CHECK(said("Most fights won: 11. You passed X1HALA"), "passed");
+    CHECK(g_posts == 1 && strstr(g_post_all, "X1HALA<Dragon: I passed you in the Hall of Heroes."), "one letter, not one for each wall");
+    KEEP(1);
+    LOAD(1, "square", "v=Kills=2\n"); KEEP(1); all_get("h.fights", rec, sizeof rec);
+    CHECK(strstr(rec, "X1HALB 11") == rec, "a place stays when the score falls");
+    LOAD(1, "hall-fights", "v=Kills=2\n"); CHECK(said("1. X1HALB, 11") && said("2. X1HALA, 10"), "the wall");
+    LOAD(0, "hall-fights", ""); CHECK(said("To pass the next one you need 2 more: X1HALB"), "how far it is");
+    LOAD(0, "hall", ""); if (getenv("SHOW")) printf("%s\n%s\n", g_last, g_post_all); CHECK(said("Most fights won: X1HALB, 11") && said("Best thief, in stolen gold: nobody yet"), "the first of each");
+    /* Years later the names still stand there. */
+    story_clock(9000000 + 900 * 86400ll); LOAD(0, "hall-fights", ""); CHECK(said("1. X1HALB, 11"), "no time takes a name away"); KEEP(0);
+    /* Who does not come is left in peace: five letters, one about the hall. */
+    story_clock(9000000 + 900 * 86400ll + 3600);
+    g_posts = 0; g_post_all[0] = 0;
+    for (int i = 0; i < 8; i++) { LOAD(0, "bank", "v=Gold=500\nv=Level=9\n"); pick(find("Send gold")); pick(find("X1HALB")); pick(1); KEEP(0); }
+    CHECK(g_posts == 5 && strstr(g_post_all, "X1HALB<Dragon: I sent you 1 gold"), "five and no more");
+    LOAD(1, "post", ""); CHECK(said("sent you 1 gold"), "it all came");
+    pick(find("Stop the letters")); KEEP(1); g_posts = 0;
+    LOAD(0, "bank", "v=Gold=500\nv=Level=9\n"); pick(find("Send gold")); pick(find("X1HALB")); pick(1); KEEP(0);
+    CHECK(g_posts == 0, "and none at all to who does not want them");
+    /* Gifts do not make anybody rich in the hall. */
+    LOAD(1, "square", ""); long long e0 = story_value("Earned"); KEEP(1);
+    LOAD(0, "bank", "v=Gold=500\nv=Level=9\n"); pick(find("Send gold")); pick(find("X1HALB")); pick(400); KEEP(0);
+    LOAD(1, "square", ""); KEEP(1); CHECK(said("sent you 400 gold") && story_value("Earned") == e0, "a gift is not earned");
+    LOAD(1, "bank", "v=Gold=100\n"); long long e1 = story_value("Earned"); pick(1); KEEP(1); CHECK(story_value("Earned") <= e1 + 1, "the bank neither");
+    /* Level 3 of who was brought here. */
+    LOAD(0, "square", ""); long long gems = story_value("Gems"); KEEP(0);
+    LOAD(1, "raised", "fresh=1\nv=Level=2\n"); CHECK(said("LEVEL 3"), "level 3"); KEEP(1);
+    LOAD(0, "square", ""); CHECK(said("is level 3 now. You get a gem") && story_value("Gems") == gems + 1 && story_value("Invited") == 1, "thanked");
+    KEEP(0); LOAD(1, "raised", "fresh=1\nv=Level=2\n"); KEEP(1); LOAD(0, "square", ""); CHECK(story_value("Invited") == 1, "once");
+    /* The gate. */
+    for (int i = 0; i < 9; i++) { char k[24], v[80]; snprintf(k, sizeof k, "p.X1GAT%d", i); snprintf(v, sizeof v, "seen=%lld;Level=1;Kills=3", 9000000 + 900 * 86400ll); all_put(k, v); }
+    { char l[200]; all_get("players", l, sizeof l); for (int i = 0; i < 7; i++) { char x[24]; snprintf(x, sizeof x, ",X1GAT%d", i); strcat(l, x); } all_put("players", l);
+      LOAD(0, "gate", "fresh=1\n"); CHECK(said("9 of 10 players"), "nine this week");
+      strcat(l, ",X1GAT7"); all_put("players", l); LOAD(0, "wood-won", "fresh=1\nv=Chain=0\n"); }
+    LOAD(0, "board", ""); CHECK(said("The first lock of the old gate is open"), "the tenth opens it");
+    story_clock(9000000 + 990 * 86400ll); LOAD(0, "gate", "fresh=1\n"); CHECK(said("of 20 players") && said("stays open"), "and it stays open");
+#undef LOAD
+#undef KEEP
+    g_friend = 0; story_letters(0); story_poster(0); story_dropper(0); story_shared(0, 0); story_clock(0);
   }
 
   /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */

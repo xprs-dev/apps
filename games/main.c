@@ -17,6 +17,7 @@
 
 static int g_cur = -1;      /* the story that is loaded, or none */
 static void letters_on(void);
+static int letter_auto(const char *to, const char *text);
 static int g_term;          /* 1 in a terminal, 0 on a screen */
 
 const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
@@ -294,6 +295,7 @@ static int load(int i) {
   story_dropper(all_drop);
   story_namer(known);
   story_letters(g_term ? letters_on : 0);
+  story_poster(g_term ? letter_auto : 0);
   story_shared_place(g_term);
   story_art(g_stories[i].art);
   g_cur = i;
@@ -390,21 +392,45 @@ static void letters_done(void) {
   if (!g_nlet) out(wtr("cli.letters_none", "You have no letters yet."));
   for (int i = 0; i < g_nlet; i++) letter_show(&g_let[i]);
 }
-static void letter_send(const char *text) {
+static int letter_post(const char *to, const char *text) {
   static char j[2600];
   char id[16];
-  const char *to = story_writing();
   j[0] = 0;
   cli__cat(j, sizeof j, "{\"to\":\""); cli__cat(j, sizeof j, to);
   cli__cat(j, sizeof j, "\",\"want\":3,\"text\":\""); cli__esc(j, sizeof j, text);
   cli__cat(j, sizeof j, "\"}");
   int r = hal_xprs_post(j, cli__len(j), id, sizeof id);
-  if (r == 1 || r == 4) {
+  return r == 1 || r == 4;
+}
+static int letter_send(const char *text) {
+  const char *to = story_writing();
+  int ok = letter_post(to, text);
+  if (ok) {
     char t[160] = "";
     cli__cat(t, sizeof t, wtr("cli.letter_sent", "Your letter is on its way to")); cli__cat(t, sizeof t, " ");
     cli__cat(t, sizeof t, story_named(to)); cli__cat(t, sizeof t, ".");
     out(t);
   } else out(wtr("cli.letter_not", "Your letter was not sent."));
+  return ok;
+}
+/* A letter the game writes for the player, who is told of it. In one day three
+ * to the same player and twenty in all: `sent` keeps the day and to whom. */
+static int letter_auto(const char *to, const char *text) {
+  static char v[600];
+  char day[24] = "", t[200] = "";
+  int same = 0, all = 0;
+  num(day, sizeof day, (long long)hal_time_epoch() / 86400);
+  uint32_t n = hal_kv_get("sent", 4, v, sizeof v - 1);
+  v[n < sizeof v ? n : 0] = 0;
+  if (!cli__pre(v, day)) { v[0] = 0; cli__cat(v, sizeof v, day); }
+  for (const char *p = v; *p; p++) if (*p == ' ') { all++; if (cli__pre(p + 1, to) && (p[1 + cli__len(to)] == ' ' || !p[1 + cli__len(to)])) same++; }
+  if (same >= 3 || all >= 20 || !letter_post(to, text)) return 0;
+  cli__cat(v, sizeof v, " "); cli__cat(v, sizeof v, to);
+  hal_kv_set("sent", 4, v, cli__len(v));
+  cli__cat(t, sizeof t, story_named(to)); cli__cat(t, sizeof t, " ");
+  cli__cat(t, sizeof t, wtr("cli.letter_auto", "gets a private letter from you about this."));
+  out(t);
+  return 1;
 }
 
 /* What the person can press now: a choice is one key, a number is a line. */
@@ -476,8 +502,7 @@ static void run(const char *name, const char *args) {
   else if (cli__eq(name, "say")) {
     if (!open_game()) return;
     if (story_writing()[0]) {
-      if (args[0]) letter_send(args);
-      story_written();
+      story_written(args[0] ? letter_send(args) : 0);
       story_look();
       next();
       return;

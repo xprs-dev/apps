@@ -70,7 +70,11 @@ typedef void (*story_mail)(void);
 void story_letters(story_mail show);
 const char *story_writing(void);
 const char *story_named(const char *name);
-void story_written(void);
+void story_written(int sent);
+/* `letter` in a story and the hall: the host sends [text] to player [to] as a
+ * private message of the one who plays. 1 when it went. Null: none are sent. */
+typedef int (*story_post)(const char *to, const char *text);
+void story_poster(story_post post);
 /* The points of the character (`- Score:` of `# Players`); -1: this story has none. */
 long long story_score(void);
 /* The time now in seconds: how long a player has been away. */

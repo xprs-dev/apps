@@ -10,7 +10,7 @@
 #define SRC_MAX 120000
 #define LINES_MAX 5000
 #define BLOCKS_MAX 420
-#define VARS_MAX 96
+#define VARS_MAX 128
 #define TMP_MAX 24
 #define BV_MAX 40
 #define CARD_MAX 20
@@ -63,6 +63,9 @@ static int g_saleno, g_yard;     /* g_yard: the chest is written down for all */
 static int g_relic = -1;         /* the relic held */
 static char g_to[24];            /* a line to this player is waited for */
 static story_mail g_mail;
+static story_post g_post;        /* a letter the game writes in the player's name */
+#define HALL 10                  /* names on one board of the hall */
+#define UNREAD 5                 /* letters of the game to somebody who does not come */
 static int g_thing[CH_MAX];      /* the place in the bag a choice is about, or -1 */
 static const char *g_ch[CH_MAX];
 static int g_act[CH_MAX];
@@ -83,6 +86,9 @@ static int numeric(const char *s, long long *out);
 static void ring_add(const char *key, const char *line, int keep);
 static void key2(char *k, unsigned cap, const char *a, const char *b);
 static void say_prose(const char *line);
+static void hall_check(void);
+static void hall_grow(void);
+static int auto_letter(const char *text, int hall);
 static story_put g_put;
 static long long g_now;
 
@@ -1126,6 +1132,8 @@ static int my_block(void) {
   for (int i = 0; i < g_nb; i++) if (g_bl[i].kind == 'L') return i;
   return -1;
 }
+static void unread_clear(void);
+static void answer_note(const char *to);
 /* The character's own card: the values the `# Players` block names. */
 static void publish(void) {
   int bi = my_block();
@@ -1134,6 +1142,8 @@ static void publish(void) {
   s_cpy(c.name, g_name, sizeof c.name);
   c.n = 0;
   card_set(&c, "seen", g_now);
+  hall_grow();
+  unread_clear();
   const char *l = prop(bi, "Card");
   while (l && *l) {
     char n[24]; unsigned k = 0;
@@ -1160,6 +1170,239 @@ static void publish(void) {
   if (g_big[0]) s_cat(g_big, ",", sizeof g_big);
   s_cat(g_big, g_name, sizeof g_big);
   g_put("players", g_big);
+}
+/* ---- the hall ----
+ * `# Hall: gold` is a board of ten names: `- Name:`, `- Score:` (a formula) and
+ * `- Letter:` for whoever is passed. `h.ID` keeps a line `NAME points` for
+ * each. A name moves down only when somebody passes it: neither time nor
+ * a score that falls takes a place away. */
+typedef struct { char name[24]; long long v; } place;
+static int hall_read(int bi, place *b) {
+  static char t[HALL * 48];
+  int n = 0;
+  shared_read("h.", g_bl[bi].id, t, sizeof t);
+  for (const char *p = t; *p && n < HALL;) {
+    char w[24];
+    word_at(&p, w, sizeof w);
+    b[n].v = num_at(&p);
+    s_cpy(b[n].name, w, sizeof b[n].name);
+    if (w[0]) n++;
+    while (*p == '\n' || *p == ' ') p++;
+  }
+  return n;
+}
+static void hall_write(int bi, const place *b, int n) {
+  static char t[HALL * 48];
+  t[0] = 0;
+  for (int i = 0; i < n; i++) {
+    s_cat(t, b[i].name, sizeof t); s_cat(t, " ", sizeof t);
+    s_num(t, b[i].v, sizeof t); s_cat(t, " \n", sizeof t);
+  }
+  shared_write("h.", g_bl[bi].id, t);
+}
+static int hall_at(const place *b, int n, const char *name) {
+  for (int i = 0; i < n; i++) if (s_eq(b[i].name, name)) return i;
+  return -1;
+}
+/* [name] with [v] into the board, behind whoever had as much before. */
+static int hall_put(place *b, int n, const char *name, long long v) {
+  int at = hall_at(b, n, name);
+  if (at >= 0) { for (int i = at; i + 1 < n; i++) b[i] = b[i + 1]; n--; }
+  for (at = 0; at < n && b[at].v >= v; at++) {}
+  if (at >= HALL) return n;
+  if (n < HALL) n++;
+  for (int i = n - 1; i > at; i--) b[i] = b[i - 1];
+  s_cpy(b[at].name, name, sizeof b[at].name);
+  b[at].v = v;
+  return n;
+}
+/* `- Total: Earned = Gold + Bank` of `# Players`: Earned grows with every gain of
+ * the formula and never falls. */
+static void hall_grow(void) {
+  int bi = my_block();
+  const char *l = bi >= 0 ? prop(bi, "Total") : 0;
+  char n[24], was[24];
+  unsigned k = 0;
+  if (!l) return;
+  l = skip(l);
+  while (is_id(*l) && k + 4 < sizeof n) n[k++] = *l++;
+  n[k] = 0;
+  l = skip(l);
+  if (!k || *l != '=') return;
+  long long now = calc(l + 1);
+  s_cpy(was, n, sizeof was); s_cat(was, "At", sizeof was);
+  if (now > v_get(was)) v_set(n, v_get(n) + now - v_get(was));
+  if (now != v_get(was)) v_set(was, now);
+}
+/* What the character has reached goes on the boards, and who is passed hears of it. */
+static void hall_check(void) {
+  static place b[HALL], old[HALL];
+  if (!g_get || !g_put || !g_name[0] || !g_place) return;
+  hall_grow();
+  card keep = g_tc;
+  int dirty = g_tdirty, told = 0;
+  for (int bi = 0; bi < g_nb; bi++) {
+    const char *f = g_bl[bi].kind == 'H' ? prop(bi, "Score") : 0, *others = f ? prop(bi, "Others") : 0;
+    if (!f) continue;
+    int n = hall_read(bi, b);
+    if (!n && others) {
+      /* The first time: whoever played before there was a hall. */
+      roster_load();
+      for (int i = 0; i < g_nroster; i++) {
+        if (s_eq(g_roster[i].name, g_name)) continue;
+        target_set(&g_roster[i]);
+        long long v = calc(others);
+        if (v > 0) n = hall_put(b, n, g_roster[i].name, v);
+      }
+    }
+    long long v = calc(f);
+    int at = hall_at(b, n, g_name), had = n;
+    if (v <= 0 || (at >= 0 && b[at].v >= v)) continue;
+    if (at < 0) at = n;
+    for (int i = 0; i < n; i++) old[i] = b[i];
+    n = hall_put(b, n, g_name, v);
+    int now = hall_at(b, n, g_name);
+    if (now < 0) continue;
+    hall_write(bi, b, n);
+    if (now == at && had) continue;           /* the last place, or the same as before */
+    char t[LINE_MAX], num[24];
+    for (int i = now; i < at && i < had; i++) {
+      static card c;
+      if (!card_read(old[i].name, &c)) continue;
+      target_set(&c);
+      v_set("mine", v); v_set("theirs", old[i].v);
+      if (prop(bi, "Letter")) { fmt(t, sizeof t, prop(bi, "Letter")); auto_letter(t, 1); }
+    }
+    s_cpy(t, story_tr("story.hall", "Hall of Heroes: you have place"), sizeof t);
+    num[0] = 0; s_num(num, now + 1, sizeof num);
+    s_cat(t, " ", sizeof t); s_cat(t, num, sizeof t); s_cat(t, ". ", sizeof t);
+    s_cat(t, b_name(bi), sizeof t); s_cat(t, ": ", sizeof t); s_num(t, v, sizeof t); s_cat(t, ".", sizeof t);
+    if (now < had) {
+      s_cat(t, " ", sizeof t); s_cat(t, story_tr("story.passed", "You passed"), sizeof t);
+      s_cat(t, " ", sizeof t); s_cat(t, named(old[now].name), sizeof t); s_cat(t, ".", sizeof t);
+    }
+    if (g_view) show("good", t); else say_in(t, GREEN);
+    told = 1;
+  }
+  if (told) say("");
+  g_tc = keep;
+  g_tdirty = dirty;
+}
+/* `## Hall: gold` shows the ten of one board, `## Hall:` the first of each. */
+static void hall_show(const char *id) {
+  static place b[HALL];
+  char t[LINE_MAX];
+  int one = *id ? b_find('H', id) : -1;
+  for (int bi = 0; bi < g_nb; bi++) {
+    if (g_bl[bi].kind != 'H' || (*id && bi != one)) continue;
+    int n = hall_read(bi, b), me = hall_at(b, n, g_name);
+    for (int i = 0; i < (one >= 0 ? n : 1); i++) {
+      s_cpy(t, "  ", sizeof t);
+      if (one >= 0) { s_num(t, i + 1, sizeof t); s_cat(t, ". ", sizeof t); }
+      else { s_cat(t, b_name(bi), sizeof t); s_cat(t, ": ", sizeof t); }
+      if (i < n) { s_cat(t, named(b[i].name), sizeof t); s_cat(t, ", ", sizeof t); s_num(t, b[i].v, sizeof t); }
+      else s_cat(t, story_tr("story.nohero", "nobody yet"), sizeof t);
+      if (g_view) show(i < n && i == me ? "myrow" : "row", t + 2); else say_in(t, i < n && i == me ? YELLOW : 0);
+    }
+    if (one < 0 || me == 0) continue;
+    /* How far it is to the next place. */
+    long long v = prop(bi, "Score") ? calc(prop(bi, "Score")) : 0;
+    int next = me > 0 ? me - 1 : n - 1;
+    if (me < 0 && n < HALL) continue;
+    if (me >= 0 && b[me].v > v) v = b[me].v;
+    if (next < 0 || b[next].v < v) continue;
+    s_cpy(t, "  ", sizeof t);
+    s_cat(t, story_tr("story.you", "You"), sizeof t); s_cat(t, ": ", sizeof t); s_num(t, v, sizeof t); s_cat(t, ". ", sizeof t);
+    s_cat(t, story_tr("story.next", "To pass the next one you need"), sizeof t); s_cat(t, " ", sizeof t);
+    s_num(t, b[next].v + 1 - v, sizeof t); s_cat(t, " ", sizeof t); s_cat(t, story_tr("story.tonext", "more:"), sizeof t);
+    s_cat(t, " ", sizeof t); s_cat(t, named(b[next].name), sizeof t); s_cat(t, ".", sizeof t);
+    if (g_view) show("row", t + 2); else say_in(t, YELLOW);
+  }
+}
+
+/* ---- letters of the game ----
+ * `letter text` goes to the player a line is about as a private message from the
+ * one who plays, so it can be answered. Who does not come gets UNREAD of them
+ * at most, and one about the hall; `n.NAME` keeps how many, and when the last one
+ * about the hall was. `Quiet` on the card of a player: none at all. */
+static int auto_letter(const char *text, int hall) {
+  char t[60];
+  if (!g_post || g_view || !g_tc.name[0] || s_eq(g_tc.name, g_name) || card_get(&g_tc, "Quiet")) return 0;
+  shared_read("n.", g_tc.name, t, sizeof t);
+  const char *p = t;
+  long long many = num_at(&p), at = num_at(&p);
+  if (many >= UNREAD || (hall && at && (g_now - at < 86400 || card_get(&g_tc, "seen") <= at))) return 0;
+  if (!g_post(g_tc.name, text)) return 0;
+  t[0] = 0;
+  s_num(t, many + 1, sizeof t); s_cat(t, " ", sizeof t); s_num(t, hall ? g_now : at, sizeof t);
+  shared_write("n.", g_tc.name, t);
+  answer_note(g_tc.name);
+  return 1;
+}
+/* `a.NAME` is who wrote to them last: `## Answer:` offers a choice for that one. */
+static void answer_note(const char *to) {
+  char t[60];
+  s_cpy(t, g_name, sizeof t); s_cat(t, " ", sizeof t); s_num(t, g_now, sizeof t);
+  shared_write("a.", to, t);
+}
+static int answer_who(void) {
+  char t[60], w[24];
+  const char *p = t;
+  if (!shared_read("a.", g_name, t, sizeof t)) return -1;
+  word_at(&p, w, sizeof w);
+  if (g_now - num_at(&p) > AWAY_MOVE) return -1;
+  roster_load();
+  for (int i = 0; i < g_nroster; i++) if (s_eq(g_roster[i].name, w)) return i;
+  return -1;
+}
+static void unread_clear(void) {
+  char t[60], o[40] = "0 ";
+  if (!shared_read("n.", g_name, t, sizeof t) || t[0] == '0') return;
+  const char *p = t;
+  num_at(&p);
+  s_num(o, num_at(&p), sizeof o);
+  shared_write("n.", g_name, o);
+}
+
+/* `count`: `players` is how many others there are, `heroes` how many players for whom `- Active:` holds did something
+ * in the last 7 days, `most` the highest it ever was and `was` that number before. */
+static void heroes_count(void) {
+  int bi = my_block();
+  const char *cond = bi >= 0 ? prop(bi, "Active") : 0;
+  char t[24];
+  const char *p = t;
+  long long n = 0, others = 0;
+  card keep = g_tc;
+  int dirty = g_tdirty;
+  publish();
+  roster_load();
+  for (int i = 0; i < g_nroster; i++) {
+    if (!s_eq(g_roster[i].name, g_name)) others++;
+    if (g_now - card_get(&g_roster[i], "seen") > AWAY_MOVE) continue;
+    target_set(&g_roster[i]);
+    if (!cond || calc(cond)) n++;
+  }
+  g_tc = keep;
+  g_tdirty = dirty;
+  shared_read("most", "", t, sizeof t);
+  long long was = num_at(&p);
+  v_set("players", others); v_set("heroes", n); v_set("was", was); v_set("most", n > was ? n : was);
+  if (n > was) { t[0] = 0; s_num(t, n, sizeof t); shared_write("most", "", t); }
+}
+/* `remember`: the player a line is about brought this one here, said once and for
+ * all. `recall`: the lines are about that player now. `forget`: nobody. Kept
+ * under `i.NAME`, so that beginning again does not ask or thank twice. */
+static void patron(int which) {
+  char t[40];
+  static card c;
+  int has = shared_read("i.", g_name, t, sizeof t);
+  if (which == 0) { if (!has && g_tc.name[0] && !s_eq(g_tc.name, g_name)) { shared_write("i.", g_name, g_tc.name); v_set("got", 1); } else v_set("got", 0); }
+  else if (which == 2) shared_write("i.", g_name, "-");
+  else {
+    int ok = has && card_read(t, &c);
+    if (ok) target_set(&c);
+    v_set("got", ok); v_set("asked", has);
+  }
 }
 /* One more line under [key], the newest [keep] of them kept. */
 static void ring_add(const char *key, const char *line, int keep) {
@@ -1242,7 +1485,7 @@ static void inbox_run(void) {
   if (g_relic >= 0) relic_check(card_read(g_name, &me) ? g_now - card_get(&me, "seen") : 0);
   key2(k, sizeof k, "m.", g_name);
   int n = g_get(k, mail, sizeof mail - 1);
-  if (n <= 0) return;
+  if (n <= 0) { hall_check(); return; }
   mail[n] = 0;
   g_put(k, "");
   for (char *p = mail; *p;) {
@@ -1254,6 +1497,7 @@ static void inbox_run(void) {
     p = was ? e + 1 : e;
   }
   say("");
+  hall_check();
 }
 
 enum { X_OK, X_STOP, X_GO, X_END };
@@ -1392,6 +1636,9 @@ static int thing_word(const char **s) {
         s_cat(t, " ", sizeof t); s_cat(t, g_name, sizeof t);
         s_cat(t, " ", sizeof t); s_cat(t, g_bl[ti].id, sizeof t);
         shared_write("c.", o.id, t);
+        static card c;
+        target_flush();
+        if (!o.yard && card_read(o.who, &c)) target_set(&c); else g_tc.name[0] = 0;
       } else for (int i = 0; i < SALES; i++) if (s_eq(g_sale[i], o.id)) g_sale[i][0] = 0;
     }
     thing_got(ti, -1);
@@ -1400,7 +1647,11 @@ static int thing_word(const char **s) {
     /* The relic a choice was about, if it can still be had. */
     ti = g_it >= 0 && is_relic(g_it) && g_relic < 0 && g_put && relic_open(g_it) ? g_it : -1;
     if (ti >= 0) {
-      char k[60];
+      char k[60], who[40];
+      static card c;
+      target_flush();
+      g_tc.name[0] = 0;
+      if (relic_holder(ti, who, sizeof who) && card_read(who, &c)) target_set(&c);
       key2(k, sizeof k, "w.", g_bl[ti].id);
       g_put(k, g_name);
       g_relic = ti;
@@ -1462,6 +1713,16 @@ static int exec(const char *s) {
       key2(k, sizeof k, "m.", g_tc.name);
       ring_add(k, t, 30);
       return X_OK;
+    }
+    /* `letter text`: a private message to that player, in the name of this one. */
+    if (word(s, "letter")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 6)); auto_letter(t, 0); return X_OK; }
+    int who = word(s, "remember") ? 0 : word(s, "recall") ? 1 : word(s, "forget") ? 2 : word(s, "count") ? 3 : -1;
+    if (who >= 0) {
+      if (who == 3) heroes_count(); else patron(who);
+      while (*s && *s != ';') s++;
+      if (!*s) return X_OK;
+      s++;
+      continue;
     }
     /* `frame`, `pause 2.5`, `pause 2.5 again`: a terminal takes its time
      * (story_pauser). A screen has its own ways to move. */
@@ -1605,7 +1866,7 @@ int story_load(const char *text) {
     if (*v) { *v = 0; id = skip(v + 1); }
     char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
               : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D'
-              : s_eq(l, "Thing") ? 'T' : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : s_eq(l, "Screen") ? 'V' : '?';
+              : s_eq(l, "Thing") ? 'T' : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : s_eq(l, "Screen") ? 'V' : s_eq(l, "Hall") ? 'H' : '?';
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
@@ -1635,7 +1896,7 @@ int story_load(const char *text) {
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
                s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : 0;
         if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
@@ -1653,7 +1914,7 @@ int story_load(const char *text) {
       if (mode == 6 && c.kind != 'S') return fail(i, "an ask line leads to a scene: ", l);
       if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
       if (mode == 5 && c.kind != 'O') return fail(i, "an attack line leads to an opponent: ", l);
-      if (mode == 10 && c.kind != 'S') return fail(i, "a write line leads to a scene: ", l);
+      if ((mode == 10 || mode == 15) && c.kind != 'S') return fail(i, "a write line leads to a scene: ", l);
       if (c.kind == 'F') {
         int any = 0;
         for (int k = 0; k < g_nb; k++) {
@@ -1814,12 +2075,13 @@ static void scene(int si, int act) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
                s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
         else if (s_pre(l + 3, "Relics")) relics_show();
+        else if (s_pre(l + 3, "Hall:")) hall_show(skip(l + 8));
         else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view) g_mail(); }
         else if (mode == 5 || mode == 10 || mode == 14) roster_load();
         continue;
@@ -1882,6 +2144,10 @@ static void scene(int si, int act) {
           g_ch[g_nch++] = l;
         }
         thing_is(it, itat);
+      } else if (mode == 15 && g_mail && !g_view && parse_choice(l, &c)) {
+        /* One choice for the player who wrote last. */
+        int k = answer_who();
+        if (k >= 0 && g_nch < CH_MAX) { g_thing[g_nch] = -3; g_who[g_nch] = k; g_ch[g_nch++] = l; }
       } else if ((mode == 14 || (mode == 10 && g_mail && !g_view)) && parse_choice(l, &c)) {
         /* One choice for each other player, who was here last first. */
         char done[ROSTER_MAX] = {0};
@@ -2294,7 +2560,19 @@ static int choose_plain(const choice *cp);
 void story_letters(story_mail show) { g_mail = show; }
 const char *story_writing(void) { return g_fight < 0 && !g_over ? g_to : ""; }
 const char *story_named(const char *name) { return named(name); }
-void story_written(void) { g_to[0] = 0; }
+void story_poster(story_post post) { g_post = post; }
+void story_written(int sent) {
+  if (sent && g_to[0] && g_put) {
+    char k[40], t[LINE_MAX];
+    answer_note(g_to);
+    s_cpy(t, "say|cyan ", sizeof t);
+    s_cat(t, named(g_name), sizeof t); s_cat(t, " ", sizeof t);
+    s_cat(t, story_tr("story.wrote", "wrote you a private letter. Read it in the post office."), sizeof t);
+    key2(k, sizeof k, "m.", g_to);
+    ring_add(k, t, 30);
+  }
+  g_to[0] = 0;
+}
 long long story_score(void) {
   int bi = my_block();
   const char *f = bi >= 0 ? prop(bi, "Score") : 0;
@@ -2365,6 +2643,7 @@ int story_choose(int n) {
     if (c.kind == 'S') {
       /* A choice of `## Write:`: the line to them is waited for in that scene. */
       if (c.doo[0]) exec(c.doo);
+      if (g_thing[n - 1] == -3) shared_write("a.", g_name, "");
       if (g_thing[n - 1] != -2) s_cpy(g_to, g_tc.name, sizeof g_to);
       scene(b_find('S', c.id), 1);
       return 1;
