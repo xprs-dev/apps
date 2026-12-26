@@ -60,7 +60,7 @@
 > The richest guests of the track. Everybody begins the day with 100 coins and ten bets.
 ## Players:
 ## Choice:
-- [Back to the track](#scene-rail)
+-< [Back to the track](#scene-rail)
 
 # Scene: bet
 ## Do:

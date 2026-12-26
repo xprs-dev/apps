@@ -6,6 +6,7 @@
 # Name: Dragon
 # Short: Fight monsters, get stronger every day and kill the dragon.
 # Start: start
+# Home: square
 
 # Player
 - Level: 1
@@ -151,7 +152,7 @@
 > The guard writes it down. "Good friends are worth more than gold," he says, and opens the gate.
 
 ## Choice:
-- [Go into the town](#scene-square)
+-< [Go into the town](#scene-square)
 
 # Scene: square
 ## Do:
@@ -179,6 +180,11 @@
 - [The armour shop. Get hurt less](#scene-armour)
 - [Old Ben. Win against a teacher and reach the next level](#scene-yard)
 - [The tavern. Lucia, music, rat races and a safe bed](#scene-inn)
+
+## Answer:
+- [Answer the letter from {T.Name}](#scene-post-one)
+
+## Choice:
 - [Your bag. {things} of 8 things in it](#scene-bag)
 - [The news board. News, best players and a job for today](#scene-board)
 - [The market. Buy and sell between players](#scene-market) if shared
@@ -189,9 +195,6 @@
 - [The Hall of Heroes. The best of all players](#scene-hall) if shared
 - [The old gate. It opens when enough players come](#scene-gate) if shared
 - [The mountain. Fight the dragon](#scene-peak) if Level >= 12
-
-## Answer:
-- [Answer the letter from {T.Name}](#scene-post-one)
 
 # Scene: darkwood
 ## View:
@@ -205,7 +208,7 @@
 ## Choice:
 - [Look for a fight](#scene-hunt) if Fights > 0 do Fights -= 1
 - [Drink a healing potion ({Potions} left)](#scene-darkwood) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: hunt
 ## Random:
@@ -255,14 +258,14 @@
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Look for the next fight ({Fights} left)](#scene-hunt) if Fights > 0 do Fights -= 1
 - [Drink a healing potion ({Potions} left)](#scene-wood-rest) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
-- [Go back to town with your gold](#scene-square)
+-< [Go back to town with your gold](#scene-square)
 
 # Scene: wood-rest
 > The potion tastes bad, but it helps. Health {Health} of {MaxHealth}.
 
 ## Choice:
 - [Look for the next fight ({Fights} left)](#scene-hunt) if Fights > 0 do Fights -= 1
-- [Go back to town with your gold](#scene-square)
+-< [Go back to town with your gold](#scene-square)
 
 # Scene: slain
 ## Do:
@@ -282,7 +285,7 @@
 > You cannot fight again today. Tomorrow you will be back on your feet.
 
 ## Choice:
-- [Stand up slowly](#scene-square)
+-< [Stand up slowly](#scene-square)
 
 # Scene: dog
 ## Do:
@@ -293,14 +296,14 @@
 
 ## Choice:
 - [Share your food and take the dog with you](#scene-dog-yes) do Dog = 1
-- [Walk on](#scene-darkwood)
+-< [Walk on](#scene-darkwood)
 
 # Scene: dog-yes
 > The dog eats everything in three seconds. Then it walks beside you as if it had always been there.
 >+ You have a dog! Sometimes it bites your enemies in a fight.
 
 ## Choice:
-- [Go on together](#scene-darkwood)
+-< [Go on together](#scene-darkwood)
 
 # Scene: map
 ## Do:
@@ -311,7 +314,7 @@
 >+ You have {Map} of 4 pieces. With all 4 you can find the treasure.
 
 ## Choice:
-- [Keep it and go on](#scene-darkwood)
+-< [Keep it and go on](#scene-darkwood)
 
 # Scene: treasure
 ## Do:
@@ -340,7 +343,7 @@
 >+ You have a flower. Somebody in the tavern may like it.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: beggar
 ## Do:
@@ -351,14 +354,14 @@
 
 ## Choice:
 - [Give him {10 * Level} gold](#scene-beggar-thanks) if Gold >= 10 * Level do Gold -= 10 * Level; Luck += 1
-- [Walk on](#scene-darkwood)
+-< [Walk on](#scene-darkwood)
 
 # Scene: beggar-thanks
 > "Thank you. Good luck will find you," he says. You look back after a few steps. There is nobody there.
 >+ Luck +1. With more luck you hit harder and run away more easily.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: cache
 ## Do:
@@ -369,7 +372,7 @@
 >+ You find {found} gold.
 
 ## Choice:
-- [Take it and go on](#scene-darkwood)
+-< [Take it and go on](#scene-darkwood)
 
 # Scene: pond
 ## Do:
@@ -381,7 +384,7 @@
 >+ You have full health, and you can fight one more time today.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: snare
 ## Do:
@@ -392,7 +395,7 @@
 >- You lose {hurt} health.
 
 ## Choice:
-- [Climb out and go on](#scene-darkwood)
+-< [Climb out and go on](#scene-darkwood)
 
 # Scene: pedlar
 ## Do:
@@ -404,13 +407,13 @@
 ## Choice:
 - [Buy a healing potion ({18 * Level} gold)](#scene-pedlar-deal) if Potions < 5 and Gold >= 18 * Level do Gold -= 18 * Level; Potions += 1
 - [Buy something for good luck ({60 * Level} gold)](#scene-pedlar-deal) if Gold >= 60 * Level do Gold -= 60 * Level; Luck += 1
-- [Walk on](#scene-darkwood)
+-< [Walk on](#scene-darkwood)
 
 # Scene: pedlar-deal
 > "Thank you, my friend!" He takes your money and is gone, very fast.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: idol
 ## Do:
@@ -420,7 +423,7 @@
 ## Choice:
 - [Give it {20 * Level} gold](#scene-idol-gift) if Gold >= 20 * Level do Gold -= 20 * Level
 - [Take the coins. Nobody is looking](#scene-idol-theft)
-- [Walk on](#scene-darkwood)
+-< [Walk on](#scene-darkwood)
 
 # Scene: idol-gift
 ## Do:
@@ -430,7 +433,7 @@
 - if r == 3: say Nothing happens. A bird is laughing at you.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: idol-theft
 ## Do:
@@ -440,7 +443,7 @@
 >- Luck -2.
 
 ## Choice:
-- [Go on, fast](#scene-darkwood)
+-< [Go on, fast](#scene-darkwood)
 
 # Scene: traveller
 ## Do:
@@ -460,7 +463,7 @@
 - if Helped == 3: Defense += 2; say+ She makes armour. She repairs the weak place in yours. Defense +2, for always.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: rider
 ## Do:
@@ -469,7 +472,7 @@
 
 ## Choice:
 - [Fight him for {100 * Level} gold](#fight-rival) if Gold >= 100 * Level do Gold -= 100 * Level -> win:#scene-rider-won; lose:#scene-rider-lost; flee:#scene-rider-lost
-- [Say no and walk on](#scene-darkwood)
+-< [Say no and walk on](#scene-darkwood)
 
 # Scene: rider-won
 ## Do:
@@ -482,7 +485,7 @@
 
 ## Choice:
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: rider-lost
 ## Do:
@@ -491,7 +494,7 @@
 > He helps you up. "We will meet again," he says.
 
 ## Choice:
-- [Go on](#scene-darkwood)
+-< [Go on](#scene-darkwood)
 
 # Scene: tale-caravan
 ## Do:
@@ -517,7 +520,7 @@
 > Beside it lies a piece of red cloth. It comes from the coat of a monk.
 
 ## Choice:
-- [Go back to the path](#scene-darkwood)
+-< [Go back to the path](#scene-darkwood)
 
 # Scene: tale-caravan-tracks
 ## Do:
@@ -529,7 +532,7 @@
 >+ You know more about the dragon now. Luck +1.
 
 ## Choice:
-- [Go back to the path](#scene-darkwood)
+-< [Go back to the path](#scene-darkwood)
 
 # Scene: tale-boy
 ## Do:
@@ -557,7 +560,7 @@
 >+ Defense +3, for always. You know more about the dragon now.
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: tale-shrine
 ## Do:
@@ -579,7 +582,7 @@
 >+ Now you know: guard when its chest shines!
 
 ## Choice:
-- [Go back to the path](#scene-darkwood)
+-< [Go back to the path](#scene-darkwood)
 
 # Scene: tale-shrine-won
 ## Do:
@@ -593,7 +596,7 @@
 >+ You have a bottle of ice water. Throw it at the dragon! And guard when its chest shines.
 
 ## Choice:
-- [Go back to the path](#scene-darkwood)
+-< [Go back to the path](#scene-darkwood)
 
 # Scene: tale-grave
 ## Do:
@@ -619,7 +622,7 @@
 >+ Attack +15 and luck +2, for always.
 
 ## Choice:
-- [Say thank you and go](#scene-darkwood)
+-< [Say thank you and go](#scene-darkwood)
 
 # Scene: tale-grave-wrong
 ## Do:
@@ -628,7 +631,7 @@
 >+ Now you know what to do.
 
 ## Choice:
-- [Say thank you and go](#scene-darkwood)
+-< [Say thank you and go](#scene-darkwood)
 
 # Scene: mine
 ## View:
@@ -639,7 +642,7 @@
 ## Choice:
 - [Take a lamp and go down (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
 - [Drink a healing potion ({Potions} left)](#scene-mine) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: mine-won
 ## Do:
@@ -660,7 +663,7 @@
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Go deeper (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
 - [Go up again](#scene-mine)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: yard
 ## View:
@@ -676,7 +679,7 @@
 
 ## Choice:
 - [Fight the teacher](#fight-master) if Level < 12 and Experience >= Need and Tried == 0 do Tried = 1 -> win:#scene-raised; lose:#scene-humbled; flee:#scene-yard
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: raised
 ## Do:
@@ -715,7 +718,7 @@
 - if Level == 12: say+ "There is nobody left who can teach you," says Old Ben. "Go up the mountain. Kill the dragon."
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: humbled
 ## Do:
@@ -723,7 +726,7 @@
 > You lie on the ground and look at the sky. "Not bad," says Old Ben. "Buy something better in the shops and try again tomorrow."
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: weapons
 ## View:
@@ -741,7 +744,7 @@
 - [Big spear: attack +100 (30000 gold)](#item-halberd)
 - [Fire sword: attack +130 (60000 gold)](#item-flamberge)
 - [Make my weapon sharper: attack +3, for always ({400 * Level * (Honed + 1)} gold)](#scene-weapons) if Level >= 3 and Honed < Level and Gold >= 400 * Level * (Honed + 1) do Gold -= 400 * Level * (Honed + 1); Honed += 1; Attack += 3
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: armour
 ## View:
@@ -759,7 +762,7 @@
 - [Dragon armour: defense +35 (30000 gold)](#item-wyrmscale)
 - [Magic armour: defense +44 (60000 gold)](#item-runeplate)
 - [Make my armour fit better: defense +2, for always ({400 * Level * (Fitted + 1)} gold)](#scene-armour) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: bag
 ## View:
@@ -776,7 +779,7 @@
 - [{I.Name}. {I.Gives}](#scene-bag-look)
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: bag-look
 ## View:
@@ -788,9 +791,9 @@
 - if Level < I.Level: say- It does nothing yet. It works from level {I.Level}.
 
 ## Choice:
-- [Look at the other things](#scene-bag)
+-< [Look at the other things](#scene-bag)
 - [Throw it away, for always](#scene-bag-gone)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: bag-gone
 ## Do:
@@ -799,8 +802,8 @@
 - if not got: say There is nothing to throw away.
 
 ## Choice:
-- [Look at the other things](#scene-bag)
-- [Go back to town](#scene-square)
+-< [Look at the other things](#scene-bag)
+-< [Go back to town](#scene-square)
 
 # Scene: bagfull
 ## Do:
@@ -825,7 +828,7 @@
 - [Heal me completely ({(MaxHealth - Health) * Level} gold)](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold >= (MaxHealth - Health) * Level do Heals -= 1; Gold -= (MaxHealth - Health) * Level; Health = MaxHealth
 - [Heal me for all my gold](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold < (MaxHealth - Health) * Level and Gold >= Level do Heals -= 1; heal = Gold / Level; Health += heal; Gold -= heal * Level
 - [Buy a healing potion ({30 * Level} gold)](#scene-healer) if Potions < 5 and Gold >= 30 * Level do Gold -= 30 * Level; Potions += 1
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: bank
 ## View:
@@ -840,7 +843,7 @@
 - [Take some gold out](#scene-bank-out) if Bank > 1
 - [Take all my gold out ({Bank} gold)](#scene-bank) if Bank > 0 do Gold += Bank; Bank = 0
 - [Send gold to another player](#scene-send) if shared and Level >= 3 and Gold > 0
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: bank-in
 ## View:
@@ -865,7 +868,7 @@
 - [{T.Name}, level {T.Level}](#scene-send-sum) if T.Level >= 1
 
 ## Choice:
-- [Go back](#scene-bank)
+-< [Go back](#scene-bank)
 
 # Scene: send-sum
 ## Do:
@@ -890,7 +893,7 @@
 
 ## Choice:
 - [Leave a letter with it](#scene-post-one) if T.Level > 0 do write
-- [Go back to the bank](#scene-bank)
+-< [Go back to the bank](#scene-bank)
 
 # Scene: bank-did
 ## Do:
@@ -918,7 +921,7 @@
 - [Sit down and talk with other players](#scene-table) if shared
 - [Buy somebody a drink and ask for advice (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Sleep here. Nobody can rob you, and you get 3 more fights tomorrow ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and not Married and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: chest-rent
 > A long room under the roof, with thirty chests and one very old woman who has the keys. "{10 * Level * Level} gold a day," she says. "I take it from your bank account every day, so you do not have to think of it. The price grows with your level."
@@ -927,7 +930,7 @@
 
 ## Choice:
 - [Take the chest. The first day costs {10 * Level * Level} gold](#scene-chest) if Gold >= 10 * Level * Level do Gold -= 10 * Level * Level; Chest = 1; Owe = 0; Ahead = 0
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: chest
 ## View:
@@ -950,14 +953,14 @@
 
 ## Choice:
 - [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: inn-room
 > You get the key of a small, clean room. The door has a good lock.
 >+ Nobody can rob you tonight. Tomorrow you can fight 3 more times.
 
 ## Choice:
-- [Good](#scene-inn)
+-< [Good](#scene-inn)
 
 # Scene: bard
 ## Do:
@@ -967,7 +970,7 @@
 - if r == 3: Luck += 1; say+ It is a funny song about a lucky man. Everybody sings, you too. Luck +1.
 
 ## Choice:
-- [Clap your hands](#scene-inn)
+-< [Clap your hands](#scene-inn)
 
 # Scene: dice
 ## Do:
@@ -986,7 +989,7 @@
 
 ## Choice:
 - [Play again for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: arm
 ## Do:
@@ -998,7 +1001,7 @@
 - if mine <= his: Gold -= stake; say- He pushes your hand down, slowly, and says sorry. You lose {stake} gold.
 
 ## Choice:
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: flirt
 ## View:
@@ -1020,7 +1023,7 @@
 - ["Are you all right? You can tell me."](#scene-answer) do Say = 3; Flirted = 1
 - ["One game of cards. The winner may ask a question."](#scene-answer) do Say = 4; Flirted = 1
 - [Give {Love: her|him} a flower ({Flowers} left)](#scene-answer) if Flowers > 0 do Flowers -= 1; Say = 5; Flirted = 1
-- [Just say hello and go back](#scene-inn)
+-< [Just say hello and go back](#scene-inn)
 
 # Scene: answer
 ## Do:
@@ -1049,7 +1052,7 @@
 - say You learn from it: charm {Charm}. Tomorrow, look first at what {Love: she|he} is doing, and then decide.
 
 ## Choice:
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: hearts
 ## Do:
@@ -1076,7 +1079,7 @@
 > "Good, {Name}. Then the second one is free." So {Love: she|he} already knows your name.
 
 ## Choice:
-- [Say good night](#scene-inn)
+-< [Say good night](#scene-inn)
 
 # Scene: love2
 > It is late, and the tavern is almost empty.
@@ -1101,7 +1104,7 @@
 - say+ You feel wonderful. Full health.
 
 ## Choice:
-- [Stay a little longer](#scene-inn)
+-< [Stay a little longer](#scene-inn)
 
 # Scene: love4
 ## View:
@@ -1127,7 +1130,7 @@
 - Charm += 2
 
 ## Choice:
-- [Keep the hat](#scene-inn)
+-< [Keep the hat](#scene-inn)
 
 # Scene: love4-paid
 ## Do:
@@ -1136,7 +1139,7 @@
 >+ Luck +1.
 
 ## Choice:
-- [Say good night](#scene-inn)
+-< [Say good night](#scene-inn)
 
 # Scene: love4-lost
 ## Do:
@@ -1145,13 +1148,13 @@
 > You wake up under a table. "He is gone. I hit him with a pan," says {Love: Lucia|Daniel}. "But he will come back. And you were very brave." {Love: She|He} holds something cold on your eye.
 
 ## Choice:
-- ["Next time I will win."](#scene-inn)
+-< ["Next time I will win."](#scene-inn)
 
 # Scene: love4-away
 > You look into your glass. When you look up again, the man is gone, and {Love: Lucia|Daniel} does not smile at you any more. It will take some time.
 
 ## Choice:
-- [Go](#scene-inn)
+-< [Go](#scene-inn)
 
 # Scene: love5
 ## View:
@@ -1166,7 +1169,7 @@
 >+ Luck +3 and full health. Tomorrow the whole town will know.
 
 ## Choice:
-- [Forget the rain](#scene-inn)
+-< [Forget the rain](#scene-inn)
 
 # Scene: love6
 ## View:
@@ -1195,7 +1198,7 @@
 >+ Your half is {won} gold! Take it to the bank. Really.
 
 ## Choice:
-- [Ride home together](#scene-square)
+-< [Ride home together](#scene-square)
 
 # Scene: job-bad
 ## Do:
@@ -1206,7 +1209,7 @@
 > "That was the worst job of my life," {Love: she|he} says. "And the best evening."
 
 ## Choice:
-- [Walk home, slowly](#scene-square)
+-< [Walk home, slowly](#scene-square)
 
 # Scene: job-no
 ## Do:
@@ -1215,7 +1218,7 @@
 >+ It is a good feeling to be sure of somebody. Defense +2, for always.
 
 ## Choice:
-- [Watch the fire together](#scene-inn)
+-< [Watch the fire together](#scene-inn)
 
 # Scene: love7
 ## Do:
@@ -1229,7 +1232,7 @@
 >+ Once a day you can call {Love: Lucia|Daniel} in a fight.
 
 ## Choice:
-- ["Then come."](#scene-inn)
+-< ["Then come."](#scene-inn)
 
 # Scene: love8
 > You sit on the roof again. The moon is there, the town is there, and {Love: Lucia|Daniel} is counting boats that are not there.
@@ -1259,7 +1262,7 @@
 >+ You have a home now. You always sleep in a safe bed, for free.
 
 ## Choice:
-- [Dance](#scene-inn)
+-< [Dance](#scene-inn)
 
 # Scene: evening
 ## Do:
@@ -1274,7 +1277,7 @@
 - say+ Full health, and you can fight 2 more times today.
 
 ## Choice:
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: ratpick
 ## View:
@@ -1290,7 +1293,7 @@
 - [Duchess. Pays 5 times](#scene-ratbet) if Gold > 0 do Pick = 3
 - [Pickle. Pays 6 times](#scene-ratbet) if Gold > 0 do Pick = 4
 - [Old Tom, half asleep. Pays 8 times](#scene-ratbet) if Gold > 0 do Pick = 5
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: ratbet
 ## Do:
@@ -1379,7 +1382,7 @@
 - Bet = 0
 ## Choice:
 - [Next race ({Races} left today)](#scene-ratpick) if Races > 0 and Gold > 0
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: wonders
 >|pink THE FIVE WONDERS OF THE MOUNTAIN
@@ -1389,7 +1392,7 @@
 
 ## Choice:
 - [Write to a player](#scene-post) if shared
-- [Back to the news board](#scene-board)
+-< [Back to the news board](#scene-board)
 
 # Scene: roll
 >|yellow THE BEST PLAYERS
@@ -1397,8 +1400,8 @@
 ## Players:
 
 ## Choice:
-- [Back to the news board](#scene-board)
-- [Go back to town](#scene-square)
+-< [Back to the news board](#scene-board)
+-< [Go back to town](#scene-square)
 
 # Scene: table
 >|cyan THE LONG TABLE
@@ -1410,7 +1413,7 @@
 
 ## Choice:
 - [Listen again](#scene-table)
-- [Go back to the bar](#scene-inn)
+-< [Go back to the bar](#scene-inn)
 
 # Scene: market
 >|yellow THE MARKET
@@ -1423,7 +1426,7 @@
 - [Sell something from my chest](#scene-market-sell) if Chest and Owe == 0 and Level >= 3
 - [My offers ({selling} of 5)](#scene-market-mine) if selling > 0
 - [Look again](#scene-market)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: market-look
 >|yellow {I.Name}
@@ -1432,8 +1435,8 @@
 
 ## Choice:
 - [Buy it for {O.Price} gold](#scene-market-bought) if Gold >= O.Price
-- [Go back to the market](#scene-market)
-- [Go back to town](#scene-square)
+-< [Go back to the market](#scene-market)
+-< [Go back to town](#scene-square)
 
 # Scene: market-bought
 ## Do:
@@ -1444,8 +1447,8 @@
 - if not got: say- That did not work. Somebody was faster, or you have no room for it. For swords and armour you need a chest in the tavern.
 
 ## Choice:
-- [Go back to the market](#scene-market)
-- [Go back to town](#scene-square)
+-< [Go back to the market](#scene-market)
+-< [Go back to town](#scene-square)
 
 # Scene: market-sell
 > Only what is in your chest can be sold. You have {selling} of 5 offers in the market.
@@ -1454,7 +1457,7 @@
 - [{I.Name}. {I.Gives}. Worth {I.Price} gold](#scene-market-one)
 
 ## Choice:
-- [Go back to the market](#scene-market)
+-< [Go back to the market](#scene-market)
 
 # Scene: market-one
 >|yellow {I.Name}
@@ -1463,7 +1466,7 @@
 ## Choice:
 - [Offer it in the market, at my own price](#scene-market-price) if selling < 5
 - [Sell it to the trader at once for {I.Price / 4} gold](#scene-market-scrap)
-- [Go back](#scene-market-sell)
+-< [Go back](#scene-market-sell)
 
 # Scene: market-price
 ## Ask: Want 0 to I.Price * 4
@@ -1481,8 +1484,8 @@
 
 ## Choice:
 - [Sell something else](#scene-market-sell) if selling < 5
-- [Go back to the market](#scene-market)
-- [Go back to town](#scene-square)
+-< [Go back to the market](#scene-market)
+-< [Go back to town](#scene-square)
 
 # Scene: market-scrap
 ## Do:
@@ -1491,7 +1494,7 @@
 
 ## Choice:
 - [Sell something else](#scene-market-sell)
-- [Go back to the market](#scene-market)
+-< [Go back to the market](#scene-market)
 
 # Scene: market-mine
 > Your offers. Choose one to take it back into your chest.
@@ -1500,7 +1503,7 @@
 - [Take back: {I.Name}, {O.Price} gold](#scene-market-back)
 
 ## Choice:
-- [Go back to the market](#scene-market)
+-< [Go back to the market](#scene-market)
 
 # Scene: market-back
 ## Do:
@@ -1510,8 +1513,8 @@
 
 ## Choice:
 - [My other offers](#scene-market-mine) if selling > 0
-- [Go back to the market](#scene-market)
-- [Go back to town](#scene-square)
+-< [Go back to the market](#scene-market)
+-< [Go back to town](#scene-square)
 
 # Scene: post
 >|cyan THE POST OFFICE
@@ -1533,14 +1536,14 @@
 - [Look for new letters](#scene-post)
 - [Stop the letters of the game to me](#scene-post) if Quiet == 0 do Quiet = 1
 - [Send me the letters of the game again](#scene-post) if Quiet do Quiet = 0
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: post-one
 > The man with the ink on his nose gives you paper and a pen.
 
 ## Choice:
-- [Go to the post office](#scene-post)
-- [Go back to town](#scene-square)
+-< [Go to the post office](#scene-post)
+-< [Go back to town](#scene-square)
 
 # Scene: fields
 ## View:
@@ -1554,7 +1557,7 @@
 
 ## Choice:
 - [Look again](#scene-fields) if shared
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: raid-won
 ## Do:
@@ -1582,7 +1585,7 @@
 ## Choice:
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Leave a letter for {T.Name}](#scene-post-one) if shared do write
-- [Go back to town, quietly](#scene-square)
+-< [Go back to town, quietly](#scene-square)
 
 # Scene: raid-lost
 ## Do:
@@ -1602,7 +1605,7 @@
 > You cannot fight again today.
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: raid-fled
 ## Do:
@@ -1611,7 +1614,7 @@
 > You run. Behind you, {T.Name} is already asleep again.
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: rumour
 ## Do:
@@ -1630,7 +1633,7 @@
 - if r == 11: say "You want to talk to somebody at the bar? First look at what they are doing. Then say something."
 
 ## Choice:
-- [Say thank you](#scene-inn)
+-< [Say thank you](#scene-inn)
 
 # Scene: board
 ## View:
@@ -1653,7 +1656,7 @@
 - [The five wonders of the mountain, and who has them](#scene-wonders)
 - [See all players](#scene-roll) if shared
 - [The Hall of Heroes](#scene-hall) if shared
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: hall
 >|yellow THE HALL OF HEROES
@@ -1670,7 +1673,7 @@
 - [Most days in town](#scene-hall-days)
 - [Best thief](#scene-hall-thief)
 - [Most players brought to town](#scene-hall-friends)
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: hall-points
 >|yellow MOST POINTS
@@ -1678,7 +1681,7 @@
 ## Hall: points
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: hall-fights
@@ -1687,7 +1690,7 @@
 ## Hall: fights
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: hall-gold
@@ -1698,7 +1701,7 @@
 > All gold that you ever got counts, also what you spent or lost. Gifts of other players do not count.
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: hall-days
@@ -1707,7 +1710,7 @@
 ## Hall: days
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: hall-thief
@@ -1716,7 +1719,7 @@
 ## Hall: thief
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: hall-friends
@@ -1727,7 +1730,7 @@
 > Tell your friends to type ssh xprs.chat and to say your name to the guard. When one of them reaches level 3, you get a gem and gold.
 
 ## Choice:
-- [The other walls](#scene-hall)
+-< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
 
 # Scene: gate
@@ -1748,7 +1751,7 @@
 > A player counts after three fights won. Bring your friends: they type ssh xprs.chat and choose Dragon.
 
 ## Choice:
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: hermit
 ## View:
@@ -1761,7 +1764,7 @@
 - [One gem for defense +1](#scene-hermit) if Gems >= 1 do Gems -= 1; Defense += 1
 - [One gem for health +6](#scene-hermit) if Gems >= 1 do Gems -= 1; MaxHealth += 6; Health += 6
 - [Three gems for luck +2](#scene-hermit) if Gems >= 3 do Gems -= 3; Luck += 2
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: peak
 ## View:
@@ -1778,7 +1781,7 @@
 
 ## Choice:
 - [Fight the dragon](#opponent-wyrm) -> win:#scene-victory; lose:#scene-slain; flee:#scene-square
-- [Go back to town](#scene-square)
+-< [Go back to town](#scene-square)
 
 # Scene: victory
 ## Do:

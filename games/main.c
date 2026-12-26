@@ -18,6 +18,7 @@
 static int g_cur = -1;      /* the story that is loaded, or none */
 static void letters_on(void);
 static int letter_auto(const char *to, const char *text);
+static int g_sure, g_left;  /* 0 was pressed once where it leaves; the game was left */
 static int g_term;          /* 1 in a terminal, 0 on a screen */
 
 const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
@@ -443,9 +444,9 @@ static const char *goodbye(void) {
   return bye;
 }
 static void next(void) {
-  char keys[16], label[160];
+  char keys[20], label[160];
   label[0] = 0;
-  if (g_cur < 0 || story_over()) return;
+  if (g_left || g_cur < 0 || story_over()) return;
   const char *bye = goodbye();
   if (story_writing()[0]) {
     cli__cat(label, sizeof label, wtr("cli.letter", "Your private letter to")); cli__cat(label, sizeof label, " ");
@@ -455,9 +456,10 @@ static void next(void) {
   }
   if (story_asking()) { cli_next_line(wtr("cli.number", "Number: "), "choose", bye); return; }
   if (!story_keys(keys, sizeof keys)) return;
-  cli__cat(keys, sizeof keys, story_talks() ? "slt" : "sl");
+  cli__cat(keys, sizeof keys, story_talks() ? "slt0q" : "sl0q");
   label[0] = 0;
-  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s stats, l look, t talk, 0 leave") : wtr("cli.keys", "s stats, l look, 0 leave"));
+  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s stats, l look, t talk") : wtr("cli.keys", "s stats, l look"));
+  cli__cat(label, sizeof label, story_has_back() ? wtr("cli.key_back", ", 0 back") : wtr("cli.key_leave", ", 0 leave"));
   cli__cat(label, sizeof label, " > ");
   out("");
   cli_next_key(keys, "choose", label, bye);
@@ -474,6 +476,14 @@ static void choose(const char *args) {
   if (args[0] != 's') letters_off();
   while (*args == ' ') args++;
   if (!open_game()) return;
+  if (*args == '0' || *args == 'q') {
+    story_day(today());
+    if (story_back()) keep();
+    else if (story_home() || g_sure) { out(goodbye()); g_left = 1; }
+    else { out(wtr("cli.sure", "Press 0 again to leave the game. Any other key goes on.")); g_sure = 1; }
+    return;
+  }
+  g_sure = 0;
   if (*args == 's') { out(""); story_stats(); return; }
   if (*args == 'l') { story_day(today()); story_look(); keep(); return; }
   if (*args == 't' && story_talks()) return;   /* run() asks for the words */
@@ -486,6 +496,8 @@ static void choose(const char *args) {
 
 static void run(const char *name, const char *args) {
   while (*args == ' ') args++;
+  g_left = 0;
+  if (!cli__eq(name, "choose")) g_sure = 0;
   story_clock((long long)hal_time_epoch());
   if (cli__eq(name, "choose") && args[0] == 't' && g_cur >= 0 && story_talks()) {
     cli_next_line(wtr("cli.words", "Your words: "), "say", goodbye());

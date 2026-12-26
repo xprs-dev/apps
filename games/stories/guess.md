@@ -51,6 +51,7 @@
 ## Players:
 ## Choice:
 - [Hide a number](#scene-hide)
+-< [Go back](#scene-door)
 
 # Scene: hide
 ## Do:

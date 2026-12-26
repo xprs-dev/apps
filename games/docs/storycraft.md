@@ -50,10 +50,15 @@ Each part begins with a line `# Kind: name`.
 The lines are read from top to bottom when the character enters.
 
 **One key for each choice.** In a terminal a choice is taken when its key is
-pressed, without Enter, and 0 leaves the game. A page shows nine choices at most.
-With more of them the keys 1 to 7 are a part of the list, 8 is always the last
-choice (write the way out last) and 9 shows the rest. Put what people need most
-at the top, and offer only what makes sense now (`if`).
+pressed, without Enter. A page shows nine choices at most: with more of them the keys 1
+to 8 are a part of the list and 9 shows the rest. Put what people need most at the top,
+and offer only what makes sense now (`if`).
+
+**0 goes back.** Write the way back out of a scene as `-< [Go back to town](#scene-town)`:
+it is a choice like the others, and the key 0 takes it. Give every shop, list and
+menu one. Where a scene has none, 0 leaves the game: at once in the scene that
+`# Home: town` names, and anywhere else (a fight, a moment that wants an answer) only when it is
+pressed twice.
 
 - `> text` is shown. Lines that follow each other are one paragraph, broken
   where the screen ends; an empty `>` begins the next one.

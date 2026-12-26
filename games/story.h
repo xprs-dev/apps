@@ -120,6 +120,12 @@ int story_choose(int n);
 /* The keys that choose something now in a terminal, "1" to "9" (nine choices
  * at most stand on a page, the last key shows the rest); returns how many. */
 int story_keys(char *out, unsigned cap);
+/* What 0 does in a terminal: back out of the scene by its choice written `-<`
+ * (0: it has none). Where there is none a game is left, and at `# Home: scene`
+ * without asking twice; a story without that line is at home everywhere. */
+int story_has_back(void);
+int story_back(void);
+int story_home(void);
 /* 1 where a line of the player's own can be said (story_write). */
 int story_talks(void);
 /* 1 where the scene waits for a number (`## Ask:`) and not for a choice. */

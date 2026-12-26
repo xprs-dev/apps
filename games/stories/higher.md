@@ -50,6 +50,7 @@
 ## Players:
 ## Choice:
 - [Deal the cards](#scene-deal)
+-< [Go back](#scene-door)
 
 # Scene: deal
 ## Do:

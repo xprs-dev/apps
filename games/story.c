@@ -37,7 +37,7 @@ static char *g_ln[LINES_MAX];
 static int g_nl;
 static block g_bl[BLOCKS_MAX];
 static int g_nb;
-static const char *g_title = "", *g_about = "", *g_start = "";
+static const char *g_title = "", *g_about = "", *g_start = "", *g_home = "";
 static char g_err[120];
 
 static var g_var[VARS_MAX], g_tmp[TMP_MAX], g_bv[BV_MAX];
@@ -178,6 +178,16 @@ static void say_folded(char *t, int in, int hued) {
     at = to;
     while (at < n && t[at] == ' ') at++;
   }
+}
+/* A row of a list: what does not fit goes on below it, a little to the right. */
+static void say_row(const char *line, int color) {
+  static char t[LINE_MAX];
+  s_cpy(t, line, sizeof t);
+  if (g_view) { say(t); return; }
+  if (!g_ink || !color) { say_folded(t, 4, 0); return; }
+  g_hl = 0;
+  for (const char *p = t; *p; p++) if (!more_of(*p)) hue(color);
+  say_folded(t, 4, 1);
 }
 /* A whole line in one colour. */
 static void say_in(const char *line, int color) {
@@ -956,7 +966,7 @@ static void relics_show(void) {
     s_cat(t, b_name(i), sizeof t);
     s_cat(t, ": ", sizeof t);
     s_cat(t, held ? named(who) : story_tr("story.relicfree", "waits on the mountain"), sizeof t);
-    if (g_view) show("row", t + 2); else say_in(t, held ? YELLOW : GREY);
+    if (g_view) show("row", t + 2); else say_row(t, held ? YELLOW : GREY);
   }
 }
 
@@ -1292,7 +1302,7 @@ static void hall_show(const char *id) {
       else { s_cat(t, b_name(bi), sizeof t); s_cat(t, ": ", sizeof t); }
       if (i < n) { s_cat(t, named(b[i].name), sizeof t); s_cat(t, ", ", sizeof t); s_num(t, b[i].v, sizeof t); }
       else s_cat(t, story_tr("story.nohero", "nobody yet"), sizeof t);
-      if (g_view) show(i < n && i == me ? "myrow" : "row", t + 2); else say_in(t, i < n && i == me ? YELLOW : 0);
+      if (g_view) show(i < n && i == me ? "myrow" : "row", t + 2); else say_row(t, i < n && i == me ? YELLOW : 0);
     }
     if (one < 0 || me == 0) continue;
     /* How far it is to the next place. */
@@ -1306,7 +1316,7 @@ static void hall_show(const char *id) {
     s_cat(t, story_tr("story.next", "To pass the next one you need"), sizeof t); s_cat(t, " ", sizeof t);
     s_num(t, b[next].v + 1 - v, sizeof t); s_cat(t, " ", sizeof t); s_cat(t, story_tr("story.tonext", "more:"), sizeof t);
     s_cat(t, " ", sizeof t); s_cat(t, named(b[next].name), sizeof t); s_cat(t, ".", sizeof t);
-    if (g_view) show("row", t + 2); else say_in(t, YELLOW);
+    if (g_view) show("row", t + 2); else say_row(t, YELLOW);
   }
 }
 
@@ -1425,7 +1435,7 @@ static void ring_show(const char *key, const char *lead, const char *none) {
     *e = 0;
     s_cpy(t, lead, sizeof t);
     s_cat(t, p, sizeof t);
-    say(t);
+    say_row(t, 0);
     p = was ? e + 1 : e;
   }
 }
@@ -1459,7 +1469,7 @@ static void players_show(void) {
     s_cpy(t, "  ", sizeof t);
     fmt(t + 2, sizeof t - 2, line);
     int me = s_eq(g_roster[best].name, g_name);
-    if (g_view) show(me ? "myrow" : "row", t + 2); else say_in(t, me ? YELLOW : 0);
+    if (g_view) show(me ? "myrow" : "row", t + 2); else say_row(t, me ? YELLOW : 0);
   }
   if (g_nroster && !shown) say(story_tr("story.noplace", "  Nobody is on the board yet."));
   if (!g_nroster) say(story_tr("story.nobody", "  Nobody else has come yet."));
@@ -1777,7 +1787,7 @@ static void cut(char *d, unsigned cap, const char *a, const char *b) {
 /* `[Label](#scene-x) if Gold > 5 do Gold -= 5 -> win:#scene-a; lose:#scene-b` */
 static int parse_choice(const char *l, choice *c) {
   l = skip(l);
-  if (*l == '-') l = skip(l + 1);
+  if (*l == '-') l = skip(l + 1 + (l[1] == '<'));       /* `-<` is the way back */
   if (*l != '[') return 0;
   const char *m = find(l, "](");
   if (!m) return 0;
@@ -1823,7 +1833,7 @@ static int fail(int line, const char *why, const char *what) {
 int story_load(const char *text) {
   unsigned n = 0;
   g_nl = g_nb = 0;
-  g_title = g_about = g_start = "";
+  g_title = g_about = g_start = g_home = "";
   g_err[0] = 0;
   g_scene = g_fight = g_from = -1;
   g_nvar = g_ntmp = g_nbv = g_over = g_nch = g_norestart = 0;
@@ -1860,6 +1870,7 @@ int story_load(const char *text) {
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
+    else if (s_eq(l, "Home")) g_home = id;
     else if (s_eq(l, "Restart")) g_norestart = word(id, "no");
     if (g_nb >= BLOCKS_MAX) return fail(i, "the script has too many parts", "");
     if (kind != '?' && kind != 'P' && kind != 'D' && b_find(kind, id) >= 0) return fail(i, "this name is used twice: ", id);
@@ -1924,16 +1935,14 @@ int story_load(const char *text) {
 /* ---- playing ---- */
 
 /* In a terminal one key is one choice. With more than nine of them the keys 1
- * to 7 are a part of the list, 8 is always the last one (the way out of most
- * places) and 9 shows the next part. */
-enum { PART = 7, KEY_LAST = 8, KEY_MORE = 9 };
-static int parts(void) { return g_view || g_nch <= 9 ? 1 : (g_nch - 1 + PART - 1) / PART; }
+ * to 8 are a part of the list and 9 shows the next part. */
+enum { PART = 8, KEY_MORE = 9 };
+static int parts(void) { return g_view || g_nch <= 9 ? 1 : (g_nch + PART - 1) / PART; }
 /* The choice behind [key], or -1. */
 static int choice_of(int key) {
   if (parts() == 1) return key >= 1 && key <= g_nch ? key - 1 : -1;
-  if (key == KEY_LAST) return g_nch - 1;
   int i = g_more * PART + key - 1;
-  return key >= 1 && key <= PART && i < g_nch - 1 ? i : -1;
+  return key >= 1 && key <= PART && i < g_nch ? i : -1;
 }
 int story_keys(char *out, unsigned cap) {
   int n = 0;
@@ -2602,8 +2611,8 @@ static int answer(long long n) {
   return choose_plain(&c);
 }
 
+static int choose_at(int n);
 int story_choose(int n) {
-  static choice c;
   g_to[0] = 0;
   g_turns++;
   if (story_asking()) { int ok = answer(n); target_flush(); return ok; }
@@ -2615,7 +2624,27 @@ int story_choose(int n) {
     return 1;
   }
   n = g_view ? (n < 1 || n > g_nch ? 0 : n) : choice_of(n) + 1;
-  if (n < 1) return 0;
+  return n < 1 ? 0 : choose_at(n);
+}
+
+/* The way back out of a scene: its choice written `-<`, or 0. */
+static int back_at(void) {
+  if (g_over || g_fight >= 0 || story_asking()) return 0;
+  for (int i = 0; i < g_nch; i++) if (g_ch[i][1] == '<') return i + 1;
+  return 0;
+}
+int story_has_back(void) { return back_at() > 0; }
+int story_back(void) {
+  int n = back_at();
+  g_to[0] = 0;
+  return n ? choose_at(n) : 0;
+}
+int story_home(void) {
+  return !g_home[0] || (g_fight < 0 && g_scene >= 0 && s_eq(g_bl[g_scene].id, g_home));
+}
+
+static int choose_at(int n) {
+  static choice c;
   g_more = 0;
   if (g_fight >= 0) { fight_round(g_act[n - 1]); bag_fit(); target_flush(); return 1; }
   if (!parse_choice(g_ch[n - 1], &c)) return 0;

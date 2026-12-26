@@ -553,6 +553,18 @@ int main(int argc, char **argv) {
     g_friend = 0; story_letters(0); story_poster(0); story_dropper(0); story_shared(0, 0); story_clock(0);
   }
 
+  /* 0 goes back, one step at a time, and no menu is a dead end. */
+  story_begin(); story_day(5); look(); CHECK(!story_has_back() && !story_home(), "a first question wants an answer"); pick(1);
+  CHECK(said("GREENHILL") && story_home() && !story_has_back(), "the town is where one leaves");
+  pick(find("The news board")); CHECK(story_has_back() && !story_home(), "a menu has a way back");
+  pick(find("See all players")); g_last[0] = 0; CHECK(story_back() && said("THE NEWS BOARD"), "one step");
+  pick(find("The Hall of Heroes")); pick(find("Most gold")); g_last[0] = 0; CHECK(story_back() && said("THE HALL OF HEROES"), "from a wall to the hall");
+  g_last[0] = 0; CHECK(story_back() && said("GREENHILL"), "and to the town");
+  CHECK(said("  7. ") && said("  8. ") && said("  9. More"), "the keys run through"); pick(find("The weapon shop")); g_last[0] = 0; CHECK(story_back() && said("GREENHILL"), "also from a long list");
+  pick(find("The forest"));
+  for (int i = 0; i < 40 && !find("Hit"); i++) pick(find("Look for") ? find("Look for") : 1);
+  CHECK(find("Hit") && !story_has_back() && !story_home(), "a fight is not left by one key");
+
   /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */
   for (int love = 1; love < 3; love++) {
     g_seed = 11;
@@ -786,16 +798,16 @@ int main(int argc, char **argv) {
     static const char many[] = "# Title: Many\n# Scene: a\n> Pick.\n## Choice:\n"
       "- [c1](#scene-a) do N = 1\n- [c2](#scene-a) do N = 2\n- [c3](#scene-a) do N = 3\n- [c4](#scene-a) do N = 4\n"
       "- [c5](#scene-a) do N = 5\n- [c6](#scene-a) do N = 6\n- [c7](#scene-a) do N = 7\n- [c8](#scene-a) do N = 8\n"
-      "- [c9](#scene-a) do N = 9\n- [c10](#scene-a) do N = 10\n- [out](#scene-a) do N = 99\n"
+      "- [c9](#scene-a) do N = 9\n- [c10](#scene-a) do N = 10\n-< [out](#scene-a) do N = 99\n"
       "# Stats:\n- N: 0\n";
     char k[16];
     story_load(many);
     story_begin(); look();
-    CHECK(story_keys(k, sizeof k) == 9 && find("c7") == 7 && strstr(g_last, "  8. out") && !strstr(g_last, "c8"), "eleven choices: seven, the way out and the rest");
-    CHECK(pick(9) && find("c8") == 1 && find("c10") == 3 && strstr(g_last, "  8. out") && story_keys(k, sizeof k) == 5 && !strcmp(k, "12389"), "9 shows the rest");
+    CHECK(story_keys(k, sizeof k) == 9 && find("c8") == 8 && !strstr(g_last, "c9"), "eleven choices: eight and the rest");
+    CHECK(pick(9) && find("c9") == 1 && find("out") == 3 && story_keys(k, sizeof k) == 4 && !strcmp(k, "1239"), "9 shows the rest");
     CHECK(!pick(4), "a key without a choice does nothing");
-    CHECK(pick(2) && story_value("N") == 9 && find("c1") == 1, "the rest can be chosen, and the next page begins at the start");
-    CHECK(pick(8) && story_value("N") == 99, "8 is the way out");
+    CHECK(pick(1) && story_value("N") == 9 && find("c1") == 1, "the rest can be chosen, and the next page begins at the start");
+    g_last[0] = 0; CHECK(story_has_back() && story_back() && story_value("N") == 99, "0 is the way out, also when it stands on the next page");
     CHECK(pick(9) && pick(9) && strstr(g_last, "  1. c1"), "9 again comes back to the first");
   }
 
