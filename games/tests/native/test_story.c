@@ -327,6 +327,69 @@ int main(int argc, char **argv) {
   g_at = -1;
   story_io(out, rnd, "X1TEST");
 
+  /* The five wonders: one of each, one for each, and back to the mountain. */
+  {
+    static char s1[16384], text[16384];
+    char *const wins[] = {"scene=hoard"};
+    (void)wins;
+    g_nall = 0;
+    story_shared(all_get, all_put);
+    for (int p = 0; p < 6; p++) {
+      char who[8]; snprintf(who, sizeof who, "X1WIN%c", 'A' + p);
+      story_io(out, rnd, who);
+      story_clock(1000000 + p * 60);
+      story_begin(); story_day(5); look(); pick(1);
+      story_save(s1, sizeof s1);
+      strcpy(text, s1); { char *a = strstr(text, "scene="), *b = strchr(a, '\n'); memmove(a + 11, b, strlen(b) + 1); memcpy(a, "scene=hoard", 11); }
+      CHECK(story_restore(text), "in the cave"); look();
+      if (p < 5) {
+        CHECK(find("Take ") == 1, "one can be taken");
+        pick(1);
+        CHECK(said("is yours. There is only one"), "taken");
+        CHECK(story_value("Candle") + story_value("Counts") + story_value("Tear") + story_value("Crown") + story_value("Hand") == 1, "one power");
+        story_save(s1, sizeof s1);
+        strcpy(text, s1); { char *a = strstr(text, "scene="), *b = strchr(a, '\n'); memmove(a + 11, b, strlen(b) + 1); memcpy(a, "scene=hoard", 11); }
+        story_restore(text); look();
+        CHECK(!find("Take ") && said("Nobody may have two"), "never a second one");
+        story_save(g_seat[0], sizeof g_seat[0]);
+        if (p == 0) strcpy(g_seat[1], g_seat[0]);
+      } else CHECK(!find("Take ") && said("X1WINA"), "all five have an owner, and one sees who");
+    }
+    /* A week later the one who has been away the longest may lose it. */
+    for (int p = 1; p < 5; p++) { char k[16], v[200]; snprintf(k, sizeof k, "p.X1WIN%c", 'A' + p); all_get(k, v, sizeof v); all_put(k, "seen=1604000;Level=1"); }
+    story_clock(1000000 + 7 * 86400 + 600); look();
+    CHECK(find("Take ") == 1 && find("Take ") + 1 == find("Go home"), "after a week one of them moves on");
+    pick(1);
+    CHECK(said("is yours"), "to the next one who killed the dragon");
+    story_save(s1, sizeof s1);
+    story_io(out, rnd, "X1WINA"); CHECK(story_restore(g_seat[1]), "the first one comes back"); look();
+    CHECK(said("has left you while you were away") && story_value("Candle") + story_value("Counts") + story_value("Tear") + story_value("Crown") + story_value("Hand") == 0, "and has it no longer");
+    /* A month without a sign: back on the mountain, whoever looks. */
+    story_io(out, rnd, "X1WINF"); story_restore(s1); story_save(s1, sizeof s1);
+    story_clock(1000000 + 45 * 86400);
+    story_io(out, rnd, "X1LOOK"); story_begin(); story_day(50); look(); pick(1);
+    pick(find("The news board")); pick(find("The five wonders"));
+    { int free_ = 0; for (const char *q = g_last; (q = strstr(q, "waits on the mountain")); q++) free_++; CHECK(free_ == 5, "after a month all five wait again"); }
+    pick(find("Back to the news")); CHECK(said("is back on the mountain"), "and it is in the news");
+    story_io(out, rnd, "X1WINF"); CHECK(story_restore(s1), "back after a month"); look();
+    CHECK(said("has left you"), "its spirit did not wait");
+    /* What each can do. */
+    const char *power[5] = {"Candle", "Counts", "Tear", "Crown", "Hand"};
+    for (int w = 0; w < 5; w++) {
+      story_shared(0, 0); g_seed = 40;
+      story_begin(); story_day(1); look(); pick(1); pick(find("The forest"));
+      for (int i = 0; i < 30 && !find("Hit"); i++) { int c = find("Look for"); pick(c ? c : 1); }
+      story_save(s1, sizeof s1); strcat(s1, "v="); strcat(s1, power[w]); strcat(s1, "=1\nv=Health=");
+      strcat(s1, w ? "15\nb=Health=900\nb=Full=900\n" : "1\nb=Health=900\nb=Attack=60\n");
+      story_restore(s1); look();
+      int seen = 0;
+      for (int i = 0; i < 3 && find("Hit"); i++) { pick(find("Hit"));
+        seen |= said(w == 0 ? "somebody lights a candle" : w == 1 ? "four times as hard" : w == 2 ? "The Tear is warm" : w == 3 ? "sees nobody" : "You hit"); }
+      CHECK(seen, power[w]);
+    }
+    story_shared(0, 0);
+  }
+
   /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */
   for (int love = 1; love < 3; love++) {
     g_seed = 11;

@@ -19,6 +19,9 @@
 #define SLOTS 8
 #define BAG 8
 #define CHEST 30
+#define RELIC 1000       /* a relic by its block, among those places */
+#define AWAY_MAX 2592000 /* 30 days in seconds: then a relic leaves who holds it */
+#define AWAY_MOVE 604800 /* 7 days: then it may go to somebody new, when all are held */
 #define IN_CHEST 100     /* a place in the chest, among places in the bag */
 #define ID_MAX 48
 #define LINE_MAX 600
@@ -48,6 +51,7 @@ static int g_slot[SLOTS];
  * now; the one a line is about; one that found the bag full. -1: none. */
 static int g_bag[BAG], g_works[BAG], g_it = -1, g_itat = -1, g_left = -1;
 static int g_chest[CHEST];       /* what lies in the chest and does nothing there */
+static int g_relic = -1;         /* the relic held */
 static char g_to[24];            /* a line to this player is waited for */
 static story_mail g_mail;
 static int g_thing[CH_MAX];      /* the place in the bag a choice is about, or -1 */
@@ -66,6 +70,7 @@ static int g_nroster, g_tdirty, g_talk;
 static char g_pvp[24];
 static story_get g_get;
 static long long prop_num(int bi, const char *key);
+static void ring_add(const char *key, const char *line, int keep);
 static void key2(char *k, unsigned cap, const char *a, const char *b);
 static void say_prose(const char *line);
 static story_put g_put;
@@ -532,7 +537,7 @@ static void bag_drop(int slot) {
   g_works[BAG - 1] = 0;
   bag_fit();
 }
-static int thing_at(int at) { return at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
+static int thing_at(int at) { return at >= RELIC ? at - RELIC : at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
 static int bag_at(int ti) { for (int i = 0; i < BAG; i++) if (g_bag[i] == ti) return i; return -1; }
 
 /* `attack +2, luck +1`: what a thing gives, in words. */
@@ -577,6 +582,7 @@ static void fmt(char *d, unsigned cap, const char *s) {
       else if (s_eq(t, "I.Name")) s_cat(d, b_name(g_it), cap);
       else if (s_eq(t, "I.Id")) s_cat(d, g_bl[g_it].id, cap);
       else if (s_eq(t, "I.Story")) s_cat(d, st ? st : "", cap);
+      else if (s_eq(t, "I.Gives") && prop(g_it, "Gives")) s_cat(d, prop(g_it, "Gives"), cap);
       else if (s_eq(t, "I.Gives")) { gives(g, sizeof g, g_it); s_cat(d, g, cap); }
       else s_num(d, prop_num(g_it, t + 2), cap);
     }
@@ -740,7 +746,8 @@ static void bag_publish(void) {
   char k[40], t[500], was[500];
   if (!g_put || !g_name[0]) return;
   t[0] = 0;
-  for (int i = 0; i < BAG; i++) {
+  /* `Safe`: nobody finds this bag. */
+  for (int i = 0; i < BAG && v_get("Safe") <= 0; i++) {
     if (g_bag[i] < 0) continue;
     if (t[0]) s_cat(t, ",", sizeof t);
     s_cat(t, g_bl[g_bag[i]].id, sizeof t);
@@ -853,6 +860,86 @@ static void roster_load(void) {
     if (name[0] && card_read(name, &g_roster[g_nroster])) g_nroster++;
   }
 }
+/* ---- relics ----
+ * `# Thing:` with `Kind: relic` exists once for everybody. `w.ID` names who
+ * holds it, and nobody holds two. Who has done nothing in the game for 30 days
+ * holds it no longer. */
+static int is_relic(int i) { const char *k = g_bl[i].kind == 'T' ? prop(i, "Kind") : 0; return k && s_eq(k, "relic"); }
+/* Seconds since [name] did something; a very long time for somebody unknown. */
+static long long away_of(const char *name) {
+  static card c;
+  if (s_eq(name, g_name)) return 0;
+  return card_read(name, &c) ? g_now - card_get(&c, "seen") : AWAY_MAX + 1;
+}
+/* Who holds relic [i], into [who]: 0 when it waits on the mountain. */
+static int relic_holder(int i, char *who, unsigned cap) {
+  char k[60], t[40];
+  who[0] = 0;
+  key2(k, sizeof k, "w.", g_bl[i].id);
+  int n = g_get ? g_get(k, t, sizeof t - 1) : 0;
+  if (n <= 0) return 0;
+  t[n] = 0;
+  if (away_of(t) > AWAY_MAX) {
+    char line[LINE_MAX];
+    g_put(k, "");
+    s_cpy(line, b_name(i), sizeof line);
+    s_cat(line, " ", sizeof line);
+    s_cat(line, story_tr("story.relicback", "is back on the mountain. The one who had it was away for a month:"), sizeof line);
+    s_cat(line, " ", sizeof line); s_cat(line, named(t), sizeof line);
+    ring_add("news", line, 24);
+    return 0;
+  }
+  s_cpy(who, t, cap);
+  return 1;
+}
+static void relic_works(int i, int on) {
+  int at = 0; char key[24]; long long v;
+  while (each_num(i, &at, key, sizeof key, &v)) if (gives_num(key)) v_set(key, v_get(key) + (on ? v : -v));
+}
+/* Is it still theirs? Said when it is not. [away]: how long they were gone. */
+static void relic_check(long long away) {
+  char k[60], t[40], line[LINE_MAX];
+  if (g_relic < 0 || !g_get || !g_put) return;
+  key2(k, sizeof k, "w.", g_bl[g_relic].id);
+  int n = g_get(k, t, sizeof t - 1);
+  t[n > 0 ? n : 0] = 0;
+  int gone = away > AWAY_MAX;
+  if (s_eq(t, g_name) && !gone) return;
+  if (s_eq(t, g_name)) g_put(k, "");
+  s_cpy(line, b_name(g_relic), sizeof line);
+  s_cat(line, " ", sizeof line);
+  s_cat(line, story_tr("story.relicgone", "has left you while you were away. Its spirit does not wait."), sizeof line);
+  if (g_view) show("bad", line); else say_in(line, RED);
+  relic_works(g_relic, 0);
+  g_relic = -1;
+}
+/* Can this one be taken now: free, or, when every one is held, in the hands
+ * of the one who has been away the longest, a week at least. */
+static int relic_open(int i) {
+  char who[40];
+  int best = -1, any = 0;
+  long long most = AWAY_MOVE;
+  for (int k = 0; k < g_nb; k++) {
+    if (!is_relic(k)) continue;
+    if (!relic_holder(k, who, sizeof who)) { any = 1; if (k == i) return 1; continue; }
+    long long a = away_of(who);
+    if (a >= most) { most = a; best = k; }
+  }
+  return !any && best == i;
+}
+static void relics_show(void) {
+  char t[LINE_MAX], who[40];
+  for (int i = 0; i < g_nb; i++) {
+    if (!is_relic(i)) continue;
+    int held = relic_holder(i, who, sizeof who);
+    s_cpy(t, "  ", sizeof t);
+    s_cat(t, b_name(i), sizeof t);
+    s_cat(t, ": ", sizeof t);
+    s_cat(t, held ? named(who) : story_tr("story.relicfree", "waits on the mountain"), sizeof t);
+    if (g_view) show("row", t + 2); else say_in(t, held ? YELLOW : GREY);
+  }
+}
+
 static int my_block(void) {
   for (int i = 0; i < g_nb; i++) if (g_bl[i].kind == 'L') return i;
   return -1;
@@ -966,7 +1053,9 @@ static int exec(const char *s);
 static void inbox_run(void) {
   char k[40];
   static char mail[2400];
+  static card me;
   if (!g_get || !g_put || !g_name[0]) return;
+  if (g_relic >= 0) relic_check(card_read(g_name, &me) ? g_now - card_get(&me, "seen") : 0);
   key2(k, sizeof k, "m.", g_name);
   int n = g_get(k, mail, sizeof mail - 1);
   if (n <= 0) return;
@@ -1019,9 +1108,9 @@ static int thing_take(int ti) {
  * `hold`: things come and go. Each leaves `got` (1 when there was one) and what
  * {I.Name} is. 0 when [s] is none of these; else [s] is behind it. */
 static int thing_word(const char **s) {
-  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold", "store", "fetch", "empty"};
+  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold", "store", "fetch", "empty", "claim"};
   int which = -1, ti = -1;
-  for (int i = 0; i < 10; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
+  for (int i = 0; i < 11; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
   if (which < 0) return 0;
   const char *p = skip(*s + s_len(w[which]));
   char id[ID_MAX];
@@ -1064,6 +1153,17 @@ static int thing_word(const char **s) {
   } else if (which == 4) {
     ti = bag_steal();
     if (ti >= 0) thing_take(ti); else thing_got(-1, -1);
+  } else if (which == 10) {
+    /* The relic a choice was about, if it can still be had. */
+    ti = g_it >= 0 && is_relic(g_it) && g_relic < 0 && g_put && relic_open(g_it) ? g_it : -1;
+    if (ti >= 0) {
+      char k[60];
+      key2(k, sizeof k, "w.", g_bl[ti].id);
+      g_put(k, g_name);
+      g_relic = ti;
+      relic_works(ti, 1);
+    }
+    thing_got(ti, -1);
   } else if (which == 7) {
     /* Out of the bag into the chest: the one a choice was about. */
     int at = g_itat, n = chest_count();
@@ -1294,7 +1394,7 @@ int story_load(const char *text) {
       if (art) continue;
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
-               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : 0;
+               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : 0;
         if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
@@ -1472,11 +1572,12 @@ static void scene(int si, int act) {
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
-               s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : 0;
+               s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
+        else if (s_pre(l + 3, "Relics")) relics_show();
         else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view) g_mail(); }
         else if (mode == 5 || mode == 10) roster_load();
         continue;
@@ -1515,6 +1616,17 @@ static void scene(int si, int act) {
           g_who[g_nch] = k;
           g_ch[g_nch++] = l;
         }
+      } else if (mode == 11 && parse_choice(l, &c)) {
+        int it = g_it, itat = g_itat;
+        for (int k = 0; k < g_nb && g_nch < CH_MAX - 4; k++) {
+          if (!is_relic(k) || !relic_open(k)) continue;
+          thing_is(k, RELIC + k);
+          if (c.cond[0] && !calc(c.cond)) continue;
+          g_who[g_nch] = -1;
+          g_thing[g_nch] = RELIC + k;
+          g_ch[g_nch++] = l;
+        }
+        thing_is(it, itat);
       } else if (mode == 10 && g_mail && !g_view && parse_choice(l, &c)) {
         /* One choice for each other player, who was here last first. */
         char done[ROSTER_MAX] = {0};
@@ -1604,7 +1716,7 @@ static void fight_menu(void) {
   for (int i = 0; i < g_nb && g_nch < CH_MAX; i++) {
     if (g_bl[i].kind != 'A') continue;
     const char *who = prop(i, "Who"), *cond = prop(i, "If");
-    if (who && s_eq(who, "opponent")) continue;
+    if (who && (s_eq(who, "opponent") || s_eq(who, "rescue"))) continue;
     if (cond && !calc(cond)) continue;
     g_act[g_nch++] = i;
   }
@@ -1773,13 +1885,24 @@ static int act_run(int ai) {
   return X_OK;
 }
 
+/* `# Action:` with `Who: rescue`: what saves the character at the last moment. */
+static int rescued(void) {
+  for (int i = 0; i < g_nb; i++) {
+    const char *who = g_bl[i].kind == 'A' ? prop(i, "Who") : 0, *cond = prop(i, "If");
+    if (!who || !s_eq(who, "rescue") || (cond && !calc(cond))) continue;
+    act_run(i);
+    if (v_get("Health") > 0) return 1;
+  }
+  return 0;
+}
+
 static void fight_round(int ai) {
   int oi = g_fight;
   g_ntmp = 0;
   if (g_view) versus(oi); else say("");      /* a screen begins each round anew */
   if (act_run(ai) == X_END) return fight_end(g_endk);
   if (v_get("B.Health") <= 0) return fight_end(1);
-  if (v_get("Health") <= 0) return fight_end(2);
+  if (v_get("Health") <= 0 && !rescued()) return fight_end(2);
   const char *an = prop(oi, "Action");
   int ri = an ? b_find('A', an) : -1;
   for (int i = 0; i < g_nb && ri < 0; i++) {
@@ -1787,7 +1910,7 @@ static void fight_round(int ai) {
     if (who && s_eq(who, "opponent")) ri = i;
   }
   if (ri >= 0 && act_run(ri) == X_END) return fight_end(g_endk);
-  if (v_get("Health") <= 0) return fight_end(2);
+  if (v_get("Health") <= 0 && !rescued()) return fight_end(2);
   if (v_get("B.Health") <= 0) return fight_end(1);
   fight_menu();
 }
@@ -1845,6 +1968,7 @@ void story_begin(void) {
   for (int k = 0; k < BAG; k++) { g_bag[k] = -1; g_works[k] = 0; }
   for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
   g_to[0] = 0;
+  g_relic = -1;
   thing_is(-1, -1);
   g_left = -1;
   for (int i = 0; i < g_nb; i++) {
@@ -2075,6 +2199,7 @@ int story_save(char *o, unsigned cap) {
   for (int k = 0; k < SLOTS; k++) if (g_slot[k] >= 0) put(o, cap, "slot=", g_bl[g_slot[k]].id);
   for (int k = 0; k < BAG; k++) if (g_bag[k] >= 0) put(o, cap, g_works[k] ? "bag=" : "idle=", g_bl[g_bag[k]].id);
   for (int k = 0; k < CHEST; k++) if (g_chest[k] >= 0) put(o, cap, "chest=", g_bl[g_chest[k]].id);
+  if (g_relic >= 0) put(o, cap, "relic=", g_bl[g_relic].id);
   if (g_left >= 0) put(o, cap, "left=", g_bl[g_left].id);
   if (g_it >= 0) { put(o, cap, "it=", g_bl[g_it].id); n[0] = 0; s_num(n, g_itat, sizeof n); put(o, cap, "itat=", n); }
   if (g_fight >= 0) {
@@ -2132,9 +2257,10 @@ int story_restore(const char *s) {
       if (ti >= 0 && k < BAG) { g_bag[k] = ti; g_works[k] = line[0] == 'b'; }
     }
     else if (s_eq(line, "chest")) { int ti = b_find('T', v), k = chest_count(); if (ti >= 0 && k < CHEST) g_chest[k] = ti; }
+    else if (s_eq(line, "relic")) g_relic = b_find('T', v);
     else if (s_eq(line, "left")) g_left = b_find('T', v);
     else if (s_eq(line, "it")) g_it = b_find('T', v);
-    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < IN_CHEST + CHEST) g_itat = (int)at; }
+    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < RELIC + BLOCKS_MAX) g_itat = (int)at; }
     else if (s_eq(line, "fight")) fight = b_find('O', v);
     else if (s_eq(line, "from")) g_from = b_find('S', v);
     else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);

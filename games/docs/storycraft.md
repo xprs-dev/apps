@@ -185,6 +185,15 @@ A chest holds 30 more, which do nothing there: `store` and `fetch` move the one 
 choice was about, `empty` clears it, `stored` is how many it has, and `## Chest:` is to
 the chest what `## Bag:` is to the bag.
 
+A thing of `- Kind: relic` exists once for all players of a station, and nobody holds
+two. `## Take:` makes a choice for each that can be had, `claim` takes the one a choice was
+about, `## Relics:` shows all of them and who holds them. Its numbers work wherever the
+character goes; `- Gives:` says it in words. Who does nothing in the game for 30 days
+holds it no longer. When all are held, the one of the player who is away the longest (7 days
+at least) can be taken. `- Safe: +1` hides the bag from robbers. An action with
+`- Who: rescue` runs when the character would lose a fight, and the fight goes on
+when it gives health back.
+
 ## Opponents and fights
 
     # Opponent: wolf

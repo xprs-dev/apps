@@ -1269,6 +1269,16 @@
 - [Next race ({Races} left today)](#scene-ratpick) if Races > 0 and Gold > 0
 - [Go back to the bar](#scene-inn)
 
+# Scene: wonders
+>|pink THE FIVE WONDERS OF THE MOUNTAIN
+> Each of them exists only once. Only who kills the dragon can take one, and nobody may have two. If its owner stays away for a month, it goes back to the mountain. If all five have an owner, the next one who kills the dragon gets the wonder of the player who is away the longest, a week or more.
+
+## Relics:
+
+## Choice:
+- [Write to a player](#scene-post) if shared
+- [Back to the news board](#scene-board)
+
 # Scene: roll
 >|yellow THE BEST PLAYERS
 
@@ -1413,6 +1423,7 @@
 
 ## Choice:
 - [Take the money](#scene-board) if JobDone and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
+- [The five wonders of the mountain, and who has them](#scene-wonders)
 - [See the best players](#scene-roll) if shared
 - [Go back to town](#scene-square)
 
@@ -1461,7 +1472,35 @@
 > But dragons leave eggs. One day there will be smoke again, and the next dragon will be stronger.
 
 ## Choice:
+- [Go into the cave of the dragon](#scene-hoard)
 - [Begin again, stronger than before](#scene-reborn)
+
+# Scene: hoard
+>|pink THE CAVE OF THE DRAGON
+> It is quiet now. Behind the bones and the gold there are five places in the rock. Each of them once held something that exists only once in this world.
+
+## Relics:
+
+> {"You already carry one of them. The others turn away from you. Nobody may have two." * (Candle + Counts + Tear + Crown + Hand > 0)}{"You may take one, if one is here. But its spirit wants to be used: if you stay away for a month, it goes back to the mountain." * (Candle + Counts + Tear + Crown + Hand == 0)}
+
+## Take:
+- [Take {I.Name}. {I.Gives}](#scene-hoard-taken) if Candle + Counts + Tear + Crown + Hand == 0 do claim
+
+## Choice:
+- [Go home and begin again, stronger than before](#scene-reborn)
+
+# Scene: hoard-taken
+## Do:
+- have = Candle + Counts + Tear + Crown + Hand
+- if have: news {Name} came down from the mountain with this: {I.Name}!
+- if have: say+ {I.Name} is yours. There is only one in the world.
+- if have: say {I.Story}
+- if have: say {I.Gives}
+- if not have: say It is gone. Somebody was faster.
+
+## Choice:
+- [Look around in the cave](#scene-hoard) if Candle + Counts + Tear + Crown + Hand == 0
+- [Go home and begin again, stronger than before](#scene-reborn)
 
 # Scene: reborn
 ## Do:
@@ -1757,6 +1796,42 @@
 - Luck: +3
 - Story: The forest grew around it. Since you carry it, the trees move their branches out of your way.
 
+# Thing: last-candle
+- Name: The Last Candle
+- Kind: relic
+- Candle: +1
+- Gives: When you lose a fight, you stand up again with half of your health. Once a day.
+- Story: It has burned since the first night of the world. Whoever carries it does not end in the dark.
+
+# Thing: counting-ring
+- Name: The Ring that Counts
+- Kind: relic
+- Counts: +1
+- Gives: Every third hit is perfect, and a perfect hit counts four times.
+- Story: It counts your enemies. It grows warm at two, and at three it glows.
+
+# Thing: dragon-tear
+- Name: The Tear of the First Dragon
+- Kind: relic
+- Tear: +1
+- Gives: You get a part of your health back in every round of a fight.
+- Story: She cried only once, for a child that was not hers. The stone is still hot.
+
+# Thing: nobody-crown
+- Name: The Crown of Nobody
+- Kind: relic
+- Crown: +1
+- Gives: In every fight your enemy does not see you first. It cannot hit back in the first two rounds.
+- Story: Every king who wore it is forgotten. You have already forgotten where you found it.
+
+# Thing: left-hand
+- Name: The Left Hand of the Thief
+- Kind: relic
+- Hand: +1
+- Safe: +1
+- Gives: You take double gold from every enemy, and nobody ever finds your bag.
+- Story: It is a glove. You hope that it is a glove.
+
 # Item: knife
 - Name: Knife
 - Type: weapon
@@ -1856,9 +1931,16 @@
 # Action: strike
 - Label: Hit
 ## Do:
+- if Tear: heal = min(MaxHealth - Health, MaxHealth / 10); Health += heal
+- if Tear and heal > 0: say+ The Tear is warm. You get {heal} health back.
+- if Crown and B.Seen < 2: B.Seen += 1; stun = 1; say+ {B.Name} looks for you and sees nobody.
+- if Hand and B.Twice == 0: B.Twice = 1; B.Gold += B.Gold
 - dmg = max(1, Attack / 2 + random(0, Attack / 2) - B.Defense)
 - crit = random(1, 100) <= min(40, 8 + Luck + Crit)
-- if crit: dmg = dmg * 2; say+ A perfect hit!
+- if Counts: B.Count += 1
+- if Counts and B.Count % 3 == 0: crit = 1
+- if crit and not Counts: dmg = dmg * 2; say+ A perfect hit!
+- if crit and Counts: dmg = dmg * 4; say+ The ring glows. A perfect hit, four times as hard!
 - B.Health -= dmg
 - say You hit {B.Name} for {dmg}.
 - bite = Dog and random(1, 100) <= 25
@@ -1867,6 +1949,10 @@
 # Action: guard
 - Label: Guard (you get hurt less, and a big hit misses you)
 ## Do:
+- if Tear: heal = min(MaxHealth - Health, MaxHealth / 10); Health += heal
+- if Tear and heal > 0: say+ The Tear is warm. You get {heal} health back.
+- if Crown and B.Seen < 2: B.Seen += 1; stun = 1; say+ {B.Name} looks for you and sees nobody.
+- if Hand and B.Twice == 0: B.Twice = 1; B.Gold += B.Gold
 - guard = 1
 - dmg = max(1, Attack / 4 - B.Defense / 2)
 - B.Health -= dmg
@@ -1927,6 +2013,14 @@
 - if away: say You run, and nobody follows you.
 - if away: end flee
 - say- You try to run, but {B.Name} is faster!
+
+# Action: candle
+- Who: rescue
+- If: Candle > 0 and Lit != Day
+## Do:
+- Lit = Day
+- Health = MaxHealth / 2
+- say+ It is dark. Then somebody lights a candle. You stand up again with {Health} health!
 
 # Action: enemy
 - Who: opponent
