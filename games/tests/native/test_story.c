@@ -29,6 +29,8 @@ static char *slurp(const char *p) {
   return b;
 }
 /* How many numbered choices the last screen ended with. */
+static char g_waits[200];
+static void waited(int ms, int again) { char t[32]; snprintf(t, sizeof t, "%d/%d ", ms, again); strncat(g_waits, t, sizeof g_waits - strlen(g_waits) - 1); }
 static int choices(void) {
   int n = 0;
   for (char *p = g_last; *p; p++) {
@@ -376,6 +378,45 @@ int main(int argc, char **argv) {
   printf("  after %lld days: level %lld, renown %lld, kills %lld, deaths %d\n", day, story_value("Level"),
          story_value("Renown"), story_value("Kills"), deaths);
   CHECK(story_value("Level") >= 8, "a sensible player reaches level 8 within 120 days");
+
+  /* The healer of Dragon: five times a day, a potion always. */
+  {
+    static char kept[16384], hurt[16384];
+    story_load(slurp(path)); story_begin(); story_day(1); look(); pick(1);
+    int heals = 0;
+    for (int day = 1; day < 3; day++) {
+      story_day(day); look();
+      for (heals = 0; heals < 9; heals++) {
+        /* Hurt again, and rich: the numbers of the kept character. */
+        story_save(kept, sizeof kept);
+        hurt[0] = 0;
+        for (char *l = strtok(kept, "\n"); l; l = strtok(0, "\n")) {
+          strcat(hurt, !strncmp(l, "v=Health=", 9) ? "v=Health=3" : !strncmp(l, "v=Gold=", 7) ? "v=Gold=5000" : l);
+          strcat(hurt, "\n");
+        }
+        CHECK(story_restore(hurt), "the hurt character is read");
+        look();
+        if (find("The healer")) pick(find("The healer"));
+        if (!find("Heal me completely")) break;
+        pick(find("Heal me completely"));
+        CHECK(story_value("Health") == story_value("MaxHealth"), "healed");
+      }
+      look();
+      CHECK(heals == 5 && said("Left today: 0") && said("needs rest") && find("Buy a healing potion"), "the healer heals five times a day, and still sells potions");
+    }
+  }
+
+  /* A story that takes its time: told in order, and never on a screen. */
+  {
+    static const char slow[] = "# Title: Slow\n# Scene: a\n## Do:\n- N = 1\n- frame\n>| one\n## Do:\n- pause 2.5 again\n>| two\n"
+      "## Do:\n- pause 1\n- if N == 2: pause 9\n- say three\n## Choice:\n- [on](#scene-a)\n# Stats:\n- N: 0\n";
+    g_waits[0] = 0;
+    CHECK(story_load(slow) == 0, "a story with pauses is read");
+    story_pauser(waited);
+    story_begin(); look();
+    CHECK(!strcmp(g_waits, "0/0 2500/1 1000/0 "), "frame, 2.5 seconds again, one second; none for a condition that is false");
+    story_pauser(0);
+  }
 
   /* One key for each choice, however many there are. */
   {

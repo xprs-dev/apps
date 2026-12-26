@@ -181,6 +181,9 @@ int story_over(void) { return g_over; }
 int story_asking(void) { return !g_over && g_fight < 0 && g_ask && g_asked; }
 int story_restarts(void) { return !g_norestart; }
 
+static story_wait g_wait;
+void story_pauser(story_wait wait) { g_wait = wait; }
+
 void story_io(story_out out, unsigned (*rnd)(unsigned), const char *name) {
   g_out = out;
   g_rnd = rnd;
@@ -853,6 +856,16 @@ static int exec(const char *s) {
       fmt(t, sizeof t, skip(s + 4));
       key2(k, sizeof k, "m.", g_tc.name);
       ring_add(k, t, 12);
+      return X_OK;
+    }
+    /* `frame`, `pause 2.5`, `pause 2.5 again`: a terminal takes its time
+     * (story_pauser). A screen has its own ways to move. */
+    if (word(s, "frame")) { if (g_wait && !g_view) g_wait(0, 0); return X_OK; }
+    if (word(s, "pause")) {
+      int ms = 0, unit = 1000;
+      for (s = skip(s + 5); *s >= '0' && *s <= '9' && ms < 100000; s++) ms = ms * 10 + (*s - '0') * 1000;
+      if (*s == '.') for (s++; *s >= '0' && *s <= '9'; s++) { unit /= 10; ms += (*s - '0') * unit; }
+      if (g_wait && !g_view && ms > 0) g_wait(ms, word(skip(s), "again"));
       return X_OK;
     }
     if (word(s, "stop")) return X_STOP;

@@ -227,6 +227,14 @@ in `tools/art/letters.py`. How to draw so that it looks right:
 
 A fenced drawing made by hand works as before.
 
+**Taking its time, in a terminal.** `- pause 2.5` lets what follows wait two and
+a half seconds, so a story can hold its breath. A picture that moves: `- frame`
+before the first drawing, then `- pause 2.5 again` before each next one, which
+then takes the place of the one before (the rat race in Dragon). Any key goes on
+at once. The game is already kept when the wait begins, so nobody leaves to undo
+a bet. Use it for the few moments that count: a fight where every blow waits is
+soon tiring. A phone does not wait here; it has `- race` and its pictures.
+
 ## Limits
 
 About 120,000 characters, 5,000 lines, 420 parts, 96 values, 24 choices in a

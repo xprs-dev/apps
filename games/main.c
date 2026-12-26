@@ -373,6 +373,7 @@ int32_t module_handle_event(void) {
     else {
       story_size(c.cols, c.rows);
       story_painter(c.colors ? out_ink : 0);
+      story_pauser(cli_pause);
       run(c.name, c.args);
     }
     return 0;

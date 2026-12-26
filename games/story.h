@@ -34,6 +34,12 @@ void story_size(int cols, int rows);
 typedef void (*story_ink)(const char *line, const char *ink);
 void story_painter(story_ink ink);
 
+/* The statement `pause 2.5` in a terminal: what follows waits [ms]. [again]
+ * (`pause 2.5 again`): it then stands in the place of what was written since
+ * `frame`, which calls this with 0 ms. Null: nothing waits. */
+typedef void (*story_wait)(int ms, int again);
+void story_pauser(story_wait wait);
+
 /* The pictures made of letters a story names with `photo` (tools/art/make.py).
  * Not copied. Null when it has none. */
 void story_art(const char *art);

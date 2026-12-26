@@ -983,6 +983,11 @@ and runs `command` with it, `cli_next_line(label, command, bye)` waits for a who
 person leaves with 0, q or Ctrl-C and reads `bye`. An answer without either gives the
 command line back.
 
+`cli_pause(ms, again)` lets the lines after it wait, at most 10 s; any key goes on at once.
+The wapp says everything in one answer and the terminal takes its time. With `again` they
+take the place of what was printed since `cli_frame()` or the last pause: a picture that
+moves.
+
 **What all visitors share.** In a terminal each person has a copy of the wapp
 and its `hal_kv_*` values of their own. A key that begins with `all/` is one
 value for everybody who uses the wapp on that station (at most 16 KB, a key

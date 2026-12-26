@@ -238,6 +238,29 @@ static inline void cli_next_key(const char *keys, const char *cmd, const char *l
 /* A line, ended with Enter, is the argument of the next [cmd]. */
 static inline void cli_next_line(const char *label, const char *cmd, const char *bye) { cli__next("", cmd, label, bye); }
 
+/* ---- time ---- */
+/* The lines printed after this wait [ms] (10 s at most; any key goes on at
+ * once). The wapp itself does not wait: it says everything in one answer, and
+ * the terminal takes its time. [again]: then what was printed since cli_frame()
+ * (or since the last pause) is taken off the screen, so what follows stands in
+ * its place: a picture that moves. A terminal that only takes text does not
+ * wait. */
+static inline void cli_pause(int ms, int again) {
+  static char m[80];
+  char n[12];
+  int i = 11;
+  n[i] = 0;
+  if (ms < 0) ms = 0;
+  do { n[--i] = (char)('0' + ms % 10); ms /= 10; } while (ms && i);
+  m[0] = 0;
+  cli__cat(m, sizeof m, "{\"type\":\"cli.pause\",\"ms\":\"");
+  cli__cat(m, sizeof m, n + i);
+  cli__cat(m, sizeof m, again ? "\",\"again\":true}" : "\"}");
+  hal_msg_send(m, cli__len(m));
+}
+/* A picture begins here (cli_pause with [again]). */
+static inline void cli_frame(void) { cli_pause(0, 0); }
+
 /* ---- naming by the moment ---- */
 typedef struct { char day[11], time[9]; } cli_moment;   /* 2026-12-21, 13:23:59 */
 

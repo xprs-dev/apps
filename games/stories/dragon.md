@@ -20,6 +20,7 @@
 - Fights: 0
 - Skill: 0
 - Potions: 0
+- Heals: 5
 - Gems: 0
 - Luck: 0
 - Charm: 0
@@ -53,6 +54,7 @@
 - Song = 0
 - Dice = 3
 - Races = 5
+- Heals = 5
 - Arm = 0
 - Flirted = 0
 - Help = Partner
@@ -657,10 +659,11 @@
 - photo dragon/healer
 >|green THE HEALER
 > Health {Health} of {MaxHealth}. One point of health costs {Level} gold. You carry {Gold} gold and {Potions} potions.
+> The healer works for you at most five times a day. Left today: {Heals}.{" Your body needs rest now. Come back tomorrow." * (Heals == 0)}
 
 ## Choice:
-- [Heal me completely ({(MaxHealth - Health) * Level} gold)](#scene-healer) if Health < MaxHealth and Gold >= (MaxHealth - Health) * Level do Gold -= (MaxHealth - Health) * Level; Health = MaxHealth
-- [Heal me for all my gold](#scene-healer) if Health < MaxHealth and Gold < (MaxHealth - Health) * Level and Gold >= Level do heal = Gold / Level; Health += heal; Gold -= heal * Level
+- [Heal me completely ({(MaxHealth - Health) * Level} gold)](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold >= (MaxHealth - Health) * Level do Heals -= 1; Gold -= (MaxHealth - Health) * Level; Health = MaxHealth
+- [Heal me for all my gold](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold < (MaxHealth - Health) * Level and Gold >= Level do Heals -= 1; heal = Gold / Level; Health += heal; Gold -= heal * Level
 - [Buy a healing potion ({30 * Level} gold)](#scene-healer) if Potions < 5 and Gold >= 30 * Level do Gold -= 30 * Level; Potions += 1
 - [Go back to town](#scene-square)
 
@@ -1084,6 +1087,22 @@
 ## Do:
 - luck = random(1, 100)
 - Won = 1 + (luck > 30) + (luck > 54) + (luck > 73) + (luck > 88)
+- ra = 0; rb = 0; rc = 0; rd = 0; re = 0
+- frame
+>|yellow The rats are at the start.
+>|orange   Bolt
+>|orange   |{"." * ra}~~~(_^>{"." * (18 - ra)}|
+>|yellow   Biscuit
+>|yellow   |{"." * rb}~~~(_^>{"." * (18 - rb)}|
+>|cyan   Duchess
+>|cyan   |{"." * rc}~~~(_^>{"." * (18 - rc)}|
+>|green   Pickle
+>|green   |{"." * rd}~~~(_^>{"." * (18 - rd)}|
+>|pink   Old Tom
+>|pink   |{"." * re}~~~(_^>{"." * (18 - re)}|
+>|
+## Do:
+- pause 2.5 again
 - ra = random(4, 15); rb = random(4, 15); rc = random(4, 15); rd = random(4, 15); re = random(4, 15)
 >|yellow The rats run!
 >|orange   Bolt
@@ -1098,6 +1117,7 @@
 >|pink   |{"." * re}~~~(_^>{"." * (18 - re)}|
 >|
 ## Do:
+- pause 2.5 again
 - ra += random(0, 2); rb += random(0, 2); rc += random(0, 2); rd += random(0, 2); re += random(0, 2)
 - if Won == 1: ra = 18
 - if Won == 2: rb = 18
@@ -1118,6 +1138,7 @@
 >|pink   Old Tom{"  * * * 1st * * *" * (Won == 5)}
 >|pink   |{"." * re}~~~(_^>{"." * (18 - re)}|
 ## Do:
+- pause 1.5
 - go #scene-ratpay
 
 # Scene: ratpay
