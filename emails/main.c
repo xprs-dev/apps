@@ -24,6 +24,7 @@
 
 #include "../hal/xprs_wasm_hal.h"
 #include "../sdk/wapp_json.h"
+#include "../sdk/wapp_cli.h"
 
 /* The longest text the Write screen sends; more is refused, never cut. */
 #define BODY_MAX (64 * 1024)
@@ -110,8 +111,14 @@ static int field(const char *msg, const char *name, char *out, size_t cap)
     return whole;
 }
 
+/* hal_ui_attached() is 2 in a terminal, which draws no screen of ours: its
+ * commands are in terminal.h. */
+static int in_terminal(void) { return hal_ui_attached() == 2; }
+static int on_screen(void) { int a = hal_ui_attached(); return a && a != 2; }
+
 static void snack(const char *text)
 {
+    if (in_terminal()) { cli_print(text); return; }
     sb_t b = {0};
     sb_puts(&b, "{\"type\":\"ui.snack\",\"text\":");
     sb_jsonz(&b, text);
@@ -481,7 +488,7 @@ static const char *standing_words(const char *id)
 
 static void draw_list(void)
 {
-    if (!hal_ui_attached()) return;
+    if (!on_screen()) return;
     sb_t p = {0}, rows = {0}, b = {0}, t = {0};
     sb_putc(&p, '[');
     if (g_query[0]) {
@@ -636,6 +643,7 @@ static const char *FIXED[] = {"inbox", "drafts", "sent", "outbox", "spam", "tras
 
 static void draw_menu(void)
 {
+    if (!on_screen()) return;
     sb_t counts = {0}, own = {0}, b = {0}, t = {0}, id = {0}, num = {0};
     db_query("SELECT folder, COUNT(*) AS n FROM mail WHERE unread = 1 GROUP BY folder", 0, &counts);
     db_query("SELECT name FROM folders ORDER BY name", 0, &own);
@@ -702,6 +710,7 @@ static void show_list(void)
 /* A message the core handed over: kept if it is e-mail. */
 static void auto_next(void);
 static void column(const char *id, const char *col, sb_t *out);
+static int marked(const char *id, char *folder, size_t cap);
 
 static void take_row(const char *row, size_t n)
 {
@@ -771,12 +780,37 @@ static void take_row(const char *row, size_t n)
         sb_jsonz(&p, sb_str(&gw));
         sb_putc(&p, ',');
         put_num(&p, ts);
+        /* One we wrote, handed over by the archive: a sent mail. And what was
+         * done with it at an earlier login, in a terminal. */
+        int ours = get_b(row, e, "own");
+        char folder[40] = "";
+        int seen = in_terminal() && marked(sb_str(&id), folder, sizeof folder);
+        sb_t me = {0};
+        if (ours) {
+            sb_t st = {0};
+            bridge_state(&st);
+            get_s(sb_str(&st), sb_str(&st) + st.n, "address", &me);
+            sb_free(&st);
+        }
+        sb_putc(&p, ',');
+        sb_jsonz(&p, folder[0] ? folder : ours ? "sent" : "inbox");
+        sb_puts(&p, seen || ours ? ",0," : ",1,");
+        sb_jsonz(&p, sb_str(&me));
         sb_putc(&p, ']');
-        db_exec("INSERT OR IGNORE INTO mail (id, folder, peer, subject, body, file,"
-                " size, gateway, ts, unread, whole) VALUES"
-                " (?, 'inbox', ?, ?, ?, ?, ?, ?, ?, 1, 0)", &p);
+        db_exec("INSERT OR IGNORE INTO mail (id, peer, subject, body, file,"
+                " size, gateway, ts, folder, unread, me, whole) VALUES"
+                " (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)", &p);
         sb_free(&p);
-        if (!get_b(row, e, "history")) {
+        sb_free(&me);
+        if (in_terminal() && !ours && !get_b(row, e, "history")) {
+            sb_t b = {0};
+            sb_puts(&b, "New e-mail from ");
+            sb_puts(&b, sb_str(&from));
+            sb_puts(&b, ": ");
+            sb_puts(&b, subject.n ? sb_str(&subject) : "(no subject)");
+            cli_print(sb_str(&b));
+            sb_free(&b);
+        } else if (!ours && !get_b(row, e, "history")) {
             sb_t b = {0}, title = {0};
             sb_puts(&title, "New e-mail from ");
             sb_puts(&title, sb_str(&from));
@@ -914,7 +948,7 @@ static void put_files(sb_t *b, const char *atts, size_t n)
 
 static void draw_mail(void)
 {
-    if (!g_sel[0] || !hal_ui_attached()) return;
+    if (!g_sel[0] || !on_screen()) return;
     sb_t p = {0}, rows = {0}, t = {0}, b = {0}, me = {0}, peer = {0}, w = {0}, file = {0};
     sb_putc(&p, '[');
     sb_jsonz(&p, g_sel);
@@ -1302,6 +1336,9 @@ static int take_mail(const char *file)
  * a start of the app and the one before it being done, never by a clock. */
 static void auto_next(void)
 {
+    /* In a terminal a mail is fetched when somebody reads it: the module goes
+     * with the login, and would fetch everything again at the next one. */
+    if (in_terminal()) return;
     /* What is already on the device is ready at once: a few in one go. */
     for (int guard = 0; guard < 20 && !g_auto[0]; guard++) {
         sb_t rows = {0}, file = {0}, gw = {0}, b = {0};
@@ -1340,6 +1377,8 @@ static void auto_next(void)
     if (!g_auto[0] && !g_fetching[0] && !hal_ui_attached()) watch(0);
 }
 
+static void terminal_event(void);
+
 static void on_email_event(void)
 {
     if (hal_ui_attached()) { take_unsent(); take_sending(); }
@@ -1358,7 +1397,8 @@ static void on_email_event(void)
         if (r != 0) g_fetching[0] = 0;
     }
     sb_t st = {0}, s = {0};
-    if (g_att_file[0]) {
+    if (in_terminal()) terminal_event();
+    else if (g_att_file[0]) {
         ask_state("attachment_state", g_att_file, &st);
         const char *o = sb_str(&st), *e = o + st.n;
         get_s(o, e, "state", &s);
@@ -1619,6 +1659,56 @@ done:
     sb_free(&t);
 }
 
+/* The mail to [to] handed over, with the one it answers below it when
+ * [quote]: 1 it is on its way, -1 it is in the Outbox, 0 it is no mail (said). */
+static int post_mail(char *to, char *subject, const char *body, int quote)
+{
+    for (char *c = subject; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
+    sb_t text = {0}, j = {0}, mid = {0};
+    if (subject[0]) {
+        sb_puts(&text, subject);
+        sb_puts(&text, "\n\n");
+    }
+    sb_puts(&text, body);
+    add_parent(&text, &mid, quote);
+    sb_puts(&j, "{\"to\":");
+    sb_jsonz(&j, to);
+    sb_puts(&j, ",\"text\":");
+    sb_jsonz(&j, sb_str(&text));
+    if (mid.n) {
+        sb_puts(&j, ",\"r\":");
+        sb_jsonz(&j, sb_str(&mid));
+    }
+    sb_putc(&j, '}');
+    sb_free(&mid);
+    char id[24] = "";
+    int r = hal_xprs_post(sb_str(&j), (uint32_t)j.n, id, sizeof id);
+    sb_free(&text);
+    sb_free(&j);
+    if (r == 0) {
+        snack("Not sent. Check the address and try again.");
+        return 0;
+    }
+    if (r < 0) {
+        /* Kept to send later: sending is off or the server is not known. */
+        char oid[24];
+        if (g_outbox_id[0]) cpy(oid, g_outbox_id, sizeof oid);
+        else own_id(oid, sizeof oid);
+        keep_out(oid, "outbox", to, subject, body);
+        if (!in_terminal())
+            snack("Not sent: sending is off or the server is not reachable. Kept in Outbox.");
+    } else {
+        if (g_outbox_id[0]) set_one("DELETE FROM mail WHERE id = ?", g_outbox_id);
+        /* In the Outbox, on its way, until the e-mail server says it is out:
+         * then it moves to Sent and its writer is told (take_sending). */
+        keep_out(id[0] ? id : to, "outbox", to, subject, body);
+        set_one("UPDATE mail SET state = 'sending', why = '' WHERE id = ?", id[0] ? id : to);
+        if (!in_terminal())
+            snack("Sending. The message is in the Outbox until the e-mail server has it.");
+    }
+    return r < 0 ? -1 : 1;
+}
+
 static void send_mail(void)
 {
     /* The text is a mail now, kept as a file: no packet limit. */
@@ -1638,51 +1728,9 @@ static void send_mail(void)
     }
     if (!looks_like_address(to)) { snack("Enter an e-mail address, such as name@example.org."); return; }
     if (!subject[0] && !body[0] && g_parent[0] != 'f') { snack("Write a subject or a message."); return; }
-    for (char *c = subject; *c; c++) if (*c == '\n' || *c == '\r') *c = ' ';
-    sb_t text = {0}, j = {0}, mid = {0};
-    if (subject[0]) {
-        sb_puts(&text, subject);
-        sb_puts(&text, "\n\n");
-    }
-    sb_puts(&text, body);
-    {
-        const char *me = g_msg + strlen(g_msg);
-        const char *f = j_get(g_msg, me, "fields");
-        add_parent(&text, &mid, get_b(f ? f : g_msg, me, "c_quote"));
-    }
-    sb_puts(&j, "{\"to\":");
-    sb_jsonz(&j, to);
-    sb_puts(&j, ",\"text\":");
-    sb_jsonz(&j, sb_str(&text));
-    if (mid.n) {
-        sb_puts(&j, ",\"r\":");
-        sb_jsonz(&j, sb_str(&mid));
-    }
-    sb_putc(&j, '}');
-    sb_free(&mid);
-    char id[24] = "";
-    int r = hal_xprs_post(sb_str(&j), (uint32_t)j.n, id, sizeof id);
-    sb_free(&text);
-    sb_free(&j);
-    if (r == 0) {
-        snack("Not sent. Check the address and try again.");
-        return;
-    }
-    if (r < 0) {
-        /* Kept to send later: sending is off or the server is not known. */
-        char oid[24];
-        if (g_outbox_id[0]) cpy(oid, g_outbox_id, sizeof oid);
-        else own_id(oid, sizeof oid);
-        keep_out(oid, "outbox", to, subject, body);
-        snack("Not sent: sending is off or the server is not reachable. Kept in Outbox.");
-    } else {
-        if (g_outbox_id[0]) set_one("DELETE FROM mail WHERE id = ?", g_outbox_id);
-        /* In the Outbox, on its way, until the e-mail server says it is out:
-         * then it moves to Sent and its writer is told (take_sending). */
-        keep_out(id[0] ? id : to, "outbox", to, subject, body);
-        set_one("UPDATE mail SET state = 'sending', why = '' WHERE id = ?", id[0] ? id : to);
-        snack("Sending. The message is in the Outbox until the e-mail server has it.");
-    }
+    const char *me = g_msg + strlen(g_msg);
+    const char *f = j_get(g_msg, me, "fields");
+    if (!post_mail(to, subject, body, get_b(f ? f : g_msg, me, "c_quote"))) return;
     g_outbox_id[0] = 0;
     g_parent[0] = 0;
     say_z("{\"type\":\"ui.screen.close\"}");
@@ -1773,7 +1821,7 @@ static void folder_row(sb_t *b, int *first, const char *id, const sb_t *counts, 
 
 static void draw_folders(void)
 {
-    if (!hal_ui_attached()) return;
+    if (!on_screen()) return;
     sb_t counts = {0}, own = {0}, b = {0}, t = {0};
     db_query("SELECT folder, COUNT(*) AS n FROM mail WHERE unread = 1 GROUP BY folder", 0, &counts);
     db_query("SELECT name FROM folders ORDER BY name", 0, &own);
@@ -1983,6 +2031,8 @@ static void picked(const char *cmd)
     show_list();
 }
 
+#include "terminal.h"
+
 /* ── commands ──────────────────────────────────────────────────────── */
 
 static void on_command(void)
@@ -1993,6 +2043,7 @@ static void on_command(void)
     char cmd[48];
     cpy(cmd, sb_str(&c), sizeof cmd);
     sb_free(&c);
+    if (terminal_command(cmd)) return;
     char id[64];
 
     if (eq(cmd, "screen_closed") || eq(cmd, "back")) {
@@ -2116,6 +2167,7 @@ static void on_command(void)
 void module_init(void)
 {
     db_init();
+    if (in_terminal()) marks_load();
     static const char t[] = "xprs.message";
     hal_event_subscribe(t, sizeof t - 1);
     show_list();

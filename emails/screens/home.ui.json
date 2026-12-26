@@ -63,7 +63,8 @@
         "empty": "This folder is empty."
       }
     ],
-    "search": true
+    "search": true,
+    "terminal": false
   },
   {
     "$": "screen",
@@ -128,7 +129,8 @@
         "$type": "letter",
         "open": "m_att"
       }
-    ]
+    ],
+    "terminal": false
   },
   {
     "$": "screen",
@@ -192,7 +194,8 @@
         "$type": "markdown",
         "readonly": true
       }
-    ]
+    ],
+    "terminal": false
   },
   {
     "$": "screen",
@@ -219,7 +222,8 @@
         "$type": "people",
         "layout": "headers"
       }
-    ]
+    ],
+    "terminal": false
   },
   {
     "$": "screen",
@@ -247,7 +251,8 @@
         "label": "Name",
         "max": 24
       }
-    ]
+    ],
+    "terminal": false
   },
   {
     "$": "screen",
@@ -260,6 +265,7 @@
         "name": "a_info",
         "$type": "details"
       }
-    ]
+    ],
+    "terminal": false
   }
 ]

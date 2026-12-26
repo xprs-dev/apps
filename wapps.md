@@ -981,7 +981,8 @@ A wapp a person goes through step by step (a game, a setup) need not make them p
 Enter: `cli_next_key(keys, command, label, bye)` in an answer waits for one key of `keys`
 and runs `command` with it, `cli_next_line(label, command, bye)` waits for a whole line. The
 person leaves with 0, q or Ctrl-C and reads `bye`. An answer without either gives the
-command line back.
+command line back. What answers either comes with `"next":"1"`, so a wapp in the middle of
+something can tell it from a command typed anew after the person left (`emails/terminal.h`).
 
 `cli_pause(ms, again)` lets the lines after it wait, at most 10 s; any key goes on at once.
 The wapp says everything in one answer and the terminal takes its time. With `again` they
@@ -1014,6 +1015,8 @@ are `info`: `ls` shows them whole and `cat` alone. The host writes the name of `
 before `info`. A command may answer with the same rows (`find`), whose names may be paths.
 One `cd` asks for each folder on its way, so keep what was read for a second or two. Mesh
 is the reference (`mesh/cli.c`): stations by distance, each a folder with its details.
+`cli_ls_row` says too that a row has news. A screen with `"terminal": false` shows neither
+its fields nor its actions there.
 
 `hal_ui_attached()` is 2 in a terminal: a wapp with a map or a picture draws none there.
 

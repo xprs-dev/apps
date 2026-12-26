@@ -25,6 +25,9 @@
  *                       0, q and Ctrl-C leave. Said again in each answer:
  *                       when it is not, the command line is back
  *   cli_next_line("Your bet: ", "choose", "")   the same with a whole line
+ *                       What answers either has "next":"1", so a wapp in the
+ *                       middle of something can tell it from a command typed
+ *                       anew after the person left
  *   everything a screen is sent (ui.people.set, ui.prompt, ui.convo.*, notify)
  *   is drawn as text by the host
  *
@@ -196,8 +199,9 @@ static inline void cli_ls_end(void) {
 static inline void cli_ls_begin(void) { cli__ls_open(); }
 /* [dir]: a folder, else a file whose words are [info]. [type]: what it is, in a
  * word. [who]: a callsign whose name the host writes before [info], or "". A
- * long folder goes in several messages. */
-static inline void cli_ls_add(const char *name, int dir, const char *type, const char *who, const char *info) {
+ * long folder goes in several messages. [news] (cli_ls_row): something new is
+ * in it. */
+static inline void cli_ls_row(const char *name, int dir, const char *type, const char *who, const char *info, int news) {
   if (cli__len(cli__rows) + 2 * (cli__len(name) + cli__len(type) + cli__len(who) + cli__len(info)) + 120 > sizeof cli__rows) {
     cli_ls_end();
     cli__ls_open();
@@ -210,7 +214,10 @@ static inline void cli_ls_add(const char *name, int dir, const char *type, const
   cli__esc(cli__rows, sizeof cli__rows, who);
   cli__cat(cli__rows, sizeof cli__rows, "\",\"info\":\"");
   cli__esc(cli__rows, sizeof cli__rows, info);
-  cli__cat(cli__rows, sizeof cli__rows, "\"}");
+  cli__cat(cli__rows, sizeof cli__rows, news ? "\",\"news\":true}" : "\"}");
+}
+static inline void cli_ls_add(const char *name, int dir, const char *type, const char *who, const char *info) {
+  cli_ls_row(name, dir, type, who, info, 0);
 }
 static inline void cli_ls_none(void) {
   static const char m[] = "{\"type\":\"cli.ls\",\"none\":true}";

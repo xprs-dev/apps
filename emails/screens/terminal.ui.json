@@ -1,0 +1,85 @@
+[
+  {
+    "$": "command",
+    "name": "mailboxes",
+    "tip": "Your e-mail, by folder. Type ls inbox to see what came in.",
+    "folders": true
+  },
+  {
+    "$": "command",
+    "name": "read",
+    "tip": "read 13:23:59 shows a message. read alone shows the next one you have not read.",
+    "intro": true
+  },
+  {
+    "$": "command",
+    "name": "write",
+    "tip": "write name@example.org starts a new message.",
+    "intro": true,
+    "says": "\\S"
+  },
+  {
+    "$": "command",
+    "name": "reply",
+    "tip": "reply 13:23:59 answers a message. reply alone answers the one you just read.",
+    "intro": true,
+    "says": "^"
+  },
+  {
+    "$": "command",
+    "name": "forward",
+    "tip": "forward 13:23:59 name@example.org passes a message on.",
+    "says": "\\S\\s+\\S"
+  },
+  {
+    "$": "command",
+    "name": "send",
+    "tip": "send 13:23:59 sends a message that waits in drafts or in the outbox.",
+    "says": "\\S"
+  },
+  {
+    "$": "command",
+    "name": "attachment",
+    "tip": "attachment 1 shows the first text file of the message you read."
+  },
+  {
+    "$": "command",
+    "name": "delete",
+    "tip": "delete 13:23:59 moves a message to the trash. In the trash it is deleted for good."
+  },
+  {
+    "$": "command",
+    "name": "move",
+    "tip": "move 13:23:59 spam puts a message into a folder."
+  },
+  {
+    "$": "command",
+    "name": "spam",
+    "tip": "spam 13:23:59 marks a message as spam."
+  },
+  {
+    "$": "command",
+    "name": "unread",
+    "tip": "unread 13:23:59 marks a message as not read."
+  },
+  {
+    "$": "command",
+    "name": "find",
+    "tip": "find invoice searches addresses, subjects and the messages you read."
+  },
+  {
+    "$": "command",
+    "name": "folder",
+    "tip": "folder Invoices makes a folder. folder remove Invoices deletes it."
+  },
+  {
+    "$": "command",
+    "name": "check",
+    "tip": "asks the e-mail server for new messages."
+  },
+  {
+    "$": "command",
+    "name": "address",
+    "tip": "shows your e-mail address."
+  }
+]

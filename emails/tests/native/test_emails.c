@@ -89,6 +89,24 @@ int32_t hal_email(const char *req, uint32_t n, char *out, uint32_t cap)
     return (int32_t)k;
 }
 
+static char g_kv[32768];
+uint32_t hal_kv_size(const char *k, uint32_t n) { (void)k; (void)n; return (uint32_t)strlen(g_kv); }
+uint32_t hal_kv_get(const char *k, uint32_t n, char *v, uint32_t cap)
+{
+    (void)k; (void)n;
+    uint32_t l = (uint32_t)strlen(g_kv);
+    if (l > cap) l = cap;
+    memcpy(v, g_kv, l);
+    return l;
+}
+int32_t hal_kv_set(const char *k, uint32_t n, const char *v, uint32_t l)
+{
+    (void)k; (void)n;
+    snprintf(g_kv, sizeof g_kv, "%.*s", (int)l, v);
+    return 0;
+}
+int32_t hal_kv_delete(const char *k, uint32_t n) { (void)k; (void)n; g_kv[0] = 0; return 0; }
+
 /* ── the test ──────────────────────────────────────────────────────── */
 
 static int g_bad, g_n;

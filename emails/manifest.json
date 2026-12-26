@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.emails",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "kind": "app",
   "background": true,
   "title": "Emails",
@@ -41,6 +41,7 @@
       "db",
       "email",
       "event",
+      "kv",
       "log",
       "msg",
       "time",
