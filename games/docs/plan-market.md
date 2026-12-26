@@ -94,6 +94,23 @@ news board, and everybody can try to rob it or buy it:
 A one of a kind thing that its owner does not carry into a fight for 30 days
 goes back into the world, or the one who stopped playing would keep it for ever.
 
+## Names, and talking to each other (o)
+
+- Everywhere a player is named (the board, the news, the camp, the market, the
+  long table) stands the nickname with the callsign: `Benny (X1ABCD)`; without a
+  nickname the callsign alone. The nickname is the one of the XPRS profile, never
+  one made up for the game: two people may use the same, so the callsign always
+  stays beside it.
+- From an offer, the board, a robbery or the long table: **Write to Benny**. What is written is an
+  ordinary private XPRS message, sealed, from their callsign. It arrives in Chat
+  on the phone too, and the other one can answer from there. The game only
+  makes it easy: the line is typed in the game, and the letters between the two
+  are shown there.
+- The post office of Greenhill, in the town square, shows who wrote and what is new.
+- The game never writes to anybody by itself, and says each time that the words go
+  to a real person. One message a minute, as everywhere in the terminal.
+- The long table stays the place where all players of the station talk.
+
 ## What has to be built
 
 1. **Things in the story language:** counted, in bag or chest, by kind and chance. The state of
@@ -107,6 +124,9 @@ goes back into the world, or the one who stopped playing would keep it for ever.
    nothing has to run at night.
 4. On a phone there are no other players: bag and chest work, the market is a trader with changing goods.
 
+5. **The nickname and the letters** asked from the station by the wapp, with the verbs that exist
+   (`hal_xprs_names`, `hal_xprs_post`, `hal_xprs_history`).
+
 ## Steps
 
 | Step | What players get |
@@ -115,6 +135,8 @@ goes back into the world, or the one who stopped playing would keep it for ever.
 | 2 | the chest with rent |
 | 3 | the market, the yard sale, sending gold |
 | 4 | the five that exist once |
+
+Names come with step 1, the post office with step 2.
 
 Each step is played through before the next, and a test plays 120 days with and without things
 to see that nobody becomes too strong.
