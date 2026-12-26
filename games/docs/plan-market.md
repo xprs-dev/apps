@@ -38,7 +38,9 @@ Asked for by the owner on 2026-12-26. A plan to talk about, nothing is built.
 
 There: characters are kept one by one; the players of a station share a list of
 cards, the news and letters (`tell`), which are run when the other one comes back.
-Storycraft knows `## Items` for things a fight leaves behind.
+Storycraft has `# Item:` with a type, a price and what it adds; one of each type is
+carried, and the old one goes back for half its price. Weapons and armour are made
+so. That is the start of a bag, without counts and without a limit.
 
 Missing:
 
