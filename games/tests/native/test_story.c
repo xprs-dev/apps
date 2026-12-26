@@ -59,7 +59,7 @@ static int find(const char *words) {
 static int said(const char *words) { return strstr(g_last, words) != NULL; }
 
 /* What two players share, as a station keeps it. */
-static struct { char k[40]; char v[4200]; } g_all[40];
+static struct { char k[60]; char v[4200]; } g_all[200];
 static int g_nall;
 static int all_get(const char *k, char *o, unsigned cap) {
   for (int i = 0; i < g_nall; i++)
@@ -70,6 +70,11 @@ static void all_put(const char *k, const char *v) {
   for (int i = 0; i < g_nall; i++) if (!strcmp(g_all[i].k, k)) { strcpy(g_all[i].v, v); return; }
   strcpy(g_all[g_nall].k, k);
   strcpy(g_all[g_nall++].v, v);
+}
+static int all_drop(const char *k) {
+  char t[8];
+  for (int i = 0; i < g_nall; i++) if (!strcmp(g_all[i].k, k) && g_all[i].v[0]) { g_all[i].v[0] = 0; return 1; }
+  (void)t; return 0;
 }
 static unsigned rnd0(unsigned n) { (void)n; return 0; }
 /* One of two players takes the seat: what the other kept is put away. */
@@ -388,6 +393,81 @@ int main(int argc, char **argv) {
       CHECK(seen, power[w]);
     }
     story_shared(0, 0);
+  }
+
+  /* The market: own prices, one buyer for each thing, the gold in the bank. */
+  {
+    static char sv[3][16384], t[16384];
+    const char *nm[3] = {"X1SELL", "X1BUYA", "X1BUYB"};
+    int at = -1;
+#define SEAT(i) do { if (at >= 0) story_save(sv[at], sizeof sv[0]); at = i; story_io(out, rnd, nm[i]); CHECK(story_restore(sv[i]), "seated"); look(); } while (0)
+#define PUT(i, more) do { strcat(sv[i], more); } while (0)
+#define AT(i, sc) do { char *a = strstr(sv[i], "scene="), *b = strchr(a, '\n'); strcpy(t, b); strcpy(a, "scene=" sc); strcat(a, t); } while (0)
+    g_nall = 0;
+    story_shared(all_get, all_put); story_dropper(all_drop);
+    for (int i = 0; i < 3; i++) {
+      story_io(out, rnd, nm[i]); story_clock(5000000); story_begin(); story_day(5); look(); pick(1); story_save(sv[i], sizeof sv[0]);
+      PUT(i, "v=Level=4\nv=Gold=3000\nv=Chest=1\nv=Owe=0\n");
+    }
+    PUT(0, "chest=spur\nchest=goat-bell\nchest=longsword\n");
+    for (int i = 0; i < 3; i++) AT(i, "market");
+    SEAT(0);
+    CHECK(!find("My offers") && find("Sell something"), "a market with nothing in it");
+    pick(find("Sell something")); pick(find("Spur of a knight"));
+    CHECK(said("worth about 1500"), "what it is worth");
+    pick(find("Offer it")); CHECK(story_asking(), "at which price"); pick(2000);
+    CHECK(said("in the market now, for 2000 gold"), "offered");
+    pick(find("Sell something else")); pick(find("Goat bell")); pick(find("Offer it")); pick(1);
+    CHECK(said("for 10 gold"), "never below a quarter");
+    pick(find("Sell something else")); pick(find("Long sword")); pick(find("Offer it")); pick(1600);
+    pick(find("Go back to the market")); CHECK(find("My offers (3 of 5)"), "three offers");
+    long long bank = story_value("Bank");
+    SEAT(1);
+    CHECK(find("Spur of a knight for 2000 gold") && find("From X1SELL"), "the others see them");
+    pick(find("Spur of a knight for"));
+    SEAT(2); pick(find("Spur of a knight for")); pick(find("Buy it"));
+    long long at0 = story_value("Attack");
+    CHECK(said("Spur of a knight is yours. It is in your bag") && story_value("Gold") == 1000, "one buys it");
+    SEAT(1); pick(find("Buy it"));
+    CHECK(said("Somebody was faster") && story_value("Gold") == 3000, "the other one does not, and pays nothing");
+    pick(find("Go back to the market")); CHECK(!find("Spur of a knight for"), "it is gone from the market");
+    pick(find("Long sword for")); pick(find("Buy it"));
+    CHECK(said("in your chest") && story_value("Gold") == 1400, "a sword goes into the chest");
+    long long hit = story_value("Attack");
+    story_save(sv[1], sizeof sv[0]); AT(1, "chest"); at = -1; SEAT(1);
+    pick(find("Take out: Long sword")); CHECK(story_value("Attack") == hit + 52, "and is worn from there");
+    SEAT(0);
+    CHECK(said("X1BUYB bought this from you in the market: Spur of a knight") && story_value("Bank") == bank + 1800 + 1440, "nine tenths for each, in the bank");
+    CHECK(find("My offers (1 of 5)"), "one is left");
+    pick(find("My offers")); pick(find("Take back: Goat bell")); CHECK(said("in your chest again"), "taken back");
+    pick(find("Go back to the market")); CHECK(!find("My offers"), "no offers");
+    pick(find("Sell something")); pick(find("Goat bell")); pick(find("Sell it to the trader"));
+    CHECK(said("The trader gives you 10 gold"), "or to the trader");
+    (void)at0;
+    /* Sending gold: to the bank of the other, with a limit for a day. */
+    story_save(sv[0], sizeof sv[0]); AT(0, "bank"); PUT(0, "v=Gold=9000\n"); at = -1; SEAT(0);
+    pick(find("Send gold")); pick(find("X1BUYA, level 4")); CHECK(said("At most 2000 at once"), "a limit"); pick(1500);
+    CHECK(said("You sent 1500 gold to X1BUYA") && story_value("Gold") == 7500, "sent");
+    pick(find("Go back to the bank")); pick(find("Send gold")); pick(find("X1BUYA")); pick(1500);
+    CHECK(said("You sent 500 gold"), "no more than the limit of the day");
+    SEAT(1); CHECK(said("X1SELL sent you 1500 gold") && story_value("Bank") == 2000, "it came");
+    /* A chest nobody pays for: a yard sale after a week, the rest comes back or is lost. */
+    story_save(sv[1], sizeof sv[0]); at = -1;
+    PUT(1, "v=Bank=0\nv=Gold=0\nv=Owe=0\nv=Ahead=0\nchest=spur\nchest=tin-medal\nchest=toll-coin\n");
+    SEAT(1); SEAT(2); story_clock(5000000 + 9 * 86400); story_day(14);
+    story_save(sv[2], sizeof sv[0]); AT(2, "market"); at = -1; SEAT(2);
+    CHECK(find("Tin medal for 30 gold"), "a tenth of the price");
+    long long g0 = story_value("Gold");
+    pick(find("Tin medal for")); pick(find("Buy it")); CHECK(story_value("Gold") == g0 - 30, "a bargain");
+    SEAT(1);
+    CHECK(said("there was a yard sale. Things that are left: ") && story_value("Bank") == 27, "the owner comes back to what is left");
+    story_save(sv[1], sizeof sv[0]); CHECK(strstr(sv[1], "chest=spur") && !strstr(sv[1], "chest=tin-medal"), "without what was sold");
+    at = -1; story_io(out, rnd, nm[2]); story_restore(sv[2]); AT(2, "market"); at = -1; SEAT(2);
+    CHECK(find("Spur of a knight for"), "who comes back and does not pay sees the sale go on");
+#undef SEAT
+#undef PUT
+#undef AT
+    story_dropper(0); story_shared(0, 0);
   }
 
   /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */

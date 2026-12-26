@@ -19,6 +19,9 @@
 #define SLOTS 8
 #define BAG 8
 #define CHEST 30
+#define OFFER 5000       /* an offer of the market, among those places */
+#define OFFERS 90
+#define SALES 5          /* offers of one player at a time */
 #define RELIC 1000       /* a relic by its block, among those places */
 #define AWAY_MAX 2592000 /* 30 days in seconds: then a relic leaves who holds it */
 #define AWAY_MOVE 604800 /* 7 days: then it may go to somebody new, when all are held */
@@ -51,6 +54,12 @@ static int g_slot[SLOTS];
  * now; the one a line is about; one that found the bag full. -1: none. */
 static int g_bag[BAG], g_works[BAG], g_it = -1, g_itat = -1, g_left = -1;
 static int g_chest[CHEST];       /* what lies in the chest and does nothing there */
+static story_drop g_drop;
+typedef struct { char id[36], who[24]; int ti, yard; long long price, at; } offer;
+static offer g_off, g_offs[OFFERS];
+static int g_noffs;
+static char g_sale[SALES][36];   /* what this character offers */
+static int g_saleno, g_yard;     /* g_yard: the chest is written down for all */
 static int g_relic = -1;         /* the relic held */
 static char g_to[24];            /* a line to this player is waited for */
 static story_mail g_mail;
@@ -70,6 +79,7 @@ static int g_nroster, g_tdirty, g_talk;
 static char g_pvp[24];
 static story_get g_get;
 static long long prop_num(int bi, const char *key);
+static int numeric(const char *s, long long *out);
 static void ring_add(const char *key, const char *line, int keep);
 static void key2(char *k, unsigned cap, const char *a, const char *b);
 static void say_prose(const char *line);
@@ -241,6 +251,7 @@ static void v_set(const char *name, long long x) { var *v = v_at(name, s_len(nam
 
 long long story_value(const char *name) { return v_get(name); }
 
+static int sales_count(void) { int n = 0; for (int i = 0; i < SALES; i++) if (g_sale[i][0]) n++; return n; }
 static int chest_count(void) { int n = 0; for (int i = 0; i < CHEST; i++) if (g_chest[i] >= 0) n++; return n; }
 static int bag_count(void) { int n = 0; for (int i = 0; i < BAG; i++) if (g_bag[i] >= 0) n++; return n; }
 
@@ -288,11 +299,13 @@ static long long e_prim(void) {
       for (; i < len && i < sizeof k + 1; i++) k[i - 2] = n[i];
       k[i - 2] = 0;
       v = g_it >= 0 ? prop_num(g_it, k) : 0;
-    } else {
+    } else if (len == 7 && s_pre(n, "O.Price")) v = g_off.price;
+    else {
       var *x = v_at(n, len, 0);
       v = x ? x->v : len == 6 && s_pre(n, "shared") ? g_place
         : len == 6 && s_pre(n, "things") ? bag_count()         /* how many are in the bag */
         : len == 6 && s_pre(n, "stored") ? chest_count()       /* and in the chest */
+        : len == 7 && s_pre(n, "selling") ? sales_count()    /* own offers in the market */
         : len == 7 && s_pre(n, "waiting") ? g_left >= 0 : 0;   /* one found the bag full */
     }
   }
@@ -524,7 +537,7 @@ static void bag_fit(void) {
       if (on == pass) works(i, on);          /* first what stops, then what begins */
     }
 }
-static void thing_is(int ti, int slot) { g_it = ti; g_itat = slot; }
+static void thing_is(int ti, int slot) { g_it = ti; g_itat = slot; if (slot >= OFFER && slot < OFFER + OFFERS) g_off = g_offs[slot - OFFER]; }
 static int bag_add(int ti) {
   for (int i = 0; i < BAG; i++)
     if (g_bag[i] < 0) { g_bag[i] = ti; g_works[i] = 0; bag_fit(); return 1; }
@@ -537,7 +550,7 @@ static void bag_drop(int slot) {
   g_works[BAG - 1] = 0;
   bag_fit();
 }
-static int thing_at(int at) { return at >= RELIC ? at - RELIC : at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
+static int thing_at(int at) { return at >= OFFER ? g_offs[at - OFFER].ti : at >= RELIC ? at - RELIC : at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
 static int bag_at(int ti) { for (int i = 0; i < BAG; i++) if (g_bag[i] == ti) return i; return -1; }
 
 /* `attack +2, luck +1`: what a thing gives, in words. */
@@ -575,7 +588,8 @@ static void fmt(char *d, unsigned cap, const char *s) {
     if (s_eq(t, "B.Name")) s_cat(d, g_fight >= 0 ? foe_name() : "", cap);
     else if (s_eq(t, "T.Name")) s_cat(d, named(g_tc.name), cap);
     else if (s_eq(t, "Name") || s_eq(t, "A.Name")) s_cat(d, named(g_name), cap);
-    else if (s_pre(t, "I.")) {
+    else if (s_eq(t, "O.Seller")) s_cat(d, named(g_off.who), cap);
+    else if (s_eq(t, "I.Name") || s_eq(t, "I.Id") || s_eq(t, "I.Story") || s_eq(t, "I.Gives")) {
       char g[160];
       const char *st = g_it >= 0 ? prop(g_it, "Story") : 0;
       if (g_it < 0) {}
@@ -584,7 +598,6 @@ static void fmt(char *d, unsigned cap, const char *s) {
       else if (s_eq(t, "I.Story")) s_cat(d, st ? st : "", cap);
       else if (s_eq(t, "I.Gives") && prop(g_it, "Gives")) s_cat(d, prop(g_it, "Gives"), cap);
       else if (s_eq(t, "I.Gives")) { gives(g, sizeof g, g_it); s_cat(d, g, cap); }
-      else s_num(d, prop_num(g_it, t + 2), cap);
     }
     else if (*t == '"') {
       /* `{"-" * Gold}`: a text as many times as the number says. */
@@ -735,6 +748,7 @@ static void drop_all(void) {
 
 void story_shared(story_get get, story_put put) { g_get = get; g_put = put; }
 void story_clock(long long now) { g_now = now; }
+void story_dropper(story_drop drop) { g_drop = drop; }
 
 static char g_big[4200];
 
@@ -940,6 +954,174 @@ static void relics_show(void) {
   }
 }
 
+/* ---- the market ----
+ * An offer is a shared text of its own, `o.ID` with ID = SELLER-number:
+ * `thing price time yard`. Whoever deletes it has it (story_dropper), so nothing is
+ * sold twice. The buyer leaves the gold under `c.ID`, where the seller finds it.
+ * `market` is only the list of the ids. The chest of everybody who rents
+ * one is written down under `y.NAME` with the day until which it is paid: a
+ * week after that, whoever comes to the market puts it up for a yard sale. */
+static int any_find(const char *id) { int i = b_find('T', id); return i >= 0 ? i : b_find('I', id); }
+static long long day_now(void) { return v_get("Day"); }
+static int shared_read(const char *a, const char *b, char *t, unsigned cap) {
+  char k[60];
+  key2(k, sizeof k, a, b);
+  int n = g_get ? g_get(k, t, cap - 1) : 0;
+  t[n > 0 ? n : 0] = 0;
+  return n > 0;
+}
+static void shared_write(const char *a, const char *b, const char *t) { char k[60]; key2(k, sizeof k, a, b); if (g_put) g_put(k, t); }
+static int shared_drop(const char *a, const char *b) { char k[60]; key2(k, sizeof k, a, b); return g_drop && g_drop(k); }
+/* The word at [*p], cut at spaces; [*p] behind it. */
+static void word_at(const char **p, char *o, unsigned cap) {
+  unsigned n = 0;
+  while (**p == ' ') (*p)++;
+  while (**p && **p != ' ') { if (n + 1 < cap) o[n++] = **p; (*p)++; }
+  o[n] = 0;
+}
+static long long num_at(const char **p) { char t[24]; long long v = 0; word_at(p, t, sizeof t); numeric(t, &v); return v; }
+static int offer_read(const char *id, offer *o) {
+  char t[160], w[ID_MAX];
+  const char *p = t;
+  if (!shared_read("o.", id, t, sizeof t)) return 0;
+  word_at(&p, w, sizeof w);
+  o->ti = any_find(w);
+  o->price = num_at(&p);
+  o->at = num_at(&p);
+  o->yard = (int)num_at(&p);
+  s_cpy(o->id, id, sizeof o->id);
+  unsigned n = 0;
+  while (id[n] && id[n] != '-' && n + 1 < sizeof o->who) { o->who[n] = id[n]; n++; }
+  o->who[n] = 0;
+  return o->ti >= 0;
+}
+static void offer_write(const char *id, int ti, long long price, int yard) {
+  char t[160];
+  s_cpy(t, g_bl[ti].id, sizeof t);
+  s_cat(t, " ", sizeof t); s_num(t, price, sizeof t);
+  s_cat(t, " ", sizeof t); s_num(t, g_now, sizeof t);
+  s_cat(t, yard ? " 1" : " 0", sizeof t);
+  shared_write("o.", id, t);
+}
+static void market_add(const char *id) {
+  int n = g_get("market", g_big, sizeof g_big - 40);
+  g_big[n > 0 ? n : 0] = 0;
+  if (g_big[0]) s_cat(g_big, "\n", sizeof g_big);
+  s_cat(g_big, id, sizeof g_big);
+  const char *from = g_big;
+  while (s_len(from) > sizeof g_big - 80) { while (*from && *from != '\n') from++; if (*from) from++; }
+  g_put("market", from);
+}
+/* The chests nobody paid for a week: up for sale, once. */
+static void yards_open(void) {
+  roster_load();
+  for (int i = 0; i < g_nroster; i++) {
+    char t[1200], id[ID_MAX], no[36];
+    const char *p = t;
+    if (s_eq(g_roster[i].name, g_name) || !shared_read("y.", g_roster[i].name, t, sizeof t)) continue;
+    long long until = num_at(&p);
+    if (!until || day_now() <= until + 7 || !shared_drop("y.", g_roster[i].name)) continue;
+    if (day_now() > until + 14) continue;             /* too late for a sale */
+    for (int k = 0; *p && k < CHEST; k++) {
+      word_at(&p, id, sizeof id);
+      int ti = any_find(id);
+      if (ti < 0) continue;
+      s_cpy(no, g_roster[i].name, sizeof no); s_cat(no, "-y", sizeof no); s_num(no, k, sizeof no);
+      long long price = prop_num(ti, "Price") / 10;
+      offer_write(no, ti, price > 0 ? price : 1, 1);
+      market_add(no);
+    }
+    char line[LINE_MAX];
+    s_cpy(line, story_tr("story.yard", "Yard sale in the market! The chest was not paid for:"), sizeof line);
+    s_cat(line, " ", sizeof line); s_cat(line, named(g_roster[i].name), sizeof line);
+    ring_add("news", line, 24);
+  }
+}
+/* What is for sale, the newest first. [mine]: only one's own, else the others'. */
+static void offers_load(int mine) {
+  static char list[4200], keep[4200];
+  g_noffs = 0;
+  if (!g_get || !g_put || !g_drop) return;
+  yards_open();
+  int n = g_get("market", list, sizeof list - 1), gone = 0;
+  list[n > 0 ? n : 0] = 0;
+  keep[0] = 0;
+  for (char *p = list; *p;) {
+    char *q = p;
+    while (*q && *q != '\n') q++;
+    char c = *q;
+    *q = 0;
+    offer o;
+    int is = offer_read(p, &o);
+    for (int k = 0; k < g_noffs; k++) if (s_eq(g_offs[k].id, p)) is = 0;      /* named twice */
+    if (is && o.yard && g_now - o.at > AWAY_MOVE) { shared_drop("o.", p); is = 0; }   /* nobody wanted it */
+    if (is) {
+      if (keep[0]) s_cat(keep, "\n", sizeof keep);
+      s_cat(keep, p, sizeof keep);
+      if ((s_eq(o.who, g_name) != 0) == mine) {
+        if (g_noffs == OFFERS) { for (int i = 1; i < OFFERS; i++) g_offs[i - 1] = g_offs[i]; g_noffs--; }
+        g_offs[g_noffs++] = o;
+      }
+    } else gone = 1;
+    p = c ? q + 1 : q;
+  }
+  if (gone) g_put("market", keep);
+  for (int i = 0; i < g_noffs / 2; i++) { offer t = g_offs[i]; g_offs[i] = g_offs[g_noffs - 1 - i]; g_offs[g_noffs - 1 - i] = t; }
+}
+/* What the character sold since, and what a yard sale left of the chest. */
+static void sales_check(void) {
+  char t[200], line[LINE_MAX];
+  if (!g_get || !g_put || !g_drop) return;
+  if (g_yard && g_name[0] && !shared_read("y.", g_name, t, sizeof t)) {
+    /* It was opened for a sale: the rest comes back, still locked. */
+    int left = 0;
+    for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
+    for (int k = 0; k < CHEST; k++) {
+      char no[36];
+      offer o;
+      s_cpy(no, g_name, sizeof no); s_cat(no, "-y", sizeof no); s_num(no, k, sizeof no);
+      if (offer_read(no, &o) && shared_drop("o.", no)) g_chest[left++] = o.ti;
+      else if (shared_read("c.", no, t, sizeof t) && shared_drop("c.", no)) { const char *p = t; v_set("Bank", v_get("Bank") + num_at(&p)); }
+    }
+    g_yard = 0;
+    s_cpy(line, story_tr("story.yardleft", "The rent for your chest was not paid, and there was a yard sale. Things that are left:"), sizeof line);
+    s_cat(line, " ", sizeof line); s_num(line, left, sizeof line); s_cat(line, ".", sizeof line);
+    if (g_view) show("bad", line); else say_in(line, RED);
+  }
+  for (int i = 0; i < SALES; i++) {
+    offer o;
+    if (!g_sale[i][0] || offer_read(g_sale[i], &o)) continue;
+    if (shared_read("c.", g_sale[i], t, sizeof t) && shared_drop("c.", g_sale[i])) {
+      char who[24], id[ID_MAX];
+      const char *p = t;
+      long long gold = num_at(&p);
+      word_at(&p, who, sizeof who); word_at(&p, id, sizeof id);
+      int ti = any_find(id);
+      v_set("Bank", v_get("Bank") + gold);
+      s_cpy(line, named(who), sizeof line);
+      s_cat(line, " ", sizeof line); s_cat(line, story_tr("story.bought", "bought this from you in the market:"), sizeof line);
+      s_cat(line, " ", sizeof line); s_cat(line, ti >= 0 ? b_name(ti) : "", sizeof line); s_cat(line, ". ", sizeof line);
+      s_cat(line, story_tr("story.tobank", "Gold for your bank account:"), sizeof line);
+      s_cat(line, " ", sizeof line); s_num(line, gold, sizeof line); s_cat(line, ".", sizeof line);
+      if (g_view) show("good", line); else say_in(line, GREEN);
+    }
+    g_sale[i][0] = 0;
+  }
+}
+/* The chest for everybody to see who may have to sell it one day. */
+static void yard_publish(void) {
+  static char t[1200], was[1200];
+  long long lv = v_get("Level"), rent = 10 * lv * lv;
+  if (!g_put || !g_drop || !g_name[0]) return;
+  if (!v_get("Chest") || !chest_count()) { if (g_yard) { shared_drop("y.", g_name); g_yard = 0; } return; }
+  t[0] = 0;
+  s_num(t, v_get("Day") - v_get("Owe") + v_get("Ahead") + (v_get("Bank") + v_get("Gold")) / (rent > 0 ? rent : 1), sizeof t);
+  for (int i = 0; i < CHEST; i++) if (g_chest[i] >= 0) { s_cat(t, " ", sizeof t); s_cat(t, g_bl[g_chest[i]].id, sizeof t); }
+  shared_read("y.", g_name, was, sizeof was);
+  if (!s_eq(t, was)) shared_write("y.", g_name, t);
+  g_yard = 1;
+}
+
 static int my_block(void) {
   for (int i = 0; i < g_nb; i++) if (g_bl[i].kind == 'L') return i;
   return -1;
@@ -964,6 +1146,7 @@ static void publish(void) {
   }
   card_write(&c);
   bag_publish();
+  yard_publish();
   /* In the list of players once. */
   int n = g_get ? g_get("players", g_big, sizeof g_big - 30) : 0;
   if (n < 0) n = 0;
@@ -1052,9 +1235,10 @@ static void players_show(void) {
 static int exec(const char *s);
 static void inbox_run(void) {
   char k[40];
-  static char mail[2400];
+  static char mail[4200];
   static card me;
   if (!g_get || !g_put || !g_name[0]) return;
+  sales_check();
   if (g_relic >= 0) relic_check(card_read(g_name, &me) ? g_now - card_get(&me, "seen") : 0);
   key2(k, sizeof k, "m.", g_name);
   int n = g_get(k, mail, sizeof mail - 1);
@@ -1093,6 +1277,24 @@ static int thing_pick(const char *kind) {
   }
   return -1;
 }
+static void chest_out(int at) {
+  for (int i = at; i + 1 < CHEST; i++) g_chest[i] = g_chest[i + 1];
+  g_chest[CHEST - 1] = -1;
+}
+/* Item [ii] on, in place of the one of its type, which goes into the chest. */
+static void wear(int ii) {
+  const char *type = prop(ii, "Type");
+  int slot = -1;
+  for (int k = 0; k < SLOTS; k++) {
+    const char *t = g_slot[k] >= 0 ? prop(g_slot[k], "Type") : 0;
+    if (type && t && s_eq(t, type)) slot = k;
+  }
+  for (int k = 0; k < SLOTS && slot < 0; k++) if (g_slot[k] < 0) slot = k;
+  if (slot < 0) return;
+  if (g_slot[slot] >= 0) { relic_works(g_slot[slot], 0); if (chest_count() < CHEST) g_chest[chest_count()] = g_slot[slot]; }
+  g_slot[slot] = ii;
+  relic_works(ii, 1);
+}
 static void thing_got(int ti, int slot) {
   thing_is(ti, slot);
   v_set("got", ti >= 0);
@@ -1108,9 +1310,9 @@ static int thing_take(int ti) {
  * `hold`: things come and go. Each leaves `got` (1 when there was one) and what
  * {I.Name} is. 0 when [s] is none of these; else [s] is behind it. */
 static int thing_word(const char **s) {
-  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold", "store", "fetch", "empty", "claim"};
+  static const char *const w[] = {"find", "gain", "lose", "throw", "steal", "hand", "hold", "store", "fetch", "empty", "claim", "offer", "buy", "back", "scrap"};
   int which = -1, ti = -1;
-  for (int i = 0; i < 11; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
+  for (int i = 0; i < 15; i++) if (word(*s, w[i]) && *skip(*s + s_len(w[i])) != '=') which = i;
   if (which < 0) return 0;
   const char *p = skip(*s + s_len(w[which]));
   char id[ID_MAX];
@@ -1153,6 +1355,47 @@ static int thing_word(const char **s) {
   } else if (which == 4) {
     ti = bag_steal();
     if (ti >= 0) thing_take(ti); else thing_got(-1, -1);
+  } else if (which == 11 || which == 14) {
+    /* Out of the chest: for sale at `Want` gold, or gone (`scrap`). */
+    int at = g_itat - IN_CHEST, no = -1;
+    for (int i = SALES - 1; i >= 0; i--) if (!g_sale[i][0]) no = i;
+    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && (which == 14 || (no >= 0 && g_drop && v_get("Want") > 0)) ? g_it : -1;
+    if (ti >= 0) {
+      chest_out(at);
+      if (which == 11) {
+        s_cpy(g_sale[no], g_name, sizeof g_sale[no]);
+        s_cat(g_sale[no], "-", sizeof g_sale[no]);
+        s_num(g_sale[no], ++g_saleno, sizeof g_sale[no]);
+        offer_write(g_sale[no], ti, v_get("Want"), 0);
+        market_add(g_sale[no]);
+      }
+    }
+    thing_got(ti, -1);
+  } else if (which == 12 || which == 13) {
+    /* `buy`: the offer a choice was about, for its price, into the bag or the
+     * chest. `back`: one's own is taken out of the market. */
+    offer o = g_off;
+    int buy = which == 12, inbag, room;
+    ti = g_itat >= OFFER ? o.ti : -1;
+    inbag = buy && ti >= 0 && g_bl[ti].kind == 'T' && bag_count() < BAG;
+    room = inbag || ((v_get("Chest") || !buy) && v_get("Owe") <= 0 && chest_count() < CHEST);
+    if (ti < 0 || !room || (buy ? s_eq(o.who, g_name) || v_get("Gold") < o.price : !s_eq(o.who, g_name))) ti = -1;
+    if (ti >= 0 && !shared_drop("o.", o.id)) ti = -1;       /* somebody was faster */
+    if (ti >= 0) {
+      if (inbag) bag_add(ti); else g_chest[chest_count()] = ti;
+      if (buy) {
+        char t[120];
+        long long gets = o.price - o.price / 10;
+        v_set("Gold", v_get("Gold") - o.price);
+        t[0] = 0;
+        s_num(t, gets > 0 ? gets : 1, sizeof t);
+        s_cat(t, " ", sizeof t); s_cat(t, g_name, sizeof t);
+        s_cat(t, " ", sizeof t); s_cat(t, g_bl[ti].id, sizeof t);
+        shared_write("c.", o.id, t);
+      } else for (int i = 0; i < SALES; i++) if (s_eq(g_sale[i], o.id)) g_sale[i][0] = 0;
+    }
+    thing_got(ti, -1);
+    v_set("inbag", inbag);
   } else if (which == 10) {
     /* The relic a choice was about, if it can still be had. */
     ti = g_it >= 0 && is_relic(g_it) && g_relic < 0 && g_put && relic_open(g_it) ? g_it : -1;
@@ -1176,12 +1419,9 @@ static int thing_word(const char **s) {
     thing_got(ti, -1);
   } else if (which == 8) {
     int at = g_itat - IN_CHEST;
-    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && bag_count() < BAG ? g_it : -1;
-    if (ti >= 0) {
-      for (int i = at; i + 1 < CHEST; i++) g_chest[i] = g_chest[i + 1];
-      g_chest[CHEST - 1] = -1;
-      bag_add(ti);
-    }
+    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && (g_bl[g_it].kind == 'I' || bag_count() < BAG) ? g_it : -1;
+    /* A weapon or an armour is worn at once, and the old one lies down here. */
+    if (ti >= 0) { chest_out(at); if (g_bl[ti].kind == 'T') bag_add(ti); else wear(ti); }
     thing_got(ti, -1);
   } else if (which == 9) {
     for (int i = 0; i < CHEST; i++) g_chest[i] = -1;
@@ -1220,7 +1460,7 @@ static int exec(const char *s) {
       if (!g_tc.name[0]) return X_OK;
       fmt(t, sizeof t, skip(s + 4));
       key2(k, sizeof k, "m.", g_tc.name);
-      ring_add(k, t, 12);
+      ring_add(k, t, 30);
       return X_OK;
     }
     /* `frame`, `pause 2.5`, `pause 2.5 again`: a terminal takes its time
@@ -1394,7 +1634,8 @@ int story_load(const char *text) {
       if (art) continue;
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
-               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : 0;
+               s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : 0;
         if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
@@ -1572,14 +1813,15 @@ static void scene(int si, int act) {
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
-               s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : 0;
+               s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
         else if (s_pre(l + 3, "Relics")) relics_show();
         else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view) g_mail(); }
-        else if (mode == 5 || mode == 10) roster_load();
+        else if (mode == 5 || mode == 10 || mode == 14) roster_load();
         continue;
       }
       if (l[0] != '-') continue;
@@ -1616,6 +1858,19 @@ static void scene(int si, int act) {
           g_who[g_nch] = k;
           g_ch[g_nch++] = l;
         }
+      } else if ((mode == 12 || mode == 13) && parse_choice(l, &c)) {
+        int it = g_it, itat = g_itat;
+        offer was = g_off;
+        offers_load(mode == 13);
+        for (int k = 0; k < g_noffs && g_nch < CH_MAX - 4; k++) {
+          thing_is(g_offs[k].ti, OFFER + k);
+          if (c.cond[0] && !calc(c.cond)) continue;
+          g_who[g_nch] = -1;
+          g_thing[g_nch] = OFFER + k;
+          g_ch[g_nch++] = l;
+        }
+        thing_is(it, itat);
+        g_off = was;
       } else if (mode == 11 && parse_choice(l, &c)) {
         int it = g_it, itat = g_itat;
         for (int k = 0; k < g_nb && g_nch < CH_MAX - 4; k++) {
@@ -1627,7 +1882,7 @@ static void scene(int si, int act) {
           g_ch[g_nch++] = l;
         }
         thing_is(it, itat);
-      } else if (mode == 10 && g_mail && !g_view && parse_choice(l, &c)) {
+      } else if ((mode == 14 || (mode == 10 && g_mail && !g_view)) && parse_choice(l, &c)) {
         /* One choice for each other player, who was here last first. */
         char done[ROSTER_MAX] = {0};
         for (int n = 0; n < 20 && g_nch < CH_MAX - 4; n++) {
@@ -1637,7 +1892,7 @@ static void scene(int si, int act) {
                 (best < 0 || card_get(&g_roster[k], "seen") > card_get(&g_roster[best], "seen"))) best = k;
           if (best < 0) break;
           done[best] = 1;
-          g_thing[g_nch] = -1;
+          g_thing[g_nch] = mode == 14 ? -2 : -1;      /* -2: about the player, no letter */
           g_who[g_nch] = best;
           g_ch[g_nch++] = l;
         }
@@ -1937,7 +2192,10 @@ static int take(int ii) {
     while (each_num(old, &at, key, sizeof key, &v))
       if (!s_eq(key, "Price")) v_set(key, v_get(key) - v);
     long long back = prop_num(old, "Price") / 2;
-    if (back > 0) {
+    if (v_get("Chest") > 0 && v_get("Owe") <= 0 && chest_count() < CHEST) {
+      g_chest[chest_count()] = old;
+      say(story_tr("story.oldchest", "Your old one is in your chest now. You can sell it in the market."));
+    } else if (back > 0) {
       v_set("Gold", v_get("Gold") + back);
       s_cpy(t, story_tr("story.sold", "You hand back your old one and get gold"), sizeof t);
       s_cat(t, ": ", sizeof t);
@@ -1969,6 +2227,8 @@ void story_begin(void) {
   for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
   g_to[0] = 0;
   g_relic = -1;
+  for (int k = 0; k < SALES; k++) g_sale[k][0] = 0;
+  g_yard = 0;
   thing_is(-1, -1);
   g_left = -1;
   for (int i = 0; i < g_nb; i++) {
@@ -2105,7 +2365,7 @@ int story_choose(int n) {
     if (c.kind == 'S') {
       /* A choice of `## Write:`: the line to them is waited for in that scene. */
       if (c.doo[0]) exec(c.doo);
-      s_cpy(g_to, g_tc.name, sizeof g_to);
+      if (g_thing[n - 1] != -2) s_cpy(g_to, g_tc.name, sizeof g_to);
       scene(b_find('S', c.id), 1);
       return 1;
     }
@@ -2191,6 +2451,7 @@ static void put(char *o, unsigned cap, const char *k, const char *v) {
 
 int story_save(char *o, unsigned cap) {
   char n[28];
+  if (!g_over) publish();          /* first: it notes what is written down for all */
   o[0] = 0;
   put(o, cap, "story=", g_title);
   put(o, cap, "scene=", g_scene >= 0 ? g_bl[g_scene].id : "");
@@ -2199,6 +2460,9 @@ int story_save(char *o, unsigned cap) {
   for (int k = 0; k < SLOTS; k++) if (g_slot[k] >= 0) put(o, cap, "slot=", g_bl[g_slot[k]].id);
   for (int k = 0; k < BAG; k++) if (g_bag[k] >= 0) put(o, cap, g_works[k] ? "bag=" : "idle=", g_bl[g_bag[k]].id);
   for (int k = 0; k < CHEST; k++) if (g_chest[k] >= 0) put(o, cap, "chest=", g_bl[g_chest[k]].id);
+  for (int k = 0; k < SALES; k++) if (g_sale[k][0]) put(o, cap, "sale=", g_sale[k]);
+  if (g_saleno) { n[0] = 0; s_num(n, g_saleno, sizeof n); put(o, cap, "saleno=", n); }
+  if (g_yard) put(o, cap, "yard=", "1");
   if (g_relic >= 0) put(o, cap, "relic=", g_bl[g_relic].id);
   if (g_left >= 0) put(o, cap, "left=", g_bl[g_left].id);
   if (g_it >= 0) { put(o, cap, "it=", g_bl[g_it].id); n[0] = 0; s_num(n, g_itat, sizeof n); put(o, cap, "itat=", n); }
@@ -2210,7 +2474,6 @@ int story_save(char *o, unsigned cap) {
     put(o, cap, "flee=", g_flee);
     if (g_pvp[0]) put(o, cap, "pvp=", g_pvp);
   }
-  if (!g_over) publish();
   for (int pass = 0; pass < 3; pass++) {
     var *t = pass == 2 ? g_tmp : pass ? g_bv : g_var;
     int cnt = pass == 2 ? (g_fight >= 0 ? 0 : g_ntmp) : pass ? (g_fight >= 0 ? g_nbv : 0) : g_nvar;
@@ -2256,11 +2519,14 @@ int story_restore(const char *s) {
       int ti = b_find('T', v), k = bag_count();
       if (ti >= 0 && k < BAG) { g_bag[k] = ti; g_works[k] = line[0] == 'b'; }
     }
-    else if (s_eq(line, "chest")) { int ti = b_find('T', v), k = chest_count(); if (ti >= 0 && k < CHEST) g_chest[k] = ti; }
+    else if (s_eq(line, "chest")) { int ti = any_find(v), k = chest_count(); if (ti >= 0 && k < CHEST) g_chest[k] = ti; }
+    else if (s_eq(line, "sale")) { for (int k = 0; k < SALES; k++) if (!g_sale[k][0]) { s_cpy(g_sale[k], v, sizeof g_sale[k]); break; } }
+    else if (s_eq(line, "saleno")) { long long at = 0; if (numeric(v, &at)) g_saleno = (int)at; }
+    else if (s_eq(line, "yard")) g_yard = 1;
     else if (s_eq(line, "relic")) g_relic = b_find('T', v);
     else if (s_eq(line, "left")) g_left = b_find('T', v);
     else if (s_eq(line, "it")) g_it = b_find('T', v);
-    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < RELIC + BLOCKS_MAX) g_itat = (int)at; }
+    else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < RELIC) g_itat = (int)at; }
     else if (s_eq(line, "fight")) fight = b_find('O', v);
     else if (s_eq(line, "from")) g_from = b_find('S', v);
     else if (s_eq(line, "win")) s_cpy(g_win, v, sizeof g_win);

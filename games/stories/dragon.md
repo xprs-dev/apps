@@ -36,7 +36,7 @@
 - chips {Level} Level, {Gold} Gold, {Bank} Bank, {Fights} Fights left, {Potions} Potions
 
 # Players
-- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck
+- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given
 - Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
 - Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
 - List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown > 0)}
@@ -49,7 +49,7 @@
 - if Chest: more = min(Owe, Gold / rent); Gold -= more * rent; Owe -= more; paid += more
 - if Chest and paid > 0: say The rent for your chest in the tavern was paid: {paid * rent} gold for {paid} day{"s" * (paid > 1)}.
 - if Chest and Owe > 14: empty; Chest = 0; Owe = 0; Ahead = 0; say- You did not pay the rent for your chest for two weeks. Everything in it is gone.
-- if Chest and Owe > 0: say- You owe the rent for your chest for {Owe} days: {Owe * rent} gold. It is locked until you pay. After 14 days everything in it is lost.
+- if Chest and Owe > 0: say- You owe the rent for your chest for {Owe} days: {Owe * rent} gold. It is locked until you pay. After 7 days your things are sold in a yard sale, and after 14 days the rest is lost.
 - if Last == Day - 1: Streak += 1
 - if Last != Day - 1: Streak = 1
 - Last = Day
@@ -117,6 +117,7 @@
 - [The tavern. Lucia, music, rat races and a safe bed](#scene-inn)
 - [Your bag. {things} of 8 things in it](#scene-bag)
 - [The news board. News, best players and a job for today](#scene-board)
+- [The market. Buy and sell between players](#scene-market) if shared
 - [The post office. Private letters to other players](#scene-post) if shared
 - [The camp. Rob players who sleep outside](#scene-fields) if shared
 - [The old mine. Strong monsters, and gems](#scene-mine) if Level >= 4
@@ -762,6 +763,7 @@
 - [Put some gold in the bank](#scene-bank-in) if Gold > 1
 - [Take some gold out](#scene-bank-out) if Bank > 1
 - [Take all my gold out ({Bank} gold)](#scene-bank) if Bank > 0 do Gold += Bank; Bank = 0
+- [Send gold to another player](#scene-send) if shared and Level >= 3 and Gold > 0
 - [Go back to town](#scene-square)
 
 # Scene: bank-in
@@ -779,6 +781,39 @@
 - quick {Bank / 4}, {Bank / 2}, {Bank * 3 / 4}, {Bank}
 ## Ask: Sum 0 to Bank
 - [How much gold do you want to take out? You have {Bank} in the bank. Type 0 to go back.](#scene-bank-did) do Bank -= Sum; Gold += Sum
+
+# Scene: send
+> Who gets your gold? It goes to their bank account. You can only send what you carry: {Gold} gold.
+
+## Player:
+- [{T.Name}, level {T.Level}](#scene-send-sum) if T.Level >= 1
+
+## Choice:
+- [Go back](#scene-bank)
+
+# Scene: send-sum
+## Do:
+- To = T.Level
+## Ask: Sum 0 to min(Gold, 500 * max(1, To))
+- [How much gold do you send to {T.Name}? At most {500 * max(1, To)} at once. Type 0 to go back.](#scene-send-did) do To = 0
+
+# Scene: send-did
+## Do:
+- if Sum == 0: go #scene-bank
+- if T.Level == 0: Sum = 0; go #scene-bank
+- if T.Gift != Day: T.Gift = Day; T.Given = 0
+- room = 500 * T.Level - T.Given
+- if room <= 0: Sum = 0; say- {T.Name} cannot take more gold today. Try again tomorrow.
+- Sum = min(Sum, max(0, room))
+- Gold -= Sum
+- T.Given += Sum
+- if Sum > 0: tell Bank += {Sum}; Gift = {Day}; Given += {Sum}; say+ {Name} sent you {Sum} gold. It is in your bank account.
+- if Sum > 0: say+ You sent {Sum} gold to {T.Name}.
+- Sum = 0
+
+## Choice:
+- [Leave a letter with it](#scene-post-one) if T.Level > 0 do write
+- [Go back to the bank](#scene-bank)
 
 # Scene: bank-did
 ## Do:
@@ -811,7 +846,7 @@
 # Scene: chest-rent
 > A long room under the roof, with thirty chests and one very old woman who has the keys. "{10 * Level * Level} gold a day," she says. "I take it from your bank account every day, so you do not have to think of it. The price grows with your level."
 >
-> "Nobody steals from my chests. But things in a chest do not help you in a fight. And if you owe me the rent for two weeks, everything in it is gone."
+> "Nobody steals from my chests. But things in a chest do not help you in a fight. And if you owe me the rent for a week, I sell your things for almost nothing. After two weeks the rest is gone."
 
 ## Choice:
 - [Take the chest. The first day costs {10 * Level * Level} gold](#scene-chest) if Gold >= 10 * Level * Level do Gold -= 10 * Level * Level; Chest = 1; Owe = 0; Ahead = 0
@@ -834,7 +869,7 @@
 - [Put in: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and stored < 30 do store
 
 ## Chest:
-- [Take out: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and things < 8 do fetch
+- [Take out: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 do fetch
 
 ## Choice:
 - [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
@@ -1299,6 +1334,106 @@
 ## Choice:
 - [Listen again](#scene-table)
 - [Go back to the bar](#scene-inn)
+
+# Scene: market
+>|yellow THE MARKET
+> Players sell their things here, at their own prices. You carry {Gold} gold. What you buy goes into your bag, or into your chest when the bag is full. Swords and armour always go into your chest.
+
+## Offers:
+- [{I.Name} for {O.Price} gold. {I.Gives}. From {O.Seller}](#scene-market-look)
+
+## Choice:
+- [Sell something from my chest](#scene-market-sell) if Chest and Owe == 0 and Level >= 3
+- [My offers ({selling} of 5)](#scene-market-mine) if selling > 0
+- [Look again](#scene-market)
+- [Go back to town](#scene-square)
+
+# Scene: market-look
+>|yellow {I.Name}
+> {I.Story} It gives: {I.Gives}.
+> {O.Seller} wants {O.Price} gold. You carry {Gold}.
+
+## Choice:
+- [Buy it for {O.Price} gold](#scene-market-bought) if Gold >= O.Price
+- [Go back to the market](#scene-market)
+- [Go back to town](#scene-square)
+
+# Scene: market-bought
+## Do:
+- buy
+- if got and inbag: say+ {I.Name} is yours. It is in your bag.
+- if got and not inbag: say+ {I.Name} is yours. It is in your chest in the tavern.
+- if not got: say- That did not work. Somebody was faster, or you have no room for it. For swords and armour you need a chest in the tavern.
+
+## Choice:
+- [Go back to the market](#scene-market)
+- [Go back to town](#scene-square)
+
+# Scene: market-sell
+> Only what is in your chest can be sold. You have {selling} of 5 offers in the market.
+
+## Chest:
+- [{I.Name}. {I.Gives}. Worth {I.Price} gold](#scene-market-one)
+
+## Choice:
+- [Go back to the market](#scene-market)
+
+# Scene: market-one
+>|yellow {I.Name}
+> It is worth about {I.Price} gold. The market keeps a tenth of the price when it is sold.
+
+## Choice:
+- [Offer it in the market, at my own price](#scene-market-price) if selling < 5
+- [Sell it to the trader at once for {I.Price / 4} gold](#scene-market-scrap)
+- [Go back](#scene-market-sell)
+
+# Scene: market-price
+## Ask: Want 0 to I.Price * 4
+- [How much gold do you want for it? Worth {I.Price}. From {max(1, I.Price / 4)} to {I.Price * 4}. Type 0 to go back.](#scene-market-did)
+
+# Scene: market-did
+## Do:
+- if Want == 0: go #scene-market-sell
+- Want = max(Want, max(1, I.Price / 4))
+- price = Want
+- offer
+- Want = 0
+- if got: say+ {I.Name} is in the market now, for {price} gold. When somebody buys it, the gold goes to your bank account.
+- if not got: say- That did not work.
+
+## Choice:
+- [Sell something else](#scene-market-sell) if selling < 5
+- [Go back to the market](#scene-market)
+- [Go back to town](#scene-square)
+
+# Scene: market-scrap
+## Do:
+- scrap
+- if got: Gold += I.Price / 4; say+ The trader gives you {I.Price / 4} gold.
+
+## Choice:
+- [Sell something else](#scene-market-sell)
+- [Go back to the market](#scene-market)
+
+# Scene: market-mine
+> Your offers. Choose one to take it back into your chest.
+
+## Mine:
+- [Take back: {I.Name}, {O.Price} gold](#scene-market-back)
+
+## Choice:
+- [Go back to the market](#scene-market)
+
+# Scene: market-back
+## Do:
+- back
+- if got: say {I.Name} is in your chest again.
+- if not got: say That did not work. Perhaps it was sold a moment ago, or your chest is full.
+
+## Choice:
+- [My other offers](#scene-market-mine) if selling > 0
+- [Go back to the market](#scene-market)
+- [Go back to town](#scene-square)
 
 # Scene: post
 >|cyan THE POST OFFICE

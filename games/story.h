@@ -53,6 +53,10 @@ void story_art(const char *art);
 typedef int (*story_get)(const char *key, char *out, unsigned cap);
 typedef void (*story_put)(const char *key, const char *value);
 void story_shared(story_get get, story_put put);
+/* Deletes [key]: 1 for the one who found it there, so that of two who buy the same
+ * thing one gets it. Without it there is no market. */
+typedef int (*story_drop)(const char *key);
+void story_dropper(story_drop drop);
 /* What stands where a player is named: [name] is the one the story keeps them
  * under (a callsign), the answer what people read ("Benny (X1ABCD)"). Null, or
  * an empty answer: the name itself. */

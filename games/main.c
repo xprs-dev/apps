@@ -169,6 +169,12 @@ static void board(void) {
   g_before = score;
 }
 
+static int all_drop(const char *key) {
+  char k[96];
+  all_key(k, sizeof k, key);
+  return hal_kv_delete(k, cli__len(k)) == 0;
+}
+
 /* ---- keeping ---- */
 
 static char g_save[6000];
@@ -285,6 +291,7 @@ static int load(int i) {
   me[n < sizeof me ? n : sizeof me - 1] = 0;
   story_io(out, rnd, me);
   story_shared(all_get, all_put);
+  story_dropper(all_drop);
   story_namer(known);
   story_letters(g_term ? letters_on : 0);
   story_shared_place(g_term);

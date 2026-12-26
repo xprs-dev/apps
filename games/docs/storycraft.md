@@ -194,6 +194,15 @@ at least) can be taken. `- Safe: +1` hides the bag from robbers. An action with
 `- Who: rescue` runs when the character would lose a fight, and the fight goes on
 when it gives health back.
 
+**A market.** `## Offers:` makes a choice for each thing other players sell, `## Mine:` for
+one's own offers, with `{O.Price}` and `{O.Seller}`. `buy` buys the one a choice was about,
+`back` takes one's own back into the chest, `offer` offers the thing of the chest a choice was
+about for `Want` gold, `scrap` takes it away. Write them in the `## Do:` of the scene
+the choice leads to: each leaves `got`, and `buy` also `inbag`. `selling` is how many
+offers one has, 5 at most. The seller gets nine tenths into `Bank`. A chest whose rent
+(`Owe`, `Ahead`) is a week behind is sold for a tenth of the prices to whoever comes. 
+`## Player:` makes a choice for each other player, who is then `T.` in the scene it leads to.
+
 ## Opponents and fights
 
     # Opponent: wolf
