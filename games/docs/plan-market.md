@@ -1,7 +1,7 @@
 # Plan: the bag, the chest and the market in Dragon
 
-Asked for by the owner on 2026-12-26, with the decisions of the same day. Nothing
-of it is built yet. What the owner decided is marked with (o); the rest is proposed.
+Asked for by the owner on 2026-12-26, with the decisions of the same day. **Step 1 is
+built** (Games 0.10.0: the bag, 30 things, theft in the camp, nicknames); the rest is not. What the owner decided is marked with (o); the rest is proposed.
 
 ## The bag: 8 things you carry (o)
 
@@ -16,8 +16,8 @@ of it is built yet. What the owner decided is marked with (o); the rest is propo
 - Weapon and armour in use are not in the bag and are not stolen.
 - Potions keep their own place (5) and do not count as things.
 
-**Critical blows** are new: a chance in a hundred that a blow counts double. Everybody has 5, things
-add to it, and 40 is the most.
+**Critical blows** were there as perfect hits: a blow that counts double, 8 in a hundred
+and one more for each point of luck. Things now add to it, and 40 is the most.
 
 ## The chest in the tavern: 30 things (o)
 

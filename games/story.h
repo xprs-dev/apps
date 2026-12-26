@@ -53,6 +53,11 @@ void story_art(const char *art);
 typedef int (*story_get)(const char *key, char *out, unsigned cap);
 typedef void (*story_put)(const char *key, const char *value);
 void story_shared(story_get get, story_put put);
+/* What stands where a player is named: [name] is the one the story keeps them
+ * under (a callsign), the answer what people read ("Benny (X1ABCD)"). Null, or
+ * an empty answer: the name itself. */
+typedef const char *(*story_known)(const char *name);
+void story_namer(story_known known);
 /* The time now in seconds: how long a player has been away. */
 void story_clock(long long now);
 /* A line the player writes where the scene has a `## Talk:`. 0 when it has none. */

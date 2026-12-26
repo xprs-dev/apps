@@ -150,6 +150,37 @@ Every number except `Price` is added to the value of the same name while the
 item is carried. One item of each `Type` is carried: a new one replaces the
 old one, which goes back for half its price.
 
+## Things in a bag
+
+    # Thing: goat-bell
+    - Name: Goat bell
+    - Kind: common
+    - Level: 1
+    - Price: 40
+    - Luck: +1
+    - Story: The goat is gone. The bell still rings when something is behind you.
+
+Eight of them can be carried. The numbers are added while a thing is in the bag,
+from the character's `Level` on, and once only where there are two of the same.
+The engine does that; a story only lets things come and go:
+
+- `find common` gives one of this kind for the level of the character, by chance and
+  none that is in the bag, and says so with its story
+- `gain goat-bell`, `lose goat-bell`: this one
+- `steal` takes one out of the bag of the player a scene is about (`T.`), `hand`
+  gives one of the character's own away. The other player is told with
+  `tell lose {I.Id}; say ...` or `tell gain {I.Id}; ...`
+- `throw` drops the one a choice was about, `hold` makes the one that found no room
+  the one the lines are about
+
+Each leaves `got` (1 when there was a thing). `{I.Name}`, `{I.Gives}`, `{I.Story}`,
+`{I.Id}` and numbers such as `I.Level` are about the last one. `things` is how many
+are in the bag, `waiting` is 1 when one found the bag full. A section `## Bag:` with
+one line like a choice makes one choice for each thing:
+
+    ## Bag:
+    - [{I.Name}. {I.Gives}](#scene-bag-look)
+
 ## Opponents and fights
 
     # Opponent: wolf
@@ -268,7 +299,8 @@ own. A story can let them see each other, fight each other and talk.
     - List: {T.Name}: level {T.Level}
 
 `Card` names the values that are shown. `T.x` is such a value of another
-player, the one a line is about, and `{T.Name}` is their name. `T.Away` is how
+player, the one a line is about, and `{T.Name}` is their name: on a station the
+nickname of their XPRS profile with the callsign, `Benny (X1ABCD)`. `T.Away` is how
 many minutes ago they last did something.
 
 Two more lines make a board of scores: `- If: T.Best > 0` leaves out who does

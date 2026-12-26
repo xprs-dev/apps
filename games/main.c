@@ -63,6 +63,45 @@ static void all_put(const char *key, const char *value) {
   hal_kv_set(k, cli__len(k), value, cli__len(value));
 }
 
+/* A player as people know them: the nickname of their profile with the
+ * callsign, which is what two people never share. Asked once for each. */
+static const char *known(const char *call) {
+  static struct { char call[24], name[64]; } seen[48];
+  static int next;
+  static char rows[1200];
+  char q[64] = "{\"q\":\"", key[48] = "\"call\":\"", nick[28];
+  for (int i = 0; i < 48; i++) if (cli__eq(seen[i].call, call)) return seen[i].name;
+  int at = next++ % 48;
+  seen[at].call[0] = seen[at].name[0] = 0;
+  cli__cat(seen[at].call, sizeof seen[at].call, call);
+  cli__cat(seen[at].name, sizeof seen[at].name, call);
+  cli__cat(q, sizeof q, call); cli__cat(q, sizeof q, "\",\"limit\":6}");
+  int n = hal_xprs_names(q, cli__len(q), rows, sizeof rows - 1);
+  if (n <= 0 || n >= (int)sizeof rows) return seen[at].name;
+  rows[n] = 0;
+  cli__cat(key, sizeof key, call); cli__cat(key, sizeof key, "\"");
+  for (const char *p = rows; *p; p++) {
+    unsigned k = 0;
+    while (key[k] && p[k] == key[k]) k++;
+    if (key[k]) continue;
+    /* The row it stands in ends with the next brace. */
+    char row[200];
+    unsigned l = 0;
+    for (const char *r = p; *r && *r != '}' && l + 1 < sizeof row; r++) row[l++] = *r;
+    row[l] = 0;
+    cli__str(row, "nick", nick, sizeof nick);
+    if (nick[0] && !cli__eq(nick, call)) {
+      seen[at].name[0] = 0;
+      cli__cat(seen[at].name, sizeof seen[at].name, nick);
+      cli__cat(seen[at].name, sizeof seen[at].name, " (");
+      cli__cat(seen[at].name, sizeof seen[at].name, call);
+      cli__cat(seen[at].name, sizeof seen[at].name, ")");
+    }
+    break;
+  }
+  return seen[at].name;
+}
+
 /* ---- keeping ---- */
 
 static char g_save[6000];
@@ -178,6 +217,7 @@ static int load(int i) {
   me[n < sizeof me ? n : sizeof me - 1] = 0;
   story_io(out, rnd, me);
   story_shared(all_get, all_put);
+  story_namer(known);
   story_shared_place(g_term);
   story_art(g_stories[i].art);
   g_cur = i;

@@ -29,6 +29,8 @@ static char *slurp(const char *p) {
   return b;
 }
 /* How many numbered choices the last screen ended with. */
+static int stolen, left;
+static const char *nick(const char *n) { return !strcmp(n, "X1AAAA") ? "Benny (X1AAAA)" : 0; }
 static char g_waits[200];
 static void waited(int ms, int again) { char t[32]; snprintf(t, sizeof t, "%d/%d ", ms, again); strncat(g_waits, t, sizeof g_waits - strlen(g_waits) - 1); }
 static int choices(void) {
@@ -280,6 +282,47 @@ int main(int argc, char **argv) {
   seat(0); look();
   if (robbed) CHECK(said("X1BBBB robbed you") && story_value("Gold") == 0 && story_value("Bank") == 40, "all that was carried is gone, the bank is untouched");
   else CHECK(story_value("Gold") == 20 + own && story_value("Bank") == 40, "the purse of the robber is yours");
+  /* One thing out of the bag goes with the gold, and comes to one of them only. */
+  for (int turn = 0; turn < 12; turn++) {
+    g_nall = 0; g_at = -1; g_seat[0][0] = g_seat[1][0] = 0;
+    g_seed = 300u + (unsigned)turn;
+    story_clock(100000);
+    seat(0); story_day(5); look(); pick(1);
+    all_put("m.X1AAAA", "gain goat-bell"); look();
+    all_put("m.X1AAAA", "gain red-scarf"); look();
+    long long luck = story_value("Luck");
+    seat(1); story_clock(100000 + 3600); story_day(5); look(); pick(1);
+    all_put("m.X1BBBB", "gain copper-ring"); look();
+    if (turn % 3 == 2) { all_put("m.X1BBBB", "Health = 1"); look(); }
+    long long mine = story_value("Luck"), crit = story_value("Crit"), hits = story_value("Attack");
+    pick(find("The camp")); pick(find("Rob "));
+    for (int i = 0; i < 80 && find("Hit") == 1; i++) { pick(find("Guard")); if (find("Hit") == 1) pick(find("Power hit") ? find("Power hit") : 1); }
+    if (said("You take all the gold of")) {
+      int bell = said("out of the bag of X1AAAA: Goat bell"), scarf = said("out of the bag of X1AAAA: Red scarf");
+      CHECK(bell + scarf == 1, "one thing, and it is named");
+      CHECK(story_value("Luck") == mine + 1 && story_value("Crit") == crit + (scarf ? 3 : 0), "it works for the robber");
+      seat(0); look();
+      CHECK(said(bell ? "took a thing out of your bag: Goat bell" : "took a thing out of your bag: Red scarf"), "the other one reads it");
+      CHECK(story_value("Luck") == luck - 1, "and has it no longer");
+      stolen++;
+    } else if (said("You lose all the gold you carried")) {
+      CHECK(said("took this out of your bag: Copper ring") && story_value("Attack") == hits - 2, "a robber who loses leaves something");
+      seat(0); long long a = story_value("Attack"); look();
+      CHECK(said("lost something when they ran: Copper ring") && story_value("Attack") == a + 2, "and it is the sleeper who has it");
+      left++;
+    }
+  }
+  CHECK(stolen > 0, "somebody was robbed");
+  printf("  the camp: %d robbed, %d robbers lost\n", stolen, left);
+  /* A player is shown as people know them. */
+  g_nall = 0; g_at = -1; g_seat[0][0] = g_seat[1][0] = 0;
+  story_namer(nick);
+  story_clock(100000);
+  seat(0); story_day(5); look(); pick(1);
+  seat(1); story_clock(100000 + 3600); story_day(5); look(); pick(1);
+  pick(find("The camp"));
+  CHECK(find("Rob Benny (X1AAAA). Level 1") > 0, "a nickname with the callsign behind it");
+  story_namer(0);
   story_shared(0, 0);
   g_at = -1;
   story_io(out, rnd, "X1TEST");
@@ -404,6 +447,64 @@ int main(int argc, char **argv) {
       look();
       CHECK(heals == 5 && said("Left today: 0") && said("needs rest") && find("Buy a healing potion"), "the healer heals five times a day, and still sells potions");
     }
+  }
+
+  /* The bag: eight things that work, one of each, from their level on. */
+  {
+    static char kept[16384];
+    story_shared(0, 0);
+    CHECK(story_load(slurp(path)) == 0, "the game with things is read");
+    g_seed = 5;
+    story_io(out, rnd, "X1TEST");
+    story_begin(); story_day(1); look(); pick(1);
+    long long at = story_value("Attack"), de = story_value("Defense"), hp = story_value("MaxHealth");
+    CHECK(story_save(kept, sizeof kept) > 0, "kept");
+    /* As if they had come in one after the other. */
+#define GIVE(id) do { story_save(kept, sizeof kept); g_nall = 0; story_shared(all_get, all_put); \
+      all_put("m.X1TEST", "gain " id); look(); story_shared(0, 0); } while (0)
+    GIVE("copper-ring");
+    CHECK(story_value("Attack") == at + 2, "a ring works at once");
+    GIVE("copper-ring");
+    CHECK(story_value("Attack") == at + 2, "the same twice works once");
+    GIVE("baker-glove");
+    CHECK(story_value("MaxHealth") == hp + 4 && story_value("Health") == hp + 4, "health grows with it");
+    GIVE("tin-medal");
+    CHECK(story_value("Defense") == de, "a thing of level 4 does nothing at level 1");
+    CHECK(story_save(kept, sizeof kept) > 0 && strstr(kept, "bag=copper-ring") && strstr(kept, "idle=tin-medal"), "the bag is kept");
+    story_begin();
+    CHECK(story_restore(kept) && story_value("Attack") == at + 2 && story_value("MaxHealth") == hp + 4, "and comes back, counted once");
+    look();
+    CHECK(story_value("Attack") == at + 2, "looking adds nothing");
+    pick(find("Your bag"));
+    CHECK(said("You have 4 of 8 things") && find("Copper ring. attack +2"), "the bag shows what is in it");
+    pick(find("Copper ring"));
+    CHECK(said("scratched it out again") && find("Throw it away"), "a thing has its story");
+    pick(find("Throw it away"));
+    CHECK(said("You throw it away: Copper ring") && story_value("Attack") == at + 2, "one ring gone, the other works now");
+    pick(find("Look at the other")); pick(find("Tin medal"));
+    CHECK(said("It works from level 4"), "it says from when it works");
+    pick(find("Look at the other")); pick(find("Copper ring")); pick(find("Throw it away"));
+    CHECK(story_value("Attack") == at, "without a ring all is as before");
+    pick(find("Look at the other")); pick(find("Glove of a baker")); pick(find("Throw it away"));
+    CHECK(story_value("MaxHealth") == hp && story_value("Health") == hp, "and the health too");
+    GIVE("goat-bell"); GIVE("rope-belt"); GIVE("wolf-tooth"); GIVE("toll-coin"); GIVE("crow-feather"); GIVE("spur"); GIVE("ember-ring");
+    CHECK(story_value("Luck") == 1 && story_value("Crit") == 2 && story_value("Defense") == de + 1, "eight things, three of them for this level");
+    GIVE("copper-ring");
+    CHECK(story_value("Attack") == at, "no room for a ninth");
+    pick(find("Look at the other"));
+    CHECK(find("Your bag is full") == 1, "it waits, and says so");
+    pick(1);
+    CHECK(said("You hold it in your hand: Copper ring") && find("Leave this behind: Goat bell"), "what is left behind can be chosen");
+    CHECK(story_save(kept, sizeof kept) > 0 && story_restore(kept), "kept in the middle of it");
+    look();
+    pick(find("Leave this behind: Goat bell"));
+    CHECK(story_value("Luck") == 0 && story_value("Attack") == at + 2 && said("Goat bell"), "the bell for the ring");
+    GIVE("goat-bell");
+    pick(find("Look at the other")); pick(1); pick(find("Leave the new one"));
+    CHECK(story_value("Luck") == 0 && story_value("Attack") == at + 2 && said("Goat bell"), "or the new one stays behind");
+    pick(find("Look at the other"));
+    CHECK(!find("Your bag is full"), "nothing waits any more");
+#undef GIVE
   }
 
   /* A story that takes its time: told in order, and never on a screen. */

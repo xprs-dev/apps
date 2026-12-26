@@ -23,6 +23,7 @@
 - Heals: 5
 - Gems: 0
 - Luck: 0
+- Crit: 0
 - Charm: 0
 - Flowers: 0
 - Map: 0
@@ -106,6 +107,7 @@
 - [The armour shop. Get hurt less](#scene-armour)
 - [Old Ben. Win against a teacher and reach the next level](#scene-yard)
 - [The tavern. Lucia, music, rat races and a safe bed](#scene-inn)
+- [Your bag. {things} of 8 things in it](#scene-bag)
 - [The news board. News, best players and a job for today](#scene-board)
 - [The camp. Rob players who sleep outside](#scene-fields) if shared
 - [The old mine. Strong monsters, and gems](#scene-mine) if Level >= 4
@@ -149,6 +151,12 @@
 
 # Scene: wood-won
 ## Do:
+- roll = random(1, 1000)
+- if Seen == 0: roll = 50
+- if roll <= 3: find rare
+- if roll > 3 and roll <= 18: find good
+- if roll > 18 and roll <= 75: find common
+- if roll <= 75: Seen = 1
 - Kills += 1
 - Chain += 1
 - if Chain >= 3: bonus = 3 * Level * Level * min(Chain, 10); Gold += bonus; say+ {Chain} wins in a row! Bonus: {bonus} gold. The bonus grows until you go back to town.
@@ -161,6 +169,7 @@
 > Health {Health} of {MaxHealth}. You carry {Gold} gold. Experience {Experience} of {Need}.
 
 ## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Look for the next fight ({Fights} left)](#scene-hunt) if Fights > 0 do Fights -= 1
 - [Drink a healing potion ({Potions} left)](#scene-wood-rest) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
 - [Go back to town with your gold](#scene-square)
@@ -227,6 +236,7 @@
 - found = 150 * Level * Level + random(0, 100 * Level)
 - Gold += found
 - Gems += 1
+- find good
 - news {Name} found a treasure in the forest: {found} gold!
 ## View:
 - photo dragon/treasure
@@ -235,6 +245,7 @@
 > Now you carry {Gold} gold. Everybody would like to have it. Think of the bank.
 
 ## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Take it and run back to town](#scene-square)
 - [Go on in the forest](#scene-darkwood)
 
@@ -383,8 +394,11 @@
 - Health = max(Health, MaxHealth / 2)
 > The man in black sits on the ground and laughs. "Very good! Take the money."
 >+ You get {200 * Level} gold.
+## Do:
+- find common
 
 ## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Go on](#scene-darkwood)
 
 # Scene: rider-lost
@@ -546,6 +560,12 @@
 
 # Scene: mine-won
 ## Do:
+- roll = random(1, 1000)
+- if Seen == 0: roll = 50
+- if roll <= 8: find rare
+- if roll > 8 and roll <= 43: find good
+- if roll > 43 and roll <= 140: find common
+- if roll <= 140: Seen = 1
 - Kills += 1
 - was = Bounty
 - if Bounty > 0: Bounty -= 1
@@ -554,6 +574,7 @@
 > Something shines on the ground. You have {Gems} gems now. Health {Health} of {MaxHealth}, {Gold} gold, experience {Experience} of {Need}.
 
 ## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Go deeper (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
 - [Go up again](#scene-mine)
 - [Go back to town](#scene-square)
@@ -653,6 +674,59 @@
 - [Magic armour: defense +44 (60000 gold)](#item-runeplate)
 - [Make my armour fit better: defense +2, for always ({400 * Level * (Fitted + 1)} gold)](#scene-armour) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
 - [Go back to town](#scene-square)
+
+# Scene: bag
+## View:
+- title Your bag
+> You have {things} of 8 things with you. Each of them works while it is in your bag, two of the same work only once. Who robs you in the camp takes one of them. Choose one to look at it.
+## Do:
+- if things == 0: say There is nothing in it yet. Win fights in the forest and look on the ground.
+- if waiting: say- Something still waits for a place in your bag.
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+
+## Bag:
+- [{I.Name}. {I.Gives}](#scene-bag-look)
+
+## Choice:
+- [Go back to town](#scene-square)
+
+# Scene: bag-look
+## View:
+- title {I.Name}
+>|yellow {I.Name}
+> {I.Story}
+>+ It gives you: {I.Gives}.
+## Do:
+- if Level < I.Level: say- It does nothing yet. It works from level {I.Level}.
+
+## Choice:
+- [Look at the other things](#scene-bag)
+- [Throw it away, for always](#scene-bag-gone)
+- [Go back to town](#scene-square)
+
+# Scene: bag-gone
+## Do:
+- throw
+- if got: say You throw it away: {I.Name}. After a few steps you look back. It is gone already.
+- if not got: say There is nothing to throw away.
+
+## Choice:
+- [Look at the other things](#scene-bag)
+- [Go back to town](#scene-square)
+
+# Scene: bagfull
+## Do:
+- hold
+- if not got: go #scene-bag
+> You hold it in your hand: {I.Name} ({I.Gives}). Your bag has room for 8 things. What do you leave behind?
+
+## Bag:
+- [Leave this behind: {I.Name}. {I.Gives}](#scene-bag-gone)
+
+## Choice:
+- [Leave the new one behind](#scene-bag-gone) do hold
 
 # Scene: healer
 ## View:
@@ -1177,7 +1251,7 @@
 ## View:
 - photo dragon/fields
 >|orange THE CAMP
-> Players who did not pay for a room sleep here. If you win against one of them, you take all the gold they carry. If you lose, they take all of yours.
+> Players who did not pay for a room sleep here. If you win against one of them, you take all the gold they carry. If you lose, they take all of yours. The winner also takes one thing out of the bag of the other, by chance.
 > You can do this {Raids} more times today. Gold in the bank and players in the tavern are safe, and so is anybody much weaker than you.
 
 ## Attack:
@@ -1195,12 +1269,19 @@
 - Experience += gain
 - T.Gold = 0
 - T.Struck = Day
+- steal
+- if got: tell lose {I.Id}; say- {Name} also took a thing out of your bag: {I.Name}.
 - tell Gold = max(0, Gold - {took}); Struck = {Day}; Health = max(1, Health / 2); say- {Name} robbed you while you slept in the camp, and took {took} gold. The bank and a room in the tavern are safe.
 - news {Name} robbed {T.Name} in the camp and took {took} gold.
 >+ You win! You take all the gold of {T.Name}: {took} gold. Experience +{gain}.
+## Do:
+- if got: say+ And you take a thing out of the bag of {T.Name}: {I.Name} ({I.Gives}).
+- if got: say {I.Story}
+- if got: news {Name} also took this from {T.Name}: {I.Name}.
 > Tomorrow {T.Name} will know that it was you. Put the gold in the bank before they come for you.
 
 ## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Go back to town, quietly](#scene-square)
 
 # Scene: raid-lost
@@ -1210,9 +1291,13 @@
 - Health = 1
 - Fights = 0
 - T.Struck = Day
+- hand
+- if got: tell gain {I.Id}; say+ {Name} lost something when they ran: {I.Name} ({I.Gives}). It is yours now.
 - tell Gold += {lost}; Struck = {Day}; say+ {Name} tried to rob you while you slept in the camp. You woke up, won the fight, and took {lost} gold from them!
 - news {Name} tried to rob {T.Name} and lost the fight.
 >- {T.Name} was not asleep at all. You lose all the gold you carried: {lost} gold.
+## Do:
+- if got: say- And {T.Name} took this out of your bag: {I.Name}.
 > You cannot fight again today.
 
 ## Choice:
@@ -1229,7 +1314,7 @@
 
 # Scene: rumour
 ## Do:
-- r = random(1, 11)
+- r = random(1, 12)
 - if r == 1: say "If you lose a fight, you lose all the gold you carry. The gold in the bank stays yours."
 - if r == 2: say "Guard when you are weak. Then a hit costs you only a third."
 - if r == 3: say "Sleep in a real bed. You get three more fights the next day, and nobody can rob you."
@@ -1240,6 +1325,7 @@
 - if r == 8: say "When a monster gets ready for a big hit, guard. It misses you, and you hit back."
 - if r == 9: say "Trolls get their health back all the time. Use your special move and finish it fast."
 - if r == 10: say "The wagons never came. Look in the forest. Follow the smoke."
+- if r == 12: say "Things in your bag make you stronger. But who robs you in the camp takes one of them, too. Sleep in the tavern!"
 - if r == 11: say "You want to talk to somebody at the bar? First look at what they are doing. Then say something."
 
 ## Choice:
@@ -1348,6 +1434,265 @@
 - [Guardian. You have more health, and your shield stops enemies](#scene-square) do Path = 2; MaxHealth += 6; Health += 6
 - [Thief. You are lucky, and you can steal gold and run](#scene-square) do Path = 3; Luck += 5
 
+# Thing: copper-ring
+- Name: Copper ring
+- Kind: common
+- Level: 1
+- Price: 40
+- Attack: +2
+- Story: Somebody scratched a name on the inside, and then scratched it out again.
+
+# Thing: goat-bell
+- Name: Goat bell
+- Kind: common
+- Level: 1
+- Price: 40
+- Luck: +1
+- Story: The goat is gone. The bell still rings when something is behind you.
+
+# Thing: rope-belt
+- Name: Rope belt of Old Ben
+- Kind: common
+- Level: 1
+- Price: 40
+- Defense: +1
+- Story: He says it saved his life once. He does not say how.
+
+# Thing: baker-glove
+- Name: Glove of a baker
+- Kind: common
+- Level: 1
+- Price: 40
+- MaxHealth: +4
+- Story: It smells of bread. You feel better at once.
+
+# Thing: wolf-tooth
+- Name: Wolf tooth on a string
+- Kind: common
+- Level: 1
+- Price: 60
+- Crit: +2
+- Story: It is not from a wolf that you killed. That one was bigger.
+
+# Thing: tin-medal
+- Name: Tin medal
+- Kind: common
+- Level: 4
+- Price: 300
+- Defense: +3
+- Story: For courage, it says. It was found under a bed.
+
+# Thing: nail-bracelet
+- Name: Bracelet of nails
+- Kind: common
+- Level: 4
+- Price: 300
+- Attack: +5
+- Story: A blacksmith made it for his daughter. She wore it only once, to a fight.
+
+# Thing: toll-coin
+- Name: Coin from the old bridge
+- Kind: common
+- Level: 4
+- Price: 300
+- Luck: +2
+- Story: You spend it, and in the evening it is back in your pocket.
+
+# Thing: blue-scarf
+- Name: Blue scarf
+- Kind: common
+- Level: 4
+- Price: 300
+- MaxHealth: +9
+- Story: A fisherman wore it for forty years. It is still a little wet.
+
+# Thing: crow-feather
+- Name: Feather of a crow
+- Kind: common
+- Level: 4
+- Price: 350
+- Crit: +2
+- Luck: +1
+- Story: The crow gave it to you. It wanted something for it, but you did not understand what.
+
+# Thing: soldier-buckle
+- Name: Buckle of a soldier
+- Kind: common
+- Level: 7
+- Price: 1200
+- Defense: +5
+- Story: There is a hole in the middle. The soldier was lucky, or he was not.
+
+# Thing: ember-ring
+- Name: Ring with a hot stone
+- Kind: common
+- Level: 7
+- Price: 1200
+- Attack: +9
+- Story: Your finger never gets cold. Snow melts where you put your hand.
+
+# Thing: owl-whistle
+- Name: Owl whistle
+- Kind: common
+- Level: 7
+- Price: 1200
+- Crit: +3
+- Story: Nobody hears a sound. But every owl in the forest turns its head.
+
+# Thing: salt-pouch
+- Name: Little bag of salt
+- Kind: common
+- Level: 7
+- Price: 1200
+- MaxHealth: +16
+- Story: Ghosts do not like it. Soup does.
+
+# Thing: iron-anklet
+- Name: Iron ring for the foot
+- Kind: common
+- Level: 10
+- Price: 3500
+- Defense: +8
+- Story: It was made for a prisoner. He walked away, and nobody dared to stop him.
+
+# Thing: giant-button
+- Name: Button from the coat of a giant
+- Kind: common
+- Level: 10
+- Price: 3500
+- MaxHealth: +28
+- Story: It is as big as a plate. Somewhere a giant is cold.
+
+# Thing: war-braid
+- Name: Braid of red hair
+- Kind: common
+- Level: 10
+- Price: 3500
+- Attack: +14
+- Story: She won eleven wars. She cut her hair after the last one and opened a bakery.
+
+# Thing: red-scarf
+- Name: Red scarf
+- Kind: good
+- Level: 1
+- Price: 250
+- Crit: +3
+- Luck: +1
+- Story: Lucia lost one like this. When she sees it, she smiles and does not ask for it back.
+
+# Thing: miner-lamp
+- Name: Lamp of a miner
+- Kind: good
+- Level: 1
+- Price: 250
+- Attack: +3
+- MaxHealth: +4
+- Story: It burns without oil. The other miners did not want to touch it.
+
+# Thing: spur
+- Name: Spur of a knight
+- Kind: good
+- Level: 4
+- Price: 1500
+- Attack: +6
+- Defense: +3
+- Story: The other one is still on the knight. He says he does not mind.
+
+# Thing: glass-earring
+- Name: Earring of black glass
+- Kind: good
+- Level: 4
+- Price: 1500
+- Attack: +5
+- Crit: +3
+- Story: You hear the sea in it. There is no sea here.
+
+# Thing: hermit-button
+- Name: Button of the wise man
+- Kind: good
+- Level: 7
+- Price: 6000
+- Attack: +7
+- Defense: +4
+- Luck: +2
+- Story: He gave it to you without a word, and then he laughed for an hour.
+
+# Thing: drowned-watch
+- Name: Watch from the pond
+- Kind: good
+- Level: 7
+- Price: 6000
+- Crit: +5
+- MaxHealth: +12
+- Story: It stopped at ten past three. Look at it before a fight, and it goes for a minute.
+
+# Thing: dragon-scale
+- Name: Small scale of a dragon
+- Kind: good
+- Level: 10
+- Price: 18000
+- Defense: +13
+- MaxHealth: +16
+- Story: It is warm in the morning. It is warmer when the wind comes from the mountain.
+
+# Thing: executioner-hood
+- Name: Glove of the hangman
+- Kind: good
+- Level: 10
+- Price: 18000
+- Attack: +18
+- Crit: +4
+- Story: He was a quiet man, and very kind to his cat.
+
+# Thing: moon-amulet
+- Name: Amulet of the half moon
+- Kind: rare
+- Level: 1
+- Price: 2000
+- Crit: +5
+- Luck: +3
+- MaxHealth: +6
+- Story: The other half is missing. In some nights it pulls you in one direction, very softly.
+
+# Thing: king-tooth
+- Name: Golden tooth of a king
+- Kind: rare
+- Level: 4
+- Price: 9000
+- Attack: +12
+- Defense: +6
+- Luck: +2
+- Story: He bit into an apple and lost it, and with it the war. People still tell it at the long table.
+
+# Thing: sleepless-eye
+- Name: The eye that never sleeps
+- Kind: rare
+- Level: 7
+- Price: 35000
+- Crit: +8
+- Defense: +9
+- Luck: +3
+- Story: It is only a stone, everybody says. Everybody turns it around before they go to bed.
+
+# Thing: storm-chain
+- Name: Chain of the storm
+- Kind: rare
+- Level: 10
+- Price: 90000
+- Attack: +32
+- Crit: +6
+- Story: Forged in one night, on the hill, by somebody who was never seen again. Do not wear it under a tree.
+
+# Thing: first-oak
+- Name: Heart of the first oak
+- Kind: rare
+- Level: 10
+- Price: 90000
+- Defense: +22
+- MaxHealth: +50
+- Luck: +3
+- Story: The forest grew around it. Since you carry it, the trees move their branches out of your way.
+
 # Item: knife
 - Name: Knife
 - Type: weapon
@@ -1448,7 +1793,7 @@
 - Label: Hit
 ## Do:
 - dmg = max(1, Attack / 2 + random(0, Attack / 2) - B.Defense)
-- crit = random(1, 100) <= 8 + Luck
+- crit = random(1, 100) <= min(40, 8 + Luck + Crit)
 - if crit: dmg = dmg * 2; say+ A perfect hit!
 - B.Health -= dmg
 - say You hit {B.Name} for {dmg}.
