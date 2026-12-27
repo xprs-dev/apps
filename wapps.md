@@ -194,6 +194,7 @@ A `.ui.json` file may contain a single `app` block (full definition) or one or m
 | `image` | `--avatar path` | file picker | `lv_img` upload | Image file |
 | `file` | `--attach path` | file picker | file icon | Binary attachment |
 | `scene` | none | the page of a game | none | A whole page played by tapping: pictures, words, cards, a race, a number picker, choices (app `lib/wapp/geoui/widgets/scene_field.dart` lists the blocks; `games/scene.h` builds them in C). Fills the screen. A tap sends `<field>_tap` with `<field>_id` and `<field>_n` |
+| `terminal` | none (it is the terminal) | the text screen | none | The text screen of this wapp played on the main station, as a terminal there shows it (see below) |
 | `secret` | `--pass value` | `<input type=password>` | `lv_textarea` password mode | A password or a private key: obscured, never stored |
 
 **`enum` options are `option` CHILDREN, never an `options` array.** The
@@ -212,6 +213,20 @@ it, there is no copy button, and an eye shows it on request. The wapp's half
 of the bargain is to use it at once (seal it with `hal_encrypt`, say), clear
 its own buffer, and send `ui.field.set` with `""` to empty the box. The
 Devices wapp does exactly that with a WiFi password and an nsec.
+
+**A `terminal` field is the wapp played on the main station.** The host
+visits the main station (Settings names it; hub1, the station behind
+xprs.chat, by default) over the connection the device already has, proves
+the key of the person by signature, and shows what the shell of that station
+writes for this wapp alone (6.1: its folder, its commands, its bare keys) in
+a fixed-width font: the same text and the same keys as over SSH, with a row
+of digits, Enter and backspace under it and letters from the keyboard. What
+the wapp keeps per person there (`hal_kv`) and what all its visitors share
+(`all/...`) are the ones SSH opens, so a character and a board are the same
+from a terminal and from a phone. The private key never leaves the device.
+The wapp writes nothing for it: it declares the field, and its text mode is
+what runs. The field takes the whole screen; put it alone on one. The first
+user is Games (`screens/home.ui.json`).
 
 **A field or an action can be hidden by the wapp.** Setting `<name>__hidden`
 to `true` with `ui.field.set` leaves that field or button off the screen

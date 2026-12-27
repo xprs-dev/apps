@@ -6,9 +6,8 @@
     "children": [
       {
         "$": "field",
-        "name": "home",
-        "$type": "scene",
-        "terminal": false
+        "name": "screen",
+        "$type": "terminal"
       }
     ]
   },
