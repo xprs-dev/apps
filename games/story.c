@@ -1953,20 +1953,36 @@ int story_keys(char *out, unsigned cap) {
   return n;
 }
 int story_talks(void) { return !g_over && g_fight < 0 && g_talk && g_put; }
+/* The character is looked at in a menu, not in the middle of a fight. */
+int story_shows(void) { return !g_over && g_fight < 0 && !g_norestart; }
 
+/* Everything a key does here stands in the menu: the choices by number, what
+ * a letter does, and 0 where the way out is not among them. */
+static int back_at(void);
 static void show_choices(void) {
   char t[LINE_MAX];
   static choice c;
+  static const char keys[] = "123456789ts0";
   if (!g_view) say("");
-  for (int key = 1; key <= (g_view ? g_nch : 9); key++) {
-    int i = g_view ? key - 1 : choice_of(key), next = !g_view && key == KEY_MORE && parts() > 1;
-    if (i < 0 && !next) continue;
+  for (int at = 0; at < (g_view ? g_nch : (int)sizeof keys - 1); at++) {
+    int key = at + 1, extra = !g_view && at >= 9 ? keys[at] : 0;
+    int i = g_view ? at : extra ? (extra == '0' ? back_at() - 1 : -1) : choice_of(key);
+    int next = !g_view && !extra && key == KEY_MORE && parts() > 1;
+    if (i < 0 && !next && !extra) continue;
+    if (extra == '0' && i >= 0 && (parts() == 1 || (i >= g_more * PART && i < (g_more + 1) * PART))) continue;
+    if (extra == 't' && !story_talks()) continue;
+    /* A moment that wants an answer (no way back, not at home) offers no more. */
+    if (extra == 's' && (!story_shows() || !(back_at() || story_home()))) continue;
     t[0] = 0;
     s_cat(t, "  ", sizeof t);
-    s_num(t, key, sizeof t);
+    if (extra) { char one[2] = {(char)extra, 0}; s_cat(t, one, sizeof t); }
+    else s_num(t, key, sizeof t);
     s_cat(t, ". ", sizeof t);
     unsigned l = s_len(t);
-    if (next) {
+    if (extra && i < 0) {
+      s_cat(t, extra == 't' ? story_tr("story.talk", "Say something to the others") :
+               extra == 's' ? story_tr("story.me", "Look at your character") : story_tr("story.leave", "Leave the game"), sizeof t);
+    } else if (next) {
       s_cat(t, g_more + 1 < parts() ? story_tr("story.more", "More choices") : story_tr("story.first", "Back to the first choices"), sizeof t);
     } else if (g_fight >= 0) {
       const char *lab = prop(g_act[i], "Label");
@@ -2638,6 +2654,11 @@ int story_back(void) {
   int n = back_at();
   g_to[0] = 0;
   return n ? choose_at(n) : 0;
+}
+void story_menu(void) {
+  if (g_over) return;
+  if (story_asking()) ask_show();
+  else if (g_nch) show_choices();
 }
 int story_home(void) {
   return !g_home[0] || (g_fight < 0 && g_scene >= 0 && s_eq(g_bl[g_scene].id, g_home));

@@ -563,6 +563,7 @@ int main(int argc, char **argv) {
   CHECK(said("  7. ") && said("  8. ") && said("  9. More"), "the keys run through"); pick(find("The weapon shop")); g_last[0] = 0; CHECK(story_back() && said("GREENHILL"), "also from a long list");
   pick(find("The forest"));
   for (int i = 0; i < 40 && !find("Hit"); i++) pick(find("Look for") ? find("Look for") : 1);
+  CHECK(said("  0. Leave the game") && !said("  s. "), "the way out of a fight stands in its menu");
   CHECK(find("Hit") && !story_has_back() && !story_home(), "a fight is not left by one key");
 
   /* Lucia: whoever looks at what she is doing wins her heart, to the wedding */
@@ -803,8 +804,8 @@ int main(int argc, char **argv) {
     char k[16];
     story_load(many);
     story_begin(); look();
-    CHECK(story_keys(k, sizeof k) == 9 && find("c8") == 8 && !strstr(g_last, "c9"), "eleven choices: eight and the rest");
-    CHECK(pick(9) && find("c9") == 1 && find("out") == 3 && story_keys(k, sizeof k) == 4 && !strcmp(k, "1239"), "9 shows the rest");
+    CHECK(story_keys(k, sizeof k) == 9 && find("c8") == 8 && !strstr(g_last, "c9") && strstr(g_last, "  9. More choices\n  s. Look at your character\n  0. out"), "eleven choices: eight and the rest");
+    CHECK(pick(9) && find("c9") == 1 && find("out") == 3 && story_keys(k, sizeof k) == 4 && !strcmp(k, "1239") && !strstr(g_last, "  0."), "9 shows the rest");
     CHECK(!pick(4), "a key without a choice does nothing");
     CHECK(pick(1) && story_value("N") == 9 && find("c1") == 1, "the rest can be chosen, and the next page begins at the start");
     g_last[0] = 0; CHECK(story_has_back() && story_back() && story_value("N") == 99, "0 is the way out, also when it stands on the next page");

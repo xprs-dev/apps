@@ -52,11 +52,13 @@ The lines are read from top to bottom when the character enters.
 **One key for each choice.** In a terminal a choice is taken when its key is
 pressed, without Enter. A page shows nine choices at most: with more of them the keys 1
 to 8 are a part of the list and 9 shows the rest. Put what people need most at the top,
-and offer only what makes sense now (`if`).
+and offer only what makes sense now (`if`). Everything a key does stands in the menu, also
+`t. Say something to the others` and `s. Look at your character` where they work: the
+line under it asks for the choice and explains nothing.
 
 **0 goes back.** Write the way back out of a scene as `-< [Go back to town](#scene-town)`:
-it is a choice like the others, and the key 0 takes it. Give every shop, list and
-menu one. Where a scene has none, 0 leaves the game: at once in the scene that
+it is a choice like the others, and the key 0 takes it too. Give every shop, list and
+menu one. Where a scene has none, the menu ends with `0. Leave the game`: at once in the scene that
 `# Home: town` names, and anywhere else (a fight, a moment that wants an answer) only when it is
 pressed twice.
 

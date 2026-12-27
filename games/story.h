@@ -128,6 +128,10 @@ int story_back(void);
 int story_home(void);
 /* 1 where a line of the player's own can be said (story_write). */
 int story_talks(void);
+/* 1 where the menu offers a look at the character (story_stats). */
+int story_shows(void);
+/* The menu alone, once more. */
+void story_menu(void);
 /* 1 where the scene waits for a number (`## Ask:`) and not for a choice. */
 int story_asking(void);
 /* 0 when the script says `# Restart: no`: it has no character to begin again. */

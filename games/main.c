@@ -456,13 +456,10 @@ static void next(void) {
   }
   if (story_asking()) { cli_next_line(wtr("cli.number", "Number: "), "choose", bye); return; }
   if (!story_keys(keys, sizeof keys)) return;
+  /* What each key does stands in the menu, never here. */
   cli__cat(keys, sizeof keys, story_talks() ? "slt0q" : "sl0q");
-  label[0] = 0;
-  cli__cat(label, sizeof label, story_talks() ? wtr("cli.keys_talk", "s stats, l look, t talk") : wtr("cli.keys", "s stats, l look"));
-  cli__cat(label, sizeof label, story_has_back() ? wtr("cli.key_back", ", 0 back") : wtr("cli.key_leave", ", 0 leave"));
-  cli__cat(label, sizeof label, " > ");
   out("");
-  cli_next_key(keys, "choose", label, bye);
+  cli_next_key(keys, "choose", wtr("cli.pick", "Your choice: "), bye);
 }
 
 static int open_game(void) {
@@ -484,7 +481,7 @@ static void choose(const char *args) {
     return;
   }
   g_sure = 0;
-  if (*args == 's') { out(""); story_stats(); return; }
+  if (*args == 's') { out(""); story_stats(); story_menu(); return; }
   if (*args == 'l') { story_day(today()); story_look(); keep(); return; }
   if (*args == 't' && story_talks()) return;   /* run() asks for the words */
   for (int k = 0; k < 9 && *args >= '0' && *args <= '9'; k++) n = n * 10 + (*args++ - '0');
