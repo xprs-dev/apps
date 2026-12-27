@@ -7,6 +7,12 @@
   },
   {
     "$": "command",
+    "name": "users",
+    "link": "/users",
+    "tip": "@cli.users"
+  },
+  {
+    "$": "command",
     "name": "node",
     "tip": "@cli.node",
     "intro": true

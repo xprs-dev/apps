@@ -966,6 +966,7 @@ knows no command of any wapp.
 | `bare` | the form (a regular expression) of a whole line that is this command in the folder of the wapp, though it begins with no command: a number alone picks a choice in Games. The wapp gets the line as the arguments |
 | `reads` | reads what the station keeps: the newest is written there first |
 | `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |
+| `link` | not a command: a folder of the terminal (`/users`) shown in the wapp's own as `name`, with its `tip` |
 | `intro` | shown once when somebody enters the wapp |
 | `hint` | not a command: its `tip` is shown above those of `intro`, for what to do first (`Type cd global ...`) |
 
@@ -1013,7 +1014,11 @@ nothing for its own folder) at each `ls`, `cd` and Tab, and answers inside the c
 `cli_ls_none` when there is no such folder. A row that is no folder is a file whose words
 are `info`: `ls` shows them whole and `cat` alone. The host writes the name of `who`
 before `info`. A command may answer with the same rows (`find`), whose names may be paths.
-One `cd` asks for each folder on its way, so keep what was read for a second or two. Mesh
+One `cd` asks for each folder on its way, so keep what was read for a second or two. A row with
+`"room": id` is a conversation: going in sends `<rooms>_open` with that id, its messages are
+`ui.convo.msg`, and a line is said there; with `"writes": false` it is a page to read, listed
+by `ls`. With `"files": true` in the block `cat` asks for the whole of a file: `cli.cat` with
+its path, answered by `{"type":"cli.text","text":...}`. Mesh
 is the reference (`mesh/cli.c`): stations by distance, each a folder with its details.
 `cli_ls_row` says too that a row has news. A screen with `"terminal": false` shows neither
 its fields nor its actions there.
