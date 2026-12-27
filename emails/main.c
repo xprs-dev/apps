@@ -737,7 +737,7 @@ static void take_row(const char *row, size_t n)
             /* The engine that runs without a screen files mail in the same
              * database and may be first: what is on the screen is still
              * without it. */
-            if (g_screen == SC_LIST && eq(g_folder, "inbox")) draw_list();
+            if (g_screen == SC_LIST && (eq(g_folder, "inbox") || eq(g_folder, "sent"))) draw_list();
             goto done;
         }
     }
@@ -827,7 +827,7 @@ static void take_row(const char *row, size_t n)
         sb_free(&body);
     }
     auto_next();
-    if (g_screen == SC_LIST && eq(g_folder, "inbox")) draw_list();
+    if (g_screen == SC_LIST && (eq(g_folder, "inbox") || eq(g_folder, "sent"))) draw_list();
 done:
     sb_free(&net);
     sb_free(&id);

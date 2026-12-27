@@ -305,6 +305,27 @@ int main(void)
     cmd("go_folder", "\"menu_id\":\"outbox\"");
     ok(said("Not sent: there is no room"));
 
+    /* A letter written elsewhere (a terminal, another device) comes in as our
+     * own: it stands in Sent, and nobody is told of new mail. */
+    g_mail_state = "{\"state\":\"fetching\"}";
+    cmd("go_folder", "\"menu_id\":\"sent\"");
+    clear();
+    event("xprs.message", "{\"network\":\"email\",\"id\":\"own1\",\"call\":\"cat@example.org\","
+          "\"content\":\"From the terminal\",\"file\":\"file:O.eml\",\"size\":300,"
+          "\"gateway\":\"X3GW\",\"own\":true,\"history\":true,\"ts\":1797990100}");
+    ok(said("\"id\":\"own1\"") && said("To: cat@example.org") && said("From the terminal"));
+    ok(!said("\"type\":\"notify\""));
+    clear();
+    cmd("go_folder", "\"menu_id\":\"inbox\"");
+    ok(!said("\"id\":\"own1\""));
+    /* Its text came: it is still a letter to them, in Sent. */
+    g_mail_state = "{\"state\":\"ready\",\"mail\":{\"subject\":\"From the terminal\",\"from\":\"x1me@xprs.chat\","
+                   "\"to\":[\"cat@example.org\"],\"text\":\"Whole.\",\"attachments\":[]}}";
+    event("core.email", "{}");
+    clear();
+    cmd("go_folder", "\"menu_id\":\"sent\"");
+    ok(said("\"id\":\"own1\"") && said("To: cat@example.org"));
+
     /* Without a screen mail is opened all the same, and nothing is drawn. */
     g_ui = 0;
     clear();
