@@ -219,8 +219,8 @@ visits the main station (Settings names it; hub1, the station behind
 xprs.chat, by default) over the connection the device already has, proves
 the key of the person by signature, and shows what the shell of that station
 writes for this wapp alone (6.1: its folder, its commands, its bare keys) in
-a fixed-width font: the same text and the same keys as over SSH, with a row
-of digits, Enter and backspace under it and letters from the keyboard. What
+a fixed-width font: the same text and the same keys as over SSH, typed on the keyboard
+of the device (a box under the text raises it; every key goes as typed). What
 the wapp keeps per person there (`hal_kv`) and what all its visitors share
 (`all/...`) are the ones SSH opens, so a character and a board are the same
 from a terminal and from a phone. The private key never leaves the device.
