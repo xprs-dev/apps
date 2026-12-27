@@ -2444,6 +2444,23 @@ TEST(a_1to1_like_is_a_directed_reaction_65) {
   CHECK(cap_contains("ui.convo.react"));  /* local echo of our own like */
 }
 
+TEST(an_own_like_read_back_is_drawn_in_its_conversation) {
+  fresh();
+  /* Given at an earlier login of a terminal: the core says it is their own. */
+  room_ensure("X1PEER", "X1PEER");
+  cap_clear();
+  event_push("xprs.reaction",
+    "{\"id\":\"rx07\",\"type\":\"reaction\",\"from\":\"X1SELF\",\"to\":\"X1PEER\",\"own\":true,\"fields\":[[\"t\",\"reaction\"],[\"f\",\"X1SELF\"],[\"d\",\"X1PEER\"],[\"r\",\"abc123\"],[\"add\",\"like\"]],\"sealed\":false,\"bearer\":\"internet\",\"sig\":\"verified\"}");
+  module_handle_event();
+  CHECK(cap_contains("ui.convo.react") && cap_contains("X1PEER") && cap_contains("abc123"));
+  /* Heard live and not said to be read back: it was drawn as it was given. */
+  cap_clear();
+  event_push("xprs.reaction",
+    "{\"id\":\"rx08\",\"type\":\"reaction\",\"from\":\"X1SELF\",\"to\":\"X1PEER\",\"fields\":[[\"t\",\"reaction\"],[\"f\",\"X1SELF\"],[\"d\",\"X1PEER\"],[\"r\",\"abc123\"],[\"add\",\"like\"]],\"sealed\":false,\"bearer\":\"internet\",\"sig\":\"verified\"}");
+  module_handle_event();
+  CHECK(!cap_contains("ui.convo.react"));
+}
+
 TEST(a_closed_group_like_is_a_directed_reaction_with_a_local_echo_65) {
   fresh();
   member_of("X5ROOM");

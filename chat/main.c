@@ -1391,7 +1391,10 @@ static void on_core_packet(const char *topic, const char *row) {
   /* Our own words live are drawn as they are said; read back from what the core
    * keeps they are part of the room like anybody's. */
   int mine = is_self_call(from);
-  if (!from[0] || (mine && !g_refilling)) return;
+  /* A like of their own the core read back for them (`own`): given on another
+   * device, or at an earlier login of a terminal. */
+  int own_like = mine && s_eq(topic, "xprs.reaction") && jbool(row, "own");
+  if (!from[0] || (mine && !g_refilling && !own_like)) return;
   /* Somebody of another network whose XPRS callsign states that address
    * (the core names them): shown as that person. Still carried (the via
    * chain says by whom), never as this station's own words. */
@@ -1413,6 +1416,10 @@ static void on_core_packet(const char *topic, const char *row) {
   char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
   char rbuf[40];
   const char *room = room_for(to, scope, jbool_def(row, "inRange", 1), from, rbuf, sizeof(rbuf));
+  if (!room && own_like && to[0]) {   /* to one person: in the conversation with them */
+    s_cpy(rbuf, to, sizeof(rbuf)); upcase(rbuf);
+    if (room_known(rbuf)) room = rbuf;
+  }
   /* A group of the person's own Telegram account that an XPRS group states
    * comes in addressed to that group (the core files it so): its room is
    * opened here, as the Telegram room of it was. Only for what the person's
@@ -1435,7 +1442,7 @@ static void on_core_packet(const char *topic, const char *row) {
     pkt_get(row, "remove", rem, sizeof(rem));
     if (!room || !r[0] || is_blocked(from)) return;
     if (!(s_eq(add, "like") || s_eq(rem, "like"))) return;
-    room_react(room, r, from, rem[0] ? 1 : 0, 0);
+    room_react(room, r, from, rem[0] ? 1 : 0, own_like);
     return;
   }
   if (!s_eq(topic, "xprs.message")) return;
