@@ -316,7 +316,8 @@ static int g_private;              /* the open collection is private (plan-colle
 static int g_moderating;          /* this profile moderates the open collection */
 static int g_asked;               /* its X6 asked this profile to moderate it */
 static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
-static char g_fetching[96];      /* a followed file being fetched to open */
+static char g_wait_dl[16];       /* downloads being added */
+static char g_wait_level[16];    /* the open folder, read again under it */
 static char g_link[800];          /* the link being shared */
 static char g_link_what[200];     /* what it is a link to, by name */
 static char g_link_path[512];     /* its place in the torrent */
@@ -950,7 +951,7 @@ static void coll_info(void)
     hidden("c_any", own || g_private);
     hidden("c_unfollow", own);
     hidden("c_forget", !own);
-    hidden("c_search", !local);
+    hidden("c_search", !local && !b_atoi(files));
 }
 
 #define SRC_MAX 12
@@ -1083,6 +1084,48 @@ static const char *coll_title(void);
 
 /* Draws the last browse or search answer: folders, then files. */
 static int g_found;              /* g_res is a search's answer */
+/* How far the download [dl] of a file is ({"state","percent","speed",
+ * "from"}), as people read it into [sub] and as a bar into [bar] ("" when
+ * nothing moves); 0 when it is not being downloaded and was not. */
+static int dl_text(const char *dl, char *sub, unsigned sn, char *bar, unsigned bn)
+{
+    char st[16] = "", pct[8] = "", sp[16] = "", from[8] = "";
+    sub[0] = 0;
+    bar[0] = 0;
+    if (!dl || *dl != '{') return 0;
+    o_get(dl, "state", st, sizeof st);
+    o_get(dl, "percent", pct, sizeof pct);
+    o_get(dl, "speed", sp, sizeof sp);
+    o_get(dl, "from", from, sizeof from);
+    if (b_eq(st, "done")) { b_cpy(sub, "On this device", sn); return 1; }
+    if (b_eq(st, "failed")) { b_cpy(sub, "Storage error", sn); return 1; }
+    if (b_eq(st, "checking")) {
+        b_cpy(sub, "Verifying", sn);
+        b_cpy(bar, "-1", bn);
+        return 1;
+    }
+    unsigned v = b_atoi(pct);
+    if (b_eq(st, "loading")) {
+        b_cpy(sub, pct, sn);
+        b_cat(sub, "%", sn);
+        if (b_atoll(sp)) { b_cat(sub, "  \u00b7  ", sn); b_size(sub, b_atoll(sp), sn); b_cat(sub, "/s", sn); }
+        if (b_atoi(from)) {
+            b_cat(sub, "  \u00b7  ", sn);
+            b_cat(sub, from, sn);
+            b_cat(sub, b_atoi(from) == 1 ? " source" : " sources", sn);
+        }
+    } else {
+        b_cpy(sub, b_eq(st, "paused") ? "Paused" : b_eq(st, "finding") ? "Finding sources" : "Queued", sn);
+        if (v) { b_cat(sub, "  \u00b7  ", sn); b_cat(sub, pct, sn); b_cat(sub, "%", sn); }
+    }
+    b_cpy(bar, v >= 100 ? "1" : "0.", bn);
+    if (v < 100) {
+        if (v < 10) b_cat(bar, "0", bn);
+        b_num(bar, v, bn);
+    }
+    return 1;
+}
+
 static void draw_items(void)
 {
     if (!hal_ui_attached()) return;
@@ -1178,6 +1221,9 @@ static void draw_items(void)
         b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
         b_jesc(g_io, sub, sizeof g_io);
         b_cat(g_io, "\",\"buttons\":[{\"icon\":\"link\",\"action\":\"c_link\",\"tip\":\"Copy link\"}", sizeof g_io);
+        if (!b_eq(g_role, "own") && !g_private && b_atoi(lf))
+            b_cat(g_io, g_depth ? ",{\"icon\":\"download\",\"action\":\"c_get\",\"tip\":\"Download folder\"}"
+                                : ",{\"icon\":\"download\",\"action\":\"c_get\",\"tip\":\"Download all\"}", sizeof g_io);
         if (!g_depth) b_cat(g_io, ",{\"icon\":\"info\",\"action\":\"c_about\",\"tip\":\"Details\"}", sizeof g_io);
         b_cat(g_io, "]}]}", sizeof g_io);
         sec++;
@@ -1246,6 +1292,11 @@ static void draw_items(void)
                 char why[8];
                 if (o_get(p, "refused", why, sizeof why)) b_cat(g_io, "  \u00b7  unsupported name", sizeof g_io);
             }
+            char dsub[96], dbar[8];
+            if (dl_text(wapp_ai__get(p, j_end(p), "dl"), dsub, sizeof dsub, dbar, sizeof dbar)) {
+                b_cat(g_io, "  \u00b7  ", sizeof g_io);
+                b_cat(g_io, dsub, sizeof g_io);
+            }
             if (title[0]) {   /* a title stands in for the name: the name beside it */
                 b_cat(g_io, "  \u00b7  ", sizeof g_io);
                 b_jesc(g_io, name, sizeof g_io);
@@ -1262,7 +1313,9 @@ static void draw_items(void)
                     b_jesc(g_io, dir, sizeof g_io);
                 }
             }
-            b_cat(g_io, "\"}", sizeof g_io);
+            b_cat(g_io, "\"", sizeof g_io);
+            if (dbar[0]) { b_cat(g_io, ",\"progress\":", sizeof g_io); b_cat(g_io, dbar, sizeof g_io); }
+            b_cat(g_io, "}", sizeof g_io);
         }
         b_cat(g_io, "]}", sizeof g_io);
     }
@@ -1804,7 +1857,26 @@ static void draw_file(void)
     if (title[0]) { b_jesc(g_io, name, sizeof g_io); b_cat(g_io, "  \u00b7  ", sizeof g_io); }
     b_cat(g_io, k.label, sizeof g_io);
     if (sz[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_cat(g_io, sz, sizeof g_io); }
-    b_cat(g_io, "\",\"action\":\"f_open\",\"actionLabel\":\"Open\",\"actionStyle\":\"filled\"}]}", sizeof g_io);
+    {
+        /* Not here yet: fetched first, from everybody who has it. */
+        const char *dl = wapp_ai__get(g_file, g_file + b_len(g_file), "dl");
+        char dsub[96] = "", dbar[8] = "", st[16] = "";
+        const char *label = "Open";
+        if (!own && !g_private) {
+            label = "Download";
+            if (dl_text(dl, dsub, sizeof dsub, dbar, sizeof dbar)) {
+                o_get(dl, "state", st, sizeof st);
+                label = b_eq(st, "done") ? "Open" : b_eq(st, "paused") || b_eq(st, "failed") ? "Resume" : "Pause";
+                b_cat(g_io, "  \u00b7  ", sizeof g_io);
+                b_cat(g_io, dsub, sizeof g_io);
+            }
+        }
+        b_cat(g_io, "\"", sizeof g_io);
+        if (dbar[0]) { b_cat(g_io, ",\"progress\":", sizeof g_io); b_cat(g_io, dbar, sizeof g_io); }
+        b_cat(g_io, ",\"action\":\"f_open\",\"actionLabel\":\"", sizeof g_io);
+        b_cat(g_io, label, sizeof g_io);
+        b_cat(g_io, "\",\"actionStyle\":\"filled\"}]}", sizeof g_io);
+    }
     /* What it is: where, how big, what its owner says of it, its name on
      * the network. */
     char where[600];
@@ -2050,7 +2122,7 @@ static void open_file(const char *path, const char *ref, const char *size)
     b_jesc(g_file, size, sizeof g_file);
     b_cat(g_file, "\"},\"companions\":[]}", sizeof g_file);
     draw_file();
-    if (!b_eq(g_role, "followed")) ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
+    ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
 }
 
 /* Screens that open from the torrent's. */
@@ -2090,42 +2162,40 @@ static void reopen_file(void)
     draw_file();
 }
 
-/* Open: from the archive here, or fetched from the holder by its hash. */
-static void open_now(const char *path, const char *ref)
+/* A download of the open torrent: [op] on the file with hash [sha]. */
+static void dl_act(const char *op, const char *sha) { act(op, "sha", sha); }
+
+/* The button of the file's screen: open what is on this device; fetch,
+ * pause or resume what is not. */
+static void open_now(const char *path)
 {
-    if (!b_eq(g_role, "followed")) {
+    const char *dl = wapp_ai__get(g_file, g_file + b_len(g_file), "dl");
+    char st[16] = "", sha[72] = "";
+    if (dl && *dl == '{') {
+        o_get(dl, "state", st, sizeof st);
+        o_get(dl, "sha", sha, sizeof sha);
+    }
+    if (b_eq(g_role, "own") || g_private || b_eq(st, "done")) {
         ask(g_wait_open, "open", "id", g_id, "path", path, 0, 0);
         snack("Opening");
         return;
     }
-    if (g_private) {
-        /* A private collection's files come through its door alone, and
-         * only into a kept copy (not on the open media lanes). */
-        snack("Keep a copy first (menu) to open files");
+    if (!st[0]) {
+        const char *kv[6] = {"id", g_id, "path", path, "now", "true"};
+        ask_kv(g_wait_dl, "download", kv, 3);
         return;
     }
-    char tok[100] = "file:";
-    b_cat(tok, ref, sizeof tok);
-    hal_media_add_source(tok, b_len(tok), "callsign", 8, g_holder, b_len(g_holder));
-    b_cpy(g_fetching, tok, sizeof g_fetching);
-    hal_media_fetch(tok, b_len(tok));
-    snack("Downloading");
+    dl_act(b_eq(st, "paused") || b_eq(st, "failed") ? "download_resume" : "download_pause", sha);
 }
 
-static void media_moved(void)
+/* The open screen again, with where its downloads are now. One answer at a
+ * time: what moves meanwhile is in the next one. */
+static void redraw_dl(void)
 {
-    if (!g_fetching[0]) return;
-    char st[512];
-    uint32_t n = hal_media_state(g_fetching, b_len(g_fetching), st, sizeof st - 1);
-    st[n < sizeof st ? n : sizeof st - 1] = 0;
-    char state[16];
-    o_get(st, "state", state, sizeof state);
-    if (b_eq(state, "ready")) {
-        hal_media_open(g_fetching, b_len(g_fetching));
-        g_fetching[0] = 0;
-    } else if (b_eq(state, "failed")) {
-        snack("Download failed. Try again later.");
-        g_fetching[0] = 0;
+    if (g_screen == SC_FILE) {
+        if (!g_wait_desc[0]) ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
+    } else if (g_screen == SC_COLL && !g_found && !g_wait_level[0]) {
+        ask(g_wait_level, "browse", "id", g_id, "prefix", g_prefix, 0, 0);
     }
 }
 
@@ -2277,6 +2347,20 @@ static void on_ready(const char *tag)
             snack(version ? "This version is no longer available"
                           : "File not found");
         }
+    } else if (g_wait_level[0] && b_eq(tag, g_wait_level)) {
+        /* Only what is drawn changes: the person stays where they are. */
+        g_wait_level[0] = 0;
+        if (take(tag, g_res, sizeof g_res) && g_screen == SC_COLL) draw_items();
+    } else if (g_wait_dl[0] && b_eq(tag, g_wait_dl)) {
+        char r[1200], n[12] = "";
+        g_wait_dl[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            o_get(r, "files", n, sizeof n);
+            char t[60] = "Downloading ";
+            b_files(t, n, sizeof t);
+            snack(t);
+            redraw_dl();
+        }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
         g_wait_open[0] = 0;
@@ -2292,9 +2376,7 @@ static void drain_events(void)
         if (n >= sizeof g_ev) n = sizeof g_ev - 1;
         g_ev[n] = 0;
         g_topic[sizeof g_topic - 1] = 0;
-        if (b_starts(g_topic, "core.media")) {
-            media_moved();
-        } else if (b_starts(g_topic, "core.collections")) {
+        if (b_starts(g_topic, "core.collections")) {
             char tag[16];
             char pid[80], state[16] = "";
             if (o_get(g_ev, "ready", tag, sizeof tag)) {
@@ -2341,6 +2423,10 @@ static void drain_events(void)
                     }
                 }
                 else if (b_eq(state, "failed")) snack("Stopped. Try again");
+            } else if (o_get(g_ev, "download", pid, sizeof pid)) {
+                /* A file being fetched moved. */
+                o_get(g_ev, "id", pid, sizeof pid);
+                if (b_eq(pid, g_id)) redraw_dl();
             } else if (b_starts(g_ev, "{\"stats\"")) {
                 /* Only the counters moved: nothing but them is drawn. */
                 if (g_screen == SC_STATS) draw_stats();
@@ -2936,6 +3022,10 @@ static void on_command(void)
             }
             return;
         }
+        if (b_eq(cmd, "c_get")) {
+            ask(g_wait_dl, "download", "id", g_id, "path", g_prefix, 0, 0);
+            return;
+        }
         if (b_eq(cmd, "c_keep")) {
             if (act("keep", 0, 0) == 0) snack("Keeping a full copy");
             return;
@@ -2960,7 +3050,7 @@ static void on_command(void)
             draw_list();
             return;
         }
-        if (b_eq(cmd, "f_open")) { open_now(g_fpath, g_fref); return; }
+        if (b_eq(cmd, "f_open")) { open_now(g_fpath); return; }
         if (b_eq(cmd, "f_comp_tap")) {
             char id[16];
             if (!m_get(g_msg, "f_comp_id", id, sizeof id)) return;
@@ -2992,10 +3082,11 @@ static void on_command(void)
             const char *p = a_first(o_arr(g_file, "companions"));
             for (unsigned i = b_atoi(id + 2); p && i; i--) p = a_next(p);
             if (!p) return;
-            char path[512], ref[96];
+            char path[512], ref[96], size[24];
             o_get(p, "path", path, sizeof path);
             o_get(p, "ref", ref, sizeof ref);
-            open_now(path, ref);
+            o_get(p, "size", size, sizeof size);
+            open_file(path, ref, size);
             return;
         }
     }
@@ -3020,9 +3111,7 @@ static void open_view(void)
 int32_t module_init(void)
 {
     static const char t1[] = "core.collections";
-    static const char t2[] = "core.media";
     hal_event_subscribe(t1, sizeof t1 - 1);
-    hal_event_subscribe(t2, sizeof t2 - 1);
     load_list();
     draw_list();
     return 0;

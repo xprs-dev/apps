@@ -90,7 +90,7 @@
        {
         "$": "action",
         "name": "c_keep",
-        "label": "Keep a copy",
+        "label": "Keep all files",
         "icon": "download"
        },
        {
