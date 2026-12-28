@@ -171,6 +171,8 @@ static struct kind kind_of(const char *name)
     return (struct kind){"insert_drive_file", "grey", "File"};
 }
 
+static int is_media(struct kind k) { return b_eq(k.label, "Video") || b_eq(k.label, "Audio"); }
+
 /* "12 files", "1 file". */
 static void b_files(char *d, const char *n, unsigned cap)
 {
@@ -1875,7 +1877,13 @@ static void draw_file(void)
         if (dbar[0]) { b_cat(g_io, ",\"progress\":", sizeof g_io); b_cat(g_io, dbar, sizeof g_io); }
         b_cat(g_io, ",\"action\":\"f_open\",\"actionLabel\":\"", sizeof g_io);
         b_cat(g_io, label, sizeof g_io);
-        b_cat(g_io, "\",\"actionStyle\":\"filled\"}]}", sizeof g_io);
+        b_cat(g_io, "\",\"actionStyle\":\"filled\"}", sizeof g_io);
+        /* A film or a song does not have to be here whole to be played. */
+        if (!own && !g_private && !b_eq(st, "done") && is_media(k))
+            b_cat(g_io, ",{\"id\":\"play\",\"icon\":\"play\",\"tint\":\"green\",\"title\":\"Play now\","
+                        "\"subtitle\":\"The rest downloads while it plays\","
+                        "\"action\":\"f_play\",\"actionLabel\":\"Play\",\"actionStyle\":\"filled\"}", sizeof g_io);
+        b_cat(g_io, "]}]}", sizeof g_io);
     }
     /* What it is: where, how big, what its owner says of it, its name on
      * the network. */
@@ -3051,6 +3059,11 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "f_open")) { open_now(g_fpath); return; }
+        if (b_eq(cmd, "f_play")) {
+            ask(g_wait_open, "play", "id", g_id, "path", g_fpath, 0, 0);
+            snack("Opening");
+            return;
+        }
         if (b_eq(cmd, "f_comp_tap")) {
             char id[16];
             if (!m_get(g_msg, "f_comp_id", id, sizeof id)) return;
