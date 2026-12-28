@@ -823,6 +823,7 @@ static const char *open_row(void)
     return 0;
 }
 
+static const char *coll_title(void);
 static void coll_info(void)
 {
     const char *p = open_row();
@@ -830,6 +831,12 @@ static void coll_info(void)
          keeping[8] = "";
     char members[12] = "", priv[8] = "", asked_n[12] = "";
     if (p) {
+        /* Opened by an address, its name comes with the list. */
+        char nm[96] = "";
+        if (o_get(p, "name", nm, sizeof nm) && nm[0] && !b_eq(nm, g_name)) {
+            b_cpy(g_name, nm, sizeof g_name);
+            if (g_screen == SC_COLL) nav(coll_title());
+        }
         o_get(p, "private", priv, sizeof priv);
         o_get(p, "members", members, sizeof members);
         o_get(p, "askedToSee", asked_n, sizeof asked_n);
