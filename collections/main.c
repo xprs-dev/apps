@@ -309,7 +309,7 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_link[16], g_wait_priv[16];
+static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_priv[16];
 static char g_invite_who[80];     /* who the last Share with somebody named */
 /* The folder People was opened in ("Photos/Saturday/"), "" at the top: what
  * an invitation can be limited to. */
@@ -460,7 +460,7 @@ static void show_text(const char *title, const char *body, const char *copy)
  * accents live in one place. Never a website address. */
 
 static char g_wait_ref[16];
-static char g_ref_whole[160];       /* the whole address given, for the follow */
+static char g_ref_whole[72];       /* the whole address given, for the follow */
 
 static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
 
@@ -823,6 +823,7 @@ static const char *open_row(void)
 }
 
 static const char *coll_title(void);
+static int g_closed;               /* the holder has not let this person in */
 static void coll_info(void)
 {
     const char *p = open_row();
@@ -852,6 +853,7 @@ static void coll_info(void)
     }
     look_of(g_id, g_role, g_look_icon, sizeof g_look_icon, g_look_tint, sizeof g_look_tint);
     g_private = b_eq(priv, "true");
+    g_closed = b_eq(check, "closed");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     about_begin();
     char holds[80] = "";
@@ -1324,6 +1326,7 @@ static void draw_items(void)
                 b_cat(g_io, "Files appear when ", sizeof g_io);
                 b_jesc(g_io, g_holder, sizeof g_io);
                 b_cat(g_io, " answers", sizeof g_io);
+                if (g_closed) b_cat(g_io, ". If the torrent is private, the owner sees your request", sizeof g_io);
             } else {
                 b_cat(g_io, "Locating", sizeof g_io);
             }
@@ -1598,10 +1601,6 @@ static void on_prompt(void)
         ask(g_wait_priv, "privacy", "id", g_id, "private", b_eq(v, "private") ? "true" : "false", 0, 0);
         return;
     }
-    if (b_eq(id, "p_link")) {
-        ask(g_wait_link, "link", "id", g_id, "under", folder_chosen(), 0, 0);
-        return;
-    }
     if (b_eq(id, "m_who")) {
         char who[40];
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
@@ -1733,9 +1732,9 @@ static void draw_people(void)
     got[n > 0 ? n : 0] = 0;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
     int sec = 0;
-    static const char *keys[] = {"asked", "members", "links"};
-    static const char *titles[] = {"Access requests", "People with access", "Invitations"};
-    for (int k = 0; k < 3; k = k + 1) {
+    static const char *keys[] = {"asked", "members"};
+    static const char *titles[] = {"Access requests", "People with access"};
+    for (int k = 0; k < 2; k = k + 1) {
         const char *arr = o_arr(got, keys[k]);
         if (!a_first(arr)) continue;
         if (sec) b_cat(g_io, ",", sizeof g_io);
@@ -1747,30 +1746,6 @@ static void draw_people(void)
         for (const char *p = a_first(arr); p; p = a_next(p)) {
             char call[24] = "", under[512] = "";
             o_get(p, "under", under, sizeof under);
-            if (k == 2) {
-                char id[16] = "", made[24] = "", uses[12] = "", day[24];
-                o_get(p, "link", id, sizeof id);
-                o_get(p, "made", made, sizeof made);
-                o_get(p, "uses", uses, sizeof uses);
-                if (!id[0]) continue;
-                if (!first) b_cat(g_io, ",", sizeof g_io);
-                first = 0;
-                b_date(day, b_atoll(made), sizeof day);
-                b_cat(g_io, "{\"id\":\"L", sizeof g_io);
-                b_cat(g_io, id, sizeof g_io);
-                b_cat(g_io, "\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"Made ", sizeof g_io);
-                b_cat(g_io, day, sizeof g_io);
-                char f[520];
-                folder_text(f, under, sizeof f);
-                b_cat(g_io, under[0] ? "  \u00b7  folder " : "  \u00b7  whole torrent", sizeof g_io);
-                b_jesc(g_io, f, sizeof g_io);
-                b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-                b_cat(g_io, b_atoi(uses) == 1 ? "1 use" : uses[0] ? uses : "0", sizeof g_io);
-                if (b_atoi(uses) != 1) b_cat(g_io, " uses", sizeof g_io);
-                b_cat(g_io, "\",\"buttons\":[{\"icon\":\"close\",\"action\":\"p_unlink\","
-                            "\"tip\":\"Revoke link\"}]}", sizeof g_io);
-                continue;
-            }
             o_get(p, "call", call, sizeof call);
             if (!call[0]) continue;
             if (!first) b_cat(g_io, ",", sizeof g_io);
@@ -1786,8 +1761,6 @@ static void draw_people(void)
                                  "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Dismiss\"}]}"
                                : "", sizeof g_io);
             if (k == 1) {
-                char by[8] = "";
-                o_get(p, "by", by, sizeof by);
                 b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
                 if (under[0]) {
                     char f[520];
@@ -1799,7 +1772,6 @@ static void draw_people(void)
                     b_cat(g_io, b_starts(call, "X5") ? "Group  \u00b7  all members have access"
                                                      : "Full access", sizeof g_io);
                 }
-                if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  via link", sizeof g_io);
                 b_cat(g_io, "\",\"buttons\":["
                             "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Remove access\"}]}",
                       sizeof g_io);
@@ -2322,22 +2294,6 @@ static void on_ready(const char *tag)
             snack("Invitation sent");
             if (g_screen == SC_MODS) draw_mods();
         }
-    } else if (g_wait_link[0] && b_eq(tag, g_wait_link)) {
-        char r[600], url[400] = "";
-        g_wait_link[0] = 0;
-        if (take(tag, r, sizeof r) && !failed(r)) {
-            o_get(r, "link", url, sizeof url);
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation\","
-                        "\"body\":\"Anyone with this invitation can open the torrent. Revoke it in People when no longer needed.\\n\\n", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
-            say(g_io);
-        }
-        if (g_screen == SC_PEOPLE) draw_people();
     } else if (g_wait_invite[0] && b_eq(tag, g_wait_invite)) {
         char r[400];
         g_wait_invite[0] = 0;
@@ -2640,12 +2596,6 @@ static void go_step(void)
     enter_folder(name);
 }
 
-static int has_char(const char *s, char c)
-{
-    for (; *s; s++) if (*s == c) return 1;
-    return 0;
-}
-
 /* Opens what a reference names: the torrent if it is on this list, then
  * the folder or file in it. One not here is followed from [holder] (who
  * wrote it), or the Follow screen asks which station holds it. */
@@ -2657,15 +2607,6 @@ static void go_ref(const char *id, const char *rest, const char *holder)
         char rid[80];
         o_get(r, "id", rid, sizeof rid);
         if (!b_eq(rid, id)) continue;
-        /* Followed before, and now invited: the holder is asked again, with
-         * the secret (the core carries it). */
-        char role[12] = "";
-        o_get(r, "role", role, sizeof role);
-        if (has_char(g_ref_whole, '#') && b_eq(role, "followed")) {
-            const char *kv[] = {"id", id, "holder", holder, "whole", g_ref_whole, "mode", "notify"};
-            char tag[16];
-            ask_kv(tag, "follow", kv, 4);
-        }
         b_cpy(g_go_rest, rest, sizeof g_go_rest);
         g_go_path[0] = 0;
         g_go_active = rest[0] != 0;
@@ -2796,33 +2737,16 @@ static void on_command(void)
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Add people\","
-                        "\"body\":\"Enter a callsign, npub or group (X5). They receive a link by private message.\","
+                        "\"body\":\"Enter a callsign, npub or group (X5). They receive the address by private message.\","
                         "\"input\":{\"hint\":\"X1..., npub1... or X5...\",\"max\":70}", sizeof g_io);
             folder_toggle();
             b_cat(g_io, ",\"confirm\":\"Share\"}", sizeof g_io);
             say(g_io);
             return;
         }
-        if (b_eq(cmd, "p_link")) {
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation\","
-                        "\"body\":\"Anyone with the invitation can open the torrent. It works until revoked.\"", sizeof g_io);
-            folder_toggle();
-            b_cat(g_io, ",\"confirm\":\"Create\"}", sizeof g_io);
-            say(g_io);
-            return;
-        }
-        if (b_eq(cmd, "p_unlink")) {
-            char id[40];
-            if (m_get(g_msg, "p_list_id", id, sizeof id) && id[0] == 'L') {
-                act("unlink", "link", id + 1);
-                snack("Invitation revoked");
-                draw_people();
-            }
-            return;
-        }
         if (b_eq(cmd, "p_letin") || b_eq(cmd, "p_remove")) {
             char who[40];
-            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0] && who[0] != 'L') {
+            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0]) {
                 if (b_eq(cmd, "p_letin")) {
                     ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
                 } else {
