@@ -196,7 +196,7 @@ static char g_row[2048];                /* one row out of it                 */
 static char g_msg[16384];               /* outbound UI message               */
 static char g_seen[SEEN_MAX][40];       /* ids and post keys shown (ring)    */
 static int  g_nseen = 0;
-static int  g_fill_pending = 0;        /* fill the page on the first event  */
+static int  g_fill_pending = 0;        /* catch up on the first event       */
 static char g_follow[FOLLOW_MAX][CALL_MAX];
 static int  g_nfollow = 0;
 static char g_query[128] = "";          /* Search box                        */
@@ -245,6 +245,7 @@ typedef struct {
     char ts[24];                        /* its epoch, as text               */
     char vid[20];                       /* its own identifier               */
     int  del;                           /* withdrawn: no words survive      */
+    int  said;                          /* the host was told                */
     char text[1100];                    /* JSON-escaped, as the feed wants  */
 } ed_t;
 static ed_t g_ed[ED_MAX];
@@ -321,6 +322,7 @@ static int ed_note(const char *root, const char *person, const char *ts,
     str_copy(e->ts, ts, sizeof(e->ts));
     str_copy(e->vid, vid, sizeof(e->vid));
     e->del = del;
+    e->said = 0;
     if (del) e->text[0] = '\0';
     else str_copy(e->text, text, sizeof(e->text));
     return 1;
@@ -338,6 +340,7 @@ static void ed_apply(const char *mid, const char *person, const char *ots,
             str_copy(body, e->text, cap);
             *edited = 1;
         }
+        g_ed[i].said = 1;               /* the post goes out as it reads now */
     }
 }
 
@@ -697,13 +700,17 @@ static int status_say(const char *esc, const char *r, const char *edit,
 
 /* ── The feed ────────────────────────────────────────────────────────── */
 
+/* Said of a post the host may hold and this engine never drew: it corrects
+ * what is there and adds nothing. */
+static int g_held_only = 0;
+
 /* One post into a chat field. [body] is already JSON-escaped (it came out of
  * the archive's JSON and goes straight back into ours). */
 static void feed_append(const char *field, const char *from, const char *body,
                         const char *mid, const char *parent, const char *ts,
                         const char *sig, const char *bearer, int own,
                         const char *source, int edited, int deleted) {
-    if (str_eq(field, "activity") && !deleted) drawn_note(mid, from, ts, parent, body);
+    if (str_eq(field, "activity") && !deleted && !g_held_only) drawn_note(mid, from, ts, parent, body);
     if (str_eq(field, "activity") && deleted) { drawn_t *d = drawn_find(mid); if (d) d->mid[0] = '\0'; }
     str_copy(g_msg, "{\"type\":\"ui.chat.append\",\"field\":\"", sizeof(g_msg));
     str_cat(g_msg, field, sizeof(g_msg));
@@ -728,6 +735,7 @@ static void feed_append(const char *field, const char *from, const char *body,
      * was deleted. A post it never held is not drawn as a deleted one. */
     if (edited) str_cat(g_msg, ",\"edited\":true", sizeof(g_msg));
     if (deleted) str_cat(g_msg, ",\"deleted\":true", sizeof(g_msg));
+    if (g_held_only) str_cat(g_msg, ",\"held\":true", sizeof(g_msg));
     /* Whether the archive could check the signature is part of the post: a
      * callsign is a label, so "who said this" is the signature's answer. */
     if (sig[0]) {
@@ -763,7 +771,7 @@ static group_t *group_for(const char *from, const char *ts, int total) {
  * host may hold it from an earlier one. */
 static void revise(const char *root) {
     drawn_t *d = drawn_find(root);
-    const ed_t *e = 0;
+    ed_t *e = 0;
     for (int i = 0; i < g_ned && i < ED_MAX; i++) {
         if (!str_eq(g_ed[i].root, root)) continue;
         /* A post drawn here belongs to its author: only theirs counts. */
@@ -772,12 +780,23 @@ static void revise(const char *root) {
         break;
     }
     if (!e) return;
+    e->said = 1;
     if (e->del) {
         /* The author is named so the host can check it holds THEIR post. */
         feed_append("activity", e->person, "", root, "", "1", "", "", 0, "xprs", 0, 1);
         return;
     }
-    if (!d) return;
+    if (!d) {
+        /* A post from before this engine started: the host holds it, or
+         * nobody here does. It checks the author and that the correction is
+         * the later of the two. */
+        unsigned long long now = hal_time_epoch();
+        if (now && num(e->ts) > now + 300ULL) return;
+        g_held_only = 1;
+        feed_append("activity", e->person, e->text, root, "", e->ts, "", "", 0, "xprs", 1, 0);
+        g_held_only = 0;
+        return;
+    }
     char body[1100] = "";
     int edited = 0, deleted = 0;
     ed_apply(root, d->person, d->ts, body, sizeof(body), &edited, &deleted);
@@ -1034,10 +1053,8 @@ static void feed_from_spool(const char *field, const char *query,
  * thing only: whether this may raise a notification. A restart re-reads sixty
  * rows, and a person who opens Social should not be told sixty times.
  *
- * [draw] is 0 when no page is attached. A notification is exactly the case
- * where nobody is looking, so it is decided either way; only the drawing is
- * skipped. The seen ring is still marked, which costs nothing: opening the
- * page sends `ready`, which clears the ring and refills from the spool.
+ * It is drawn whether or not a page is attached: a host with no page puts the
+ * row in the feed's store, so opening the page has nothing to copy.
  */
 /* Does [text] name this station, `@` + our callsign (XPRS.md 7.5.2)? The
  * callsign ends at the first character that is not one; `-` or `/` and an
@@ -1058,7 +1075,7 @@ static int mentions_me(const char *text) {
     return 0;
 }
 
-static void row_from_event(const char *row, int live, int draw) {
+static void row_from_event(const char *row, int live) {
     char type[24] = "";
     json_raw(row, "type", type, sizeof(type));
 
@@ -1102,7 +1119,7 @@ static void row_from_event(const char *row, int live, int draw) {
         int rem = !add && pkt_get(pkt, "remove", act, sizeof(act)) && str_eq(act, "like");
         if (!tgt[0] || (!add && !rem) || seen(id)) return;
         mark_seen(id);
-        if (draw) push_react(tgt, person, add, ours);
+        push_react(tgt, person, add, ours);
         /* Somebody liked something of ours. A card, not a buzz in a pocket. */
         if (live && add && !ours && my_thread(tgt))
             notify_about(id, person, wtr("msg.liked_your_post", " liked your post"), "app", tgt);
@@ -1112,7 +1129,7 @@ static void row_from_event(const char *row, int live, int draw) {
     {   /* 7.8: a correction or a withdrawal, never a post of its own. */
         int changed = 0; char root[20] = "";
         if (note_version(row, &changed, root)) {
-            if (changed && draw) revise(root);
+            if (changed) revise(root);
             return;
         }
     }
@@ -1160,7 +1177,7 @@ static void row_from_event(const char *row, int live, int draw) {
      * was already withdrawn is not drawn at all. */
     int edited = 0, deleted = 0;
     ed_apply(id, person, ts, body, sizeof(body), &edited, &deleted);
-    if (draw && !deleted)
+    if (!deleted)
         feed_append("activity", person, body, id, parent, ts, sig, bearer, ours,
                     followed(person) ? "following" : "xprs", edited, 0);
 
@@ -1304,13 +1321,10 @@ int32_t module_init(void) {
         hal_log(6, l, str_len(l));
     }
     /* Nothing is pushed here: init runs before the page's first frame, which
-     * waits for it. The feed is filled by the first event instead, which the
-     * page sends once that frame is up (as Chat does). It used to wait for a
-     * `ready` command, and nothing in the host sends one: the feed filled only
-     * if the spool happened to grow after the page opened, so a start on a
-     * quiet radio showed an empty page with the spool full. A background
-     * engine has no page, so nothing is pending for it. */
-    g_fill_pending = hal_ui_attached();
+     * waits for it. The first event after it catches up ([catch_up]): the
+     * page sends one once that frame is up, a background engine gets one with
+     * the first packet or when the spool grew. */
+    g_fill_pending = 1;
     return 0;
 }
 
@@ -1327,42 +1341,121 @@ static void feed_window(int limit) {
     }
 }
 
-/* The page is (re)attached and its buffer starts empty: forget what we think
- * it has already been shown and fill it from the spool. */
+/* The newest hundred of each, from the spool. What a host is given that has
+ * no feed of its own yet: the first time ever, a spool made anew, and a
+ * terminal, which holds nothing between two logins. */
 static void fill_page(void) {
-    g_fill_pending = 0;
-    follows_load();
-    push_follows();
     g_nseen = 0;
     g_ngrp = 0;
     feed_window(120);
 }
 
+/* ── Only what is new ────────────────────────────────────────────────────
+ *
+ * The host keeps the feed, so opening the page has nothing to copy. What was
+ * filed in the spool since this wapp last read it is read once and handed on:
+ * the packets that came between two engines, and those a restart left unread.
+ * The place is kept in kv; the engine of the page and the one in the
+ * background go on from the same one.
+ *
+ * This used to be the newest hundred and twenty posts and as many likes, read,
+ * taken apart, sent and written again at every opening: 200 to 330 ms of the
+ * thread that draws, for a page that had not changed (TANK2, 2026-12-28). */
+#define PLACE_KEY "xprs.feed.after"
+#define CATCH_UP_S 600ULL               /* nobody looking: at most this often */
+static unsigned long long g_caught_at = 0;
+
+static long long place_load(void) {
+    char v[24] = "";
+    uint32_t n = hal_kv_get(PLACE_KEY, str_len(PLACE_KEY), v, sizeof(v) - 1);
+    if (n == 0 || n >= sizeof(v)) return -1;
+    v[n] = '\0';
+    return v[0] >= '0' && v[0] <= '9' ? (long long)num(v) : -1;
+}
+static void digits(char *out, unsigned cap, unsigned long long v) {
+    char t[24]; int k = 0; unsigned o = 0;
+    do { t[k++] = (char)('0' + v % 10); v /= 10; } while (v && k < 23);
+    while (k > 0 && o < cap - 1) out[o++] = t[--k];
+    out[o] = '\0';
+}
+
+/* The answer's last element, `{"next":N,...}`; 0 when there is none, which is
+ * a host that does not keep places. */
+static int answer_place(unsigned long long *next, int *more, int *reset) {
+    unsigned pos = 0;
+    char v[24] = "";
+    int got = 0;
+    while (next_obj(g_hist, &pos, g_row, sizeof(g_row))) {
+        /* A row has an id; the place has not. */
+        char id[20] = "";
+        if (json_raw(g_row, "id", id, sizeof(id))) continue;
+        if (!json_raw(g_row, "next", v, sizeof(v))) continue;
+        *next = num(v);
+        v[0] = '\0'; json_raw(g_row, "more", v, sizeof(v)); *more = str_eq(v, "true");
+        v[0] = '\0'; json_raw(g_row, "reset", v, sizeof(v)); *reset = str_eq(v, "true");
+        got = 1;
+    }
+    return got;
+}
+
+/* [ask]: the person is looking, so the archives are asked for news too; it
+ * comes as events. [fresh]: the host was given nothing yet by this engine. */
+static void catch_up(int ask, int fresh) {
+    g_caught_at = (unsigned long long)hal_time_epoch();
+    for (int round = 0; round < 3; round++) {
+        long long at = place_load();
+        char q[140] = "{\"limit\":", n[24];
+        str_cat(q, at < 0 ? "1" : "60", sizeof(q));
+        str_cat(q, ",\"types\":[\"status\",\"reaction\"],\"after\":", sizeof(q));
+        if (at < 0) str_cat(q, "-1", sizeof(q));
+        else { digits(n, sizeof(n), (unsigned long long)at); str_cat(q, n, sizeof(q)); }
+        if (ask && round == 0) str_cat(q, ",\"ask\":true", sizeof(q));
+        str_cat(q, "}", sizeof(q));
+        /* With no place yet the question is only where the spool ends. */
+        if (at >= 0) feed_from_spool("activity", q, "");
+        else {
+            int k = hal_xprs_history(q, str_len(q), g_hist, sizeof(g_hist) - 1);
+            g_hist[k > 0 ? k : 0] = '\0';
+        }
+        unsigned long long next = 0; int more = 0, reset = 0;
+        if (!answer_place(&next, &more, &reset)) {
+            if (fresh) fill_page(); else feed_window(60);
+            return;
+        }
+        if (reset) fill_page();
+        /* A correction whose post was not among these rows. */
+        for (int i = 0; i < g_ned && i < ED_MAX; i++)
+            if (!g_ed[i].said) revise(g_ed[i].root);
+        digits(n, sizeof(n), next);
+        hal_kv_set(PLACE_KEY, str_len(PLACE_KEY), n, str_len(n));
+        if (reset || !more) return;
+    }
+    /* More than that: the next time the spool grows, or the page opens. */
+}
+
 /* Something happened: a packet arrived, or the spool grew.
  *
- * A live packet is appended on its own -- one row, no query -- and only
- * `core.archive` costs a spool read. That is the difference between being told
- * and asking, and it is what a person watching the screen actually feels. */
+ * A live packet is appended on its own -- one row, no query. The spool is
+ * read when it grew, and then only what is new in it: a person watching sees
+ * what an archive sent at once, and with nobody looking it is a look every
+ * ten minutes for what no event brought. */
 static void drain_core_events(void) {
     static char topic[48];
     /* A delivered packet, not a counter: the row carries the packet, the
      * provenance and the signature verdict. 256 bytes held none of it. */
     static char data[4096];
-    int refill = 0;
-    /* Only while somebody is looking: with the page detached these appends go
-     * nowhere, and the seen-ring would eat them (see module_init). */
-    const int attached = hal_ui_attached();
+    int grew = 0;
     for (int guard = 0; guard < 16; guard++) {
         if (hal_event_available() == 0) break;
         if (hal_event_recv(topic, sizeof(topic) - 1, data, sizeof(data) - 1) == 0)
             break;
-        if (str_eq(topic, "core.archive")) { refill = 1; continue; }
+        if (str_eq(topic, "core.archive")) { grew = 1; continue; }
         if (str_eq(topic, "xprs.status") || str_eq(topic, "xprs.reaction"))
-            row_from_event(data, 1, attached);
+            row_from_event(data, 1);
     }
-    mine_save();
-    if (!refill || !attached) return;
-    feed_window(60);
+    if (grew && (hal_ui_attached() ||
+                 (unsigned long long)hal_time_epoch() >= g_caught_at + CATCH_UP_S))
+        catch_up(0, 0);
     mine_save();
 }
 
@@ -1640,10 +1733,12 @@ int32_t module_handle_event(void) {
      * read as empty: no status, no error, nothing anywhere. Sized for the map
      * with room to spare, and a truncated read is now visible rather than
      * silently short. */
-    /* The first event after the page's first frame fills it (module_init).
-     * Before the core's events: a status arriving now is appended to a feed
-     * that is already there, not drawn alone and then wiped by the fill. */
-    if (g_fill_pending) fill_page();
+    /* The first event after the start catches up (module_init). */
+    if (g_fill_pending) {
+        g_fill_pending = 0;
+        if (hal_ui_attached()) { follows_load(); push_follows(); }
+        catch_up(hal_ui_attached(), 1);
+    }
     drain_core_events();
     static char buf[24576];
     uint32_t n = hal_msg_recv(buf, sizeof(buf) - 1);
@@ -1687,7 +1782,9 @@ int32_t module_handle_event(void) {
 
     if (str_eq(cmd, "ready") || str_eq(cmd, "refresh") ||
         str_eq(cmd, "activity_refresh")) {
-        fill_page();
+        follows_load();
+        push_follows();
+        catch_up(1, 1);
 
     } else if (str_eq(cmd, "activity_send")) {
         /* The post, twice over: on the screen now, on the air in the core's

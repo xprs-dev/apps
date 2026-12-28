@@ -287,7 +287,35 @@ static char g_hist[16384] = "[]";
 static char g_last_query[256];
 const char *last_query(void) { return g_last_query; }
 void history_set(const char *json) { core_rows(json, g_hist, sizeof(g_hist)); }
+/* A host that keeps places (XprsArchive.filedSince): the spool ends at
+ * [end], and [json] is what was filed after [from]. */
+static char g_new[16384] = "[]";
+static int g_places = 0, g_place_from = 0, g_place_end = 0, g_place_asks = 0, g_full_asks = 0;
+void places_off(void) { g_places = 0; }
+void places_set(int from, int end, const char *json) {
+    core_rows(json, g_new, sizeof(g_new));
+    g_places = 1; g_place_from = from; g_place_end = end; g_place_asks = g_full_asks = 0;
+}
+int place_asks(void) { return g_place_asks; }
+int full_asks(void) { return g_full_asks; }
 int32_t hal_xprs_history(const char *query, uint32_t qlen, char *out, uint32_t cap) {
+    if (g_places) {
+        char q[256]; unsigned k = qlen < sizeof(q) - 1 ? qlen : sizeof(q) - 1;
+        memcpy(q, query, k); q[k] = '\0';
+        const char *a = strstr(q, "\"after\":");
+        if (a) {
+            int at = atoi(a + 8), reset = at < 0 || at > g_place_end;
+            g_place_asks++;
+            char body[16384];
+            snprintf(body, sizeof(body), "%s", !reset && at <= g_place_from ? g_new : "[]");
+            body[strlen(body) - 1] = '\0';
+            int n = snprintf(out, cap, "%s%s{\"next\":%d,\"more\":false,\"reset\":%s}]", body,
+                             strlen(body) > 1 ? "," : "", g_place_end, reset ? "true" : "false");
+            memcpy(g_last_query, q, k + 1);
+            return n;
+        }
+        if (strstr(q, "\"limit\":120")) g_full_asks++;
+    }
     unsigned qn = qlen < sizeof(g_last_query) - 1 ? qlen : sizeof(g_last_query) - 1;
     memcpy(g_last_query, query, qn);
     g_last_query[qn] = '\0';
