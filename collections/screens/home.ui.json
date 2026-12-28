@@ -90,7 +90,7 @@
        {
         "$": "action",
         "name": "c_link",
-        "label": "Share link",
+        "label": "Share address",
         "icon": "link"
        },
        {
@@ -193,7 +193,7 @@
      {
       "$": "action",
       "name": "f_link",
-      "label": "Share link",
+      "label": "Share address",
       "icon": "link"
      },
      {
@@ -358,12 +358,6 @@
       "name": "p_add",
       "label": "Add people",
       "icon": "person_add"
-     },
-     {
-      "$": "action",
-      "name": "p_link",
-      "label": "Invitation link",
-      "icon": "link"
      }
     ]
    },
@@ -373,7 +367,7 @@
     "$type": "people",
     "layout": "headers",
     "empty_title": "Only you see it",
-    "empty": "Share it with somebody, or make an invitation link that opens it in a browser. Nobody else can see it, or that it exists."
+    "empty": "Add people by their callsign. Nobody else can see it, or that it exists."
    }
   ]
  },

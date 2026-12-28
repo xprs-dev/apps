@@ -19,8 +19,8 @@
  *   Follow       a link, or an id and the station that holds it
  *   Statistics   what is shared, sent and received
  *
- * A link is https://xprs.dev/in/<its X6>#at=<a holder>&p=<a path in it>:
- * the portal opens it in a browser; Follow reads it here.
+ * An address is X6 and its whole key, then a place in it (core
+ * collection_ref.dart): no website is part of it. Follow reads it here.
  *
  * Layers: a wapp (screens only). It learns of everything by event:
  * `core.collections` ({"list":n} the list changed, {"ready":R} an answer
@@ -309,7 +309,7 @@ static unsigned g_seq;
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_link[16], g_wait_priv[16];
+static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_priv[16];
 static char g_invite_who[80];     /* who the last Share with somebody named */
 /* The folder People was opened in ("Photos/Saturday/"), "" at the top: what
  * an invitation can be limited to. */
@@ -457,11 +457,10 @@ static void show_text(const char *title, const char *body, const char *copy)
  * @X6M9Q8/FIELD-DAY/PHOTOS a folder, @X6M9Q8/PHOTOS/IMG-1-JPG a file as it
  * changes, @X6M9Q8-1F3A9C04B2E7 one version of a file. The core writes and
  * reads them (collection_ref.dart), so the rules for '-', '_', spaces and
- * accents live in one place. No website address in the words: a domain is
- * one way in, and it changes. */
+ * accents live in one place. Never a website address. */
 
 static char g_wait_ref[16];
-static char g_ref_whole[72];        /* the whole address given, for the follow */
+static char g_ref_whole[72];       /* the whole address given, for the follow */
 
 static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
 
@@ -823,6 +822,8 @@ static const char *open_row(void)
     return 0;
 }
 
+static const char *coll_title(void);
+static int g_closed;               /* the holder has not let this person in */
 static void coll_info(void)
 {
     const char *p = open_row();
@@ -830,6 +831,12 @@ static void coll_info(void)
          keeping[8] = "";
     char members[12] = "", priv[8] = "", asked_n[12] = "";
     if (p) {
+        /* Opened by an address, its name comes with the list. */
+        char nm[96] = "";
+        if (o_get(p, "name", nm, sizeof nm) && nm[0] && !b_eq(nm, g_name)) {
+            b_cpy(g_name, nm, sizeof g_name);
+            if (g_screen == SC_COLL) nav(coll_title());
+        }
         o_get(p, "private", priv, sizeof priv);
         o_get(p, "members", members, sizeof members);
         o_get(p, "askedToSee", asked_n, sizeof asked_n);
@@ -846,6 +853,7 @@ static void coll_info(void)
     }
     look_of(g_id, g_role, g_look_icon, sizeof g_look_icon, g_look_tint, sizeof g_look_tint);
     g_private = b_eq(priv, "true");
+    g_closed = b_eq(check, "closed");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     about_begin();
     char holds[80] = "";
@@ -1003,7 +1011,7 @@ static void draw_details(void)
     b_cat(g_io, "]},{\"title\":\"Reference\",\"items\":[{\"id\":\"lnk\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"", sizeof g_io);
     b_jesc(g_io, link, sizeof g_io);
     b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-    b_cat(g_io, g_private ? "For people with access" : "Anyone with the link can open it", sizeof g_io);
+    b_cat(g_io, g_private ? "For people with access" : "Anyone with the address can open it", sizeof g_io);
     b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share\"}]}]},"
                 "{\"title\":\"On this device\",\"items\":[{\"id\":\"look\",\"icon\":\"", sizeof g_io);
     b_cat(g_io, g_look_icon, sizeof g_io);
@@ -1318,6 +1326,7 @@ static void draw_items(void)
                 b_cat(g_io, "Files appear when ", sizeof g_io);
                 b_jesc(g_io, g_holder, sizeof g_io);
                 b_cat(g_io, " answers", sizeof g_io);
+                if (g_closed) b_cat(g_io, ". If the torrent is private, the owner sees your request", sizeof g_io);
             } else {
                 b_cat(g_io, "Locating", sizeof g_io);
             }
@@ -1592,10 +1601,6 @@ static void on_prompt(void)
         ask(g_wait_priv, "privacy", "id", g_id, "private", b_eq(v, "private") ? "true" : "false", 0, 0);
         return;
     }
-    if (b_eq(id, "p_link")) {
-        ask(g_wait_link, "link", "id", g_id, "under", folder_chosen(), 0, 0);
-        return;
-    }
     if (b_eq(id, "m_who")) {
         char who[40];
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
@@ -1727,9 +1732,9 @@ static void draw_people(void)
     got[n > 0 ? n : 0] = 0;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
     int sec = 0;
-    static const char *keys[] = {"asked", "members", "links"};
-    static const char *titles[] = {"Access requests", "People with access", "Invitation links"};
-    for (int k = 0; k < 3; k = k + 1) {
+    static const char *keys[] = {"asked", "members"};
+    static const char *titles[] = {"Access requests", "People with access"};
+    for (int k = 0; k < 2; k = k + 1) {
         const char *arr = o_arr(got, keys[k]);
         if (!a_first(arr)) continue;
         if (sec) b_cat(g_io, ",", sizeof g_io);
@@ -1741,30 +1746,6 @@ static void draw_people(void)
         for (const char *p = a_first(arr); p; p = a_next(p)) {
             char call[24] = "", under[512] = "";
             o_get(p, "under", under, sizeof under);
-            if (k == 2) {
-                char id[16] = "", made[24] = "", uses[12] = "", day[24];
-                o_get(p, "link", id, sizeof id);
-                o_get(p, "made", made, sizeof made);
-                o_get(p, "uses", uses, sizeof uses);
-                if (!id[0]) continue;
-                if (!first) b_cat(g_io, ",", sizeof g_io);
-                first = 0;
-                b_date(day, b_atoll(made), sizeof day);
-                b_cat(g_io, "{\"id\":\"L", sizeof g_io);
-                b_cat(g_io, id, sizeof g_io);
-                b_cat(g_io, "\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"Made ", sizeof g_io);
-                b_cat(g_io, day, sizeof g_io);
-                char f[520];
-                folder_text(f, under, sizeof f);
-                b_cat(g_io, under[0] ? "  \u00b7  folder " : "  \u00b7  whole torrent", sizeof g_io);
-                b_jesc(g_io, f, sizeof g_io);
-                b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-                b_cat(g_io, b_atoi(uses) == 1 ? "1 use" : uses[0] ? uses : "0", sizeof g_io);
-                if (b_atoi(uses) != 1) b_cat(g_io, " uses", sizeof g_io);
-                b_cat(g_io, "\",\"buttons\":[{\"icon\":\"close\",\"action\":\"p_unlink\","
-                            "\"tip\":\"Revoke link\"}]}", sizeof g_io);
-                continue;
-            }
             o_get(p, "call", call, sizeof call);
             if (!call[0]) continue;
             if (!first) b_cat(g_io, ",", sizeof g_io);
@@ -1780,8 +1761,6 @@ static void draw_people(void)
                                  "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Dismiss\"}]}"
                                : "", sizeof g_io);
             if (k == 1) {
-                char by[8] = "";
-                o_get(p, "by", by, sizeof by);
                 b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
                 if (under[0]) {
                     char f[520];
@@ -1793,7 +1772,6 @@ static void draw_people(void)
                     b_cat(g_io, b_starts(call, "X5") ? "Group  \u00b7  all members have access"
                                                      : "Full access", sizeof g_io);
                 }
-                if (b_eq(by, "link")) b_cat(g_io, "  \u00b7  via link", sizeof g_io);
                 b_cat(g_io, "\",\"buttons\":["
                             "{\"icon\":\"close\",\"action\":\"p_remove\",\"tip\":\"Remove access\"}]}",
                       sizeof g_io);
@@ -2316,22 +2294,6 @@ static void on_ready(const char *tag)
             snack("Invitation sent");
             if (g_screen == SC_MODS) draw_mods();
         }
-    } else if (g_wait_link[0] && b_eq(tag, g_wait_link)) {
-        char r[600], url[400] = "";
-        g_wait_link[0] = 0;
-        if (take(tag, r, sizeof r) && !failed(r)) {
-            o_get(r, "link", url, sizeof url);
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation link\","
-                        "\"body\":\"Anyone with this link can open the torrent. Revoke it in People when no longer needed.\\n\\n", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
-            b_jesc(g_io, url, sizeof g_io);
-            b_cat(g_io, "\",\"cancel\":\"Close\"}", sizeof g_io);
-            say(g_io);
-        }
-        if (g_screen == SC_PEOPLE) draw_people();
     } else if (g_wait_invite[0] && b_eq(tag, g_wait_invite)) {
         char r[400];
         g_wait_invite[0] = 0;
@@ -2366,7 +2328,7 @@ static void on_ready(const char *tag)
             o_get(r, "exact", ex, sizeof ex);
             share_prompt(ref, !b_eq(ex, "false"));
         }
-        else snack("Could not create the link");
+        else snack("Could not create the address");
     } else if (g_go_wait[0] && b_eq(tag, g_go_wait)) {
         /* Where the reference leads, as the core reads it: a file, or a
          * folder walked to by its real names. */
@@ -2407,7 +2369,10 @@ static void on_ready(const char *tag)
     } else if (g_wait_level[0] && b_eq(tag, g_wait_level)) {
         /* Only what is drawn changes: the person stays where they are. */
         g_wait_level[0] = 0;
-        if (take(tag, g_res, sizeof g_res) && g_screen == SC_COLL) draw_items();
+        if (take(tag, g_res, sizeof g_res) && g_screen == SC_COLL) {
+            draw_items();
+            go_step(); /* except an address that waited for the list */
+        }
     } else if (g_wait_dl[0] && b_eq(tag, g_wait_dl)) {
         char r[1200], n[12] = "";
         g_wait_dl[0] = 0;
@@ -2772,33 +2737,16 @@ static void on_command(void)
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Add people\","
-                        "\"body\":\"Enter a callsign, npub or group (X5). They receive a link by private message.\","
+                        "\"body\":\"Enter a callsign, npub or group (X5). They receive the address by private message.\","
                         "\"input\":{\"hint\":\"X1..., npub1... or X5...\",\"max\":70}", sizeof g_io);
             folder_toggle();
             b_cat(g_io, ",\"confirm\":\"Share\"}", sizeof g_io);
             say(g_io);
             return;
         }
-        if (b_eq(cmd, "p_link")) {
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation link\","
-                        "\"body\":\"Anyone with the link can open it in a browser. It works until revoked.\"", sizeof g_io);
-            folder_toggle();
-            b_cat(g_io, ",\"confirm\":\"Create link\"}", sizeof g_io);
-            say(g_io);
-            return;
-        }
-        if (b_eq(cmd, "p_unlink")) {
-            char id[40];
-            if (m_get(g_msg, "p_list_id", id, sizeof id) && id[0] == 'L') {
-                act("unlink", "link", id + 1);
-                snack("Link revoked");
-                draw_people();
-            }
-            return;
-        }
         if (b_eq(cmd, "p_letin") || b_eq(cmd, "p_remove")) {
             char who[40];
-            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0] && who[0] != 'L') {
+            if (m_get(g_msg, "p_list_id", who, sizeof who) && who[0]) {
                 if (b_eq(cmd, "p_letin")) {
                     ask(g_wait_invite, "invite", "id", g_id, "who", who, 0, 0);
                 } else {
