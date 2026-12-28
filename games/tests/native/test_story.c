@@ -745,6 +745,36 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* The wise man: every trade is told, and he asks again afterwards. */
+  {
+    static char kept[16384], rich[16384];
+    story_shared(0, 0);
+    CHECK(story_load(slurp(path)) == 0, "the game with the wise man is read");
+    story_io(out, rnd, "X1TEST");
+    story_begin(); story_day(1); look(); pick(1);
+    story_save(kept, sizeof kept);
+    rich[0] = 0;
+    for (char *l = strtok(kept, "\n"); l; l = strtok(0, "\n")) {
+      strcat(rich, !strncmp(l, "v=Gems=", 7) ? "v=Gems=6" : !strncmp(l, "v=Level=", 8) ? "v=Level=4" : l);
+      strcat(rich, "\n");
+    }
+    CHECK(story_restore(rich), "a character with gems is read");
+    look();
+    if (find("The wise man")) pick(find("The wise man"));
+    static const char *const ask[] = { "One gem for attack", "One gem for defense", "One gem for health", "Three gems for luck" };
+    static const char *const now[] = { "Attack", "Defense", "MaxHealth", "Luck" };
+    static const char *const told[] = { "You traded a gem for attack +2", "You traded a gem for defense +1", "You traded a gem for health +6", "You traded three gems for luck +2" };
+    static const int more[] = { 2, 1, 6, 2 };
+    for (int i = 0; i < 4; i++) {
+      long long was = story_value(now[i]);
+      CHECK(find(ask[i]), "the wise man offers it");
+      if (find(ask[i])) pick(find(ask[i]));
+      CHECK(story_value(now[i]) == was + more[i], "a gem makes stronger");
+      CHECK(said(told[i]) && said("THE WISE MAN"), "the trade is told, and the wise man asks again");
+    }
+    CHECK(story_value("Gems") == 0 && !find("One gem for"), "all six gems are traded");
+  }
+
   /* The bag: eight things that work, one of each, from their level on. */
   {
     static char kept[16384];

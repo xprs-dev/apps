@@ -208,8 +208,16 @@
 
 ## Choice:
 - [Look for a fight](#scene-hunt) if Fights > 0 do Fights -= 1
-- [Drink a healing potion ({Potions} left)](#scene-darkwood) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
+- [Drink a healing potion ({Potions} left)](#scene-darkwood-rest) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
 -< [Go back to town](#scene-square)
+
+# Scene: darkwood-rest
+> The potion tastes bad, but it helps.
+## Do:
+- pause 1.5
+- say+ You drank a healing potion. Health {Health} of {MaxHealth}. You have {Potions} left.
+- pause 2
+- go #scene-darkwood
 
 # Scene: hunt
 ## Random:
@@ -654,8 +662,16 @@
 
 ## Choice:
 - [Take a lamp and go down (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
-- [Drink a healing potion ({Potions} left)](#scene-mine) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
+- [Drink a healing potion ({Potions} left)](#scene-mine-rest) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
 -< [Go back to town](#scene-square)
+
+# Scene: mine-rest
+> The potion tastes bad, but it helps.
+## Do:
+- pause 1.5
+- say+ You drank a healing potion. Health {Health} of {MaxHealth}. You have {Potions} left.
+- pause 2
+- go #scene-mine
 
 # Scene: mine-won
 ## Do:
@@ -952,12 +968,28 @@
 > You carry {Gold} gold. In the bank you have {Bank} gold.
 
 ## Choice:
-- [Put all my gold in the bank ({Gold} gold)](#scene-bank) if Gold > 0 do Bank += Gold; Gold = 0
+- [Put all my gold in the bank ({Gold} gold)](#scene-bank-all) if Gold > 0 do Bank += Gold; Gold = 0
 - [Put some gold in the bank](#scene-bank-in) if Gold > 1
 - [Take some gold out](#scene-bank-out) if Bank > 1
-- [Take all my gold out ({Bank} gold)](#scene-bank) if Bank > 0 do Gold += Bank; Bank = 0
+- [Take all my gold out ({Bank} gold)](#scene-bank-none) if Bank > 0 do Gold += Bank; Bank = 0
 - [Send gold to another player](#scene-send) if shared and Level >= 3 and Gold > 0
 -< [Go back to town](#scene-square)
+
+# Scene: bank-all
+> The man at the bank counts your gold twice and locks it away.
+## Do:
+- pause 1.5
+- say+ You put all your gold in the bank. You have {Bank} gold there now.
+- pause 2
+- go #scene-bank
+
+# Scene: bank-none
+> The man at the bank counts your gold twice. He does not like to see it go.
+## Do:
+- pause 1.5
+- say+ You took all your gold out. You carry {Gold} gold now.
+- pause 2
+- go #scene-bank
 
 # Scene: bank-in
 ## View:
@@ -965,7 +997,7 @@
 - zero Go back
 - quick {Gold / 4}, {Gold / 2}, {Gold * 3 / 4}, {Gold}
 ## Ask: Sum 0 to Gold
-- [How much gold do you want to put in the bank? You carry {Gold}. Type 0 to go back.](#scene-bank-did) do Gold -= Sum; Bank += Sum
+- [How much gold do you want to put in the bank? You carry {Gold}. Type 0 to go back.](#scene-bank-indid) do Gold -= Sum; Bank += Sum
 
 # Scene: bank-out
 ## View:
@@ -973,7 +1005,7 @@
 - zero Go back
 - quick {Bank / 4}, {Bank / 2}, {Bank * 3 / 4}, {Bank}
 ## Ask: Sum 0 to Bank
-- [How much gold do you want to take out? You have {Bank} in the bank. Type 0 to go back.](#scene-bank-did) do Bank -= Sum; Gold += Sum
+- [How much gold do you want to take out? You have {Bank} in the bank. Type 0 to go back.](#scene-bank-outdid) do Bank -= Sum; Gold += Sum
 
 # Scene: send
 > Who gets your gold? It goes to their bank account. You can only send what you carry: {Gold} gold.
@@ -1009,9 +1041,24 @@
 - [Leave a letter with it](#scene-post-one) if T.Level > 0 do write
 -< [Go back to the bank](#scene-bank)
 
-# Scene: bank-did
+# Scene: bank-indid
 ## Do:
+- if Sum == 0: go #scene-bank
+- say The man at the bank counts your gold twice.
+- pause 1.5
+- say+ You put {Sum} gold in the bank. You have {Bank} gold there now.
 - Sum = 0
+- pause 2
+- go #scene-bank
+
+# Scene: bank-outdid
+## Do:
+- if Sum == 0: go #scene-bank
+- say The man at the bank counts your gold twice.
+- pause 1.5
+- say+ You took {Sum} gold out. You carry {Gold} gold now.
+- Sum = 0
+- pause 2
 - go #scene-bank
 
 # Scene: inn
@@ -1057,8 +1104,8 @@
 - if Owe > 0: say- It is locked. You owe the rent for {Owe} days: {Owe * 10 * Level * Level} gold. After 14 days everything in it is lost.
 
 ## Choice:
-- [Pay what I owe ({Owe * 10 * Level * Level} gold)](#scene-chest) if Owe > 0 and Gold >= Owe * 10 * Level * Level do Gold -= Owe * 10 * Level * Level; Owe = 0
-- [Pay one week ahead ({70 * Level * Level} gold)](#scene-chest) if Owe == 0 and Ahead <= 23 and Gold >= 70 * Level * Level do Gold -= 70 * Level * Level; Ahead += 7
+- [Pay what I owe ({Owe * 10 * Level * Level} gold)](#scene-chest-paid) if Owe > 0 and Gold >= Owe * 10 * Level * Level do Gold -= Owe * 10 * Level * Level; Owe = 0
+- [Pay one week ahead ({70 * Level * Level} gold)](#scene-chest-ahead) if Owe == 0 and Ahead <= 23 and Gold >= 70 * Level * Level do Gold -= 70 * Level * Level; Ahead += 7
 
 ## Bag:
 - [Put in: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and stored < 30 do store
@@ -1069,6 +1116,22 @@
 ## Choice:
 - [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
 -< [Go back to the bar](#scene-inn)
+
+# Scene: chest-paid
+> The old woman bites on every coin.
+## Do:
+- pause 1.5
+- say+ You paid the rent. Your chest is open again, and you have {Gold} gold.
+- pause 2
+- go #scene-chest
+
+# Scene: chest-ahead
+> The old woman bites on every coin.
+## Do:
+- pause 1.5
+- say+ You paid one week. It is paid for {Ahead} more days now, and you have {Gold} gold.
+- pause 2
+- go #scene-chest
 
 # Scene: inn-room
 > You get the key of a small, clean room. The door has a good lock.
@@ -2742,11 +2805,19 @@
 - if Renown > 0: say+ You have killed the dragon {Renown} times.
 
 ## Choice:
-- [Take the money](#scene-board) if JobDone and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
+- [Take the money](#scene-board-paid) if JobDone and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
 - [The five wonders of the mountain, and who has them](#scene-wonders)
 - [See all players](#scene-roll) if shared
 - [The Hall of Heroes](#scene-hall) if shared
 -< [Go back to town](#scene-square)
+
+# Scene: board-paid
+> A man with ink on his nose looks at your name, and opens a small box.
+## Do:
+- pause 1.5
+- say+ You got {60 * Level * Level} gold and {10 * Level * Level} experience for the job of today. You carry {Gold} gold now.
+- pause 2
+- go #scene-board
 
 # Scene: hall
 >|yellow THE HALL OF HEROES
@@ -2847,14 +2918,46 @@
 ## View:
 - photo dragon/hermit
 >|pink THE WISE MAN
-> "Give me gems," he says, "and I make you stronger. For always." You have {Gems} gems.
+> "Give me gems," he says, "and I make you stronger. For always." You have {Gems} gem{"s" * (Gems != 1)}.
 
 ## Choice:
-- [One gem for attack +2](#scene-hermit) if Gems >= 1 do Gems -= 1; Attack += 2
-- [One gem for defense +1](#scene-hermit) if Gems >= 1 do Gems -= 1; Defense += 1
-- [One gem for health +6](#scene-hermit) if Gems >= 1 do Gems -= 1; MaxHealth += 6; Health += 6
-- [Three gems for luck +2](#scene-hermit) if Gems >= 3 do Gems -= 3; Luck += 2
+- [One gem for attack +2](#scene-hermit-attack) if Gems >= 1 do Gems -= 1; Attack += 2
+- [One gem for defense +1](#scene-hermit-defense) if Gems >= 1 do Gems -= 1; Defense += 1
+- [One gem for health +6](#scene-hermit-health) if Gems >= 1 do Gems -= 1; MaxHealth += 6; Health += 6
+- [Three gems for luck +2](#scene-hermit-luck) if Gems >= 3 do Gems -= 3; Luck += 2
 -< [Go back to town](#scene-square)
+
+# Scene: hermit-attack
+> The wise man closes his hand around the gem. When he opens it, the gem is gone, and your arms feel warm.
+## Do:
+- pause 1.5
+- say+ You traded a gem for attack +2, for always. Your attack is {Attack} now. You have {Gems} gem{"s" * (Gems != 1)} left.
+- pause 2
+- go #scene-hermit
+
+# Scene: hermit-defense
+> The wise man knocks on your chest with the gem, three times. The third time it sounds like stone.
+## Do:
+- pause 1.5
+- say+ You traded a gem for defense +1, for always. Your defense is {Defense} now. You have {Gems} gem{"s" * (Gems != 1)} left.
+- pause 2
+- go #scene-hermit
+
+# Scene: hermit-health
+> The wise man drops the gem into a cup of tea. "Drink," he says. "Not the gem." You drink, and stand a little taller.
+## Do:
+- pause 1.5
+- say+ You traded a gem for health +6, for always. Your health is {Health} of {MaxHealth} now. You have {Gems} gem{"s" * (Gems != 1)} left.
+- pause 2
+- go #scene-hermit
+
+# Scene: hermit-luck
+> The wise man throws three gems over his shoulder. All three land in the same small pot. "You see?" he says. "Now you can do that too."
+## Do:
+- pause 1.5
+- say+ You traded three gems for luck +2, for always. Your luck is {Luck} now. You have {Gems} gem{"s" * (Gems != 1)} left.
+- pause 2
+- go #scene-hermit
 
 # Scene: peak
 ## View:
