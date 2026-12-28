@@ -19,8 +19,8 @@
  *   Follow       a link, or an id and the station that holds it
  *   Statistics   what is shared, sent and received
  *
- * A link is https://xprs.dev/in/<its X6>#at=<a holder>&p=<a path in it>:
- * the portal opens it in a browser; Follow reads it here.
+ * An address is X6 and its whole key, then a place in it (core
+ * collection_ref.dart): no website is part of it. Follow reads it here.
  *
  * Layers: a wapp (screens only). It learns of everything by event:
  * `core.collections` ({"list":n} the list changed, {"ready":R} an answer
@@ -457,11 +457,10 @@ static void show_text(const char *title, const char *body, const char *copy)
  * @X6M9Q8/FIELD-DAY/PHOTOS a folder, @X6M9Q8/PHOTOS/IMG-1-JPG a file as it
  * changes, @X6M9Q8-1F3A9C04B2E7 one version of a file. The core writes and
  * reads them (collection_ref.dart), so the rules for '-', '_', spaces and
- * accents live in one place. No website address in the words: a domain is
- * one way in, and it changes. */
+ * accents live in one place. Never a website address. */
 
 static char g_wait_ref[16];
-static char g_ref_whole[72];        /* the whole address given, for the follow */
+static char g_ref_whole[160];       /* the whole address given, for the follow */
 
 static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
 
@@ -1735,7 +1734,7 @@ static void draw_people(void)
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"p_list\",\"sections\":[", sizeof g_io);
     int sec = 0;
     static const char *keys[] = {"asked", "members", "links"};
-    static const char *titles[] = {"Access requests", "People with access", "Invitation links"};
+    static const char *titles[] = {"Access requests", "People with access", "Invitations"};
     for (int k = 0; k < 3; k = k + 1) {
         const char *arr = o_arr(got, keys[k]);
         if (!a_first(arr)) continue;
@@ -2328,8 +2327,8 @@ static void on_ready(const char *tag)
         g_wait_link[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
             o_get(r, "link", url, sizeof url);
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation link\","
-                        "\"body\":\"Anyone with this link can open the torrent. Revoke it in People when no longer needed.\\n\\n", sizeof g_io);
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_made\",\"title\":\"Invitation\","
+                        "\"body\":\"Anyone with this invitation can open the torrent. Revoke it in People when no longer needed.\\n\\n", sizeof g_io);
             b_jesc(g_io, url, sizeof g_io);
             b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
             b_jesc(g_io, url, sizeof g_io);
@@ -2641,6 +2640,12 @@ static void go_step(void)
     enter_folder(name);
 }
 
+static int has_char(const char *s, char c)
+{
+    for (; *s; s++) if (*s == c) return 1;
+    return 0;
+}
+
 /* Opens what a reference names: the torrent if it is on this list, then
  * the folder or file in it. One not here is followed from [holder] (who
  * wrote it), or the Follow screen asks which station holds it. */
@@ -2652,6 +2657,15 @@ static void go_ref(const char *id, const char *rest, const char *holder)
         char rid[80];
         o_get(r, "id", rid, sizeof rid);
         if (!b_eq(rid, id)) continue;
+        /* Followed before, and now invited: the holder is asked again, with
+         * the secret (the core carries it). */
+        char role[12] = "";
+        o_get(r, "role", role, sizeof role);
+        if (has_char(g_ref_whole, '#') && b_eq(role, "followed")) {
+            const char *kv[] = {"id", id, "holder", holder, "whole", g_ref_whole, "mode", "notify"};
+            char tag[16];
+            ask_kv(tag, "follow", kv, 4);
+        }
         b_cpy(g_go_rest, rest, sizeof g_go_rest);
         g_go_path[0] = 0;
         g_go_active = rest[0] != 0;
@@ -2790,10 +2804,10 @@ static void on_command(void)
             return;
         }
         if (b_eq(cmd, "p_link")) {
-            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation link\","
-                        "\"body\":\"Anyone with the link can open it in a browser. It works until revoked.\"", sizeof g_io);
+            b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_link\",\"title\":\"Invitation\","
+                        "\"body\":\"Anyone with the invitation can open the torrent. It works until revoked.\"", sizeof g_io);
             folder_toggle();
-            b_cat(g_io, ",\"confirm\":\"Create link\"}", sizeof g_io);
+            b_cat(g_io, ",\"confirm\":\"Create\"}", sizeof g_io);
             say(g_io);
             return;
         }

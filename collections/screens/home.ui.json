@@ -362,7 +362,7 @@
      {
       "$": "action",
       "name": "p_link",
-      "label": "Invitation link",
+      "label": "Invitation",
       "icon": "link"
      }
     ]
