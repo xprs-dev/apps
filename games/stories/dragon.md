@@ -90,7 +90,7 @@
 - Fights = 15
 - if Streak > 1: gift = 15 * Level * Level * min(Streak, 7); Gold += gift; say+ You are here {Streak} days in a row. The town gives you {gift} gold.
 - if Streak % 7 == 0: Gems += 1; say+ A full week! You also get a gem.
-- if Married: Rested = 1
+- if Married or Home: Rested = 1
 - if Rested: Fights += 3; say+ You slept in a real bed. You can fight 3 more times today.
 - Rested = 0
 - Skill = 1 + Level / 5
@@ -98,6 +98,7 @@
 - Dice = 3
 - Races = 5
 - Heals = 5
+- SatDay = Day; Words = 3; Cups = 3; Lies = 1; Ate = 0; Petal = 0
 - Arm = 0
 - Flirted = 0
 - Help = Partner
@@ -110,7 +111,7 @@
 - Bounty = 3 + Level / 2
 - BountyPaid = 0
 - if Bank >= 20: more = min(Bank / 20, 500 * Level); Bank += more; say+ Your gold in the bank has grown by {more}.
-- if Health < MaxHealth / 2: Health = MaxHealth / 2
+- if Health < MaxHealth: Health = MaxHealth; say+ You slept well, and nothing hurts any more. You have full health.
 
 # Scene: start
 ## View:
@@ -402,15 +403,27 @@
 - Fights += 1
 ## View:
 - photo dragon/event
-> "Good prices! Almost honest!" The small man opens his bag. You have {Gold} gold and {Potions} potions.
+> "Good prices! Almost honest!" The small man opens his bag. You have {Gold} gold and {Potions} potion{"s" * (Potions != 1)}.
 
 ## Choice:
-- [Buy a healing potion ({18 * Level} gold)](#scene-pedlar-deal) if Potions < 5 and Gold >= 18 * Level do Gold -= 18 * Level; Potions += 1
+- [Buy a healing potion ({18 * Level} gold)](#scene-pedlar-potion) if Potions < 5 and Gold >= 18 * Level do Gold -= 18 * Level; Potions += 1
 - [Buy something for good luck ({60 * Level} gold)](#scene-pedlar-deal) if Gold >= 60 * Level do Gold -= 60 * Level; Luck += 1
 -< [Walk on](#scene-darkwood)
 
+# Scene: pedlar-potion
+> "Thank you, my friend!" He takes your money and is gone, very fast.
+## Do:
+- pause 1.5
+- say+ You bought a healing potion. You have {Potions} of 5 now, and {Gold} gold.
+
+## Choice:
+-< [Go on](#scene-darkwood)
+
 # Scene: pedlar-deal
 > "Thank you, my friend!" He takes your money and is gone, very fast.
+## Do:
+- pause 1.5
+- say+ You bought something for good luck. Your luck is {Luck} now.
 
 ## Choice:
 -< [Go on](#scene-darkwood)
@@ -732,9 +745,10 @@
 ## View:
 - photo dragon/weapons
 >|cyan THE WEAPON SHOP
-> You carry {Gold} gold, and there is {Bank} in the bank. You get half of the price back for your old weapon.
+> You carry {Gold} gold, and there is {Bank} in the bank. The shop pays half of the price for an old weapon.
 
 ## Choice:
+- [Sell my weapon](#scene-weapons-sell) if owned(weapon) > 0
 - [Knife: attack +4 (80 gold)](#item-knife) if Level < 3
 - [Small axe: attack +10 (300 gold)](#item-hatchet)
 - [Short sword: attack +20 (900 gold)](#item-shortsword)
@@ -743,16 +757,58 @@
 - [War axe: attack +74 (14000 gold)](#item-waraxe)
 - [Big spear: attack +100 (30000 gold)](#item-halberd)
 - [Fire sword: attack +130 (60000 gold)](#item-flamberge)
-- [Make my weapon sharper: attack +3, for always ({400 * Level * (Honed + 1)} gold)](#scene-weapons) if Level >= 3 and Honed < Level and Gold >= 400 * Level * (Honed + 1) do Gold -= 400 * Level * (Honed + 1); Honed += 1; Attack += 3
+- [Make my weapon sharper: attack +3, for always ({400 * Level * (Honed + 1)} gold)](#scene-weapons-honed) if Level >= 3 and Honed < Level and Gold >= 400 * Level * (Honed + 1) do Gold -= 400 * Level * (Honed + 1); Honed += 1; Attack += 3
 -< [Go back to town](#scene-square)
+
+# Scene: weapons-honed
+> The stone turns, and sparks fly through the shop.
+## Do:
+- pause 1.5
+- say+ Your weapon is sharper now. Attack +3, for always. You have {Gold} gold.
+- pause 2
+- go #scene-weapons
+
+# Scene: weapons-sell
+## Do:
+- if owned(weapon) == 0: go #scene-weapons
+> "Old things? I pay half of the price." You carry {Gold} gold. Which one do you want to sell?
+## Do:
+- if Chest and Owe > 0: say- Your chest in the tavern is locked until you pay the rent. What is in it cannot be sold now.
+
+## Worn:
+- [{I.Name}, in your hand ({I.Price / 2} gold)](#scene-weapons-worn) if I.weapon
+
+## Chest:
+- [{I.Name}, from your chest ({I.Price / 2} gold)](#scene-weapons-sold) if I.weapon and Owe == 0
+
+## Choice:
+-< [Go back to the shop](#scene-weapons)
+
+# Scene: weapons-worn
+> You fight with this now: {I.Name}. It gives you {I.Gives}. Without it you fight with your bare hands until you buy another weapon.
+
+## Choice:
+- [Sell it: {I.Name} ({I.Price / 2} gold)](#scene-weapons-sold)
+-< [Keep it](#scene-weapons-sell)
+
+# Scene: weapons-sold
+## Do:
+- scrap
+- if got: say The shopkeeper looks at it from all sides, and counts the coins on the table.
+- if got: pause 1.5
+- if got: Gold += I.Price / 2; say+ You sold it: {I.Name}. You got {I.Price / 2} gold and have {Gold} now.
+- if not got: say- You do not have it any more.
+- pause 2
+- go #scene-weapons
 
 # Scene: armour
 ## View:
 - photo dragon/armour
 >|cyan THE ARMOUR SHOP
-> You carry {Gold} gold, and there is {Bank} in the bank. You get half of the price back for your old armour.
+> You carry {Gold} gold, and there is {Bank} in the bank. The shop pays half of the price for old armour.
 
 ## Choice:
+- [Sell my armour](#scene-armour-sell) if owned(armour) > 0
 - [Thick coat: defense +2 (80 gold)](#item-padded) if Level < 3
 - [Leather armour: defense +5 (300 gold)](#item-leather)
 - [Ring armour: defense +9 (900 gold)](#item-ringmail)
@@ -761,8 +817,49 @@
 - [Knight armour: defense +27 (14000 gold)](#item-plate)
 - [Dragon armour: defense +35 (30000 gold)](#item-wyrmscale)
 - [Magic armour: defense +44 (60000 gold)](#item-runeplate)
-- [Make my armour fit better: defense +2, for always ({400 * Level * (Fitted + 1)} gold)](#scene-armour) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
+- [Make my armour fit better: defense +2, for always ({400 * Level * (Fitted + 1)} gold)](#scene-armour-fitted) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
 -< [Go back to town](#scene-square)
+
+# Scene: armour-fitted
+> A small hammer goes up and down for a while.
+## Do:
+- pause 1.5
+- say+ Your armour fits better now. Defense +2, for always. You have {Gold} gold.
+- pause 2
+- go #scene-armour
+
+# Scene: armour-sell
+## Do:
+- if owned(armour) == 0: go #scene-armour
+> "Old things? I pay half of the price." You carry {Gold} gold. Which one do you want to sell?
+## Do:
+- if Chest and Owe > 0: say- Your chest in the tavern is locked until you pay the rent. What is in it cannot be sold now.
+
+## Worn:
+- [{I.Name}, you wear it ({I.Price / 2} gold)](#scene-armour-worn) if I.armour
+
+## Chest:
+- [{I.Name}, from your chest ({I.Price / 2} gold)](#scene-armour-sold) if I.armour and Owe == 0
+
+## Choice:
+-< [Go back to the shop](#scene-armour)
+
+# Scene: armour-worn
+> You wear this now: {I.Name}. It gives you {I.Gives}. Without it you have no armour until you buy another one.
+
+## Choice:
+- [Sell it: {I.Name} ({I.Price / 2} gold)](#scene-armour-sold)
+-< [Keep it](#scene-armour-sell)
+
+# Scene: armour-sold
+## Do:
+- scrap
+- if got: say The shopkeeper looks at it from all sides, and counts the coins on the table.
+- if got: pause 1.5
+- if got: Gold += I.Price / 2; say+ You sold it: {I.Name}. You got {I.Price / 2} gold and have {Gold} now.
+- if not got: say- You do not have it any more.
+- pause 2
+- go #scene-armour
 
 # Scene: bag
 ## View:
@@ -821,14 +918,31 @@
 ## View:
 - photo dragon/healer
 >|green THE HEALER
-> Health {Health} of {MaxHealth}. One point of health costs {Level} gold. You carry {Gold} gold and {Potions} potions.
+> Health {Health} of {MaxHealth}. One point of health costs {Level} gold. You carry {Gold} gold and {Potions} potion{"s" * (Potions != 1)}.
 > The healer works for you at most five times a day. Left today: {Heals}.{" Your body needs rest now. Come back tomorrow." * (Heals == 0)}
 
 ## Choice:
-- [Heal me completely ({(MaxHealth - Health) * Level} gold)](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold >= (MaxHealth - Health) * Level do Heals -= 1; Gold -= (MaxHealth - Health) * Level; Health = MaxHealth
-- [Heal me for all my gold](#scene-healer) if Heals > 0 and Health < MaxHealth and Gold < (MaxHealth - Health) * Level and Gold >= Level do Heals -= 1; heal = Gold / Level; Health += heal; Gold -= heal * Level
-- [Buy a healing potion ({30 * Level} gold)](#scene-healer) if Potions < 5 and Gold >= 30 * Level do Gold -= 30 * Level; Potions += 1
+- [Heal me completely ({(MaxHealth - Health) * Level} gold)](#scene-healer-healed) if Heals > 0 and Health < MaxHealth and Gold >= (MaxHealth - Health) * Level do Heals -= 1; Gold -= (MaxHealth - Health) * Level; Health = MaxHealth
+- [Heal me for all my gold](#scene-healer-healed) if Heals > 0 and Health < MaxHealth and Gold < (MaxHealth - Health) * Level and Gold >= Level do Heals -= 1; heal = Gold / Level; Health += heal; Gold -= heal * Level
+- [Buy a healing potion ({30 * Level} gold)](#scene-healer-potion) if Potions < 5 and Gold >= 30 * Level do Gold -= 30 * Level; Potions += 1
 -< [Go back to town](#scene-square)
+
+# Scene: healer-healed
+> The healer washes your wounds and gives you something bitter to drink.
+## Do:
+- pause 1.5
+- if Health == MaxHealth: say+ You are healed completely. Health {Health} of {MaxHealth}.
+- if Health < MaxHealth: say+ You feel better. Health {Health} of {MaxHealth}.
+- pause 2
+- go #scene-healer
+
+# Scene: healer-potion
+> The healer fills a small bottle and closes it well.
+## Do:
+- pause 1.5
+- say+ You bought a healing potion. You have {Potions} of 5 now, and {Gold} gold.
+- pause 2
+- go #scene-healer
 
 # Scene: bank
 ## View:
@@ -907,11 +1021,12 @@
 > It is warm, loud and full of people. You carry {Gold} gold.
 ## Do:
 - if Partner and Flirted: say {Love: Lucia|Daniel} looks at you from the bar and smiles. You have time together again tomorrow.
-- if not Partner and Flirted: say {Love: Lucia|Daniel} is busy now. Come back tomorrow.
+- if not Partner and Flirted: say {Love: Lucia|Daniel} waves at you. At the bar there is always a place for you.
 
 ## Choice:
 - [Talk to Lucia. She works at the bar{", and she likes you" * (Heart >= 1)}](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 1) do Love = 1
 - [Talk to Daniel. He plays the guitar{", and he likes you" * (Heart >= 1)}](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 2) do Love = 2
+- [Sit at the bar with {Love: Lucia|Daniel}. Talk, play, eat](#scene-bar) if Met and Love > 0
 - [Rat race. Bet on a rat ({Races} left today)](#scene-ratpick) if Races > 0
 - [Dice. Play for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Arm wrestling. Try to beat Big Bob for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
@@ -920,7 +1035,7 @@
 - [Rent a chest for your things ({10 * Level * Level} gold a day)](#scene-chest-rent) if Chest == 0
 - [Sit down and talk with other players](#scene-table) if shared
 - [Buy somebody a drink and ask for advice (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
-- [Sleep here. Nobody can rob you, and you get 3 more fights tomorrow ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and not Married and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
+- [Sleep here. Nobody can rob you, and you get 3 more fights tomorrow ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and not Married and not Home and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
 -< [Go back to town](#scene-square)
 
 # Scene: chest-rent
@@ -1057,11 +1172,12 @@
 # Scene: hearts
 ## Do:
 - Charm += 1
-- if not Married: Heart = min(8, Heart + 1)
+- Trust += 2
+- if not Married and not Home: Heart = min(8, Heart + 1)
 - gain = 5 * Level * (1 + min(Heart, 5))
 - Experience += gain
 - say+ {"<3 " * min(Heart, 8)} Experience +{gain}.
-- if Married: go #scene-evening
+- if Married or Home: go #scene-evening
 - if Heart == 1: go #scene-love1
 - if Heart == 2: go #scene-love2
 - if Heart == 3: go #scene-love3
@@ -1159,13 +1275,30 @@
 # Scene: love5
 ## View:
 - photo dragon/roof
+> It rains, but you both go up to the roof. {Love: Lucia|Daniel} is wet to the bones, and laughs, and stands very close to you. You want to say something clever.
+
+## Choice:
+- [Say nothing. Kiss {Love: her|him}](#scene-love5-kiss) do Friend = 0
+- ["You are the best friend I ever had."](#scene-love5-friend) do Friend = 1
+
+# Scene: love5-friend
+## Do:
+- Luck += 3
+- Health = MaxHealth
+> {Love: Lucia|Daniel} looks at you for a moment, and then {Love: she|he} smiles, a big and honest smile. "Good," {Love: she|he} says. "Lovers come and go. I have had bad luck with them, and with their horses. But I never had a friend who stays."
+>
+> You shake hands on it, in the rain. Then you both fall off the roof, into the hay.
+>+ You are friends now, for always. Luck +3 and full health.
+
+## Choice:
+-< [Get up, one after the other](#scene-inn)
+
+# Scene: love5-kiss
 ## Do:
 - Luck += 3
 - Health = MaxHealth
 - news {Name} and {Love: Lucia|Daniel} were seen on the roof of the tavern. Kissing!
-> It rains, but you both go up to the roof. You want to say something clever.
->
-> "Do not talk," says {Love: Lucia|Daniel}, and kisses you. It is not a short kiss. Somebody down in the street begins to clap.
+> "Do not talk," says {Love: Lucia|Daniel}, but you were not going to. It is not a short kiss. Somebody down in the street begins to clap.
 >+ Luck +3 and full health. Tomorrow the whole town will know.
 
 ## Choice:
@@ -1234,7 +1367,33 @@
 ## Choice:
 -< ["Then come."](#scene-inn)
 
+# Scene: friends8
+> {Love: Lucia|Daniel} takes you up the stairs, to a door that you have never seen open. Behind it there is a room with a bed, a window to the south, and a chair for the cat.
+>
+> "This was full of old barrels," {Love: she|he} says. "I threw them out. It took me three weeks, and Big Bob a whole day. It is yours. You do not have to pay, and you do not have to say anything. Just come home sometimes."
+
+## Choice:
+- ["Then this is my home."](#scene-friends8-home)
+- ["I was wrong on the roof. It is more than that."](#scene-love5-kiss) do Friend = 0; Heart = 7
+
+# Scene: friends8-home
+## Do:
+- Home = 1
+- Heart = 8
+- Luck += 3
+- MaxHealth += 10
+- Health = MaxHealth
+- news {Name} has a room of their own in the tavern now. {Love: Lucia|Daniel} threw out the barrels.
+> "Say it again," says {Love: Lucia|Daniel}. You say it again. Then you sit at the window, all three of you, and look to the south until it is dark.
+>+ You have a home! Luck +3 and health +10, for always.
+>+ You always sleep in a safe bed now, for free.
+
+## Choice:
+-< [Try the bed](#scene-inn)
+
 # Scene: love8
+## Do:
+- if Friend: go #scene-friends8
 > You sit on the roof again. The moon is there, the town is there, and {Love: Lucia|Daniel} is counting boats that are not there.
 ## Do:
 - Heart = 7
@@ -1278,6 +1437,937 @@
 
 ## Choice:
 -< [Go back to the bar](#scene-inn)
+
+# Scene: bar
+## View:
+- title {Love: Lucia|Daniel}
+## Do:
+- if SatDay != Day: SatDay = Day; Words = 3; Cups = 3; Lies = 1; Ate = 0; Petal = 0
+- if Trust >= 25 and Present == 0: go #scene-present1
+- if Trust >= 60 and Present == 1: go #scene-present2
+- r = random(1, 6)
+- if r == 1 and Nick == 0: say "Sit," says {Love: Lucia|Daniel}. "The chair next to you is taken. By the cat."
+- if r == 1 and Nick: say "{Nick: Boots|Captain|Trouble}! Sit," says {Love: Lucia|Daniel}. "Not there. That is the chair of the cat."
+- if r == 2: say {Love: Lucia|Daniel} puts a glass in front of you before you have said a word.
+- if r == 3: say "You are late," says {Love: Lucia|Daniel}. You did not know that you had to be somewhere.
+- if r == 4 and Health < MaxHealth / 2: say {Love: Lucia|Daniel} looks at you. "What did you do today? Fall down the mountain?"
+- if r == 4 and Health >= MaxHealth / 2: say {Love: Lucia|Daniel} looks at you. "You look good today. Did somebody wash you?"
+- if r == 5: say {Love: Lucia|Daniel} is telling two farmers how {Love: she|he} once fought a shark. The shark gets bigger while you listen.
+- if r == 6 and Road < 6: say {Love: Lucia|Daniel} is looking at an old picture. When {Love: she|he} sees you, {Love: she|he} puts it away and smiles.
+- if r == 6 and Road >= 6: say Nico is showing the cat how to open a lock. The cat is better at it than Big Bob.
+>
+> Friendship [{"#" * min(10, Trust / 10)}{"-" * (10 - min(10, Trust / 10))}] {1 + min(4, Trust / 20): You hardly know each other|You like each other|Good friends|Very good friends|Nothing can come between you two}.
+## Do:
+- if Road < 6 and Trust < 10 + 15 * Road: say Something is on the mind of {Love: Lucia|Daniel}. But {Love: she|he} does not know you well enough yet.
+
+## Choice:
+- [{Love: Lucia|Daniel} has something for you: "I got a strange letter today."](#scene-road) if Road == 0 and Trust >= 10 and RoadDay != Day
+- [{Love: Lucia|Daniel} has something for you: "The bridge. Tonight. Are you coming?"](#scene-road) if Road == 1 and Trust >= 25 and RoadDay != Day
+- [{Love: Lucia|Daniel} has something for you: "Do you own nice clothes?"](#scene-road) if Road == 2 and Trust >= 40 and RoadDay != Day
+- [{Love: Lucia|Daniel} has something for you: "I know where Nico is."](#scene-road) if Road == 3 and Trust >= 55 and RoadDay != Day
+- [{Love: Lucia|Daniel} has something for you: "Close the door. Somebody wants to meet you."](#scene-road) if Road == 4 and Trust >= 70 and RoadDay != Day
+- [{Love: Lucia|Daniel} has something for you: "Tomorrow we do not work. Tomorrow we go to the sea."](#scene-road) if Road == 5 and Trust >= 85 and RoadDay != Day
+- [Talk ({Words} left today)](#scene-talk) if Words > 0
+- ["Did you hear anything interesting?"](#scene-heard)
+- [Play the game with three cups for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1
+- [Two true things and a lie. Find the lie](#scene-lies) if Lies > 0 do Lies = 0
+- [Eat something together ({8 * Level} gold)](#scene-supper) if Ate == 0 and Gold >= 8 * Level do Gold -= 8 * Level; Ate = 1
+- [Give {Love: her|him} a flower ({Flowers} left)](#scene-petal) if Petal == 0 and Flowers > 0 do Flowers -= 1; Petal = 1; Trust += 2
+-< [Go back to the others](#scene-inn)
+
+# Scene: petal
+## Do:
+- r = random(1, 3)
+- if r == 1: say "For me? What did you break?" says {Love: Lucia|Daniel}. Then {Love: she|he} smells it for a long time.
+- if r == 2: say {Love: Lucia|Daniel} puts it into a beer glass, next to the money. "Now this is a fine house," {Love: she|he} says.
+- if r == 3: say The cat eats half of it. {Love: Lucia|Daniel} keeps the other half behind the ear all evening.
+- say+ {Love: Lucia|Daniel} likes you a little more.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: supper
+## Do:
+- Health = MaxHealth
+- Trust += 1
+- r = random(1, 6)
+- if r == 1: say There is soup. There is always soup. "Do not ask what is in it," says {Love: Lucia|Daniel}. "The cook does not know either."
+- if r == 2: say Fish! {Love: Lucia|Daniel} closes {Love: her|his} eyes at the first bite, and for a moment {Love: she|he} is very far away, somewhere with sun.
+- if r == 3: say You both reach for the last potato. You look at each other. The cat takes it.
+- if r == 4: say "Tell me about the forest," says {Love: Lucia|Daniel}. You tell the story of a boar. In your story the boar is as big as a house. {Love: Lucia|Daniel} believes nothing and laughs at everything.
+- if r == 5: say Big Bob sits down with you, eats all the bread, tells you that he is on a diet, and goes.
+- if r == 6: say {Love: Lucia|Daniel} eats very fast, with one arm around the plate. "Sorry," {Love: she|he} says. "When you grow up with a brother, you learn that."
+- say+ That was good. You have full health.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: present1
+## Do:
+- Present = 1
+- gain hair-pin
+> "Close your eyes and open your hand," says {Love: Lucia|Daniel}. You feel something small and thin.
+>
+> "This pin has opened forty doors," {Love: she|he} says. "Forty one, if you count the door of the church. I was cold, and they have good carpets. Now it is yours. It brings luck to people who do stupid things. So I thought of you at once."
+>+ {Love: Lucia|Daniel} gives you a lucky hair pin. It is in your bag.
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< ["I will take good care of it."](#scene-bar)
+
+# Scene: present2
+## Do:
+- Present = 2
+- gain sea-shell
+> {Love: Lucia|Daniel} puts a shell against your ear. "Do you hear it? That is my home."
+>
+> You hear the sea. You also hear Big Bob, who sings, but mostly the sea.
+>
+> "When I ran away I could take one thing with me," says {Love: Lucia|Daniel}. "I took this. My brother took a spoon. Do not ask me why." {Love: She|He} closes your hand around the shell. "You keep it. When I look at it I get sad. When I look at you with it, I do not."
+>+ {Love: Lucia|Daniel} gives you the shell from the sea. It is in your bag.
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< ["Thank you. I mean it."](#scene-bar)
+
+# Scene: talk
+## Do:
+- Words -= 1
+- tale = TalkDay != Day and Told < 14 and Trust >= 5 * Told
+- if tale: TalkDay = Day; Told += 1
+- if tale and Told == 1: go #scene-talk1
+- if tale and Told == 2: go #scene-talk2
+- if tale and Told == 3: go #scene-talk3
+- if tale and Told == 4: go #scene-talk4
+- if tale and Told == 5: go #scene-talk5
+- if tale and Told == 6: go #scene-talk6
+- if tale and Told == 7: go #scene-talk7
+- if tale and Told == 8: go #scene-talk8
+- if tale and Told == 9: go #scene-talk9
+- if tale and Told == 10: go #scene-talk10
+- if tale and Told == 11: go #scene-talk11
+- if tale and Told == 12: go #scene-talk12
+- if tale and Told == 13: go #scene-talk13
+- if tale and Told == 14: go #scene-talk14
+- go #scene-chat
+
+# Scene: chat
+## Do:
+- r = random(1, 14)
+- if r == 1: say "Today a man asked me for a beer without foam," says {Love: Lucia|Daniel}. "I gave him water. He said it was the best beer of his life."
+- if r == 2: say "Do you see the man by the window?" says {Love: Lucia|Daniel}. "He has been on his first glass since Tuesday. I think he lives here now."
+- if r == 3: say {Love: Lucia|Daniel} tells you a joke about a dragon and a fire brigade. {Love: She|He} laughs so much in the middle that you never hear the end.
+- if r == 4: say "If I had a gold coin for everybody who wants to kill the dragon," says {Love: Lucia|Daniel}, "I would buy the mountain and ask it for rent."
+- if r == 5: say You talk about nothing for half an hour. It is the best half hour of the day.
+- if r == 6: say "Look at my hand," says {Love: Lucia|Daniel}. You look at {Love: her|his} hand. Then you see your belt in the other one.
+- if r == 6: Charm += 1; say+ You learn something about pockets, and about people. Charm +1.
+- if r == 7: say "Old Ben was in love once," says {Love: Lucia|Daniel}. "He never told her. She married the baker. That is why he hits so hard, and why he never eats cake."
+- if r == 8: say {Love: Lucia|Daniel} asks you what you would do with a million gold. You think of many clever things. "Wrong," says {Love: Lucia|Daniel}. "You would lose it in the forest, like all the other gold."
+- if r == 9: say The cat walks over the bar, over your hand, over your bread, and sits down on your hat. "She likes you," says {Love: Lucia|Daniel}. "She does that only to people she can beat."
+- if r == 10: say "Say something nice about my singing," says {Love: Lucia|Daniel}. You think for too long. A wet cloth hits you in the face.
+- if r == 11: say You tell {Love: Lucia|Daniel} about your day. {Love: She|He} listens as if it was a play, and claps at the end.
+- if r == 11: Experience += 10 * Level; say+ When you tell it, you see what you did wrong. Experience +{10 * Level}.
+- if r == 12: say "Quick, look busy," says {Love: Lucia|Daniel}. The boss of the house comes in. You wash glasses for ten minutes. You do not even work here.
+- if r == 12: Gold += 8 * Level; say+ The boss pays you by mistake: {8 * Level} gold.
+- if r == 13: say "What do dragons do all day?" asks {Love: Lucia|Daniel}. "It sleeps, it eats a sheep, it sleeps again. I know men who live like that, and nobody climbs a mountain for them."
+- if r == 14: say {Love: Lucia|Daniel} teaches you to say good evening in the language of the sea people. Later you learn from Nico what it means. It means: my nose is a boat.
+- if r <= 7: Trust += 1; say+ {Love: Lucia|Daniel} likes you a little more.
+
+## Choice:
+- [Go on talking ({Words} left today)](#scene-talk) if Words > 0
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk1
+> "What is the worst drink in this house?" you ask.
+>
+> "The green one," says {Love: Lucia|Daniel} at once. "Nobody knows what is in it. Big Bob drank it in spring. For two days he talked only to chairs."
+>
+> {Love: She|He} puts a small green glass on the bar, and looks at you with great interest.
+
+## Choice:
+- [Drink it, all of it](#scene-talk1b) do Say = 1
+- ["You first."](#scene-talk1b) do Say = 2
+- [Offer it to the chair next to you](#scene-talk1b) do Say = 3
+
+# Scene: talk1b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 3; say Your ears are hot. Your feet are far away. You tell the chair next to you that it has beautiful legs. {Love: Lucia|Daniel} laughs so loudly that the music stops.
+- if Say == 2: Trust += 2; say {Love: Lucia|Daniel} drinks it and does not even close an eye. "See? Nothing," {Love: she|he} says, to somebody standing next to you. There is nobody standing next to you.
+- if Say == 3: Trust += 2; say The chair says nothing. "Clever chair," says {Love: Lucia|Daniel}. "It has been here longer than you."
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk2
+> "Everybody here gets a name from me," says {Love: Lucia|Daniel}. "Big Bob was called Robert once. Nobody remembers that, not even Robert. You need one too."
+>
+> {Love: She|He} walks around you, as people walk around a horse. "Boots, because of the noise when you come in. Captain, because you think that you are in charge. Or Trouble, because of your face."
+
+## Choice:
+- ["Boots."](#scene-talk2b) do Nick = 1
+- ["Captain."](#scene-talk2b) do Nick = 2
+- ["Trouble."](#scene-talk2b) do Nick = 3
+
+# Scene: talk2b
+## Do:
+- Trust += 2
+- pause 1.5
+- if Nick == 1: say "Boots it is!" {Love: Lucia|Daniel} shouts it through the whole room. Forty people look at your feet.
+- if Nick == 2: say "Yes, Captain!" says {Love: Lucia|Daniel}, and gives you a glass to wash. "A captain is always the last one on the ship. The bar closes at two."
+- if Nick == 3: say "I knew it," says {Love: Lucia|Daniel}. "Trouble always knows its name." Somebody at the back lifts a glass. You have never seen this man before.
+- say+ From now on you are {Nick: Boots|Captain|Trouble}.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk3
+> A grey cat with one eye sits on the bar. It takes the sausage from your plate, slowly, and looks at you the whole time.
+>
+> "That is the Boss," says {Love: Lucia|Daniel}. "I only work here. The house belongs to her."
+>
+> The Boss puts out a paw and takes the second sausage.
+
+## Choice:
+- [Push the plate to her. She can have it all](#scene-talk3b) do Say = 1
+- [Look into her eye until she looks away](#scene-talk3b) do Say = 2
+- [Shout: "Stop, thief!"](#scene-talk3b) do Say = 3
+
+# Scene: talk3b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 3; say The Boss eats everything and falls asleep on your foot. You cannot leave now. {Love: Lucia|Daniel} brings you a drink, and another one. It is a long and lovely evening.
+- if Say == 2: Trust += 2; say After one minute your eyes hurt. After two minutes you are crying. "Everybody loses," says {Love: Lucia|Daniel}. "Old Ben held out for four. He does not come here on Sundays any more."
+- if Say == 3: Trust += 3; say The whole room stops. The cat stops. {Love: Lucia|Daniel} has both hands in the air. Very slowly, {Love: she|he} takes them down again. "Old habit," {Love: she|he} says, and goes red.
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk4
+> It rains. {Love: Lucia|Daniel} stands at the window with a glass and a cloth, and has been drying the same glass for a long time.
+>
+> "Where I come from it rains twice a year, and people run out into the street and dance," {Love: she|he} says. "When I was small I thought that the sea was tired in the evening. I thought that this is why it lies down."
+
+## Choice:
+- ["What was the best thing there?"](#scene-talk4b) do Say = 1
+- ["Why did you leave?"](#scene-talk4b) do Say = 2
+- ["I have never seen the sea."](#scene-talk4b) do Say = 3
+
+# Scene: talk4b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 2; say "Fish, on the beach, over a fire. A boat that we had only borrowed. And my brother, who sang so badly that the fish came to complain." {Love: Lucia|Daniel} laughs. The glass is dry now.
+- if Say == 2: Trust += 1; say The cloth stops. "Ask me again when I like you more," says {Love: Lucia|Daniel}. "That is not a no. That is a not yet."
+- if Say == 3: Trust += 3; say {Love: Lucia|Daniel} turns around. "Never?" {Love: She|He} looks at you as if you had said that you have never seen a door. "Then I have to show it to you. Do not die before that. Promise."
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk5
+> {Love: Lucia|Daniel} puts a small picture on the bar. A boy with very big ears smiles at you. He holds a spoon.
+>
+> "Nico. My brother," {Love: she|he} says. "He can open every door in the world, and he cannot cook an egg. We were a good team. I talked, and he worked."
+>
+> "Last year one job went wrong. I ran left, he ran right. I waited three days at the place where we always met." {Love: She|He} turns the picture around. "Then I came here."
+
+## Choice:
+- ["You did nothing wrong."](#scene-talk5b) do Say = 1
+- ["Then we will find him."](#scene-talk5b) do Say = 2
+- [Say nothing, and fill {Love: her|his} glass](#scene-talk5b) do Say = 3
+
+# Scene: talk5b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 1; say "I did a hundred things wrong," says {Love: Lucia|Daniel}. "We were thieves. But thank you."
+- if Say == 2: Trust += 3; say "We," says {Love: Lucia|Daniel}. {Love: She|He} says the word again, very quietly, as if it was new. "We."
+- if Say == 3: Trust += 3; say {Love: Lucia|Daniel} looks at the full glass, and then at you. "You are the first one who did not say something clever," {Love: she|he} says.
+- say+ {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk6
+> "Now you," says {Love: Lucia|Daniel}, and sits down on the bar. "I have told you things. You have told me nothing. Why the dragon? And do not say something from a song."
+
+## Choice:
+- ["For the gold."](#scene-talk6b) do Say = 1
+- ["Somebody has to do it."](#scene-talk6b) do Say = 2
+- ["To be honest? I wanted you to look at me."](#scene-talk6b) do Say = 3
+
+# Scene: talk6b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 2; say "At last! An honest person!" shouts {Love: Lucia|Daniel}. "Do you know how many have sat there and told me about honour? They all asked about the gold after the third glass."
+- if Say == 2: Trust += 2; say "That is what brave people say," says {Love: Lucia|Daniel}. "Stupid people say it too. I am still waiting to see which one you are."
+- if Say == 3: Trust += 3; Charm += 1; say {Love: Lucia|Daniel} opens {Love: her|his} mouth, and closes it again. It is the first time that you see this. "Next time," {Love: she|he} says at last, "just order a beer."
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk7
+> "Is that your purse?" asks {Love: Lucia|Daniel}, and points at the bar. It lies there, next to the bread.
+>
+> You put your hand in your pocket. Your pocket is empty.
+>
+> "I have had it for ten minutes," says {Love: Lucia|Daniel}, very proud. "You even said thank you."
+
+## Choice:
+- ["Teach me that!"](#scene-talk7b) do Say = 1
+- [Count your gold](#scene-talk7b) do Say = 2
+- ["That is not my purse."](#scene-talk7b) do Say = 3
+
+# Scene: talk7b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 2; Luck += 2; say "Never look at the pocket," says {Love: Lucia|Daniel}. "Look at the eyes, and ask a question. People cannot think and feel at the same time." You practise on Big Bob. He says thank you.
+- if Say == 1: say+ Luck +2.
+- if Say == 2: Trust += 1; Gold += 15 * Level; say It is all there. It is even more than before. "I felt bad," says {Love: Lucia|Daniel}. "Do not tell anybody."
+- if Say == 2: say+ You find {15 * Level} gold more in it.
+- if Say == 3: Trust += 3; say {Love: Lucia|Daniel} opens it. There is a sausage in it, and a letter to the mother of Big Bob. You look at each other. "Now we both have a problem," {Love: she|he} says.
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk8
+> Thunder! The windows shake, and the lights go out for a moment. When you can see again, there is nobody behind the bar.
+>
+> You look over it. {Love: Lucia|Daniel} sits on the floor, under the bar, with the cat in {Love: her|his} arms.
+>
+> "I am looking for a spoon," says {Love: Lucia|Daniel}.
+
+## Choice:
+- [Sit down under the bar too](#scene-talk8b) do Say = 1
+- ["I will help you look for it."](#scene-talk8b) do Say = 2
+- ["It is only thunder."](#scene-talk8b) do Say = 3
+
+# Scene: talk8b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 4; say You sit there, shoulder to shoulder, until the storm is over. Nobody says anything about spoons. Three people want to order a beer, and nobody finds the waiter.
+- if Say == 2: Trust += 3; say You look for the spoon for an hour. You find two coins, a tooth and a very old cheese. You both know that there is no spoon.
+- if Say == 3: Trust += 1; say "And the dragon is only a lizard," says a small voice. "And you are only an idiot." But {Love: she|he} comes out.
+- say+ {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk9
+> The musicians are ill, and somebody has to sing. {Love: Lucia|Daniel} climbs on a table.
+>
+> It is a song about a sailor who loves his boat so much that he marries it. In the second verse the boat leaves him. The whole tavern sings with {Love: her|him}.
+>
+> Then {Love: Lucia|Daniel} points at you. "And now the third verse!"
+
+## Choice:
+- [Climb on the table and sing](#scene-talk9b) do Say = 1
+- [Clap as loudly as you can](#scene-talk9b) do Say = 2
+- [Drop your glass and look at Big Bob](#scene-talk9b) do Say = 3
+
+# Scene: talk9b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 4; say You do not know the third verse. You sing about a potato. After a moment of silence the whole house is singing about the potato. People will ask you for this song for years.
+- if Say == 1: news {Name} sang a song about a potato in the tavern. People cried.
+- if Say == 2: Trust += 1; say "Coward," says {Love: Lucia|Daniel} with a smile, and sings the third verse alone. The boat comes back.
+- if Say == 3: Trust += 2; say Big Bob gets up, goes red and sings like an angel. Nobody knew. {Love: Lucia|Daniel} has to sit down.
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk10
+> {Love: Lucia|Daniel} has drawn a boat on the back of a bill. It has one sail, two chairs, and a small bed for the cat.
+>
+> "It needs a name," {Love: she|he} says. "Without a name no harbour lets you in. I have three, and I cannot choose. The Second Drink. The Tired Sea. Or The Potato." {Love: She|He} looks at you. "You say it, and that is what it will be called."
+
+## Choice:
+- ["The Second Drink."](#scene-talk10b) do Boat = 1
+- ["The Tired Sea."](#scene-talk10b) do Boat = 2
+- ["The Potato."](#scene-talk10b) do Boat = 3
+
+# Scene: talk10b
+## Do:
+- Trust += 3
+- pause 1.5
+- if Boat == 1: say "Because the first one is for the money, and the second one is for friends," says {Love: Lucia|Daniel}, and writes it on the boat.
+- if Boat == 2: say "Because it lies down in the evening," says {Love: Lucia|Daniel}. You did not forget. {Love: She|He} writes it on the boat very carefully.
+- if Boat == 3: say "I was hoping that you would not say that," says {Love: Lucia|Daniel}. "I was also hoping that you would." {Love: She|He} writes it on the boat, in very large letters.
+- say+ The boat has a name now: The {Boat: Second Drink|Tired Sea|Potato}.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk11
+> {Love: Lucia|Daniel} does not say hello today. A glass lands in front of you, hard.
+>
+> "I heard how you came out of the forest," {Love: she|he} says. "People come in here and tell me how somebody died, and then I have to bring them beer! I have to ask them if they want something to eat with it!"
+
+## Choice:
+- ["You are right. I am sorry."](#scene-talk11b) do Say = 1
+- ["I am a hero. That is my job."](#scene-talk11b) do Say = 2
+- ["You were worried about me!"](#scene-talk11b) do Say = 3
+
+# Scene: talk11b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 3; Potions = max(Potions, min(5, Potions + 1)); say {Love: Lucia|Daniel} says nothing for a while. Then {Love: she|he} takes a small bottle out of {Love: her|his} pocket and pushes it over the bar. "Drink it before you need it. Not after."
+- if Say == 1: say+ You have {Potions} of 5 healing potions now.
+- if Say == 2: Trust += 1; say "The heroes hang on the wall at Old Ben," says {Love: Lucia|Daniel}. "Go and look at the pictures. They all have a black frame."
+- if Say == 3: Trust += 2; say {Love: Lucia|Daniel} goes red up to the ears. "I was worried about your bill," {Love: she|he} says. You always pay at once. You both know that.
+- say+ {Love: Lucia|Daniel} cares about you.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk12
+> "You asked me once why I left," says {Love: Lucia|Daniel}. You are the last two people in the room.
+>
+> "Our last job was a rich man. It was easy. Nico opened the door, and in the room behind it there was no gold. There were names. A long, long list of people who had to pay him, and how much, and what would happen to their children."
+>
+> "We burned it," says {Love: Lucia|Daniel}. "The whole list. That is what they want from me. Not the gold. They want me to be sorry."
+
+## Choice:
+- ["Are you sorry?"](#scene-talk12b) do Say = 1
+- ["You are not a thief. You are a hero."](#scene-talk12b) do Say = 2
+- [Lift your glass to Nico](#scene-talk12b) do Say = 3
+
+# Scene: talk12b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 3; say "Every night I wake up and ask myself that," says {Love: Lucia|Daniel}. "And every night I think: it burned so beautifully."
+- if Say == 2: Trust += 2; say "Do not say that so loudly," says {Love: Lucia|Daniel}. "I have a bad name to lose." But {Love: she|he} stands a little straighter for the rest of the evening.
+- if Say == 3: Trust += 3; say "To Nico," says {Love: Lucia|Daniel}. "And to matches." You drink the green one. It does not get better.
+- say+ {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk13
+> "I have made a list," says {Love: Lucia|Daniel}. "Things that are wrong with you. I had some time."
+>
+> {Love: She|He} unrolls a long paper. It reaches the floor. "One: you hold your sword like a broom. Two: you talk to your food. Three: you always leave the door open."
+
+## Choice:
+- ["Is there also a list of good things?"](#scene-talk13b) do Say = 1
+- ["May I add something? I snore."](#scene-talk13b) do Say = 2
+- [Take out your own list about {Love: her|him}](#scene-talk13b) do Say = 3
+
+# Scene: talk13b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 3; say "Of course," says {Love: Lucia|Daniel}, and turns the paper around. On the back there is only one line. It says: always comes back.
+- if Say == 2: Trust += 2; say "Number nine," says {Love: Lucia|Daniel}. "I heard it through the wall. Big Bob thought that the dragon was here."
+- if Say == 3: Trust += 4; say You read it out: "Cheats. Steals. Sings. Hides under bars. Perfect." It is quiet for a moment. "You forgot good looking," says {Love: Lucia|Daniel}, and has something in {Love: her|his} eye.
+- if Say == 1 or Say == 3: Attack += 2; say+ You feel ten feet tall. Attack +2, for always.
+- if Say == 2: MaxHealth += 5; Health += 5; say+ You have not laughed like this for a long time. Health +5, for always.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: talk14
+> "I want to ask you something serious," says {Love: Lucia|Daniel}. "One day you will go up that mountain. I know that I cannot stop you. I have tried it with soup, and with jokes."
+>
+> "So tell me what you want from me on that day."
+
+## Choice:
+- ["Keep my chair free."](#scene-talk14b) do Say = 1
+- ["Come with me."](#scene-talk14b) do Say = 2
+- ["Tell people that I was taller."](#scene-talk14b) do Say = 3
+
+# Scene: talk14b
+## Do:
+- Trust += 4
+- Luck += 2
+- Defense += 2
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} takes a knife and cuts something into the wood of your chair. It says: taken. The Boss looks at it, and for the first time she sits down somewhere else.
+- if Say == 2: say "I thought you would never ask," says {Love: Lucia|Daniel}. {Love: She|He} has a bag behind the bar. It is already packed. It has been packed for weeks.
+- if Say == 3: say "Two metres," says {Love: Lucia|Daniel}. "Two metres twenty, with a beard of fire." {Love: She|He} laughs, and then {Love: she|he} holds your arm for a while and does not laugh.
+- say+ Whatever happens up there, somebody is waiting for you. Luck +2 and defense +2, for always.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: heard
+## Do:
+- Tip = Tip % 9 + 1
+- if Tip == 1 and Gold > 100 * Level: say "I heard that somebody walks around with {Gold} gold in the pocket," says {Love: Lucia|Daniel}. "Oh. That is you. The bank is thirty steps from here."
+- if Tip == 1 and Gold <= 100 * Level: say "I heard that gold in the bank grows a little every night," says {Love: Lucia|Daniel}. "Mine never did. But mine was never mine."
+- if Tip == 2 and Potions < 2: say "You have {Potions} healing potions," says {Love: Lucia|Daniel}. "I can hear that when you walk. Go to the healer before you go into the forest."
+- if Tip == 2 and Potions >= 2: say "In the forest there is a small man with a big bag," says {Love: Lucia|Daniel}. "His potions are cheaper than those of the healer. And they work. I was surprised too."
+- if Tip == 3: say "Somebody tears old maps into pieces and loses them in the forest," says {Love: Lucia|Daniel}. "Four pieces are one map. You have {Map}. Do not throw them away."
+- if Tip == 4 and Lore < 2: say "There are people in the forest who know how the dragon fights," says {Love: Lucia|Daniel}. "A monk, a boy, somebody in a grave. Listen to them before you go up. It is cheaper than dying."
+- if Tip == 4 and Lore >= 2: say "First it breathes in, then its chest shines, then comes the fire," says {Love: Lucia|Daniel}. "You told me that yourself. Guard when it shines! Say it again. Guard when it shines."
+- if Tip == 5 and Level < 4: say "Do not go down into the old mine yet," says {Love: Lucia|Daniel}. "They open the gate only for level 4, and I know why."
+- if Tip == 5 and Level >= 4: say "There are gems in the old mine," says {Love: Lucia|Daniel}. "And the wise man makes you stronger for them. He says that he does not need gems. He has a whole room full of them."
+- if Tip == 6: say "Watch my hands when we play with the cups," says {Love: Lucia|Daniel}. "No. Watch my face. No! I said nothing. Forget it."
+- if Tip == 7 and Level >= 3: say "The shops can make your weapon sharper, once for each level," says {Love: Lucia|Daniel}. "And they buy old things now. Sell what you do not use. A sword under the bed kills only feet."
+- if Tip == 7 and Level < 3: say "Every morning there is a new job on the news board," says {Love: Lucia|Daniel}. "Take it. It is good money, and it is mostly not about rats."
+- if Tip == 8: say "Do not sleep in the camp with gold in your pocket," says {Love: Lucia|Daniel}. "I know how easy it is. Do not ask me how I know."
+- if Tip == 9: say "I heard that you are very good looking," says {Love: Lucia|Daniel}. "I heard it from the cat, and she has only one eye."
+- new = Day >= Spot + 2
+- if new and Spots % 4 == 0: say Then {Love: she|he} comes closer. "And there is something else. Somebody throws gold into the old well behind the healer. Nobody knows why. You should go and look."
+- if new and Spots % 4 == 1: say Then {Love: she|he} comes closer. "And there is something else. A man at the mill sells real dragon eggs. Real ones, he says. You should go and look."
+- if new and Spots % 4 == 2: say Then {Love: she|he} comes closer. "And there is something else. A crow lives in the dead tree by the river. She steals everything that shines. You should go and look."
+- if new and Spots % 4 == 3: say Then {Love: she|he} comes closer. "And there is something else. The baker throws a whole cake out of his window every night. With great force. You should go and look."
+
+## Choice:
+- [Go and look](#scene-spot) if Day >= Spot + 2 do Spot = Day; Spots += 1
+- ["Did you hear anything else?"](#scene-heard)
+-< [Stay at the bar](#scene-bar)
+
+# Scene: spot
+## Do:
+- where = 1 + (Spots - 1) % 4
+- if where == 1: go #scene-spot1
+- if where == 2: go #scene-spot2
+- if where == 3: go #scene-spot3
+- go #scene-spot4
+
+# Scene: spot1
+> The old well is dark and deep. You wait behind a tree. After an hour the tax man comes, looks around, and throws a small bag into it. "Forgive me," he says to the well, and goes home.
+>
+> You look down. Something shines there.
+
+## Choice:
+- [Climb down](#scene-spot1b) do Say = 1
+- [Call into the well with a deep voice: "More!"](#scene-spot1b) do Say = 2
+
+# Scene: spot1b
+## Do:
+- pause 1.5
+- if Say == 1: Gold += 60 * Level; say It is wet and cold, and a frog sits on your head. But there are three bags.
+- if Say == 1: say+ You find {60 * Level} gold.
+- if Say == 2: more = random(20, 140) * Level; Gold += more; say The tax man was not gone yet. You hear a scream. Then you hear another bag, and feet that run very fast.
+- if Say == 2: say+ With the second bag it makes {more} gold.
+- Trust += 1
+
+## Choice:
+-< [Tell {Love: Lucia|Daniel} about it](#scene-bar)
+- [Go to the town](#scene-square)
+
+# Scene: spot2
+> "Real dragon eggs!" shouts the man at the mill. "Only {12 * Level} gold!" The eggs are brown and have small eyes. They look very much like potatoes. One of them has begun to grow a leaf.
+
+## Choice:
+- [Buy one, because he looks hungry ({12 * Level} gold)](#scene-spot2b) if Gold >= 12 * Level do Gold -= 12 * Level; Say = 1
+- ["Those are potatoes!" Tell everybody](#scene-spot2b) do Say = 2
+- ["I kill dragons. Where did you find them?"](#scene-spot2b) do Say = 3
+
+# Scene: spot2b
+## Do:
+- pause 1.5
+- if Say == 1: Gems += 1; say In the evening {Love: Lucia|Daniel} cuts your dragon egg into pieces for the soup. The knife stops. There is something hard inside.
+- if Say == 1: say+ You find a gem in the potato! You have {Gems} now.
+- if Say == 2: Gold += 35 * Level; say The people laugh, then they get angry, and then they want their money back. The man gives you a part of it, so that you stop talking.
+- if Say == 2: say+ You get {35 * Level} gold.
+- if Say == 3: Experience += 25 * Level; say The man goes white. He tells you everything he knows about dragons. He knows a lot. He was a cook on the mountain once, and he ran very fast.
+- if Say == 3: say+ Experience +{25 * Level}.
+- Trust += 1
+
+## Choice:
+-< [Tell {Love: Lucia|Daniel} about it](#scene-bar)
+- [Go to the town](#scene-square)
+
+# Scene: spot3
+> The crow sits on the dead tree and looks at your buttons. Her nest is full. You can see spoons, rings, and half of a trumpet.
+
+## Choice:
+- [Show her a coin, and swap it for something](#scene-spot3b) do Say = 1
+- [Climb up while she looks at the coin](#scene-spot3b) do Say = 2
+
+# Scene: spot3b
+## Do:
+- ok = Say == 1 or random(1, 100) <= 45 + Luck * 2
+- pause 1.5
+- if Say == 1: say She takes the coin, bites it, and thinks. Then she throws something at your head. It seems that this is how crows do business.
+- if Say == 2 and ok: say You put your hand into the nest. She does not see you. You feel like {Love: Lucia|Daniel}. It is a good feeling, and a little bit wrong.
+- if ok: find common
+- if ok and got: say+ You have something new: {I.Name}. {I.Gives}.
+- if ok and not got: Gold += 30 * Level; say+ It is a purse with {30 * Level} gold.
+- if not ok: Health = max(1, Health - MaxHealth / 5); say- She sees you. She has friends. You run all the way back to the town with your arms over your head.
+- Trust += 1
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Tell {Love: Lucia|Daniel} about it](#scene-bar)
+- [Go to the town](#scene-square)
+
+# Scene: spot4
+> It is late. You stand under the window of the baker. You hear him shout: "Not good enough! Never good enough!" Then a cake flies through the night. It is a very good cake.
+
+## Choice:
+- [Catch it with your mouth](#scene-spot4b) do Say = 1
+- [Catch it with your shield and take it to {Love: Lucia|Daniel}](#scene-spot4b) do Say = 2
+- [Knock, and tell him that it is wonderful](#scene-spot4b) do Say = 3
+
+# Scene: spot4b
+## Do:
+- pause 1.5
+- if Say == 1: Health = MaxHealth; Fights += 2; say You catch most of it. It is the best cake of your life, and some of it is also in your ears.
+- if Say == 1: say+ Full health, and you can fight 2 more times today.
+- if Say == 2: Trust += 3; say {Love: Lucia|Daniel} eats it with both hands, and does not speak for ten minutes. That is a new record.
+- if Say == 2: say+ {Love: Lucia|Daniel} likes you a lot more now.
+- if Say == 3: MaxHealth += 3; Health += 3; say The baker opens the door and cries on your shoulder. "Nobody ever told me," he says. You have to try all of them. There are twelve.
+- if Say == 3: say+ You are stronger now, and wider. Health +3, for always.
+
+## Choice:
+-< [Go back to the bar](#scene-bar)
+- [Go to the town](#scene-square)
+
+# Scene: cups
+## Do:
+- Gold -= 20 * Level
+- Coin = random(1, 3)
+- Sign = random(1, 6)
+- eyes = Coin
+- if Sign >= 5: eyes = Coin % 3 + 1
+> {Love: Lucia|Daniel} puts a coin under one of three cups. Then {Love: her|his} hands move, faster and faster. You see six cups. Then you see nine. Then there are three again.
+>
+>|yellow    ___     ___     ___
+>|yellow   /   \   /   \   /   \
+>|yellow  /_____\ /_____\ /_____\
+>|yellow     1       2       3
+>
+## Do:
+- if Sign == 1: say {Love: Lucia|Daniel} bites {Love: her|his} lip, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- if Sign == 2: say {Love: Lucia|Daniel} is suddenly very quiet, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- if Sign == 3: say {Love: Lucia|Daniel} stops smiling, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- if Sign == 4: say {Love: Lucia|Daniel} drops the cloth, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- if Sign == 5: say {Love: Lucia|Daniel} sings a little song, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- if Sign == 6: say {Love: Lucia|Daniel} smiles like an angel, and looks at the cup {eyes: on the left|in the middle|on the right} for a moment.
+- say Where is the coin?
+
+## Choice:
+- [The cup on the left](#scene-cupsb) do Say = 1
+- [The cup in the middle](#scene-cupsb) do Say = 2
+- [The cup on the right](#scene-cupsb) do Say = 3
+
+# Scene: cupsb
+## Do:
+- say {Love: Lucia|Daniel} lifts the cup very slowly.
+- pause 1.5
+- if Say == Coin: Gold += 40 * Level; say+ The coin! You win {20 * Level} gold.
+- r = random(1, 3)
+- if Say == Coin and r == 1: say "Beginner!" says {Love: Lucia|Daniel}. You have never seen anybody lose with so much joy.
+- if Say == Coin and r == 2: say "You looked at my face. That is cheating," says {Love: Lucia|Daniel}, who has a fourth cup in the sleeve.
+- if Say == Coin and r == 3: say "Take it," says {Love: Lucia|Daniel}. "I took it from you this morning."
+- if Say != Coin: say- Nothing. The coin was {Coin: on the left|in the middle|on the right}. You lose {20 * Level} gold.
+- if Say != Coin and Sign == 5: say "I always sing when I lie," says {Love: Lucia|Daniel}. "Oh. Now I have said it."
+- if Say != Coin and Sign == 6: say "Never trust an angel," says {Love: Lucia|Daniel}.
+- if Say != Coin and Sign < 5: say "I even looked at it!" says {Love: Lucia|Daniel}. "People never believe an honest face."
+
+## Choice:
+- [Play again for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1
+-< [Stay at the bar](#scene-bar)
+
+# Scene: lies
+## Do:
+- Set = Set % 7 + 1
+> "Two true things and one lie," says {Love: Lucia|Daniel}. "Find the lie, and I pay. If you do not, you wash the glasses."
+## Do:
+- if Set == 1: say First: "I stole a horse once, and gave it back, because it looked at me so sadly."
+- if Set == 1: say Second: "I can swim under a boat and come up on the other side."
+- if Set == 1: say Third: "I have never broken a glass in this house."
+- if Set == 2: say First: "The chairs in this house were a present from a queen."
+- if Set == 2: say Second: "I have beaten Big Bob at arm wrestling."
+- if Set == 2: say Third: "I once slept for a week in the bed of a mayor, and he never knew."
+- if Set == 3: say First: "I can say good evening in nine languages."
+- if Set == 3: say Second: "My brother is a wonderful cook."
+- if Set == 3: say Third: "The cat has bitten the tax man. Twice."
+- if Set == 4: say First: "I count my steps when I am afraid."
+- if Set == 4: say Second: "I have read every book in this town."
+- if Set == 4: say Third: "I like thunder."
+- if Set == 5: say First: "Old Ben can dance."
+- if Set == 5: say Second: "I know what is in the green drink."
+- if Set == 5: say Third: "Big Bob cries at every wedding, also when he does not know the people."
+- if Set == 6: say First: "I was born here in Greenhill."
+- if Set == 6: say Second: "I was once paid to steal my own hat."
+- if Set == 6: say Third: "The healer is afraid of blood."
+- if Set == 7: say First: "I keep every flower that somebody gives me."
+- if Set == 7: say Second: "I once sold the same boat to three people."
+- if Set == 7: say Third: "I did not notice when you first came in."
+
+## Choice:
+- [The first one is the lie](#scene-liesb) do Say = 1
+- [The second one is the lie](#scene-liesb) do Say = 2
+- [The third one is the lie](#scene-liesb) do Say = 3
+
+# Scene: liesb
+## Do:
+- lie = 3 * (Set == 1) + (Set == 2) + 2 * (Set == 3) + 3 * (Set == 4) + 2 * (Set == 5) + (Set == 6) + 3 * (Set == 7)
+- pause 1.5
+- if Set == 1: say It was the third one. "I break one every day," says {Love: Lucia|Daniel}. "I hide them in the garden. In a hundred years somebody will find them and write a book."
+- if Set == 2: say It was the first one. "They are from the prison," says {Love: Lucia|Daniel}. "That is why they are so hard. And Big Bob was asleep when I beat him. It still counts."
+- if Set == 3: say It was the second one. "Nico once burned water," says {Love: Lucia|Daniel}. "I was there. It had a smell."
+- if Set == 4: say It was the third one. "I hate thunder. You knew that," says {Love: Lucia|Daniel}. "And there are only four books in this town. One of them is about cows."
+- if Set == 5: say It was the second one. "Nobody knows," says {Love: Lucia|Daniel}. "I have asked the green drink itself. That was after the third glass."
+- if Set == 6: say It was the first one. "The healer always closes his eyes," says {Love: Lucia|Daniel}. "Think about that the next time."
+- if Set == 7: say It was the third one. "You fell over the cat, said sorry to her, and then to the door," says {Love: Lucia|Daniel}. "I noticed."
+- if Say == lie: Gold += 30 * Level; Trust += 2; say+ You found the lie! You win {30 * Level} gold, and {Love: Lucia|Daniel} likes you more.
+- if Say != lie: Trust += 1; say- You believed it. You wash the glasses, and {Love: Lucia|Daniel} tells you more lies while you do it.
+
+## Choice:
+-< [Stay at the bar](#scene-bar)
+
+# Scene: road
+## Do:
+- if Road == 0: go #scene-road1
+- if Road == 1: go #scene-road2
+- if Road == 2: go #scene-road3
+- if Road == 3: go #scene-road4
+- if Road == 4: go #scene-road5
+- go #scene-road6
+
+# Scene: road1
+> {Love: Lucia|Daniel} puts a dirty piece of paper in front of you. There is no name on it. "Read it," {Love: she|he} says. "I think that somebody is crazy."
+>
+>|yellow    Eggs are still terrible.
+>|yellow    Bring rope. I do get excited.
+>
+> "Who writes a thing like that?" asks {Love: Lucia|Daniel}. "And who gets excited about rope?"
+## View:
+- title Eggs are still terrible. Bring rope. I do get excited.
+
+## Choice:
+- ["It is about the kitchen here."](#scene-road1b) do Say = 1
+- ["Read only the first letter of every word."](#scene-road1b) do Say = 2
+- ["Somebody wants to climb down into the well."](#scene-road1b) do Say = 3
+
+# Scene: road1b
+## Do:
+- pause 1.5
+- if Say == 1: say "Our eggs are fine," says {Love: Lucia|Daniel}. "It is the soup that is terrible." You read it again. Something about the first letters is strange.
+- if Say == 3: say "Then he would write about a well," says {Love: Lucia|Daniel}. You read it again. Something about the first letters is strange.
+- if Say != 2: go #scene-road1
+- RoadDay = Day
+- Road = 1
+- Trust += 3
+- Experience += 30 * Level
+- say {Love: Lucia|Daniel} reads with one finger. "E. A. S. T." It gets very quiet. "East bridge." {Love: She|He} holds the paper with both hands. "Eggs. Nobody else writes about eggs. He is alive! Nico is alive!"
+- say+ You found the secret of the letter. Experience +{30 * Level}.
+> Then {Love: Lucia|Daniel} kisses the paper, the cat, and Big Bob, who does not know what is happening. "Tomorrow," {Love: she|he} says to you. "The bridge. You and me."
+
+## Choice:
+-< ["You and me."](#scene-bar)
+
+# Scene: road2
+> Midnight. The old east bridge stands in the fog, and {Love: Lucia|Daniel} counts the steps very quietly. "I am not afraid," {Love: she|he} says. "I just like numbers."
+>
+> There is nobody on the bridge. But under it, on a stone in the water, stands a small box. And on the box sits something large, with teeth.
+
+## Choice:
+- [Go down and fight for the box](#fight-wood) -> win:#scene-road2-won; lose:#scene-road2-lost; flee:#scene-road2-lost
+- [Throw it your bread, very far](#scene-road2-bread)
+
+# Scene: road2-bread
+## Do:
+- ok = random(1, 100) <= 40 + Luck * 2
+- pause 1.5
+- if ok: say The thing looks at the bread. It looks at you. It takes a moment to choose, and you are not proud of how long that moment is. Then it jumps after the bread.
+- if ok: go #scene-road2-won
+- say- It catches the bread without looking, and eats it. Now it is hungry.
+
+## Choice:
+- [Now you have to fight](#fight-wood) -> win:#scene-road2-won; lose:#scene-road2-lost; flee:#scene-road2-lost
+
+# Scene: road2-lost
+## Do:
+- Health = max(Health, MaxHealth / 4)
+- RoadDay = Day
+> {Love: Lucia|Daniel} pulls you out of the water by one foot. "The box is still there," {Love: she|he} says. "And so are you. Both are good news. We try it again tomorrow."
+
+## Choice:
+-< [Go home, very wet](#scene-bar)
+
+# Scene: road2-won
+## Do:
+- RoadDay = Day
+- Road = 2
+- Trust += 3
+- Gold += 50 * Level
+> {Love: Lucia|Daniel} opens the box with two fingers. In it there are some coins, half of a map, and a spoon.
+>
+> "He always takes the spoon," says {Love: Lucia|Daniel}, and laughs, and cries, and cannot do both at the same time. On the back of the map there is a line: The other half is in the house of the tax man. Sorry. I had to run.
+>+ Your part of the coins: {50 * Level} gold.
+
+## Choice:
+-< [Go home together](#scene-bar)
+
+# Scene: road3
+> The tax man gives a big party tonight. The other half of the map hangs in his bedroom, in a golden frame. He thinks that it is art.
+>
+> "We need a reason to be there," says {Love: Lucia|Daniel}, and opens a trunk full of old clothes. "What are you today?"
+
+## Choice:
+- [A cook](#scene-road3b) do Say = 1
+- [A musician](#scene-road3b) do Say = 2
+- [The tax man himself](#scene-road3b) do Say = 3
+
+# Scene: road3b
+## Do:
+- ok = random(1, 100) <= 45 + (Say == 1) * Level * 2 + (Say == 2) * Charm * 2 + (Say == 3) * Luck * 2 + Miss * 20
+- if Say == 1: say They give you a white hat and three hundred onions. You cry for two hours. {Love: Lucia|Daniel} goes upstairs with a plate, and nobody asks a person with a plate.
+- if Say == 2: say They give you a trumpet. You have never held a trumpet. You blow into it with all your heart.
+- if Say == 3: say You put a pillow under your shirt and look at everybody as if they owed you money. It works at once. Two people pay you.
+- pause 2
+- if not ok: go #scene-road3-bad
+- if Say == 2: say The people think that it is modern music. They dance! Nobody looks at the stairs.
+- if Say == 3: say Then the real tax man comes around the corner. You look at each other for a long time. "I should drink less," he says, and goes to bed in the kitchen.
+- RoadDay = Day
+- Road = 3
+- Miss = 0
+- Trust += 3
+- Charm += 2
+- Gold += 80 * Level
+- news There was a party at the house of the tax man. He now has a golden frame with nothing in it.
+> {Love: Lucia|Daniel} comes down the stairs with half a map in one shoe and a big silver plate under {Love: her|his} coat. "What?" {Love: she|he} says. "It was lonely."
+>+ You have the whole map. Your part of the plate: {80 * Level} gold. Charm +2.
+
+## Choice:
+-< [Walk out through the front door](#scene-bar)
+
+# Scene: road3-bad
+## Do:
+- RoadDay = Day
+- Miss += 1
+- if Say == 1: say- "This soup," says the tax man, "is the best soup I ever had. Never leave my kitchen!" They lock the door, to be sure. You have to climb out through the window.
+- if Say == 2: say- The dogs begin to sing. Then the glasses break, one after the other. They ask you to leave. The dogs come too.
+- if Say == 3: say- "Father!" says a small girl, and holds your leg. "You are thin today!" Everybody turns around.
+> "Next time we need better clothes," says {Love: Lucia|Daniel} behind a bush. "But I know now where the bedroom is. It will be easier."
+
+## Choice:
+-< [Run](#scene-bar)
+
+# Scene: road4
+## View:
+- photo dragon/rogue
+> The map leads you to an old tower in the hills. There is light in the highest window, and somebody up there is singing. It sounds like a goat with a cold.
+>
+> "That is him," says {Love: Lucia|Daniel}, and has tears in {Love: her|his} eyes. "Oh, he is so bad."
+>
+> The man in black stands in front of the door.
+
+## Choice:
+- [Fight him, and make it loud](#fight-rival) -> win:#scene-road4-in; lose:#scene-road4-lost; flee:#scene-road4-lost
+- [Climb up at the back, while {Love: Lucia|Daniel} talks to him](#scene-road4-climb)
+
+# Scene: road4-climb
+## Do:
+- ok = random(1, 100) <= 45 + Luck * 2 + Miss * 20
+- say "Excuse me," you hear {Love: Lucia|Daniel} say. "Is this the way to the sea?" You climb. The wall is wet, and older than your grandmother.
+- pause 2
+- if ok: go #scene-road4-in
+- Miss += 1
+- RoadDay = Day
+- Health = max(1, Health / 2)
+- say- A stone comes loose, and then you come loose too. You land in a bush, and the bush has opinions about that. {Love: Lucia|Daniel} pulls you away before he sees you.
+
+## Choice:
+-< ["Tomorrow. I will wear gloves."](#scene-bar)
+
+# Scene: road4-lost
+## Do:
+- RoadDay = Day
+- Health = max(Health, MaxHealth / 4)
+> You wake up on a horse, the wrong way around. "He is strong," says {Love: Lucia|Daniel}. "But he is slow in the evening, and his left knee hurts. I looked. Tomorrow we come back."
+
+## Choice:
+-< [Hold on to the horse](#scene-bar)
+
+# Scene: road4-in
+## Do:
+- Health = max(Health, MaxHealth / 4)
+- RoadDay = Day
+- Road = 4
+- Miss = 0
+- Trust += 4
+- more = 80 * Level
+- Experience += more
+> You reach the highest room. A thin man with very big ears sits on the bed. The door behind him is open. All the doors are open.
+>
+> "Nico!" shouts {Love: Lucia|Daniel}. "You could just walk out!"
+>
+> "I know," says Nico. "But every morning they brought me eggs."
+>
+> For a moment nobody speaks. Then {Love: Lucia|Daniel} hits him with a pillow, eleven times, and after that {Love: she|he} does not let go of him any more.
+>+ You brought Nico back! Experience +{more}.
+
+## Choice:
+-< [Ride home, three people on one horse](#scene-bar)
+
+# Scene: road5
+> The door is closed, and the curtains too. Nico stands in the kitchen of the tavern, with a pan and a very serious face.
+>
+> "I want to thank you," he says. "I made you an egg."
+>
+> The egg is black. It is also blue. {Love: Lucia|Daniel} stands behind him and shakes {Love: her|his} head, very fast.
+
+## Choice:
+- [Eat it](#scene-road5b) do Say = 1
+- [Give it to the Boss under the table](#scene-road5b) do Say = 2
+- ["It is too beautiful to eat."](#scene-road5b) do Say = 3
+
+# Scene: road5b
+## Do:
+- pause 1.5
+- if Say == 1: MaxHealth += 5; Health = MaxHealth; say You eat it. All of it. Your soul leaves your body, looks around, and comes back. After this egg nothing can hurt you any more. Health +5, for always.
+- if Say == 2: Luck += 2; say The Boss smells it, and leaves the house. She comes back after two days. She looks at you differently now, like one soldier looks at another. Luck +2.
+- if Say == 3: Charm += 3; say Nico has to sit down. "Nobody ever said that about my eggs." He puts it in a frame. It still hangs over the bar. Charm +3.
+- RoadDay = Day
+- Road = 5
+- Trust += 4
+- gain nico-key
+> Then he gives you a small key. "It opens nothing," says Nico. "That is the point. When people see a key they show you what is locked."
+>+ You have the key of Nico. It is in your bag.
+> "And the man in black?" you ask. {Love: Lucia|Daniel} smiles. "I wrote him a letter. I told him that we burned the list, but that I can remember every word of it. He moved away yesterday. Very far away."
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Drink to that](#scene-bar)
+
+# Scene: road6
+## View:
+- photo dragon/sea
+> For two days you ride south. Then {Love: Lucia|Daniel} stops the horse and puts a hand over your eyes. "Ten more steps," {Love: she|he} says. "I count."
+>
+> You smell salt. You hear something very big that breathes, in and out, in and out. Then {Love: Lucia|Daniel} takes the hand away.
+>
+> It has no end. Nobody told you that. You stand there with an open mouth, and {Love: Lucia|Daniel} does not look at the sea at all. {Love: She|He} looks at you.
+
+## Choice:
+- ["It is lying down."](#scene-road6b) do Say = 1
+- [Run into the water with your boots on](#scene-road6b) do Say = 2
+- [Say nothing for a very long time](#scene-road6b) do Say = 3
+
+# Scene: road6b
+## Do:
+- if Boat == 0: Boat = 1
+- pause 1.5
+- if Say == 1: say "Because it is tired," says {Love: Lucia|Daniel}. You both know the words. You do not need more of them.
+- if Say == 2: say The sea takes one boot, and does not give it back. {Love: Lucia|Daniel} laughs so much that {Love: she|he} falls in too. The Boss watches from the horse, and is ashamed of you both.
+- if Say == 3: say The sun goes down. It gets cold. Nobody wants to be the first one to move.
+- pause 2
+> A small boat lies on the sand, old and blue, with one sail and two chairs. On the side somebody has painted a name, in new white letters: The {Boat: Second Drink|Tired Sea|Potato}.
+>
+> "I bought it," says {Love: Lucia|Daniel}. "With money! I even have a paper!" {Love: She|He} shows you the paper to everybody on the beach. "It stays here for us. For when the dragon is dead. For when we are old. For next summer. But first we go home, {Nick: Boots|Captain|Trouble}. Somebody has to keep an eye on you."
+## Do:
+- Road = 6
+- RoadDay = Day
+- Trust += 5
+- MaxHealth += 15
+- Health = MaxHealth
+- Luck += 3
+- news {Name} and {Love: Lucia|Daniel} went to the sea. They came back with one boot and a boat.
+- say+ You have seen the sea. Health +15 and luck +3, for always.
+
+## Choice:
+-< [Go home](#scene-bar)
 
 # Scene: ratpick
 ## View:
@@ -1570,7 +2660,7 @@
 - T.Struck = Day
 - steal
 - if got: tell lose {I.Id}; say- {Name} also took a thing out of your bag: {I.Name}.
-- tell Gold = max(0, Gold - {took}); Struck = {Day}; Health = max(1, Health / 2); say- {Name} robbed you while you slept in the camp, and took {took} gold. The bank and a room in the tavern are safe.
+- tell Gold = max(0, Gold - {took}); Struck = {Day}; Health = max(1, Health / (1 + (Day == {Day}))); say- {Name} robbed you while you slept in the camp, and took {took} gold. The bank and a room in the tavern are safe.
 - news {Name} robbed {T.Name} in the camp and took {took} gold.
 >+ You win! You take all the gold of {T.Name}: {took} gold. Experience +{gain}.
 ## Do:
@@ -1855,6 +2945,18 @@
 - Love = 0
 - Partner = 0
 - Married = 0
+- Home = 0
+- Friend = 0
+- Trust = 0
+- Told = 0
+- TalkDay = 0
+- Nick = 0
+- Boat = 0
+- Road = 0
+- RoadDay = 0
+- Miss = 0
+- Present = 0
+- SatDay = 0
 - Help = 0
 > Years go by. Then there is smoke over the mountain again. You take your old sword from the wall and go to Old Ben. He is very old now. He looks at you and says: "You again! Good."
 >+ You start at level 1, but you are stronger than before. You have killed the dragon {Renown} times.
@@ -1863,6 +2965,31 @@
 - [Warrior. You hit hard](#scene-square) do Path = 1; Attack += 2
 - [Guardian. You have more health, and your shield stops enemies](#scene-square) do Path = 2; MaxHealth += 6; Health += 6
 - [Thief. You are lucky, and you can steal gold and run](#scene-square) do Path = 3; Luck += 5
+
+# Thing: hair-pin
+- Name: Lucky hair pin
+- Level: 1
+- Price: 400
+- Crit: +3
+- Luck: +2
+- Story: It has opened forty doors, and one more, if you count the door of the church.
+
+# Thing: sea-shell
+- Name: Shell from the sea
+- Level: 1
+- Price: 900
+- MaxHealth: +15
+- Defense: +2
+- Story: Hold it to your ear. Somebody far away is breathing, in and out, in and out.
+
+# Thing: nico-key
+- Name: Key of Nico
+- Level: 1
+- Price: 2500
+- Attack: +6
+- Crit: +4
+- Luck: +3
+- Story: It opens nothing. When people see a key, they show you what is locked.
 
 # Thing: copper-ring
 - Name: Copper ring

@@ -593,6 +593,52 @@ int main(int argc, char **argv) {
     story_day(++d);
     CHECK(story_value("Fights") == 18 && story_value("Help") == 1, "a home: three more fights, and somebody to call");
   }
+
+  /* At the bar: everything is tried, as lover and as friend, to the sea and back. */
+  for (int love = 1; love < 3; love++) for (int friends = 0; friends < 2; friends++) {
+    static char s3[16384];
+    g_seed = 40 + love * 2 + friends;
+    story_begin();
+    long long d = 10;
+    int guard = 0, wrong = 0, big = 0;
+    for (; guard < 160 && !(story_value("Road") == 6 && story_value("Told") == 14 && (story_value("Married") || story_value("Home"))); guard++) {
+      story_day(++d);
+      if (story_save(s3, sizeof s3) > 0) {
+        if ((int)strlen(s3) > big) big = (int)strlen(s3);
+        strcat(s3, "v=Gold=9000\nv=Path=1\nv=Attack=90\nv=Health=90\nv=MaxHealth=90\nv=Level=3\nv=Flowers=2\n");
+        char *sc = strstr(s3, "scene="); memmove(sc + 9, strchr(sc, '\n'), strlen(strchr(sc, '\n')) + 1); memcpy(sc, "scene=inn", 9);
+        story_restore(s3);
+      }
+      look();
+      if (find(love == 1 ? "Talk to Lucia" : "Talk to Daniel")) {
+        pick(find(love == 1 ? "Talk to Lucia" : "Talk to Daniel"));
+        pick((int)story_value("Mood"));
+        if (find("Kiss")) pick(find(friends ? "best friend" : "Kiss"));
+        if (find("Then this is my home")) pick(find("Then this is my home"));
+        if (find("Will you marry me")) pick(find("Will you marry me"));
+        for (int i = 0; i < 60 && !find("Sit at the bar"); i++) pick(find("Fight him") ? find("Fight him") : find("The tavern") ? find("The tavern") : 1);
+      }
+      pick(find("Sit at the bar"));
+      for (int i = 0; i < 60 && !said("You are in the town"); i++) {
+        if (strchr(g_last, '{') || strchr(g_last, '}') || strstr(g_last, love == 1 ? "Daniel" : "Lucia")) { if (!wrong++) printf("BAD TEXT: %s\n", g_last); }
+        int n = choices(), c = 0;
+        if (n < 1) break;
+        if (find("has something for you")) c = find("has something for you");
+        else if (said("first letter")) c = 2;
+        else if (find("Play the game with three cups")) c = 1 + i % n;
+        else if (find("Go back to the others")) c = i > 40 ? find("Go back to the others") : 1 + i % n;
+        else c = 1 + (int)(rnd(100) % (unsigned)n);
+        pick(c);
+        if (story_value("Health") < 30) { story_save(s3, sizeof s3); strcat(s3, "v=Health=90\n"); story_restore(s3); look(); }
+      }
+    }
+    CHECK(!wrong, "no open brackets, and it is about the right one");
+    CHECK(story_value("Road") == 6 && story_value("Told") == 14, "the whole story with them can be played");
+    CHECK(friends ? story_value("Home") && !story_value("Married") : story_value("Married") && !story_value("Home"), "friends for life, or married");
+    CHECK(story_value("Nick") >= 1 && story_value("Boat") >= 1 && story_value("Present") == 2, "a name, a boat and two presents");
+    CHECK(big < 5000, "the character still fits where it is kept");
+    printf("  %s, %s: all of it after %d days, friendship %lld, %d characters kept\n", love == 1 ? "Lucia" : "Daniel", friends ? "friends" : "lovers", guard, story_value("Trust"), big);
+  }
   story_begin();
 
   /* a sensible player: how many days to each level */
@@ -682,6 +728,17 @@ int main(int argc, char **argv) {
         if (!find("Heal me completely")) break;
         pick(find("Heal me completely"));
         CHECK(story_value("Health") == story_value("MaxHealth"), "healed");
+        CHECK(said("You are healed completely"), "the healer says that it is done");
+        if (heals == 1) {
+          static char now[16384];
+          story_save(now, sizeof now);
+          story_restore(hurt);
+          g_last[0] = 0; story_day(day);
+          CHECK(story_value("Health") == 3 && !said("full health"), "the same day heals nobody");
+          g_last[0] = 0; story_day(day + 50);
+          CHECK(story_value("Health") == story_value("MaxHealth") && said("You have full health"), "a new day heals completely");
+          story_restore(now);
+        }
       }
       look();
       CHECK(heals == 5 && said("Left today: 0") && said("needs rest") && find("Buy a healing potion"), "the healer heals five times a day, and still sells potions");
@@ -794,6 +851,35 @@ int main(int argc, char **argv) {
     story_pauser(0);
   }
 
+  /* The shops buy: what is worn, and what lies in the chest. */
+  {
+    static const char shop[] = "# Title: Shop\n# Scene: a\n> Shop.\n## Choice:\n- [Sell](#scene-s) if owned(weapon) > 0\n"
+      "- [Axe](#item-axe)\n- [Coat](#item-coat)\n- [Club](#item-club)\n-< [out](#scene-a)\n"
+      "# Scene: s\n> Which?\n## Worn:\n- [Worn {I.Name}](#scene-d) if I.weapon\n## Chest:\n- [Kept {I.Name}](#scene-d) if I.weapon and Owe == 0\n"
+      "## Choice:\n-< [back](#scene-a)\n"
+      "# Scene: d\n## Do:\n- scrap\n- if got: Gold += I.Price / 2\n- go #scene-a\n"
+      "# Item: axe\n- Name: Axe\n- Type: weapon\n- Price: 100\n- Attack: +5\n"
+      "# Item: club\n- Name: Club\n- Type: weapon\n- Price: 40\n- Attack: +2\n"
+      "# Item: coat\n- Name: Coat\n- Type: armour\n- Price: 60\n- Defense: +3\n"
+      "# Player\n- Gold: 1000\n- Attack: 1\n- Defense: 1\n- Chest: 1\n- Owe: 0\n";
+    CHECK(story_load(shop) == 0, "the shop loads");
+    story_begin(); look();
+    CHECK(!find("Sell"), "nothing to sell, no such choice");
+    pick(find("Coat"));
+    CHECK(!find("Sell"), "a coat is nothing for the weapon shop");
+    pick(find("Axe")); pick(find("Sell"));
+    CHECK(find("Worn Axe") == 1 && !find("Coat") && !find("Kept"), "only the weapon is offered");
+    pick(find("Worn Axe"));
+    CHECK(story_value("Gold") == 890 && story_value("Attack") == 1 && story_value("Defense") == 4 && !find("Sell"),
+          "half the price, and what it gave is gone");
+    pick(find("Axe")); pick(find("Club")); pick(find("Sell"));
+    CHECK(find("Worn Club") && find("Kept Axe"), "worn and in the chest");
+    pick(find("Kept Axe"));
+    CHECK(story_value("Gold") == 890 - 140 + 50 && story_value("Attack") == 3, "out of the chest, the worn one stays");
+    pick(find("Sell"));
+    CHECK(find("Worn Club") && !find("Kept"), "it is sold only once");
+  }
+
   /* One key for each choice, however many there are. */
   {
     static const char many[] = "# Title: Many\n# Scene: a\n> Pick.\n## Choice:\n"
@@ -804,7 +890,7 @@ int main(int argc, char **argv) {
     char k[16];
     story_load(many);
     story_begin(); look();
-    CHECK(story_keys(k, sizeof k) == 9 && find("c8") == 8 && !strstr(g_last, "c9") && strstr(g_last, "  9. More choices\n  s. Look at your character\n  0. out"), "eleven choices: eight and the rest");
+    CHECK(story_keys(k, sizeof k) == 9 && find("c8") == 8 && !strstr(g_last, "c9") && strstr(g_last, "  9. More choices\n  x. Look at your character\n  0. out"), "eleven choices: eight and the rest");
     CHECK(pick(9) && find("c9") == 1 && find("out") == 3 && story_keys(k, sizeof k) == 4 && !strcmp(k, "1239") && !strstr(g_last, "  0."), "9 shows the rest");
     CHECK(!pick(4), "a key without a choice does nothing");
     CHECK(pick(1) && story_value("N") == 9 && find("c1") == 1, "the rest can be chosen, and the next page begins at the start");

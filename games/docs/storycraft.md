@@ -53,7 +53,7 @@ The lines are read from top to bottom when the character enters.
 pressed, without Enter. A page shows nine choices at most: with more of them the keys 1
 to 8 are a part of the list and 9 shows the rest. Put what people need most at the top,
 and offer only what makes sense now (`if`). Everything a key does stands in the menu, also
-`t. Say something to the others` and `s. Look at your character` where they work: the
+`t. Say something to the others` and `x. Look at your character` where they work: the
 line under it asks for the choice and explains nothing.
 
 **0 goes back.** Write the way back out of a scene as `-< [Go back to town](#scene-town)`:
@@ -192,6 +192,15 @@ A chest holds 30 more, which do nothing there: `store` and `fetch` move the one 
 choice was about, `empty` clears it, `stored` is how many it has, and `## Chest:` is to
 the chest what `## Bag:` is to the bag.
 
+`## Worn:` makes a choice for each item the character wears. `I.weapon` is 1 when a thing
+is an item of `- Type: weapon`, and `owned(weapon)` is how many of that type are worn or lie
+in the chest, so a shop buys only what it sells:
+
+    ## Worn:
+    - [{I.Name} ({I.Price / 2} gold)](#scene-sold) if I.weapon
+
+`scrap` in the scene it leads to takes the item off, with what it gave.
+
 A thing of `- Kind: relic` exists once for all players of a station, and nobody holds
 two. `## Take:` makes a choice for each that can be had, `claim` takes the one a choice was
 about, `## Relics:` shows all of them and who holds them. Its numbers work wherever the
@@ -297,7 +306,7 @@ soon tiring. A phone does not wait here; it has `- race` and its pictures.
 
 ## Limits
 
-About 120,000 characters, 5,000 lines, 420 parts, 96 values, 24 choices in a
+About 220,000 characters, 8,000 lines, 700 parts, 160 values, 24 choices in a
 scene. A file with a choice that leads nowhere is refused, with the line.
 
 ## Adding a game to the wapp

@@ -186,7 +186,7 @@ int main(int argc, char **argv) {
   play("c2", 0); keep("dragon-bank"); play("c2", 0); ok(on("\"id\":\"n\"") || on("The bank"), "a sum is picked"); keep("dragon-sum"); play("zero", 0);
   tap("restart", "", 0); play("again", 0); play("c1", 0); play("c7", 0); keep("dragon-tavern");
   play("c1", 0); keep("dragon-lucia"); play("c2", 0); keep("dragon-answer"); play("c1", 0);
-  play("c1", 0); keep("dragon-rats"); play("c2", 0); keep("dragon-bet"); play("n", 10); ok(on("\"race\""), "the same race as on the track"); keep("dragon-race");
+  play("c2", 0); keep("dragon-rats"); play("c2", 0); keep("dragon-bet"); play("n", 10); ok(on("\"race\""), "the same race as on the track"); keep("dragon-race");
   tap("restart", "", 0);
   ok(on("will be lost"), "beginning again is asked twice");
   play("stay", 0);

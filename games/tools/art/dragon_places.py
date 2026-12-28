@@ -381,6 +381,19 @@ def pond():
     for _ in range(22): x, y = q.uniform(120, 680), q.uniform(150, 420); p.oval(x, y, 7, 7, '#f0ffb0'); p.glow(x, y, 26, '#cfff6f', .7)
     return p
 
+def sea():
+    p = Pic('#3a2a6a', '#b0507a', '#ff9f5f', '#ffd787')
+    p.glow(400, 262, 210, '#ffe09f', .9); p.oval(400, 268, 84, 84, '#fff0c0')
+    p.rect(-20, 280, 860, 170, '#2f7faf', c2='#1f3f7f', way=(0, 1))
+    for x, y, w in ((330, 296, 140), (346, 316, 108), (300, 340, 60), (380, 342, 90), (360, 368, 70), (90, 320, 110), (600, 330, 120), (180, 372, 90), (520, 392, 110), (40, 404, 120)):
+        p.line([(x, y), (x+w, y)], 6, '#ffe0a0' if 290 < x < 400 else '#8fd0ef', smooth=False)
+    hill(p, [(0, 440), (200, 428), (420, 446), (800, 424)], '#d8b070', c2='#8a6038')
+    p.line([(616, 250), (616, 446)], 8, '#6a4020'); p.poly([(624, 256), (624, 410), (712, 410)], '#fff4e0'); p.poly([(608, 280), (608, 410), (560, 410)], '#f0dcc0')
+    p.blob([(520, 440), (740, 440), (704, 500), (560, 500)], '#2f6fbf', c2='#1a3a7a', rim='#bfe0ff', rimw=7, rimd=(0, -1))
+    for x, c in ((250, '#5a2a4a'), (316, '#2a3a5a')): p.oval(x, 384, 22, 24, '#4a2a20'); p.blob([(x-28, 490), (x-26, 420), (x, 406), (x+26, 420), (x+28, 490)], c)
+    p.blob([(376, 494), (380, 458), (402, 450), (424, 460), (428, 494)], '#5a5a66'); p.poly([(382, 462), (384, 440), (398, 454)], '#5a5a66'); p.poly([(406, 454), (420, 440), (422, 462)], '#5a5a66')
+    return p
+
 def dog():
     p = Pic('#1c3020', '#4a7a4a', '#2a4a20')
     c, r = '#c8843c', '#ffd08f'
@@ -392,7 +405,7 @@ def dog():
 
 PLACES = dict(start=start, town=town, forest=forest, tavern=tavern, lucia=lucia, daniel=daniel, bank=bank, weapons=weapons, armour=armour,
               healer=healer, yard=yard, mine=mine, fields=fields, board=board, hermit=hermit, grave=grave, cave=cave, victory=victory,
-              levelup=levelup, roof=roof, wagon=wagon, treasure=treasure, event=event, pond=pond, dog=dog)
+              levelup=levelup, roof=roof, wagon=wagon, treasure=treasure, event=event, pond=pond, sea=sea, dog=dog)
 # Where a narrow screen looks: the middle of what matters, and how close.
 LOOK = dict(start=(480, 280, 1.0), town=(420, 300, 1.05), lucia=(400, 250, 1.24), daniel=(400, 250, 1.24), tavern=(520, 300, 1.05), fields=(420, 300, 1.05),
             grave=(420, 300, 1.05), wagon=(400, 300, 1.05), event=(450, 350, 1.25), hermit=(400, 280, 1.05), roof=(400, 260, 1.15), dog=(400, 250, 1.15), pond=(400, 340, 1.05))

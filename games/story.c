@@ -7,10 +7,10 @@
  */
 #include "story.h"
 
-#define SRC_MAX 120000
-#define LINES_MAX 5000
-#define BLOCKS_MAX 420
-#define VARS_MAX 128
+#define SRC_MAX 220000
+#define LINES_MAX 8000
+#define BLOCKS_MAX 700
+#define VARS_MAX 160
 #define TMP_MAX 24
 #define BV_MAX 40
 #define CARD_MAX 20
@@ -26,6 +26,7 @@
 #define AWAY_MAX 2592000 /* 30 days in seconds: then a relic leaves who holds it */
 #define AWAY_MOVE 604800 /* 7 days: then it may go to somebody new, when all are held */
 #define IN_CHEST 100     /* a place in the chest, among places in the bag */
+#define WORN 200         /* what is worn, among those places */
 #define ID_MAX 48
 #define LINE_MAX 600
 
@@ -82,6 +83,8 @@ static int g_nroster, g_tdirty, g_talk;
 static char g_pvp[24];
 static story_get g_get;
 static long long prop_num(int bi, const char *key);
+static int is_type(int bi, const char *type);
+static int owned(const char *type);
 static int numeric(const char *s, long long *out);
 static void ring_add(const char *key, const char *line, int keep);
 static void key2(char *k, unsigned cap, const char *a, const char *b);
@@ -293,7 +296,15 @@ static long long e_prim(void) {
     while (is_id(*ep)) ep++;
     unsigned len = (unsigned)(ep - n);
     const char *after = skip(ep);
-    if (*after == '(') {
+    if (*after == '(' && len == 5 && s_pre(n, "owned")) {
+      char k[24];                  /* `owned(weapon)`: worn or in the chest */
+      unsigned i = 0;
+      for (ep = skip(after + 1); is_id(*ep); ep++) if (i + 1 < sizeof k) k[i++] = *ep;
+      k[i] = 0;
+      ep = skip(ep);
+      if (*ep == ')') ep++;
+      v = owned(k);
+    } else if (*after == '(') {
       long long a[2] = {0, 0}; int k = 0;
       ep = after + 1;
       for (;;) {
@@ -314,7 +325,7 @@ static long long e_prim(void) {
       unsigned i = 2;
       for (; i < len && i < sizeof k + 1; i++) k[i - 2] = n[i];
       k[i - 2] = 0;
-      v = g_it >= 0 ? prop_num(g_it, k) : 0;
+      v = g_it < 0 ? 0 : is_type(g_it, k) ? 1 : prop_num(g_it, k);
     } else if (len == 7 && s_pre(n, "O.Price")) v = g_off.price;
     else {
       var *x = v_at(n, len, 0);
@@ -474,6 +485,14 @@ static long long prop_num(int bi, const char *key) {
   long long v = 0;
   return p && numeric(p, &v) ? v : 0;
 }
+/* `I.weapon` is 1 for an item of `- Type: weapon`. */
+static int is_type(int bi, const char *type) { const char *t = prop(bi, "Type"); return t && s_eq(t, type); }
+static int owned(const char *type) {
+  int n = 0;
+  for (int k = 0; k < SLOTS; k++) if (g_slot[k] >= 0 && is_type(g_slot[k], type)) n++;
+  for (int k = 0; k < CHEST; k++) if (g_chest[k] >= 0 && is_type(g_chest[k], type)) n++;
+  return n;
+}
 static const char *b_name(int bi) { const char *n = prop(bi, "Name"); return n ? n : g_bl[bi].id; }
 
 /* Each `- Key: number` of a block, in order: 1 while there is one more. */
@@ -566,7 +585,7 @@ static void bag_drop(int slot) {
   g_works[BAG - 1] = 0;
   bag_fit();
 }
-static int thing_at(int at) { return at >= OFFER ? g_offs[at - OFFER].ti : at >= RELIC ? at - RELIC : at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
+static int thing_at(int at) { return at >= OFFER ? g_offs[at - OFFER].ti : at >= RELIC ? at - RELIC : at >= WORN ? g_slot[at - WORN] : at >= IN_CHEST ? g_chest[at - IN_CHEST] : g_bag[at]; }
 static int bag_at(int ti) { for (int i = 0; i < BAG; i++) if (g_bag[i] == ti) return i; return -1; }
 
 /* `attack +2, luck +1`: what a thing gives, in words. */
@@ -1599,6 +1618,12 @@ static int thing_word(const char **s) {
   } else if (which == 4) {
     ti = bag_steal();
     if (ti >= 0) thing_take(ti); else thing_got(-1, -1);
+  } else if (which == 14 && g_itat >= WORN && g_itat < WORN + SLOTS) {
+    /* `scrap` of what is worn: it is taken off, and what it gave is gone. */
+    int at = g_itat - WORN;
+    ti = g_it >= 0 && g_slot[at] == g_it ? g_it : -1;
+    if (ti >= 0) { relic_works(ti, 0); g_slot[at] = -1; }
+    thing_got(ti, -1);
   } else if (which == 11 || which == 14) {
     /* Out of the chest: for sale at `Want` gold, or gone (`scrap`). */
     int at = g_itat - IN_CHEST, no = -1;
@@ -1897,7 +1922,7 @@ int story_load(const char *text) {
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
                s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : 0;
         if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
@@ -1962,7 +1987,7 @@ static int back_at(void);
 static void show_choices(void) {
   char t[LINE_MAX];
   static choice c;
-  static const char keys[] = "123456789ts0";
+  static const char keys[] = "123456789tx0";
   if (!g_view) say("");
   for (int at = 0; at < (g_view ? g_nch : (int)sizeof keys - 1); at++) {
     int key = at + 1, extra = !g_view && at >= 9 ? keys[at] : 0;
@@ -1972,7 +1997,7 @@ static void show_choices(void) {
     if (extra == '0' && i >= 0 && (parts() == 1 || (i >= g_more * PART && i < (g_more + 1) * PART))) continue;
     if (extra == 't' && !story_talks()) continue;
     /* A moment that wants an answer (no way back, not at home) offers no more. */
-    if (extra == 's' && (!story_shows() || !(back_at() || story_home()))) continue;
+    if (extra == 'x' && (!story_shows() || !(back_at() || story_home()))) continue;
     t[0] = 0;
     s_cat(t, "  ", sizeof t);
     if (extra) { char one[2] = {(char)extra, 0}; s_cat(t, one, sizeof t); }
@@ -1981,7 +2006,7 @@ static void show_choices(void) {
     unsigned l = s_len(t);
     if (extra && i < 0) {
       s_cat(t, extra == 't' ? story_tr("story.talk", "Say something to the others") :
-               extra == 's' ? story_tr("story.me", "Look at your character") : story_tr("story.leave", "Leave the game"), sizeof t);
+               extra == 'x' ? story_tr("story.me", "Look at your character") : story_tr("story.leave", "Leave the game"), sizeof t);
     } else if (next) {
       s_cat(t, g_more + 1 < parts() ? story_tr("story.more", "More choices") : story_tr("story.first", "Back to the first choices"), sizeof t);
     } else if (g_fight >= 0) {
@@ -2090,7 +2115,7 @@ static void scene(int si, int act) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
                s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
@@ -2179,12 +2204,12 @@ static void scene(int si, int act) {
           g_who[g_nch] = best;
           g_ch[g_nch++] = l;
         }
-      } else if ((mode == 8 || mode == 9) && parse_choice(l, &c)) {
-        /* One choice for each thing in the bag. What the scene is about is
+      } else if ((mode == 8 || mode == 9 || mode == 16) && parse_choice(l, &c)) {
+        /* One choice for each thing in the bag, in the chest or worn. What the scene is about is
          * still that afterwards. */
         int it = g_it, itat = g_itat;
-        for (int k = 0; k < (mode == 9 ? CHEST : BAG) && g_nch < CH_MAX - 4; k++) {
-          int ti = mode == 9 ? g_chest[k] : g_bag[k], at = mode == 9 ? IN_CHEST + k : k;
+        for (int k = 0; k < (mode == 9 ? CHEST : mode == 16 ? SLOTS : BAG) && g_nch < CH_MAX - 4; k++) {
+          int at = mode == 9 ? IN_CHEST + k : mode == 16 ? WORN + k : k, ti = thing_at(at);
           if (ti < 0) continue;
           thing_is(ti, at);
           if (c.cond[0] && !calc(c.cond)) continue;
@@ -2477,7 +2502,7 @@ static int take(int ii) {
     long long back = prop_num(old, "Price") / 2;
     if (v_get("Chest") > 0 && v_get("Owe") <= 0 && chest_count() < CHEST) {
       g_chest[chest_count()] = old;
-      say(story_tr("story.oldchest", "Your old one is in your chest now. You can sell it in the market."));
+      say(story_tr("story.oldchest", "Your old one is in your chest now. You can sell it here or in the market."));
     } else if (back > 0) {
       v_set("Gold", v_get("Gold") + back);
       s_cpy(t, story_tr("story.sold", "You hand back your old one and get gold"), sizeof t);
@@ -2711,6 +2736,7 @@ static int choose_plain(const choice *cp) {
   if (c.kind == 'I') {
     int ii = b_find('I', c.id);
     if (ii >= 0 && take(ii) && c.doo[0]) exec(c.doo);
+    if (g_wait && !g_view) g_wait(2000, 0);      /* read before the shop comes back */
     scene(g_scene, 0);
     return 1;
   }
