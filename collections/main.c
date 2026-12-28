@@ -487,7 +487,7 @@ static void share_prompt(const char *link, int exact)
     b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_share\",\"title\":\"Share ", sizeof g_io);
     b_jesc(g_io, g_link_what, sizeof g_io);
     b_cat(g_io, g_private ? "\",\"body\":\"Only people with access can open it.\\n\\n"
-                          : "\",\"body\":\"Paste it in a chat or post to share it.\\n\\n",
+                          : "\",\"body\":\"Send it in a message, or paste it in Torrents on the other device.\\n\\n",
           sizeof g_io);
     unsigned lp = b_len(g_link_path);
     int file = lp && g_link_path[lp - 1] != '/';
@@ -512,7 +512,7 @@ static void share_prompt(const char *link, int exact)
     say(g_io);
 }
 
-/* The link sent to [who] in a private message (hal_xprs_post). */
+/* The address sent to [who] in a private message (hal_xprs_post). */
 static void send_link(const char *who)
 {
     char j[1400] = "{\"to\":\"";
@@ -523,6 +523,8 @@ static void send_link(const char *who)
         b_jesc(j, g_link_what, sizeof j);
         b_cat(j, "\\\" ", sizeof j);
     }
+    /* With the @ of a mention: tapped in any chat, it opens (10.11). */
+    b_cat(j, "@", sizeof j);
     b_jesc(j, g_link, sizeof j);
     /* Sealed for them (1), held until their key is here rather than sent
      * plain (2): a private torrent's link is nobody else's business. */
@@ -1552,7 +1554,7 @@ static void on_prompt(void)
             share_link(g_link_what, g_link_path);
             return;
         }
-        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_to\",\"title\":\"Send link\","
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_to\",\"title\":\"Send address\","
                     "\"body\":\"Sent as an encrypted private message. Recipient callsign:\","
                     "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
