@@ -2671,32 +2671,50 @@
 
 # Scene: post
 >|cyan THE POST OFFICE
-> Behind the counter stands a man with ink on his nose. Letters here are private XPRS messages. Nobody else can read them, and they also arrive in the chat of the other player, on the phone too.
+> Letters between players, and nothing else. Choose a player to read and to answer.
+
+## Mailbox:
+- [{T.Name}](#scene-post-one)
+
+## Choice:
+- [Write to another player](#scene-post-new)
+- [Stop the letters that the game writes to me](#scene-post-quiet) if Quiet == 0 do Quiet = 1
+- [Send me the letters of the game again](#scene-post-loud) if Quiet do Quiet = 0
+-< [Go back to town](#scene-square)
+
+# Scene: post-new
+> Who gets your letter?
+
+## Write:
+- [{T.Name}, level {T.Level}](#scene-post-one)
+
+## Choice:
+-< [Go back](#scene-post)
+
+# Scene: post-one
+>|cyan YOUR LETTERS
 
 ## Letters:
 
-## Do:
-- if Quiet == 0: say When something happens between you and another player, the game sends a letter in the name of who did it. You can stop these letters to you here.
-- if Quiet: say You get no letters from the game. Letters that players write themselves still come.
-
-## Answer:
-- [Answer {T.Name}, who wrote to you last](#scene-post-one)
-
-## Write:
-- [Write to {T.Name}](#scene-post-one)
-
 ## Choice:
-- [Look for new letters](#scene-post)
-- [Stop the letters of the game to me](#scene-post) if Quiet == 0 do Quiet = 1
-- [Send me the letters of the game again](#scene-post) if Quiet do Quiet = 0
--< [Go back to town](#scene-square)
-
-# Scene: post-one
-> The man with the ink on his nose gives you paper and a pen.
-
-## Choice:
+- [Write to {T.Name}](#scene-post-one) if T.Level > 0 do write
 -< [Go to the post office](#scene-post)
--< [Go back to town](#scene-square)
+
+# Scene: post-quiet
+> The man with ink on his nose writes your name on a list.
+## Do:
+- pause 1.5
+- say+ The game does not write to you any more. Letters that players write themselves still come.
+- pause 2
+- go #scene-post
+
+# Scene: post-loud
+> The man with ink on his nose takes your name off a list.
+## Do:
+- pause 1.5
+- say+ When something happens between you and another player, you get a letter about it again.
+- pause 2
+- go #scene-post
 
 # Scene: fields
 ## View:

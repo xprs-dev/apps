@@ -23,6 +23,9 @@ static int g_ui = 1;
 static char g_asked[64 * 1024];         /* the hal_email requests, a line each */
 /* What the core answers for a mail file and an attachment file. */
 static const char *g_mail_state = "{\"state\":\"none\"}";
+/* The state of one file alone, for mails that come after each other. */
+static struct { char file[40], state[1024]; } g_one[8];
+static int g_ones;
 static const char *g_att_state = "{\"state\":\"none\"}";
 static const char *g_unsent = "[]";
 
@@ -74,7 +77,10 @@ int32_t hal_email(const char *req, uint32_t n, char *out, uint32_t cap)
     snprintf(r, sizeof r, "%.*s", (int)n, req);
     const char *a = "";
     if (strstr(r, "\"op\":\"state\"")) a = "{\"address\":\"x1me@xprs.chat\",\"enabled\":true,\"may_send\":true}";
-    else if (strstr(r, "\"op\":\"mail\"")) a = g_mail_state;
+    else if (strstr(r, "\"op\":\"mail\"")) {
+        a = g_mail_state;
+        for (int i = 0; i < g_ones; i++) if (strstr(r, g_one[i].file)) a = g_one[i].state;
+    }
     else if (strstr(r, "\"op\":\"attachment_state\"")) a = g_att_state;
     else if (strstr(r, "\"op\":\"unsent\"")) { a = g_unsent; g_unsent = "[]"; }
     else if (strstr(r, "\"op\":\"sending\"")) a = g_sending;
@@ -148,6 +154,31 @@ static const char READY[] =
     "\"to\":[\"x1me@xprs.chat\",\"bob@example.net\"],\"text\":\"Shall we meet?\\n> older\\nAnn\","
     "\"attachments\":[{\"name\":\"map.jpg\",\"size\":5000,\"file\":\"file:P.bin\",\"sha256\":\"aa\",\"type\":\"image/jpeg\"},"
     "{\"name\":\"plan.pdf\",\"size\":9000,\"file\":\"file:D.bin\",\"sha256\":\"bb\",\"type\":\"application/pdf\"}]}}";
+
+/* A line of a terminal of [cols] columns, as the host sends it. */
+static void term(const char *what, const char *cli, const char *args, const char *more)
+{
+    clear();
+    snprintf(g_msg_in, sizeof g_msg_in, "{\"command\":\"%s\",\"cli\":\"%s\",\"args\":\"%s\",\"cols\":\"46\","
+             "\"rows\":\"30\",\"colors\":\"0\"%s}", what, cli, args, more);
+    g_msg_full = 1;
+    module_handle_event();
+}
+static void letter_from(const char *id, const char *who, const char *name, const char *title, long long ts)
+{
+    static char b[4096];
+    char *file = g_one[g_ones].file, *st = g_one[g_ones].state;
+    g_ones++;
+    snprintf(file, 40, "file:%s.eml", id);
+    snprintf(st, 1024, "{\"state\":\"ready\",\"mail\":{\"subject\":\"%s\",\"from\":\"%s\",\"from_name\":\"%s\","
+             "\"to\":[\"x1me@xprs.chat\"],\"text\":\"The words of %s\",\"attachments\":[]}}", title, who, name, id);
+    snprintf(b, sizeof b, "{\"network\":\"email\",\"id\":\"%s\",\"call\":\"%s\",\"content\":\"%s\","
+             "\"file\":\"%s\",\"size\":400,\"gateway\":\"X3GW\",\"ts\":%lld}", id, who, title, file, ts);
+    event("xprs.message", b);
+    event("core.email", "{}");
+}
+/* Where [s] stands in what was said, or -1. */
+static long where(const char *s) { const char *p = strstr(g_out, s); return p ? (long)(p - g_out) : -1; }
 
 int main(void)
 {
@@ -333,6 +364,49 @@ int main(void)
     arrives("m2", "Later", "file:C.eml", 400);
     ok(asked("file:C.eml"));
     ok(!said("ui.people.set") && !said("letter"));
+
+    /* In a terminal: the inbox is the folder itself, a mail one line, the newest last. */
+    g_ui = 2;
+    letter_from("t1", "tom@example.org", "Tom Berg", "Meeting on Friday", 1797996000);
+    letter_from("t2", "dhl@example.org", "DHL", "Your parcel is here, and this title is far too long for a line", 1797998000);
+    term("cli.open", "mailboxes", "", "");
+    ok(where("sent/") >= 0 && where("spam/") > where("sent/") && where("Meeting") > where("spam/") && where("Your parcel") > where("Meeting"));
+    ok(!said("inbox/"));
+    ok(said("*  1  Your parce") && said("*  2  Meeting on ") && said("tom@exampl"));
+    for (const char *p = g_out; (p = strstr(p, "\"text\":\"")) != 0;) {
+        p += 8;
+        int w = 0;
+        for (; *p && *p != '"'; p++) if (((unsigned char)*p & 0xC0) != 0x80) w++;
+        ok(w <= 46);
+    }
+    /* A mail is a folder: by its number, by words of its title, and nothing else is. */
+    term("cli.ls", "mailboxes", "2", ""); ok(said("cli.ls") && !said("\"none\":true"));
+    term("cli.ls", "mailboxes", "parcel", ""); ok(!said("\"none\":true"));
+    term("cli.ls", "mailboxes", "99", ""); ok(said("\"none\":true"));
+    term("cli.ls", "mailboxes", "nowhere", ""); ok(said("\"none\":true"));
+    term("cli.open", "mailboxes", "2", "");
+    ok(said("The words of t1") && said("From Tom Berg <tom@example.org>") && said("cli.at") && said("Type reply"));
+    /* One that comes now does not change what the numbers mean. */
+    letter_from("t3", "eve@example.org", "Eve", "Newest of all", 1797999000);
+    term("cli.run", "reply", "", ""); ok(said("tom@example.org") && said("Re: Meeting on Friday"));
+    term("cli.run", "next", "", ""); ok(said("\"cli.cd\"") && said("\"path\":\"3\""));
+    term("cli.run", "previous", "", ""); ok(said("\"path\":\"1\""));
+    term("cli.run", "read", "2", ""); ok(said("\"path\":\"2\""));
+    term("cli.open", "mailboxes", "", ""); ok(said("*  1  Newest of all") && said("   3  Meeting"));
+    term("cli.open", "mailboxes", "", ",\"most\":\"1\""); ok(said("older messages") && !said("Meeting"));
+    /* Out of the inbox from inside the mail: back to the list. */
+    term("cli.open", "mailboxes", "1", "");
+    term("cli.run", "spam", "", ""); ok(said("Moved to Spam") && said("\"cli.cd\"") && said("\"path\":\"\""));
+    term("cli.open", "mailboxes", "spam", ""); ok(said("Newest of all") && !said("Meeting"));
+    term("cli.open", "mailboxes", "spam/1", ""); ok(said("The words of t3"));
+    term("cli.run", "move", "inbox", ""); ok(said("Moved to Inbox") && said("\"path\":\"spam\""));
+    term("cli.open", "mailboxes", "", "");
+    term("cli.run", "delete", "2", ""); ok(said("Moved to Trash") && !said("cli.cd"));
+    term("cli.run", "find", "meeting", ""); ok(said("   2  Meeting"));
+    term("cli.ls", "mailboxes", "2", ""); ok(!said("\"none\":true"));
+    term("cli.open", "mailboxes", "2", ""); ok(said("The words of t1"));
+    term("cli.run", "delete", "", "");
+    term("cli.run", "delete", "", ""); ok(said("Which message?"));
 
     printf("%d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;

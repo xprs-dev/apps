@@ -364,7 +364,11 @@ back), or whoever plays all night wins the board.
   `T.Away >= 10` or so in the condition: a player who is at the keyboard
   cannot answer a fight.
 
-- `## Letters:` shows the private letters of the player (their XPRS messages), and
+- `## Mailbox:` with one line like a choice makes one choice for each player there are
+  letters with, the newest first: the name and the beginning of the last letter, on one
+  line. In the scene it leads to, `## Letters:` shows the conversation with that player.
+  A letter is a private XPRS message that begins with the name of the game ("Dragon: ").
+  Only those, and answers to them, are shown; other mail of the person never is.
   `## Write:` with one line like a choice makes one choice for each other player:
   the next line typed goes to them, sealed. The statement `write` asks for a line to
   the player the scene is about.

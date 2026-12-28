@@ -63,12 +63,17 @@ void story_dropper(story_drop drop);
 typedef const char *(*story_known)(const char *name);
 void story_namer(story_known known);
 /* Letters between players, which are the host's to carry. `## Letters:` in a
- * scene calls [show]. `write` in a story, and a choice of `## Write:`, wait for
+ * scene calls [show] with the player the scene is about, and `## Mailbox:` makes one
+ * choice for each player [last] knows words of: when they were said, and the words
+ * in [out]; 0 when there are none. `write` in a story, and a choice of `## Write:`, wait for
  * a line to one player: story_writing names them ("" when nobody), the host asks for the
  * line, sends it and calls story_written. Null: no letters. */
-typedef void (*story_mail)(void);
-void story_letters(story_mail show);
+typedef void (*story_mail)(const char *who);
+typedef long long (*story_last)(const char *who, char *out, unsigned cap);
+void story_letters(story_mail show, story_last last);
 const char *story_writing(void);
+/* 1 where the scene shows letters (`## Letters:`, `## Mailbox:`). */
+int story_mailroom(void);
 const char *story_named(const char *name);
 void story_written(int sent);
 /* `letter` in a story and the hall: the host sends [text] to player [to] as a

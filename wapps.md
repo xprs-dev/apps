@@ -1033,7 +1033,12 @@ One `cd` asks for each folder on its way, so keep what was read for a second or 
 `"room": id` is a conversation: going in sends `<rooms>_open` with that id, its messages are
 `ui.convo.msg`, and a line is said there; with `"writes": false` it is a page to read, listed
 by `ls`. With `"files": true` in the block `cat` asks for the whole of a file: `cli.cat` with
-its path, answered by `{"type":"cli.text","text":...}`. Mesh
+its path, answered by `{"type":"cli.text","text":...}`. With `"pages": true` in the block
+the wapp draws its folders itself: after each `cd` into one, and at `ls` there, it gets
+`cli.open` with the path (and `most` for `ls -50`) and prints the page. There
+`{"type":"cli.at","text":...}` says what the prompt calls the place, and a command may take
+the person to another folder with `{"type":"cli.cd","path":...}`. Emails is the reference: a
+list with numbers, each a folder that shows the message. Mesh
 is the reference (`mesh/cli.c`): stations by distance, each a folder with its details.
 `cli_ls_row` says too that a row has news. A screen with `"terminal": false` shows neither
 its fields nor its actions there.

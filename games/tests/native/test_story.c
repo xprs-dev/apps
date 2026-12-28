@@ -41,7 +41,15 @@ static int posted(const char *to, const char *text) {
   if (strlen(g_post_all) + strlen(text) + 60 < sizeof g_post_all) { strcat(g_post_all, to); strcat(g_post_all, "<"); strcat(g_post_all, text); strcat(g_post_all, "\n"); }
   return 1;
 }
-static void nomail(void) {}
+static char g_mailed[24];
+static void nomail(const char *who) { strcpy(g_mailed, who); out("(the conversation)"); }
+/* One player there are letters with, whose last one is longer than a line. */
+static const char *g_words = "";
+static long long saidlast(const char *who, char *o, unsigned cap) {
+  if (!g_words[0] || strcmp(who, "X1HALB")) return 0;
+  snprintf(o, cap, "%s", g_words);
+  return 9000000;
+}
 static int choices(void) {
   int n = 0;
   for (char *p = g_last; *p; p++) {
@@ -492,7 +500,7 @@ int main(int argc, char **argv) {
 #define LOAD(i, sc, more) do { story_io(out, rnd, nm[i]); strcpy(t, sv[i]); { char *a = strstr(t, "scene="), *b = strchr(a, '\n'); char rest[16384]; strcpy(rest, b); strcpy(a, "scene=" sc); strcat(a, rest); } strcat(t, more); CHECK(story_restore(t), "loaded"); look(); } while (0)
 #define KEEP(i) story_save(sv[i], sizeof sv[0])
     g_nall = 0; g_posts = 0; g_post_all[0] = 0; g_friend = 1;
-    story_shared(all_get, all_put); story_dropper(all_drop); story_poster(posted); story_letters(nomail);
+    story_shared(all_get, all_put); story_dropper(all_drop); story_poster(posted); story_letters(nomail, saidlast);
     story_clock(9000000);
     story_io(out, rnd, nm[0]); story_begin(); story_day(5); look(); pick(1);
     CHECK(said("GREENHILL"), "the first player of all is not asked who sent them"); KEEP(0);
@@ -531,6 +539,18 @@ int main(int argc, char **argv) {
     pick(find("Stop the letters")); KEEP(1); g_posts = 0;
     LOAD(0, "bank", "v=Gold=500\nv=Level=9\n"); pick(find("Send gold")); pick(find("X1HALB")); pick(1); KEEP(0);
     CHECK(g_posts == 0, "and none at all to who does not want them");
+    /* The post office: one line for each player there are letters with, and inside the conversation. */
+    LOAD(0, "post", ""); CHECK(said("You have no letters from players yet") && !find("X1HALB"), "no letters, nobody in the list");
+    g_words = "You: Sch\xc3\xb6nen Abend! Shall we rob the camp tonight, or do we go down into the mine and look for gems together?";
+    story_size(46, 24);
+    LOAD(0, "post", ""); CHECK(find("X1HALB: You: Sch\xc3\xb6nen Abend!") == 1, "the player and what was said last");
+    { const char *p = strstr(g_last, "X1HALB: You"); while (p[-1] != '\n') p--; int w = 0; for (; *p != '\n'; p++) if (((unsigned char)*p & 0xC0) != 0x80) w++;
+      CHECK(w == 46 && p[-1] == '.' && strstr(p, "\n  2. Write to another player") == p, "on one line, cut where the screen ends"); }
+    pick(1); CHECK(!strcmp(g_mailed, "X1HALB") && said("(the conversation)") && !strcmp(story_writing(), "X1HALB"), "inside: the conversation, and a line to them");
+    story_written(0); CHECK(story_back() && find("X1HALB: You") == 1, "Enter alone goes back to the list");
+    pick(find("Write to another player")); CHECK(find("X1HALB, level"), "the others by name"); pick(find("X1HALB, level")); CHECK(!strcmp(story_writing(), "X1HALB"), "to somebody new");
+    story_written(0); story_back(); pick(find("Stop the letters")); CHECK(said("does not write to you any more") && find("Send me the letters"), "stopped, and said");
+    pick(find("Send me the letters")); KEEP(0); story_size(0, 0); g_words = "";
     /* Gifts do not make anybody rich in the hall. */
     LOAD(1, "square", ""); long long e0 = story_value("Earned"); KEEP(1);
     LOAD(0, "bank", "v=Gold=500\nv=Level=9\n"); pick(find("Send gold")); pick(find("X1HALB")); pick(400); KEEP(0);
@@ -550,7 +570,7 @@ int main(int argc, char **argv) {
     story_clock(9000000 + 990 * 86400ll); LOAD(0, "gate", "fresh=1\n"); CHECK(said("of 20 players") && said("stays open"), "and it stays open");
 #undef LOAD
 #undef KEEP
-    g_friend = 0; story_letters(0); story_poster(0); story_dropper(0); story_shared(0, 0); story_clock(0);
+    g_friend = 0; story_letters(0, 0); story_poster(0); story_dropper(0); story_shared(0, 0); story_clock(0);
   }
 
   /* 0 goes back, one step at a time, and no menu is a dead end. */

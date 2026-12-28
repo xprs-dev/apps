@@ -16,8 +16,15 @@
 #include "game_ui.h"
 
 static int g_cur = -1;      /* the story that is loaded, or none */
-static void letters_on(void);
+static void letters_with(const char *who);
+static long long letter_last(const char *who, char *o, unsigned cap);
+static void letters_ask(void);
 static int letter_auto(const char *to, const char *text);
+static int g_nlet;                 /* letters of players kept in memory */
+static int g_reading;              /* the station is telling them */
+static int g_post;                 /* the scene shows letters */
+static int g_known;                /* what the station had is here */
+static char g_seen[60];            /* who wrote last, when they were asked for */
 static int g_sure, g_left;  /* 0 was pressed once where it leaves; the game was left */
 static int g_term;          /* 1 in a terminal, 0 on a screen */
 
@@ -295,12 +302,15 @@ static int load(int i) {
   story_shared(all_get, all_put);
   story_dropper(all_drop);
   story_namer(known);
-  story_letters(g_term ? letters_on : 0);
+  story_letters(g_term ? letters_with : 0, g_term ? letter_last : 0);
   story_poster(g_term ? letter_auto : 0);
   story_shared_place(g_term);
   story_art(g_stories[i].art);
   g_cur = i;
+  g_nlet = g_known = 0;
+  g_seen[0] = 0;
   was_called(i);
+  letters_ask();
   return 1;
 }
 
@@ -332,36 +342,45 @@ static void play(const char *name, int anew) {
 }
 
 /* ---- letters between players: private XPRS messages ----
- * They are the person's own mail, sealed, the same that Chat shows. The game
- * asks for them only while somebody stands in the post office. */
-typedef struct { char who[24], text[400]; unsigned long long ts; int mine; } letter;
-static letter g_let[12];
-static int g_nlet, g_reading;   /* 1: the old ones are coming, 2: they are shown */
+ * Each is a sealed message between two people, which Chat shows too. A letter of
+ * the game begins with the name of the game ("Dragon: ..."), and only those and
+ * the answers to them are shown here: the rest of the person's mail is theirs to
+ * read in Chat. They are kept in memory while the game is open, never written.
+ * The station is asked for them when a game is opened, when somebody wrote and in
+ * the post office; `core.mail` says that all it has were told. */
+typedef struct { char who[24], id[12], text[400]; unsigned long long ts; int mine; } letter;
+enum { LETTERS = 100, SHOWN = 10 };
+static letter g_let[LETTERS];      /* the oldest first */
 
-static void letter_show(const letter *l) {
-  static char t[620];
-  cli_moment m = cli_moment_of(l->ts);
-  t[0] = 0;
-  cli__cat(t, sizeof t, m.day); cli__cat(t, sizeof t, " "); cli__cat(t, sizeof t, m.time);
-  t[cli__len(t) - 3] = 0;                      /* no seconds */
-  cli__cat(t, sizeof t, "  ");
-  if (l->mine) { cli__cat(t, sizeof t, wtr("cli.letter_to", "You to")); cli__cat(t, sizeof t, " "); }
-  cli__cat(t, sizeof t, story_named(l->who));
-  cli__cat(t, sizeof t, ": ");
-  cli__cat(t, sizeof t, l->text);
-  out(t);
-}
-static void letters_off(void) {
-  if (!g_reading) return;
-  hal_event_unsubscribe("xprs.message", 12);
-  g_reading = g_nlet = 0;
-}
-static void letters_on(void) {
-  if (!g_term) return;
-  letters_off();
+static void letters_ask(void) {
+  if (!g_term || g_reading) return;
   g_reading = 1;
-  out(wtr("cli.letters", "Your letters are being fetched."));
   hal_event_subscribe("xprs.message", 12);
+}
+/* Told: from here on the station announces a message again as everywhere else. */
+static void letters_told(void) {
+  if (!g_reading) return;
+  g_reading = 0;
+  g_known = 1;
+  hal_event_unsubscribe("xprs.message", 12);
+}
+/* Has somebody written since? The story keeps who did under `a.` and the name. */
+static void letters_check(void) {
+  char k[40] = "a.", v[60];
+  if (!g_term || g_cur < 0) return;
+  uint32_t n = hal_identity(k + 2, sizeof k - 3);
+  k[2 + (n < sizeof k - 2 ? n : 0)] = 0;
+  int l = all_get(k, v, sizeof v - 1);
+  v[l > 0 && l < (int)sizeof v ? l : 0] = 0;
+  g_post = story_mailroom();
+  if (g_post) {
+    if (!g_known) out(wtr("cli.letters_wait", "Your letters are still being fetched. Please look here again in a moment."));
+    letters_ask();
+  }
+  if (!v[0] || cli__eq(v, g_seen)) return;
+  g_seen[0] = 0;
+  cli__cat(g_seen, sizeof g_seen, v);
+  letters_ask();
 }
 static const char *after(const char *s, const char *what) {
   for (; *s; s++) {
@@ -372,39 +391,150 @@ static const char *after(const char *s, const char *what) {
   return 0;
 }
 static int find_in(const char *s, const char *what) { return after(s, what) != 0; }
+/* The words behind "Dragon: ", or null when it is not of this game. */
+static const char *of_game(const char *text) {
+  const char *t = story_title();
+  if (!t[0] || !cli__pre(text, t)) return 0;
+  text += cli__len(t);
+  if (*text++ != ':') return 0;
+  while (*text == ' ') text++;
+  return text;
+}
+static int letter_at(const char *id) {
+  for (int i = 0; id[0] && i < g_nlet; i++) if (cli__eq(g_let[i].id, id)) return i;
+  return -1;
+}
+/* Into its place by time: 0 when it is there already. */
+static int letter_keep(const letter *l) {
+  if (letter_at(l->id) >= 0) return 0;
+  /* One said here from a visitor's own device has no id yet when it is kept. */
+  for (int i = 0; i < g_nlet; i++) {
+    letter *o = &g_let[i];
+    unsigned long long d = o->ts > l->ts ? o->ts - l->ts : l->ts - o->ts;
+    if (!o->id[0] && l->mine && o->mine && d < 300 && cli__eq(o->who, l->who) && cli__eq(o->text, l->text)) {
+      cli__cat(o->id, sizeof o->id, l->id);
+      return 0;
+    }
+  }
+  if (g_nlet == LETTERS) {
+    if (l->ts <= g_let[0].ts) return 0;
+    for (int i = 1; i < g_nlet; i++) g_let[i - 1] = g_let[i];
+    g_nlet--;
+  }
+  int at = g_nlet++;
+  for (; at > 0 && g_let[at - 1].ts > l->ts; at--) g_let[at] = g_let[at - 1];
+  g_let[at] = *l;
+  return 1;
+}
+/* 14:05 Benny: Shall we rob the camp tonight? */
+static void letter_line(const letter *l) {
+  static char t[620];
+  cli_moment m = cli_moment_of(l->ts);
+  t[0] = 0;
+  cli__cat(t, sizeof t, m.time);
+  t[5] = 0;                                    /* no seconds */
+  cli__cat(t, sizeof t, " ");
+  unsigned at = cli__len(t);
+  cli__cat(t, sizeof t, l->mine ? wtr("story.you", "You") : story_named(l->who));
+  /* The callsign stands in the list: here the name is enough. */
+  for (unsigned i = at; t[i]; i++) if (t[i] == ' ' && t[i + 1] == '(') { t[i] = 0; break; }
+  cli__cat(t, sizeof t, ": ");
+  cli__cat(t, sizeof t, l->text);
+  out(t);
+}
 static void letter_came(const char *row) {
   static letter l;
-  l.who[0] = 0;
+  static char text[440];
+  char re[12];
+  if (g_cur < 0 || !find_in(row, "\"sealed\":true")) return;
+  cli__str(row, "remove", re, sizeof re);
+  int old = letter_at(re);
+  if (re[0]) {
+    if (old < 0) return;
+    for (int i = old + 1; i < g_nlet; i++) g_let[i - 1] = g_let[i];
+    g_nlet--;
+    return;
+  }
+  cli__str(row, "content", text, sizeof text);
+  const char *words = of_game(text);
+  cli__str(row, "edit", re, sizeof re);
+  if (re[0]) {
+    old = letter_at(re);
+    if (old >= 0) { g_let[old].text[0] = 0; cli__cat(g_let[old].text, sizeof g_let[old].text, words ? words : text); }
+    return;
+  }
+  cli__str(row, "r", re, sizeof re);
+  if (!words && letter_at(re) >= 0) words = text;      /* an answer from Chat */
+  if (!words || !words[0]) return;
+  l.text[0] = 0;
+  cli__cat(l.text, sizeof l.text, words);
   cli__str(row, "from", l.who, sizeof l.who);
-  cli__str(row, "content", l.text, sizeof l.text);
+  cli__str(row, "id", l.id, sizeof l.id);
   l.mine = find_in(row, "\"own\":true");
   l.ts = 0;
   const char *p = after(row, "\"ts\":");
   while (p && *p >= '0' && *p <= '9') l.ts = l.ts * 10 + (unsigned long long)(*p++ - '0');
   if (l.ts > 100000000000ull) l.ts /= 1000;
-  if (!l.who[0] || !l.text[0] || !find_in(row, "\"sealed\":true") ) return;
-  if (g_reading == 2) { letter_show(&l); return; }
-  if (g_nlet == 12) { for (int i = 1; i < 12; i++) g_let[i - 1] = g_let[i]; g_nlet = 11; }
-  g_let[g_nlet++] = l;
+  if (!l.who[0] || !letter_keep(&l) || !g_known || !g_post || l.mine) return;
+  /* It came while they stand in the post office: one line, or, where they are in
+   * the conversation with that player, what it says. */
+  if (cli__eq(story_writing(), l.who)) { letter_line(&l); return; }
+  char t[120] = "";
+  cli__cat(t, sizeof t, wtr("cli.letter_new", "A new letter came from")); cli__cat(t, sizeof t, " ");
+  cli__cat(t, sizeof t, story_named(l.who)); cli__cat(t, sizeof t, ".");
+  out(t);
 }
-static void letters_done(void) {
-  if (g_reading != 1) return;
-  g_reading = 2;
-  if (!g_nlet) out(wtr("cli.letters_none", "You have no letters yet."));
-  for (int i = 0; i < g_nlet; i++) letter_show(&g_let[i]);
+/* What was said last with [who]: when, and the words in [o]. */
+static long long letter_last(const char *who, char *o, unsigned cap) {
+  for (int i = g_nlet - 1; i >= 0; i--) {
+    if (!cli__eq(g_let[i].who, who)) continue;
+    o[0] = 0;
+    if (g_let[i].mine) { cli__cat(o, cap, wtr("story.you", "You")); cli__cat(o, cap, ": "); }
+    cli__cat(o, cap, g_let[i].text);
+    return (long long)g_let[i].ts;
+  }
+  return 0;
 }
+/* The conversation with [who]: its newest letters. */
+static void letters_with(const char *who) {
+  char day[11] = "";
+  int from = g_nlet, n = 0;
+  while (from > 0 && n < SHOWN) if (cli__eq(g_let[--from].who, who)) n++;
+  if (!n) { out(wtr("cli.letters_none", "There are no letters between you yet.")); return; }
+  for (int i = from; i < g_nlet; i++) {
+    const letter *l = &g_let[i];
+    if (!cli__eq(l->who, who)) continue;
+    cli_moment m = cli_moment_of(l->ts);
+    if (!cli__eq(day, m.day)) { day[0] = 0; cli__cat(day, sizeof day, m.day); out(day); }
+    letter_line(l);
+  }
+}
+/* [text] begins with the name of the game: who reads it in Chat knows what it is about. */
 static int letter_post(const char *to, const char *text) {
   static char j[2600];
-  char id[16];
+  static letter l;
+  char id[16] = "";
   j[0] = 0;
   cli__cat(j, sizeof j, "{\"to\":\""); cli__cat(j, sizeof j, to);
   cli__cat(j, sizeof j, "\",\"want\":3,\"text\":\""); cli__esc(j, sizeof j, text);
   cli__cat(j, sizeof j, "\"}");
   int r = hal_xprs_post(j, cli__len(j), id, sizeof id);
-  return r == 1 || r == 4;
+  if (r != 1 && r != 4) return 0;
+  const char *words = of_game(text);
+  l.who[0] = l.id[0] = l.text[0] = 0;
+  cli__cat(l.who, sizeof l.who, to); cli__cat(l.id, sizeof l.id, id);
+  cli__cat(l.text, sizeof l.text, words ? words : text);
+  l.ts = hal_time_epoch();
+  l.mine = 1;
+  letter_keep(&l);
+  return 1;
 }
-static int letter_send(const char *text) {
+static int letter_send(const char *words) {
+  static char text[1200];
   const char *to = story_writing();
+  text[0] = 0;
+  if (!of_game(words)) { cli__cat(text, sizeof text, story_title()); cli__cat(text, sizeof text, ": "); }
+  cli__cat(text, sizeof text, words);
   int ok = letter_post(to, text);
   if (ok) {
     char t[160] = "";
@@ -412,6 +542,7 @@ static int letter_send(const char *text) {
     cli__cat(t, sizeof t, story_named(to)); cli__cat(t, sizeof t, ".");
     out(t);
   } else out(wtr("cli.letter_not", "Your letter was not sent."));
+  cli_pause(1500, 0);
   return ok;
 }
 /* A letter the game writes for the player, who is told of it. In one day three
@@ -450,7 +581,7 @@ static void next(void) {
   const char *bye = goodbye();
   if (story_writing()[0]) {
     cli__cat(label, sizeof label, wtr("cli.letter", "Your private letter to")); cli__cat(label, sizeof label, " ");
-    cli__cat(label, sizeof label, story_named(story_writing())); cli__cat(label, sizeof label, " (Enter alone: no letter): ");
+    cli__cat(label, sizeof label, story_named(story_writing())); cli__cat(label, sizeof label, " (Enter alone: go back): ");
     cli_next_line(label, "say", bye);
     return;
   }
@@ -470,7 +601,6 @@ static int open_game(void) {
 
 static void choose(const char *args) {
   int n = 0;
-  if (args[0] != 'x') letters_off();
   while (*args == ' ') args++;
   if (!open_game()) return;
   if (*args == '0' || *args == 'q') {
@@ -512,7 +642,9 @@ static void run(const char *name, const char *args) {
     if (!open_game()) return;
     if (story_writing()[0]) {
       story_written(args[0] ? letter_send(args) : 0);
-      story_look();
+      if (!story_back()) story_look();
+      keep();
+      letters_check();
       next();
       return;
     }
@@ -520,6 +652,7 @@ static void run(const char *name, const char *args) {
     else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table in the tavern."));
     keep();
   }
+  letters_check();
   next();
 }
 
@@ -615,7 +748,7 @@ int32_t module_handle_event(void) {
     if (!e || e >= sizeof buf) break;
     buf[e] = 0;
     if (cli__eq(topic, "xprs.message")) letter_came(buf);
-    else if (cli__eq(topic, "core.mail")) letters_done();
+    else if (cli__eq(topic, "core.mail")) letters_told();
   }
   uint32_t n = hal_msg_recv(buf, sizeof buf - 1);
   if (n == 0) return 0;

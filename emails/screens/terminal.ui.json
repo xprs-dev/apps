@@ -2,65 +2,73 @@
   {
     "$": "command",
     "name": "mailboxes",
-    "tip": "Your e-mail, by folder. Type ls inbox to see what came in.",
-    "folders": true
+    "folders": true,
+    "pages": true
   },
   {
     "$": "command",
     "name": "read",
-    "tip": "read 13:23:59 shows a message. read alone shows the next one you have not read.",
-    "intro": true
+    "tip": "read alone opens the next message you have not read. read 2 opens number 2, and so does 2 alone.",
+    "bare": "^\\d+$"
+  },
+  {
+    "$": "command",
+    "name": "next",
+    "tip": "opens the next message of the list."
+  },
+  {
+    "$": "command",
+    "name": "previous",
+    "tip": "opens the message before it in the list."
   },
   {
     "$": "command",
     "name": "write",
     "tip": "write name@example.org starts a new message.",
-    "intro": true,
     "says": "\\S"
   },
   {
     "$": "command",
     "name": "reply",
-    "tip": "reply 13:23:59 answers a message. reply alone answers the one you just read.",
-    "intro": true,
+    "tip": "answers the message you are in. In the list: reply 2.",
     "says": "^"
   },
   {
     "$": "command",
     "name": "forward",
-    "tip": "forward 13:23:59 name@example.org passes a message on.",
-    "says": "\\S\\s+\\S"
+    "tip": "forward name@example.org passes on the message you are in. In the list: forward 2 name@example.org.",
+    "says": "\\S"
   },
   {
     "$": "command",
     "name": "send",
-    "tip": "send 13:23:59 sends a message that waits in drafts or in the outbox.",
+    "tip": "sends the message you are in, when it waits in drafts or in the outbox.",
     "says": "\\S"
   },
   {
     "$": "command",
     "name": "attachment",
-    "tip": "attachment 1 shows the first text file of the message you read."
+    "tip": "attachment 1 shows the first text file of the message you are in."
   },
   {
     "$": "command",
     "name": "delete",
-    "tip": "delete 13:23:59 moves a message to the trash. In the trash it is deleted for good."
+    "tip": "moves the message you are in to the trash. In the trash it is deleted for good. In the list: delete 2."
   },
   {
     "$": "command",
     "name": "move",
-    "tip": "move 13:23:59 spam puts a message into a folder."
+    "tip": "move spam puts the message you are in into a folder. In the list: move 2 spam."
   },
   {
     "$": "command",
     "name": "spam",
-    "tip": "spam 13:23:59 marks a message as spam."
+    "tip": "marks the message you are in as spam. In the list: spam 2."
   },
   {
     "$": "command",
     "name": "unread",
-    "tip": "unread 13:23:59 marks a message as not read."
+    "tip": "marks the message you are in as not read. In the list: unread 2."
   },
   {
     "$": "command",

@@ -64,6 +64,7 @@ static int g_saleno, g_yard;     /* g_yard: the chest is written down for all */
 static int g_relic = -1;         /* the relic held */
 static char g_to[24];            /* a line to this player is waited for */
 static story_mail g_mail;
+static story_last g_last_said;
 static story_post g_post;        /* a letter the game writes in the player's name */
 #define HALL 10                  /* names on one board of the hall */
 #define UNREAD 5                 /* letters of the game to somebody who does not come */
@@ -181,6 +182,19 @@ static void say_folded(char *t, int in, int hued) {
     at = to;
     while (at < n && t[at] == ' ') at++;
   }
+}
+/* [t] in [width] columns, with ... where it was cut. */
+static void line_cut(char *t, int width) {
+  int n = 0;
+  char *at = t;
+  for (char *p = t; *p; p++) {
+    if (more_of(*p)) continue;
+    if (n == width - 3) at = p;
+    n++;
+  }
+  if (n <= width || width < 8) return;
+  while (at > t && at[-1] == ' ') at--;
+  s_cpy(at, "...", 4);
 }
 /* A row of a list: what does not fit goes on below it, a little to the right. */
 static void say_row(const char *line, int color) {
@@ -1922,7 +1936,7 @@ int story_load(const char *text) {
       if (s_pre(l, "## ")) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Fight") ? 4 :
                s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "Bag") ? 8 : s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : s_pre(l + 3, "Mailbox") ? 17 : 0;
         if (mode == 1 || mode == 5 || mode >= 8) picks = 1;
         if (mode == 6) {
           const char *a = skip(l + 7);
@@ -1940,7 +1954,7 @@ int story_load(const char *text) {
       if (mode == 6 && c.kind != 'S') return fail(i, "an ask line leads to a scene: ", l);
       if (mode == 4 && c.kind != 'O' && c.kind != 'F') return fail(i, "a fight line leads to an opponent: ", l);
       if (mode == 5 && c.kind != 'O') return fail(i, "an attack line leads to an opponent: ", l);
-      if ((mode == 10 || mode == 15) && c.kind != 'S') return fail(i, "a write line leads to a scene: ", l);
+      if ((mode == 10 || mode == 15 || mode == 17) && c.kind != 'S') return fail(i, "a write line leads to a scene: ", l);
       if (c.kind == 'F') {
         int any = 0;
         for (int k = 0; k < g_nb; k++) {
@@ -2018,6 +2032,19 @@ static void show_choices(void) {
       fmt(t + l, sizeof t - l, c.label);
     }
     if (g_view) { show("choice", t + l); continue; }
+    if (!extra && !next && i >= 0 && g_thing[i] == -4) {
+      /* The player and what was said last: one line, and never a second one. */
+      static char words[200];
+      words[0] = 0;
+      g_last_said(g_roster[g_who[i]].name, words, sizeof words);
+      unsigned name = s_len(t);
+      s_cat(t, ": ", sizeof t); s_cat(t, words, sizeof t);
+      line_cut(t, cols());
+      g_hl = 0;
+      for (const char *p = t; *p; p++) if (!more_of(*p)) hue(p < t + l ? YELLOW : p < t + name ? 0 : GREY);
+      say_hued(t);
+      continue;
+    }
     if (!g_ink) { say_folded(t, (int)l, 0); continue; }
     /* The number, what it is, and a word more about it. */
     int more = 0, quoted = t[l] == '"';
@@ -2115,15 +2142,15 @@ static void scene(int si, int act) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
                s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : s_pre(l + 3, "Mailbox") ? 17 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
         else if (s_pre(l + 3, "Relics")) relics_show();
         else if (s_pre(l + 3, "Hall:")) hall_show(skip(l + 8));
-        else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view) g_mail(); }
-        else if (mode == 5 || mode == 10 || mode == 14) roster_load();
+        else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view && g_tc.name[0]) g_mail(g_tc.name); }
+        else if (mode == 5 || mode == 10 || mode == 14 || mode == 17) roster_load();
         continue;
       }
       if (l[0] != '-') continue;
@@ -2184,6 +2211,23 @@ static void scene(int si, int act) {
           g_ch[g_nch++] = l;
         }
         thing_is(it, itat);
+      } else if (mode == 17 && g_last_said && !g_view && parse_choice(l, &c)) {
+        /* One choice, on one line, for each player there are letters with: the newest first. */
+        static char words[200];
+        long long at[ROSTER_MAX];
+        int any = 0;
+        for (int k = 0; k < g_nroster; k++) at[k] = s_eq(g_roster[k].name, g_name) ? 0 : g_last_said(g_roster[k].name, words, sizeof words);
+        while (g_nch < 24) {
+          int best = -1;
+          for (int k = 0; k < g_nroster; k++) if (at[k] > 0 && (best < 0 || at[k] > at[best])) best = k;
+          if (best < 0) break;
+          at[best] = 0;
+          any = 1;
+          g_thing[g_nch] = -4;
+          g_who[g_nch] = best;
+          g_ch[g_nch++] = l;
+        }
+        if (!any) say(story_tr("story.noletters", "You have no letters from players yet."));
       } else if (mode == 15 && g_mail && !g_view && parse_choice(l, &c)) {
         /* One choice for the player who wrote last. */
         int k = answer_who();
@@ -2599,7 +2643,13 @@ int story_write(const char *text) {
 
 static int choose_plain(const choice *cp);
 
-void story_letters(story_mail show) { g_mail = show; }
+void story_letters(story_mail show, story_last last) { g_mail = show; g_last_said = last; }
+int story_mailroom(void) {
+  if (g_over || g_fight >= 0 || g_scene < 0) return 0;
+  for (int i = g_bl[g_scene].a; i < g_bl[g_scene].b; i++)
+    if (s_pre(g_ln[i], "## Mailbox") || s_pre(g_ln[i], "## Letters")) return 1;
+  return 0;
+}
 const char *story_writing(void) { return g_fight < 0 && !g_over ? g_to : ""; }
 const char *story_named(const char *name) { return named(name); }
 void story_poster(story_post post) { g_post = post; }
@@ -2710,7 +2760,9 @@ static int choose_at(int n) {
     if (c.kind == 'S') {
       /* A choice of `## Write:`: the line to them is waited for in that scene. */
       if (c.doo[0]) exec(c.doo);
-      if (g_thing[n - 1] == -3) shared_write("a.", g_name, "");
+      /* Their letters are on the screen now: the town no longer asks for an answer. */
+      int last = g_thing[n - 1] == -2 ? -1 : answer_who();
+      if (last >= 0 && s_eq(g_roster[last].name, g_tc.name)) shared_write("a.", g_name, "");
       if (g_thing[n - 1] != -2) s_cpy(g_to, g_tc.name, sizeof g_to);
       scene(b_find('S', c.id), 1);
       return 1;

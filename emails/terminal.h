@@ -1,6 +1,7 @@
 /* The Emails wapp in a terminal (apps/wapps.md 6.1): included by main.c, whose
- * mail, folders and sending it uses. The folders are the wapp's own; a mail is
- * named by when it came; a mail is written line by line and goes only after a
+ * mail, folders and sending it uses. The wapp's own folder is the inbox, with the
+ * other folders above it; a mail is a folder too, gone into by the number in the
+ * list that was shown last, or by words of its title; a mail is written line by line and goes only after a
  * yes. What is read here is shown as it was written: Markdown stays Markdown,
  * and whoever gets a mail written here sees it formatted. */
 
@@ -148,25 +149,61 @@ static void print_pair(const char *label, const char *value)
     sb_free(&b);
 }
 
-/* When a mail came, as it is named: the time today, the day before it else. */
-static void moment_name(sb_t *b, long long ts)
+/* When a mail came, in six columns: 14:05 today, 27 Dec, and 2025 in another year. */
+static void when_short(char *o, size_t cap, long long ts)
 {
+    static const char MONTHS[] = "JanFebMarAprMayJunJulAugSepOctNovDec";
     cli_moment m = cli_moment_of((unsigned long long)ts);
     cli_moment now = cli_moment_of((unsigned long long)hal_time_epoch());
-    if (!eq(m.day, now.day)) { sb_puts(b, m.day); sb_putc(b, ' '); }
-    sb_puts(b, m.time);
+    int mon = (m.day[5] - '0') * 10 + m.day[6] - '0';
+    o[0] = 0;
+    if (cap < 8) return;
+    if (eq(m.day, now.day)) { memcpy(o, m.time, 5); o[5] = 0; }
+    else if (strncmp(m.day, now.day, 4) != 0 || mon < 1 || mon > 12) { memcpy(o, m.day, 4); o[4] = 0; }
+    else {
+        o[0] = m.day[8] == '0' ? ' ' : m.day[8];
+        o[1] = m.day[9];
+        o[2] = ' ';
+        memcpy(o + 3, MONTHS + (mon - 1) * 3, 3);
+        o[6] = 0;
+    }
 }
 
-/* "Ann Example: Lunch at nine?" */
-static void mail_line(sb_t *b, const char *o, const char *e)
+static int g_cols = 80, g_colors;  /* the terminal, as the last command said it */
+
+/* [text] in [width] columns of a line, cut or filled, in the colour [ink]. */
+static void cell(sb_t *b, sb_t *inks, const char *text, int width, int right, const char *ink)
+{
+    int n = 0, more = 0, i = 0;
+    for (const char *p = text; *p; p++) if (((unsigned char)*p & 0xC0) != 0x80) n++;
+    if (n > width) { more = width > 12; n = width; }
+    for (int k = n; right && k < width; k++) { sb_putc(b, ' '); sb_puts(inks, "00"); }
+    int keep = more ? n - 3 : n;
+    for (const char *p = text; *p; p++) {
+        int begins = ((unsigned char)*p & 0xC0) != 0x80;
+        if (begins && i == keep) break;
+        if (begins) { i++; sb_puts(inks, ink); }
+        sb_putc(b, (unsigned char)*p < 32 ? ' ' : *p);
+    }
+    for (int k = 0; more && k < 3; k++) { sb_putc(b, '.'); sb_puts(inks, ink); }
+    for (int k = n; !right && k < width; k++) { sb_putc(b, ' '); sb_puts(inks, "00"); }
+}
+static void print_cells(sb_t *b, sb_t *inks)
+{
+    while (b->n && b->p[b->n - 1] == ' ') { b->p[--b->n] = 0; inks->n -= 2; inks->p[inks->n] = 0; }
+    if (g_colors) cli_print_ink(sb_str(b), sb_str(inks));
+    else cli_print(sb_str(b));
+    sb_free(b);
+    sb_free(inks);
+}
+
+/* The title of a mail, or its first words, and whether it did not go. */
+static void title_of(sb_t *b, const char *o, const char *e)
 {
     sb_t t = {0}, why = {0}, f = {0};
-    int ours = is_ours(o, e);
-    get_s(o, e, "name", &t);
-    if (ours || !t.n) get_s(o, e, "peer", &t);
-    if (ours) sb_puts(b, "to ");
-    sb_puts(b, t.n ? sb_str(&t) : "nobody yet");
-    sb_puts(b, ": ");
+    get_s(o, e, "why", &why);
+    get_s(o, e, "folder", &f);
+    if (why.n && eq(sb_str(&f), "outbox")) sb_puts(b, "(not sent) ");
     get_s(o, e, "subject", &t);
     if (t.n) {
         sb_puts(b, sb_str(&t));
@@ -174,18 +211,52 @@ static void mail_line(sb_t *b, const char *o, const char *e)
         sb_t w = {0};
         get_s(o, e, "body", &t);
         first_words(&w, sb_str(&t), 60);
-        sb_puts(b, w.n ? sb_str(&w) : "(no subject)");
+        sb_puts(b, w.n ? sb_str(&w) : "(no title)");
         sb_free(&w);
     }
-    get_s(o, e, "why", &why);
-    get_s(o, e, "folder", &f);
-    if (why.n && eq(sb_str(&f), "outbox")) {
-        sb_puts(b, " (not sent: ");
-        sb_puts(b, sb_str(&why));
-        sb_putc(b, ')');
-    }
+    sb_free(&t);
     sb_free(&why);
     sb_free(&f);
+}
+/* Who it came from, or whom it goes to. */
+static void other_of(sb_t *b, const char *o, const char *e)
+{
+    sb_t t = {0};
+    int ours = is_ours(o, e);
+    get_s(o, e, "name", &t);
+    if (ours || !t.n) get_s(o, e, "peer", &t);
+    if (ours) sb_puts(b, "to ");
+    sb_puts(b, t.n ? sb_str(&t) : "nobody yet");
+    sb_free(&t);
+}
+
+/* One mail on one line:  * 2  Meeting on Friday     Tom Berg     27 Dec */
+static void mail_row(int number, const char *o, const char *e)
+{
+    sb_t b = {0}, inks = {0}, t = {0};
+    char no[12], when[8];
+    int fresh = get_n(o, e, "unread") != 0;
+    int room = g_cols - 1 - 6 - 8, who = room / 3;
+    if (who < 8) who = 8;
+    if (who > 26) who = 26;
+    int title = room - who - 2;
+    if (title < 8) title = 8;
+    put_num(&t, number);
+    cpy(no, sb_str(&t), sizeof no);
+    cell(&b, &inks, fresh ? "*" : " ", 1, 0, "0a");
+    cell(&b, &inks, no, 3, 1, "0b");
+    cell(&b, &inks, "", 2, 0, "00");
+    sb_clear(&t);
+    title_of(&t, o, e);
+    cell(&b, &inks, sb_str(&t), title, 0, fresh ? "0f" : "00");
+    cell(&b, &inks, "", 2, 0, "00");
+    sb_clear(&t);
+    other_of(&t, o, e);
+    cell(&b, &inks, sb_str(&t), who, 0, "f8");
+    cell(&b, &inks, "", 2, 0, "00");
+    when_short(when, sizeof when, get_n(o, e, "ts"));
+    cell(&b, &inks, when, 6, 1, "0e");
+    print_cells(&b, &inks);
     sb_free(&t);
 }
 
@@ -217,164 +288,303 @@ static void folder_called(const char *name, char *out, size_t cap)
     sb_free(&t);
 }
 
-static void ls_folder(const char *id, const char *name, const sb_t *all, const sb_t *unread)
+/* ── the list that was shown ───────────────────────────────────────────
+ *
+ * A number means the mail it stood before on the screen, also when others came
+ * since: only a list that is shown again counts anew. 1 is the newest. */
+
+enum { LIST_MAX = 100, LIST_SHOWN = 20 };
+typedef struct { char dir[44]; char ids[LIST_MAX][24]; int n; } list_t;
+static list_t g_list, g_aside;
+static char g_open[24];           /* the mail they are in, as in a folder */
+
+static void one_param(sb_t *p, const char *v)
 {
-    sb_t b = {0};
-    long long n = unread_in(all, id), u = unread_in(unread, id);
-    if (u) { put_num(&b, u); sb_puts(&b, " unread, "); }
-    put_num(&b, n);
-    sb_puts(&b, n == 1 ? " message" : " messages");
-    cli_ls_row(name, 1, "folder", "", sb_str(&b), u > 0);
-    sb_free(&b);
+    sb_clear(p);
+    sb_putc(p, '[');
+    sb_jsonz(p, v);
+    sb_putc(p, ']');
+}
+static void list_take(list_t *l, const sb_t *rows)
+{
+    sb_t t = {0};
+    const char *it = sb_str(rows), *e = it + rows->n, *o;
+    l->n = 0;
+    while (l->n < LIST_MAX && (o = next_obj(&it, e)) != 0)
+        if (get_s(o, e, "id", &t) && t.n) cpy(l->ids[l->n++], sb_str(&t), sizeof l->ids[0]);
+    sb_free(&t);
+}
+static void folder_rows(const char *dir, sb_t *rows)
+{
+    sb_t p = {0};
+    one_param(&p, dir);
+    db_query("SELECT " MAIL_COLUMNS " FROM mail WHERE folder = ? ORDER BY ts DESC, id LIMIT 100", &p, rows);
+    sb_free(&p);
+}
+/* The list of [dir]: the one on the screen, or what one would show now. */
+static list_t *list_of(const char *dir)
+{
+    if (g_list.n && eq(g_list.dir, dir)) return &g_list;
+    sb_t rows = {0};
+    folder_rows(dir, &rows);
+    list_take(&g_aside, &rows);
+    cpy(g_aside.dir, dir, sizeof g_aside.dir);
+    sb_free(&rows);
+    return &g_aside;
+}
+static int number_in(const list_t *l, const char *id)
+{
+    for (int i = 0; i < l->n; i++) if (eq(l->ids[i], id)) return i + 1;
+    return 0;
 }
 
-static void ls_root(void)
+static char lower(char ch) { return ch >= 'A' && ch <= 'Z' ? (char)(ch + 32) : ch; }
+static int has_words(const char *s, const char *words)
+{
+    if (!*words) return 0;
+    for (; *s; s++) {
+        size_t k = 0;
+        while (words[k] && lower(s[k]) == lower(words[k])) k++;
+        if (!words[k]) return 1;
+    }
+    return 0;
+}
+static int is_number(const char *s)
+{
+    if (!*s) return 0;
+    for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+    return 1;
+}
+/* The number in [l] of what a person calls [name]: that number, or words of the
+ * title or of the sender, the newest that fits. 0 when none does. */
+static int number_of(const list_t *l, const char *name)
+{
+    if (is_number(name)) { int n = atoi(name); return n >= 1 && n <= l->n ? n : 0; }
+    sb_t t = {0};
+    int found = 0;
+    static const char *const COLS[] = {"subject", "name", "peer"};
+    for (int col = 0; col < 3 && !found; col++)
+        for (int i = 0; i < l->n && !found; i++) {
+            column(l->ids[i], COLS[col], &t);
+            if (has_words(sb_str(&t), name)) found = i + 1;
+        }
+    sb_free(&t);
+    return found;
+}
+
+/* [path] in the wapp's folder: the folder it is in, and in [item] what is behind
+ * it, "" for the folder itself. The wapp's own folder is the inbox. */
+static void path_of(const char *path, char *dir, size_t cap, const char **item)
+{
+    char first[64], f[44];
+    size_t k = strcspn(path, "/");
+    *item = path;
+    cpy(dir, "inbox", cap);
+    if (!k || k >= sizeof first) return;
+    memcpy(first, path, k);
+    first[k] = 0;
+    folder_called(first, f, sizeof f);
+    if (!f[0]) return;
+    cpy(dir, f, cap);
+    *item = path + k + (path[k] == '/');
+}
+/* The way there: nothing for the inbox, the name of any other folder. */
+static const char *way_to(const char *dir)
+{
+    return eq(dir, "inbox") ? "" : strncmp(dir, "f:", 2) == 0 ? dir + 2 : dir;
+}
+/* The person is taken to the mail [number] of the list, or (0) to the list. */
+static void take_to(int number)
+{
+    sb_t m = {0}, w = {0};
+    sb_puts(&w, way_to(g_list.dir));
+    if (number) { if (w.n) sb_putc(&w, '/'); put_num(&w, number); }
+    sb_puts(&m, "{\"type\":\"cli.cd\",\"path\":");
+    sb_jsonz(&m, sb_str(&w));
+    sb_putc(&m, '}');
+    hal_msg_send(sb_str(&m), (uint32_t)m.n);
+    sb_free(&m);
+    sb_free(&w);
+}
+
+/* ── the folders above the inbox ───────────────────────────────────── */
+
+typedef void (*each_folder)(const char *name, long long all, long long unread);
+static void folders_do(each_folder each)
 {
     sb_t all = {0}, unread = {0}, own = {0}, t = {0}, id = {0};
     db_query("SELECT folder, COUNT(*) AS n FROM mail GROUP BY folder", 0, &all);
     db_query("SELECT folder, COUNT(*) AS n FROM mail WHERE unread = 1 GROUP BY folder", 0, &unread);
     db_query("SELECT name FROM folders ORDER BY name LIMIT 50", 0, &own);
-    cli_ls_begin();
     for (unsigned i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++)
-        ls_folder(FIXED[i], FIXED[i], &all, &unread);
+        if (!eq(FIXED[i], "inbox")) each(FIXED[i], unread_in(&all, FIXED[i]), unread_in(&unread, FIXED[i]));
     const char *it = sb_str(&own), *e = it + own.n, *o;
     while ((o = next_obj(&it, e)) != 0) {
         get_s(o, e, "name", &t);
         sb_clear(&id);
         sb_puts(&id, "f:");
         sb_puts(&id, sb_str(&t));
-        ls_folder(sb_str(&id), sb_str(&t), &all, &unread);
+        each(sb_str(&t), unread_in(&all, sb_str(&id)), unread_in(&unread, sb_str(&id)));
     }
-    cli_ls_end();
     sb_free(&all);
     sb_free(&unread);
     sb_free(&own);
     sb_free(&t);
     sb_free(&id);
 }
-
-/* The mails in [rows], oldest first; [with_folder]: named with their folder. */
-static int ls_mails(const sb_t *rows, int with_folder)
+static void count_text(sb_t *b, long long n, long long u)
 {
-    sb_t nm = {0}, info = {0}, f = {0};
-    const char *it = sb_str(rows), *e = it + rows->n, *o;
-    int n = 0;
-    cli_ls_begin();
-    while ((o = next_obj(&it, e)) != 0) {
-        int fresh = get_n(o, e, "unread") != 0;
-        sb_clear(&nm);
-        sb_clear(&info);
-        if (with_folder) {
-            get_s(o, e, "folder", &f);
-            sb_puts(&nm, strncmp(sb_str(&f), "f:", 2) == 0 ? sb_str(&f) + 2 : sb_str(&f));
-            sb_putc(&nm, '/');
-        }
-        moment_name(&nm, get_n(o, e, "ts"));
-        mail_line(&info, o, e);
-        cli_ls_row(sb_str(&nm), 0, fresh ? "new" : "read", "", sb_str(&info), fresh);
-        n++;
-    }
-    cli_ls_end();
-    sb_free(&nm);
-    sb_free(&info);
-    sb_free(&f);
-    return n;
+    put_num(b, n);
+    sb_puts(b, n == 1 ? " message" : " messages");
+    if (u) { sb_puts(b, ", "); put_num(b, u); sb_puts(b, " unread"); }
+}
+static void folder_as_row(const char *name, long long n, long long u)
+{
+    sb_t b = {0};
+    count_text(&b, n, u);
+    cli_ls_row(name, 1, "folder", "", sb_str(&b), 0);
+    sb_free(&b);
+}
+static void folder_drawn(const char *name, long long n, long long u)
+{
+    sb_t b = {0}, inks = {0}, t = {0};
+    sb_puts(&t, name);
+    sb_putc(&t, '/');
+    cell(&b, &inks, "", 6, 0, "00");
+    cell(&b, &inks, sb_str(&t), 14, 0, "0c");
+    sb_clear(&t);
+    count_text(&t, n, u);
+    cell(&b, &inks, "", 2, 0, "00");
+    cell(&b, &inks, sb_str(&t), g_cols > 40 ? g_cols - 23 : 17, 0, "f8");
+    print_cells(&b, &inks);
+    sb_free(&t);
 }
 
+/* What `cd`, Tab and `ls` of another folder ask: which names are there. */
 static void do_ls(const char *path)
 {
-    if (!path[0]) { ls_root(); return; }
-    char folder[40];
-    folder_called(path, folder, sizeof folder);
-    if (!folder[0]) { cli_ls_none(); return; }
-    if (eq(folder, "inbox")) check_mail();
-    sb_t p = {0}, rows = {0};
-    sb_putc(&p, '[');
-    sb_jsonz(&p, folder);
-    sb_putc(&p, ']');
+    char dir[44];
+    const char *item;
+    path_of(path, dir, sizeof dir, &item);
+    const list_t *l = list_of(dir);
+    if (item[0]) {
+        if (!number_of(l, item)) { cli_ls_none(); return; }
+        cli_ls_begin();
+        cli_ls_end();
+        return;
+    }
+    cli_ls_begin();
+    if (!path[0]) folders_do(folder_as_row);
+    sb_t rows = {0}, info = {0}, nm = {0};
+    folder_rows(dir, &rows);
     /* The newest last, where the eye is. */
-    db_query("SELECT * FROM (SELECT " MAIL_COLUMNS " FROM mail WHERE folder = ?"
-             " ORDER BY ts DESC LIMIT 100) ORDER BY ts", &p, &rows);
-    ls_mails(&rows, 0);
-    sb_free(&p);
+    const char *at[LIST_MAX];
+    int n = 0;
+    const char *it = sb_str(&rows), *e = it + rows.n, *o;
+    while (n < LIST_MAX && (o = next_obj(&it, e)) != 0) at[n++] = o;
+    while (n-- > 0) {
+        char when[8];
+        get_s(at[n], e, "id", &info);
+        int number = number_in(l, sb_str(&info));
+        if (!number) continue;
+        sb_clear(&nm);
+        put_num(&nm, number);
+        sb_clear(&info);
+        title_of(&info, at[n], e);
+        sb_puts(&info, "  ");
+        other_of(&info, at[n], e);
+        sb_puts(&info, "  ");
+        when_short(when, sizeof when, get_n(at[n], e, "ts"));
+        sb_puts(&info, when);
+        int fresh = get_n(at[n], e, "unread") != 0;
+        cli_ls_row(sb_str(&nm), 1, fresh ? "new" : "read", "", sb_str(&info), fresh);
+    }
+    cli_ls_end();
+    sb_free(&rows);
+    sb_free(&info);
+    sb_free(&nm);
+}
+
+/* The mails in [rows] (the newest first) become the list, the newest at the bottom. */
+static void show_rows(const sb_t *rows, int most)
+{
+    const char *at[LIST_MAX];
+    int n = 0;
+    const char *it = sb_str(rows), *e = it + rows->n, *o;
+    list_take(&g_list, rows);
+    while (n < g_list.n && (o = next_obj(&it, e)) != 0) at[n++] = o;
+    if (n > most) {
+        sb_t b = {0};
+        put_num(&b, n - most);
+        sb_puts(&b, n - most == 1 ? " older message. Type ls -" : " older messages. Type ls -");
+        put_num(&b, n);
+        sb_puts(&b, " to see all.");
+        cli_print(sb_str(&b));
+        sb_free(&b);
+    }
+    for (int i = n < most ? n : most; i-- > 0;) mail_row(i + 1, at[i], e);
+}
+
+static void do_read(const char *id);
+static int g_most;                /* `ls -50` */
+
+/* They went to [path], or typed ls there. */
+static void do_open(const char *path)
+{
+    char dir[44];
+    const char *item;
+    path_of(path, dir, sizeof dir, &item);
+    if (item[0]) {
+        list_t *l = list_of(dir);
+        int n = number_of(l, item);
+        if (!n) { cli_print("This message is not here any more."); return; }
+        if (l != &g_list) g_list = *l;
+        cpy(g_open, g_list.ids[n - 1], sizeof g_open);
+        do_read(g_open);
+        return;
+    }
+    g_open[0] = 0;
+    if (eq(dir, "inbox")) {
+        check_mail();
+        folders_do(folder_drawn);
+        cli_print("");
+    }
+    sb_t rows = {0};
+    folder_rows(dir, &rows);
+    cpy(g_list.dir, dir, sizeof g_list.dir);
+    show_rows(&rows, g_most > 0 ? g_most : LIST_SHOWN);
+    cli_print(!g_list.n ? "There are no messages here." : "Type cd and a number to open a message.");
     sb_free(&rows);
 }
 
 /* ── which mail ────────────────────────────────────────────────────── */
 
-/* The mail [args] begins with ("13:23:59", "2026-12-21 13:23:59", with an
- * address after it when two came in that second): its id, and what follows in
- * [rest]. 0 when there is none, and it was said. */
+/* The mail [args] begins with, by its number in the list, and what follows in
+ * [rest]; without a number the one they are in. 0 when there is none, and it was
+ * said. */
 static int which(const char *args, char *id, size_t cap, const char **rest)
 {
-    char day[11], time[9];
+    char no[12];
+    size_t k = strcspn(args, " ");
     id[0] = 0;
-    if (!cli_when(args, day, time, rest)) {
-        cli_print("Which message? Type its time like 13:23:59, or with the date like 2026-12-21 13:23:59. ls inbox shows them.");
-        return 0;
-    }
-    if (!day[0]) cpy(day, cli_moment_of((unsigned long long)hal_time_epoch()).day, sizeof day);
-    long long from = (long long)cli_day_start(day);
-    if (!from) { cli_print("That is not a date."); return 0; }
-    from += ((time[0] - '0') * 10 + time[1] - '0') * 3600 + ((time[3] - '0') * 10 + time[4] - '0') * 60;
-    if (time[5]) from += (time[6] - '0') * 10 + time[7] - '0';
-    sb_t p = {0}, rows = {0}, t = {0}, who = {0};
-    sb_putc(&p, '[');
-    put_num(&p, from);
-    sb_putc(&p, ',');
-    put_num(&p, from + (time[5] ? 1 : 60));
-    sb_putc(&p, ']');
-    db_query("SELECT " MAIL_COLUMNS " FROM mail WHERE ts >= ? AND ts < ? AND folder <> 'x'"
-             " ORDER BY ts LIMIT 20", &p, &rows);
-    /* An address after the time picks among them. */
-    size_t k = strcspn(*rest, " ");
-    if (memchr(*rest, '@', k)) sb_putn(&who, *rest, k);
-    int n = 0, picked = 0;
-    const char *it = sb_str(&rows), *e = it + rows.n, *o;
-    while ((o = next_obj(&it, e)) != 0) {
-        n++;
-        get_s(o, e, "peer", &t);
-        int fits = who.n && eq(sb_str(&t), sb_str(&who));
-        if (!id[0] || (fits && !picked)) {
-            get_s(o, e, "id", &t);
-            cpy(id, sb_str(&t), cap);
-            picked = fits;
+    *rest = args;
+    if (k && k < sizeof no) {
+        memcpy(no, args, k);
+        no[k] = 0;
+        if (is_number(no)) {
+            int n = number_of(&g_list, no);
+            if (!n) { cli_print("There is no message with this number. Type ls to see the list."); return 0; }
+            cpy(id, g_list.ids[n - 1], cap);
+            *rest = args + k;
+            while (**rest == ' ') (*rest)++;
+            return 1;
         }
     }
-    if (n > 1 && picked) {
-        *rest += k;
-        while (**rest == ' ') (*rest)++;
-    } else if (n > 1) {
-        cli_print("More than one message came at this time. Type the address after it, as in this list:");
-        it = sb_str(&rows);
-        while ((o = next_obj(&it, e)) != 0) {
-            sb_t l = {0};
-            moment_name(&l, get_n(o, e, "ts"));
-            sb_putc(&l, ' ');
-            get_s(o, e, "peer", &t);
-            sb_puts(&l, sb_str(&t));
-            sb_puts(&l, "  ");
-            get_s(o, e, "subject", &t);
-            sb_puts(&l, sb_str(&t));
-            print_text(sb_str(&l));
-            sb_free(&l);
-        }
-        id[0] = 0;
-    } else if (!n) {
-        cli_print("There is no message with that time. ls inbox shows them.");
-    }
-    sb_free(&p);
-    sb_free(&rows);
-    sb_free(&t);
-    sb_free(&who);
-    return id[0] != 0;
-}
-
-/* The mail a command without a time means: the one read last. */
-static int which_or_last(const char *args, char *id, size_t cap, const char **rest)
-{
-    if (!args[0] && g_sel[0]) { cpy(id, g_sel, cap); *rest = args; return 1; }
-    return which(args, id, cap, rest);
+    if (g_open[0]) { cpy(id, g_open, cap); return 1; }
+    int n = args[0] ? number_of(&g_list, args) : 0;
+    if (n) { cpy(id, g_list.ids[n - 1], cap); *rest = ""; return 1; }
+    cli_print("Which message? Type its number in the list, or open it first with cd and the number.");
+    return 0;
 }
 
 /* ── reading ───────────────────────────────────────────────────────── */
@@ -406,35 +616,45 @@ static void print_attachments(const sb_t *atts)
 static void print_mail(const char *id)
 {
     sb_t p = {0}, rows = {0}, t = {0}, b = {0};
-    sb_putc(&p, '[');
-    sb_jsonz(&p, id);
-    sb_putc(&p, ']');
+    one_param(&p, id);
     db_query("SELECT * FROM mail WHERE id = ?", &p, &rows);
     const char *it = sb_str(&rows), *e = it + rows.n, *o = next_obj(&it, e);
     if (o) {
         int ours = is_ours(o, e);
+        char when[8];
         cli_print("");
+        get_s(o, e, "subject", &t);
+        print_text(t.n ? sb_str(&t) : "(no title)");
+        sb_puts(&b, ours ? "To " : "From ");
         get_s(o, e, "name", &t);
-        if (!ours && t.n) { sb_puts(&b, sb_str(&t)); sb_putc(&b, ' '); }
+        int named = !ours && t.n;
+        if (named) { sb_puts(&b, sb_str(&t)); sb_puts(&b, " <"); }
         get_s(o, e, "peer", &t);
         sb_puts(&b, sb_str(&t));
-        print_pair(ours ? "To:      " : "From:    ", sb_str(&b));
-        get_s(o, e, "rcpt", &t);
-        if (!ours) print_pair("To:      ", sb_str(&t));
-        cli_moment m = cli_moment_of((unsigned long long)get_n(o, e, "ts"));
-        sb_clear(&b);
-        sb_puts(&b, m.day);
+        if (named) sb_putc(&b, '>');
+        long long ts = get_n(o, e, "ts");
+        cli_moment m = cli_moment_of((unsigned long long)ts);
+        sb_puts(&b, ", ");
+        when_short(when, sizeof when, ts);
+        if (strlen(when) == 4) sb_puts(&b, m.day);    /* another year: the whole day */
+        else if (when[2] == ':') sb_puts(&b, "today");
+        else sb_puts(&b, when[0] == ' ' ? when + 1 : when);
         sb_putc(&b, ' ');
-        sb_puts(&b, m.time);
-        print_pair("Date:    ", sb_str(&b));
-        get_s(o, e, "subject", &t);
-        print_pair("Subject: ", t.n ? sb_str(&t) : "(no subject)");
+        sb_putn(&b, m.time, 5);
+        print_text(sb_str(&b));
         cli_print("");
         get_s(o, e, "body", &t);
         print_text(t.n ? sb_str(&t) : "(no text)");
         cli_print("");
         get_s(o, e, "atts", &t);
         print_attachments(&t);
+        get_s(o, e, "why", &t);
+        print_pair("Not sent: ", sb_str(&t));
+        get_s(o, e, "folder", &t);
+        cli_print(eq(sb_str(&t), "drafts") || eq(sb_str(&t), "outbox")
+            ? "Type send to send it, delete to remove it, or cd .. to go back."
+            : ours ? "Type forward to pass it on, next for the next one, or cd .. to go back."
+                   : "Type reply to answer, next for the next one, or cd .. to go back.");
     }
     sb_free(&p);
     sb_free(&rows);
@@ -442,8 +662,22 @@ static void print_mail(const char *id)
     sb_free(&b);
 }
 
+/* What the prompt calls the place: the title, not the number. */
+static void say_place(const char *id)
+{
+    sb_t t = {0}, m = {0};
+    column(id, "subject", &t);
+    sb_puts(&m, "{\"type\":\"cli.at\",\"text\":");
+    sb_jsonz(&m, t.n ? sb_str(&t) : "(no title)");
+    sb_putc(&m, '}');
+    hal_msg_send(sb_str(&m), (uint32_t)m.n);
+    sb_free(&t);
+    sb_free(&m);
+}
+
 static void do_read(const char *id)
 {
+    say_place(id);
     cpy(g_sel, id, sizeof g_sel);
     set_one("UPDATE mail SET unread = 0 WHERE id = ?", id);
     marks_save();
@@ -505,9 +739,9 @@ static void terminal_event(void)
 
 static void do_attachment(const char *args)
 {
-    if (!g_sel[0]) { cli_print("Please read a message first."); return; }
+    if (!g_open[0]) { cli_print("Please open a message first, with cd and its number."); return; }
     sb_t atts = {0}, af = {0};
-    column(g_sel, "atts", &atts);
+    column(g_open, "atts", &atts);
     int want = args[0] ? atoi(args) : 1, i = 0;
     const char *ai = sb_str(&atts), *ae = ai + atts.n, *a = 0;
     while (i < want && (a = next_obj(&ai, ae)) != 0) i++;
@@ -621,13 +855,13 @@ static void go_on(const char *args)
     }
     if (!eq(args, "y")) {
         settle();
-        cli_print("Not sent. It is kept in drafts. ls drafts shows it, and send with its time sends it.");
+        cli_print("Not sent. It is kept in drafts. To send it later type cd /emails/drafts, open it and type send.");
         return;
     }
     g_step = W_NONE;
     int r = post_mail(g_to, g_subject, sb_str(&g_body), 1);
     if (r > 0) cli_print("Sending. You are told here when it is out.");
-    else if (r < 0) cli_print("Not sent. It is kept in the outbox. ls outbox shows it, and send with its time tries again.");
+    else if (r < 0) cli_print("Not sent. It is kept in the outbox. To try again type cd /emails/outbox, open it and type send.");
     sb_clear(&g_body);
     g_outbox_id[0] = 0;
     g_parent[0] = 0;
@@ -691,9 +925,9 @@ static void do_forward(const char *id, const char *rest)
     sb_t subj = {0}, fw = {0}, whole = {0}, atts = {0};
     column(id, "whole", &whole);
     if (!address_of(rest, to, sizeof to)) {
-        cli_print("To whom? Example: forward 13:23:59 name@example.org");
+        cli_print("To whom? Example: forward name@example.org");
     } else if (!atoi(sb_str(&whole))) {
-        cli_print("Please read the message first. Then it is here to be passed on.");
+        cli_print("Please open the message first. Then it is here to be passed on.");
     } else {
         cpy(g_sel, id, sizeof g_sel);
         column(id, "subject", &subj);
@@ -744,6 +978,14 @@ static void do_send(const char *id)
 
 /* ── the rest ──────────────────────────────────────────────────────── */
 
+/* The mail [id] is not here any more: whoever was in it is back in the list. */
+static void left_it(const char *id)
+{
+    if (!eq(g_open, id)) return;
+    g_open[0] = 0;
+    take_to(0);
+}
+
 static void put_in(const char *id, const char *folder)
 {
     sb_t b = {0};
@@ -754,6 +996,7 @@ static void put_in(const char *id, const char *folder)
     sb_putc(&b, '.');
     cli_print(sb_str(&b));
     sb_free(&b);
+    left_it(id);
 }
 
 static void do_delete(const char *id)
@@ -770,6 +1013,7 @@ static void do_delete(const char *id)
         else set_one("DELETE FROM mail WHERE id = ?", id);
         marks_save();
         cli_print("Deleted.");
+        left_it(id);
     }
     if (eq(g_sel, id)) g_sel[0] = 0;
     sb_free(&f);
@@ -789,11 +1033,14 @@ static void do_find(const char *text)
         sb_jsonz(&p, sb_str(&like));
     }
     sb_putc(&p, ']');
-    db_query("SELECT * FROM (SELECT " MAIL_COLUMNS " FROM mail WHERE folder <> 'x' AND"
+    db_query("SELECT " MAIL_COLUMNS " FROM mail WHERE folder <> 'x' AND"
              " (peer LIKE ? OR name LIKE ? OR subject LIKE ? OR body LIKE ?)"
-             " ORDER BY ts DESC LIMIT 50) ORDER BY ts", &p, &rows);
-    if (rows.n > 2) ls_mails(&rows, 1);
-    else cli_print("No message matches. The text of a message is searched once it was read.");
+             " ORDER BY ts DESC, id LIMIT 50", &p, &rows);
+    if (rows.n > 2) {
+        if (!g_list.dir[0]) cpy(g_list.dir, "inbox", sizeof g_list.dir);
+        show_rows(&rows, 50);
+        cli_print("Type cd and a number to open a message.");
+    } else cli_print("No message matches. The text of a message is searched once it was read.");
     sb_free(&p);
     sb_free(&like);
     sb_free(&rows);
@@ -827,7 +1074,7 @@ static void do_folder(const char *args)
     db_exec("INSERT OR IGNORE INTO folders (name, ts) VALUES (?, ?)", &p);
     sb_free(&p);
     marks_save();
-    cli_print("Folder created. move 13:23:59 and its name puts a message there.");
+    cli_print("Folder created. In a message type move and its name to put it there.");
 }
 
 static void do_address(void)
@@ -847,22 +1094,24 @@ static void do_address(void)
 
 /* ── Tab ───────────────────────────────────────────────────────────── */
 
-static void tab_mails(const char *args, const char *sql)
+static void tab_mails(const char *typed)
 {
-    sb_t rows = {0}, nm = {0}, info = {0};
-    db_query(sql, 0, &rows);
-    const char *it = sb_str(&rows), *e = it + rows.n, *o;
-    while ((o = next_obj(&it, e)) != 0) {
+    sb_t nm = {0}, info = {0}, p = {0}, rows = {0};
+    for (int i = 0; i < g_list.n && i < LIST_SHOWN; i++) {
         sb_clear(&nm);
         sb_clear(&info);
-        moment_name(&nm, get_n(o, e, "ts"));
-        if (!cli__pre(sb_str(&nm), args)) continue;
-        mail_line(&info, o, e);
+        put_num(&nm, i + 1);
+        if (!cli__pre(sb_str(&nm), typed)) continue;
+        one_param(&p, g_list.ids[i]);
+        db_query("SELECT " MAIL_COLUMNS " FROM mail WHERE id = ?", &p, &rows);
+        const char *it = sb_str(&rows), *e = it + rows.n, *o = next_obj(&it, e);
+        if (o) title_of(&info, o, e);
         cli_tab_add(sb_str(&nm), "", sb_str(&info));
     }
-    sb_free(&rows);
     sb_free(&nm);
     sb_free(&info);
+    sb_free(&p);
+    sb_free(&rows);
 }
 
 static void tab_one(const char *before, const char *value, const char *typed)
@@ -887,9 +1136,11 @@ static void tab_rows(const char *before, const char *typed, const sb_t *rows, co
 
 static void do_tab(const char *name, const char *args)
 {
-    char day[11], time[9];
-    const char *rest = args;
-    int after = cli_when(args, day, time, &rest) && rest > args && rest[-1] == ' ';
+    /* Behind the number of a mail, or in a mail, where none is needed. */
+    size_t k = 0;
+    while (args[k] >= '0' && args[k] <= '9') k++;
+    const char *rest = k && args[k] == ' ' ? args + k + 1 : args;
+    int after = rest > args || (g_open[0] && !k);
     sb_t lead = {0}, rows = {0};
     cli_tab_begin();
     if (after) sb_putn(&lead, args, (size_t)(rest - args));
@@ -904,11 +1155,9 @@ static void do_tab(const char *name, const char *args)
         tab_one(sb_str(&lead), "trash", rest);
         db_query("SELECT name FROM folders ORDER BY name LIMIT 50", 0, &rows);
         tab_rows(sb_str(&lead), rest, &rows, "name");
-    } else if (eq(name, "send")) {
-        tab_mails(args, "SELECT " MAIL_COLUMNS " FROM mail WHERE folder IN ('drafts', 'outbox') ORDER BY ts DESC LIMIT 20");
-    } else if (eq(name, "read") || eq(name, "reply") || eq(name, "forward") || eq(name, "move") ||
+    } else if (eq(name, "send") || eq(name, "read") || eq(name, "reply") || eq(name, "forward") || eq(name, "move") ||
                eq(name, "delete") || eq(name, "spam") || eq(name, "unread")) {
-        tab_mails(args, "SELECT " MAIL_COLUMNS " FROM mail WHERE folder NOT IN ('x', 'trash') ORDER BY ts DESC LIMIT 20");
+        tab_mails(args);
     }
     cli_tab_end();
     sb_free(&lead);
@@ -923,10 +1172,30 @@ static void read_next(void)
     sb_t rows = {0}, t = {0};
     db_query("SELECT id FROM mail WHERE folder = 'inbox' AND unread = 1 ORDER BY ts LIMIT 1", 0, &rows);
     const char *it = sb_str(&rows), *e = it + rows.n, *o = next_obj(&it, e);
-    if (o && get_s(o, e, "id", &t) && t.n) do_read(sb_str(&t));
-    else cli_print("Everything is read. To read a message again type its time, like read 13:23:59.");
+    if (o && get_s(o, e, "id", &t) && t.n) {
+        char id[24];
+        cpy(id, sb_str(&t), sizeof id);
+        int n = eq(g_list.dir, "inbox") ? number_in(&g_list, id) : 0;
+        if (!n) {
+            folder_rows("inbox", &rows);
+            list_take(&g_list, &rows);
+            cpy(g_list.dir, "inbox", sizeof g_list.dir);
+            n = number_in(&g_list, id);
+        }
+        if (n) take_to(n);
+    } else cli_print("Everything is read.");
     sb_free(&rows);
     sb_free(&t);
+}
+/* To the mail beside the one they are in: [by] 1 is one number higher, older. */
+static void go_beside(int by)
+{
+    int n = number_in(&g_list, g_open);
+    if (!g_open[0] || !n) { cli_print("Please open a message first, with cd and its number."); return; }
+    n += by;
+    if (n < 1) cli_print("This is the newest message of the list.");
+    else if (n > g_list.n) cli_print("This is the oldest message of the list.");
+    else take_to(n);
 }
 
 static void run_command(const char *name, const char *args)
@@ -936,20 +1205,26 @@ static void run_command(const char *name, const char *args)
     if (eq(name, "write")) do_write(args);
     else if (eq(name, "read")) {
         if (!args[0]) read_next();
-        else if (which(args, id, sizeof id, &rest)) do_read(id);
-    } else if (eq(name, "reply")) {
-        if (which_or_last(args, id, sizeof id, &rest)) do_reply(id);
+        else {
+            int n = number_of(&g_list, args);
+            if (n) take_to(n);
+            else cli_print("There is no such message. Type ls to see the list.");
+        }
+    } else if (eq(name, "next")) go_beside(1);
+    else if (eq(name, "previous")) go_beside(-1);
+    else if (eq(name, "reply")) {
+        if (which(args, id, sizeof id, &rest)) do_reply(id);
     } else if (eq(name, "forward")) {
         if (which(args, id, sizeof id, &rest)) do_forward(id, rest);
     } else if (eq(name, "send")) {
         if (which(args, id, sizeof id, &rest)) do_send(id);
     } else if (eq(name, "attachment")) do_attachment(args);
     else if (eq(name, "delete")) {
-        if (which_or_last(args, id, sizeof id, &rest)) do_delete(id);
+        if (which(args, id, sizeof id, &rest)) do_delete(id);
     } else if (eq(name, "spam")) {
-        if (which_or_last(args, id, sizeof id, &rest)) put_in(id, "spam");
+        if (which(args, id, sizeof id, &rest)) put_in(id, "spam");
     } else if (eq(name, "unread")) {
-        if (which_or_last(args, id, sizeof id, &rest)) {
+        if (which(args, id, sizeof id, &rest)) {
             set_one("UPDATE mail SET unread = 1 WHERE id = ?", id);
             marks_save();
             cli_print("Marked as unread.");
@@ -959,7 +1234,7 @@ static void run_command(const char *name, const char *args)
             char folder[40];
             folder_called(rest, folder, sizeof folder);
             if (!folder[0] || eq(folder, "drafts") || eq(folder, "outbox") || eq(folder, "sent"))
-                cli_print("Where to? Example: move 13:23:59 spam. folder and a name makes a new folder.");
+                cli_print("Where to? Example: move spam. folder and a name makes a new folder.");
             else put_in(id, folder);
         }
     } else if (eq(name, "find")) do_find(args);
@@ -979,9 +1254,15 @@ static int terminal_command(const char *cmd)
     get_s(g_msg, e, "cli", &name);
     get_s(g_msg, e, "args", &line);
     get_s(g_msg, e, "next", &next);
+    sb_t size = {0};
+    if (get_s(g_msg, e, "cols", &size) && atoi(sb_str(&size)) >= 20) g_cols = atoi(sb_str(&size));
+    if (get_s(g_msg, e, "colors", &size)) g_colors = atoi(sb_str(&size)) > 0;
+    g_most = get_s(g_msg, e, "most", &size) ? atoi(sb_str(&size)) : 0;
+    sb_free(&size);
     const char *args = sb_str(&line);
     if (eq(cmd, "cli.tab")) do_tab(sb_str(&name), args);
     else if (eq(cmd, "cli.ls")) { settle(); do_ls(args); }
+    else if (eq(cmd, "cli.open")) { settle(); do_open(args); }
     else if (next.n && g_step) go_on(args);
     else {
         settle();
