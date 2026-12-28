@@ -1009,7 +1009,7 @@ static void draw_details(void)
     b_cat(g_io, "]},{\"title\":\"Reference\",\"items\":[{\"id\":\"lnk\",\"icon\":\"link\",\"tint\":\"blue\",\"title\":\"", sizeof g_io);
     b_jesc(g_io, link, sizeof g_io);
     b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
-    b_cat(g_io, g_private ? "For people with access" : "Anyone with the link can open it", sizeof g_io);
+    b_cat(g_io, g_private ? "For people with access" : "Anyone with the address can open it", sizeof g_io);
     b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share\"}]}]},"
                 "{\"title\":\"On this device\",\"items\":[{\"id\":\"look\",\"icon\":\"", sizeof g_io);
     b_cat(g_io, g_look_icon, sizeof g_io);
@@ -2372,7 +2372,7 @@ static void on_ready(const char *tag)
             o_get(r, "exact", ex, sizeof ex);
             share_prompt(ref, !b_eq(ex, "false"));
         }
-        else snack("Could not create the link");
+        else snack("Could not create the address");
     } else if (g_go_wait[0] && b_eq(tag, g_go_wait)) {
         /* Where the reference leads, as the core reads it: a file, or a
          * folder walked to by its real names. */
@@ -2815,7 +2815,7 @@ static void on_command(void)
             char id[40];
             if (m_get(g_msg, "p_list_id", id, sizeof id) && id[0] == 'L') {
                 act("unlink", "link", id + 1);
-                snack("Link revoked");
+                snack("Invitation revoked");
                 draw_people();
             }
             return;

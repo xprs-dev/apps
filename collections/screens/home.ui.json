@@ -90,7 +90,7 @@
        {
         "$": "action",
         "name": "c_link",
-        "label": "Share link",
+        "label": "Share address",
         "icon": "link"
        },
        {
@@ -193,7 +193,7 @@
      {
       "$": "action",
       "name": "f_link",
-      "label": "Share link",
+      "label": "Share address",
       "icon": "link"
      },
      {
