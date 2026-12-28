@@ -2414,7 +2414,10 @@ static void on_ready(const char *tag)
     } else if (g_wait_level[0] && b_eq(tag, g_wait_level)) {
         /* Only what is drawn changes: the person stays where they are. */
         g_wait_level[0] = 0;
-        if (take(tag, g_res, sizeof g_res) && g_screen == SC_COLL) draw_items();
+        if (take(tag, g_res, sizeof g_res) && g_screen == SC_COLL) {
+            draw_items();
+            go_step(); /* except an address that waited for the list */
+        }
     } else if (g_wait_dl[0] && b_eq(tag, g_wait_dl)) {
         char r[1200], n[12] = "";
         g_wait_dl[0] = 0;
