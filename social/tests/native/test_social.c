@@ -35,6 +35,10 @@ int  post_calls(void);
 const char *last_post(void);
 void history_set(const char *json);
 const char *last_query(void);
+void places_off(void);
+void places_set(int from, int end, const char *json);
+int  place_asks(void);
+int  full_asks(void);
 void ui_attached(int on);
 void kv_clear(void);
 void set_now(int64_t v);
@@ -59,7 +63,7 @@ static void check(int ok, const char *what) {
 
 static void reset(void) {
     cap_clear(); events_clear(); publish_clear(); kv_clear();
-    status_fails(0); ui_attached(1); history_set("[]");
+    status_fails(0); ui_attached(1); history_set("[]"); places_off();
     /* Each scenario is a page opened afresh: `ready` empties the seen ring.
      * The fixtures reuse one author and second for different posts, and one
      * (author, ts) is one status (7.6), so a ring carried over between
@@ -125,14 +129,80 @@ int main(void) {
     cap_clear();
     module_handle_event();
     check(!cap_contains("kept on this phone"), "once: a later event does not refill it");
-    /* A background engine has no page: nothing is pending, nothing is drawn. */
+    history_set("[]");
+
+    /* ── opening the page copies nothing (2026-12-28) ──
+     * The host keeps the feed. A wapp whose host keeps places reads what was
+     * filed since it last read, whoever read it: the page or the background. */
+    reset();
+    history_set("[{\"id\":\"kept001\",\"type\":\"status\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:00:00\",\"sig\":\"verified\",\"bearer\":\"lan\","
+                "\"wire\":\"t:status f:X1KEPT ts:2026-09-10_08:00:00 m:kept on this phone\"}]");
+    places_set(0, 40, "[]");
+    module_init(); module_handle_event();
+    check(cap_contains("kept on this phone") && full_asks() == 2 /* posts, likes */,
+          "the first time ever the feed is filled from the spool");
+    cap_clear();
+    places_set(40, 40, "[]");
+    for (int i = 0; i < 6; i++) { module_init(); module_handle_event(); }
+    check(!cap_contains("ui.chat.append") && !cap_contains("ui.activity.react"),
+          "six openings with nothing new hand the host nothing");
+    check(full_asks() == 0 && place_asks() == 6,
+          "and ask one small question each, never the newest hundred again");
+    check(strstr(last_query(), "\"after\":40") && strstr(last_query(), "\"ask\":true"),
+          "from the place it had reached, and the archives are asked for news");
+    places_set(40, 43, "[{\"id\":\"new001\",\"type\":\"status\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:30:00\",\"sig\":\"verified\",\"bearer\":\"lan\","
+                "\"wire\":\"t:status f:X1KEPT ts:2026-09-10_08:30:00 m:while you were away\"},"
+                "{\"id\":\"lk0001\",\"type\":\"reaction\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:31:00\",\"sig\":\"verified\",\"bearer\":\"lan\","
+                "\"wire\":\"t:reaction f:X1KEPT ts:2026-09-10_08:31:00 r:kept001 add:like\"}]");
+    module_init(); module_handle_event();
+    check(cap_count_of("while you were away") == 1 && !cap_contains("kept on this phone"),
+          "what came between two engines is handed on once, alone");
+    check(cap_contains("ui.activity.react"), "a like with it");
+    cap_clear();
+    module_init(); module_handle_event();
+    check(!cap_contains("while you were away"), "and not at the next opening");
+    /* The spool was made anew: the place is past its end. */
+    places_set(0, 5, "[]");
+    module_init(); module_handle_event();
+    check(full_asks() == 2, "a place the archive does not know fills the feed again");
+    /* In the background: the same, and not at every flush of the spool. */
     cap_clear();
     ui_attached(0);
+    set_now(1788001000);
+    places_set(5, 6, "[{\"id\":\"new002\",\"type\":\"status\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:40:00\",\"sig\":\"verified\",\"bearer\":\"lan\","
+                "\"wire\":\"t:status f:X1KEPT ts:2026-09-10_08:40:00 m:nobody looking\"}]");
     module_init();
+    event_push("core.archive", "{}"); module_handle_event();
+    check(cap_contains("nobody looking") && !strstr(last_query(), "\"ask\""),
+          "a background engine keeps the feed, and asks no archive for it");
+    int asked = place_asks();
+    for (int i = 0; i < 5; i++) { event_push("core.archive", "{}"); module_handle_event(); }
+    check(place_asks() == asked, "the spool is not read at every flush with nobody looking");
+    set_now(1788001000 + 601);
+    event_push("core.archive", "{}"); module_handle_event();
+    check(place_asks() == asked + 1, "but once in ten minutes");
+    set_now(1788000000);
+
+    /* A correction of a post drawn by an engine that is gone. */
+    reset();
+    set_now(1789200000);
+    places_set(0, 3, "[]");
+    module_init(); module_handle_event(); cap_clear();
+    places_set(3, 4, "[{\"id\":\"fix001\",\"type\":\"status\",\"from\":\"X1KEPT\","
+                "\"ts\":\"2026-09-10_08:50:00\",\"sig\":\"verified\",\"bearer\":\"lan\","
+                "\"wire\":\"t:status f:X1KEPT ts:2026-09-10_08:50:00 edit:gone01 m:better words\"}]");
+    module_init(); module_handle_event();
+    check(cap_contains("better words") && cap_contains("\"mid\":\"gone01\"") &&
+          cap_contains("\"held\":true"),
+          "a correction reaches the post the host holds, and adds none");
+    cap_clear();
     module_handle_event();
-    check(!cap_contains("kept on this phone"), "a background engine draws no feed");
-    ui_attached(1);
-    history_set("[]");
+    check(!cap_contains("better words"), "said once");
+    places_off(); set_now(1788000000);
 
     /* ── a post is on the screen before anything is aired ── */
     reset();
@@ -392,8 +462,8 @@ int main(void) {
     deliver("xprs.status", "hid001", "X1FRND",
             "t:status f:X1FRND ts:2026-09-10_09:05:00 m:unseen");
     module_handle_event();
-    check(!cap_contains("\"mid\":\"hid001\""),
-          "with the page detached nothing is appended (opening it refills)");
+    check(cap_contains("\"mid\":\"hid001\""),
+          "with the page closed the host is given the post for its feed");
 
     /* ── ...which is exactly when a notification matters ── */
     reset();
@@ -410,7 +480,7 @@ int main(void) {
     check(cap_contains("\"type\":\"notify\""),
           "a reply raises a notification with the page closed — which is what "
           "a notification is for");
-    check(!cap_contains("ui.chat.append"), "and still draws nothing");
+    check(cap_count_of("ui.chat.append") == 1, "and the reply is in the feed when it opens");
 
     /* ── a like still reaches the core as a reaction ── */
     reset();
@@ -502,7 +572,8 @@ int main(void) {
     deliver("xprs.status", "ed1002", "X1FRND",
             "t:status f:X1FRND ts:2026-09-10_09:30:00 edit:ed1001 m:second thoughts");
     module_handle_event();
-    check(!cap_contains("ui.chat.append"), "an orphan correction draws nothing");
+    check(cap_count_of("ui.chat.append") == 1 && cap_contains("\"held\":true"),
+          "an orphan correction is for a post the host may hold, never a new one");
     deliver("xprs.status", "ed1001", "X1FRND",
             "t:status f:X1FRND ts:2026-09-10_09:00:00 m:first thoughts");
     module_handle_event();

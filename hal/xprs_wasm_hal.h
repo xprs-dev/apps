@@ -2081,7 +2081,15 @@ int32_t hal_xprs_read(const char *id, uint32_t id_len);
  * (XPRS.md 9.11.1); ask a room at a time, or a busy room fills the window
  * and a quiet one looks empty. A core older than the field ignores it. "id"
  * is one packet by its section 5 identifier (the primary key, one row), what a
- * message's Info page reads; it never sets off a fetch. Reply, newest first:
+ * message's Info page reads; it never sets off a fetch. "after" is a place in
+ * the order of filing: only what was filed after it, oldest first, whenever it
+ * was written, and a last element {"next":N,"more":bool,"reset":bool}. Keep N
+ * and ask from it next time, and each row is read once; -1 asks where the
+ * archive ends, `more` says to ask again now, `reset` that the archive does
+ * not know the place (read the newest rows instead). A host that keeps no
+ * places answers the newest rows without that element. "ask":true: the person
+ * is looking, so the archives are asked for news too; it comes as events.
+ * Without "after" the reply is newest first:
  *   [{ts,heardTs,bearer,rssi,from,to,type,id,mine,own,sig,heard,packet}]
  * `packet` is the packet as the core parsed it, in its JSON form (4.10;
  * read it with sdk/wapp_xprs.h pkt_get, never a wire), and comes last.
