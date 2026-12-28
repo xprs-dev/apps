@@ -12,6 +12,12 @@
     "children": [
      {
       "$": "action",
+      "name": "find_open",
+      "label": "Find torrents",
+      "icon": "search"
+     },
+     {
+      "$": "action",
       "name": "stats_open",
       "label": "Statistics",
       "icon": "bar_chart"
@@ -35,7 +41,7 @@
     "name": "colls",
     "$type": "people",
     "empty_title": "No torrents yet",
-    "empty": "Tap + to share a folder as a torrent. To follow one somebody shared with you, tap the link button and paste the link they sent.",
+    "empty": "Tap + to share a folder as a torrent. To follow one somebody shared with you, tap the link button and paste the address they sent.",
     "layout": "headers"
    }
   ]
@@ -90,7 +96,7 @@
        {
         "$": "action",
         "name": "c_keep",
-        "label": "Keep a copy",
+        "label": "Keep all files",
         "icon": "download"
        },
        {
@@ -210,6 +216,30 @@
  },
  {
   "$": "screen",
+  "name": "Find torrents",
+  "icon": "search",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "ff_q",
+    "$type": "string",
+    "label": "Words",
+    "hint": "Name of a torrent or a file",
+    "submit": "ff_go"
+   },
+   {
+    "$": "field",
+    "name": "ff_list",
+    "$type": "people",
+    "empty_title": "Find shared files",
+    "empty": "Searches the public torrents known to the archives.",
+    "layout": "headers"
+   }
+  ]
+ },
+ {
+  "$": "screen",
   "name": "Follow",
   "icon": "add",
   "hidden": true,
@@ -218,8 +248,8 @@
     "$": "field",
     "name": "fo_id",
     "$type": "string",
-    "label": "Reference",
-    "hint": "@X6..."
+    "label": "Address",
+    "hint": "X6..."
    },
    {
     "$": "field",

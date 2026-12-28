@@ -964,6 +964,8 @@ a wapp that wants it empty sets it with `ui.field.set`. For a test message, a
 query, a command typed by hand: one line and what came of it, without a chat
 around it. The Bots wapp's Script screen writes to the bot with it and shows
 the answer under it.
+It works the same above a list (a screen with a
+`$type:"people"` field): the Torrents wapp searches with it.
 
 ### 14.0.5 Examples to insert in a code field: `<name>__snippets`
 
