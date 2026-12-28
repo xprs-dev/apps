@@ -295,7 +295,7 @@ static char g_res[65536];        /* the last browse or search answer */
 static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
-enum { SC_LIST, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS, SC_PEOPLE, SC_DETAILS, SC_LOOK,
+enum { SC_LIST, SC_FIND, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS, SC_PEOPLE, SC_DETAILS, SC_LOOK,
        SC_EDIT, SC_STATS };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
@@ -461,31 +461,7 @@ static void show_text(const char *title, const char *body, const char *copy)
  * one way in, and it changes. */
 
 static char g_wait_ref[16];
-
-/* Where the open torrent can be asked, for an XPRS app reading a code:
- * xprs://in/<reference>?at=<holder> (the app's own link, not a website). */
-static void app_link_of(char *out, unsigned cap, const char *ref)
-{
-    b_cpy(out, "xprs://in/", cap);
-    for (const char *c = ref[0] == '@' ? ref + 1 : ref; *c; c = c + 1) {
-        char t[2] = {(*c >= 'A' && *c <= 'Z') ? (char)(*c + 32) : *c, 0};
-        b_cat(out, t, cap);
-    }
-    char who[24] = "";
-    if (b_eq(g_role, "followed") && g_holder[0]) {
-        b_cpy(who, g_holder, sizeof who);
-    } else {
-        uint32_t n = hal_identity(who, sizeof who - 1);
-        who[n < sizeof who ? n : 0] = 0;
-    }
-    if (who[0]) {
-        b_cat(out, "?at=", cap);
-        for (const char *c = who; *c && *c != '-'; c = c + 1) {
-            char t[2] = {(*c >= 'A' && *c <= 'Z') ? (char)(*c + 32) : *c, 0};
-            b_cat(out, t, cap);
-        }
-    }
-}
+static char g_ref_whole[72];        /* the whole address given, for the follow */
 
 static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
 
@@ -505,11 +481,9 @@ static void share_link(const char *what, const char *path)
 
 /* The core's reference came: the prompt. [exact] 0: another folder side
  * by side reads the same ("Field day", "field_day"), and it may open that. */
-static void share_prompt(const char *ref, int exact)
+static void share_prompt(const char *link, int exact)
 {
-    b_cpy(g_link, ref, sizeof g_link);
-    char app[300];
-    app_link_of(app, sizeof app, g_link);
+    b_cpy(g_link, link, sizeof g_link);
     b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"l_share\",\"title\":\"Share ", sizeof g_io);
     b_jesc(g_io, g_link_what, sizeof g_io);
     b_cat(g_io, g_private ? "\",\"body\":\"Only people with access can open it.\\n\\n"
@@ -527,7 +501,7 @@ static void share_prompt(const char *ref, int exact)
     b_cat(g_io, "\",\"copy\":\"", sizeof g_io);
     b_jesc(g_io, g_link, sizeof g_io);
     b_cat(g_io, "\",\"qr\":\"", sizeof g_io);
-    b_jesc(g_io, app, sizeof g_io);
+    b_jesc(g_io, g_link, sizeof g_io);
     if (file)
         b_cat(g_io, g_link_version ? "\",\"chips\":[{\"label\":\"Latest version\",\"value\":\"live\"}]"
                                    : "\",\"chips\":[{\"label\":\"This version only\",\"value\":\"pin\"}]",
@@ -906,7 +880,8 @@ static void coll_info(void)
     about("tune", "Downloads", b_eq(mode, "wifi") ? "Wi-Fi only" : b_eq(mode, "any") ? "Any network"
                      : mode[0] ? "Notify only" : "");
     about("check_circle", "Signatures", b_eq(check, "ok") ? "Verified"
-                     : b_eq(check, "broken") ? "Invalid signature: downloads stopped" : "");
+                     : b_eq(check, "broken") ? "Invalid signature: downloads stopped"
+                     : b_eq(check, "disputed") ? "Two owners use this short name. Ask for the full address" : "");
     about("lock", "Access", b_eq(check, "closed") ? "Waiting for the owner to grant access" : "");
     about("hub", "Torrent ID", g_id);
     /* Names in its folders a torrent does not accept (letters, digits,
@@ -1091,7 +1066,7 @@ static int g_found;              /* g_res is a search's answer */
  * nothing moves); 0 when it is not being downloaded and was not. */
 static int dl_text(const char *dl, char *sub, unsigned sn, char *bar, unsigned bn)
 {
-    char st[16] = "", pct[8] = "", sp[16] = "", from[8] = "";
+    char st[16] = "", pct[8] = "", sp[16] = "", from[8] = "", dir[8] = "";
     sub[0] = 0;
     bar[0] = 0;
     if (!dl || *dl != '{') return 0;
@@ -1099,6 +1074,7 @@ static int dl_text(const char *dl, char *sub, unsigned sn, char *bar, unsigned b
     o_get(dl, "percent", pct, sizeof pct);
     o_get(dl, "speed", sp, sizeof sp);
     o_get(dl, "from", from, sizeof from);
+    o_get(dl, "direct", dir, sizeof dir);
     if (b_eq(st, "done")) { b_cpy(sub, "On this device", sn); return 1; }
     if (b_eq(st, "failed")) { b_cpy(sub, "Storage error", sn); return 1; }
     if (b_eq(st, "checking")) {
@@ -1115,6 +1091,11 @@ static int dl_text(const char *dl, char *sub, unsigned sn, char *bar, unsigned b
             b_cat(sub, "  \u00b7  ", sn);
             b_cat(sub, from, sn);
             b_cat(sub, b_atoi(from) == 1 ? " source" : " sources", sn);
+            if (b_atoi(dir)) {
+                b_cat(sub, ", ", sn);
+                b_cat(sub, dir, sn);
+                b_cat(sub, " direct", sn);
+            }
         }
     } else {
         b_cpy(sub, b_eq(st, "paused") ? "Paused" : b_eq(st, "finding") ? "Finding sources" : "Queued", sn);
@@ -1349,6 +1330,63 @@ static void draw_items(void)
     }
     (void)sec;
     b_cat(g_io, "]}", sizeof g_io);
+    say(g_io);
+}
+
+/* What the archives found: torrents, then files, each opened by its link. */
+static char g_wait_find[16];
+static void draw_found(void)
+{
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"ff_list\",\"sections\":[{\"items\":[", sizeof g_io);
+    unsigned i = 0;
+    for (const char *p = a_first(o_arr(g_res, "rows")); p && b_len(g_io) + 900 < sizeof g_io; p = a_next(p), i++) {
+        char name[200] = "", path[600] = "", files[16] = "", bytes[24] = "", size[24] = "", x6[12] = "";
+        o_get(p, "name", name, sizeof name);
+        o_get(p, "path", path, sizeof path);
+        o_get(p, "files", files, sizeof files);
+        o_get(p, "bytes", bytes, sizeof bytes);
+        o_get(p, "size", size, sizeof size);
+        o_get(p, "x6", x6, sizeof x6);
+        const char *file = path;
+        for (const char *c = path; *c; c++) if (*c == '/') file = c + 1;
+        struct kind k = kind_of(file);
+        char sub[260] = "";
+        if (path[0]) {
+            b_size(sub, b_atoll(size), sizeof sub);
+            b_cat(sub, "  ·  ", sizeof sub);
+            b_cat(sub, name, sizeof sub);
+        } else {
+            b_files(sub, files, sizeof sub);
+            b_cat(sub, "  ·  ", sizeof sub);
+            b_size(sub, b_atoll(bytes), sizeof sub);
+            b_cat(sub, "  ·  ", sizeof sub);
+            b_cat(sub, x6, sizeof sub);
+        }
+        if (i) b_cat(g_io, ",", sizeof g_io);
+        b_cat(g_io, "{\"icon\":\"", sizeof g_io);
+        b_cat(g_io, path[0] ? k.icon : "hub", sizeof g_io);
+        b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+        b_cat(g_io, path[0] ? k.tint : "teal", sizeof g_io);
+        b_cat(g_io, "\",\"id\":\"", sizeof g_io);
+        b_num(g_io, i, sizeof g_io);
+        b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+        b_jesc(g_io, path[0] ? file : name, sizeof g_io);
+        b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+        b_jesc(g_io, sub, sizeof g_io);
+        b_cat(g_io, "\",\"chevron\":true}", sizeof g_io);
+    }
+    if (g_wait_find[0]) {
+        if (i) b_cat(g_io, ",", sizeof g_io);
+        b_cat(g_io, "{\"icon\":\"hourglass_empty\",\"tint\":\"amber\",\"id\":\"none\","
+                    "\"title\":\"Searching\",\"progress\":-1}", sizeof g_io);
+    } else if (!i && g_res[0]) {
+        char n[8] = "";
+        o_get(g_res, "answered", n, sizeof n);
+        b_cat(g_io, b_atoi(n) ? "{\"icon\":\"search\",\"tint\":\"grey\",\"id\":\"none\",\"title\":\"Nothing found\"}"
+                              : "{\"icon\":\"cloud_off\",\"tint\":\"grey\",\"id\":\"none\",\"title\":\"No archive answered\","
+                                "\"subtitle\":\"Check the connection and try again\"}", sizeof g_io);
+    }
+    b_cat(g_io, "]}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -2235,6 +2273,15 @@ static void on_ready(const char *tag)
             (void)card;
             snack("Torrent created. Indexing files");
             load_list();
+            /* Shown at once: on the list it is the last of many. */
+            char made[80] = "";
+            o_get(r, "id", made, sizeof made);
+            unsigned i = 0;
+            for (const char *q = a_first(g_list); g_screen == SC_LIST && made[0] && q; q = a_next(q), i++) {
+                char rid[80];
+                o_get(q, "id", rid, sizeof rid);
+                if (b_eq(rid, made)) { open_coll(i); break; }
+            }
         }
         if (g_screen == SC_LIST) draw_list();
     } else if (g_wait_add[0] && b_eq(tag, g_wait_add)) {
@@ -2310,9 +2357,9 @@ static void on_ready(const char *tag)
             ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
         }
     } else if (g_wait_ref[0] && b_eq(tag, g_wait_ref)) {
-        char r[400], ref[300] = "";
+        char r[1600], ref[790] = "";
         g_wait_ref[0] = 0;
-        if (take(tag, r, sizeof r) && !failed(r) && o_get(r, "ref", ref, sizeof ref) && ref[0]) {
+        if (take(tag, r, sizeof r) && !failed(r) && o_get(r, "address", ref, sizeof ref) && ref[0]) {
             char ex[8] = "";
             o_get(r, "exact", ex, sizeof ex);
             share_prompt(ref, !b_eq(ex, "false"));
@@ -2369,6 +2416,12 @@ static void on_ready(const char *tag)
             snack(t);
             redraw_dl();
         }
+    } else if (g_wait_find[0] && b_eq(tag, g_wait_find)) {
+        g_wait_find[0] = 0;
+        if (g_screen == SC_FIND) {
+            if (!take(tag, g_res, sizeof g_res) || failed(g_res)) g_res[0] = 0;
+            draw_found();
+        }
     } else if (g_wait_open[0] && b_eq(tag, g_wait_open)) {
         char r[200];
         g_wait_open[0] = 0;
@@ -2387,7 +2440,10 @@ static void drain_events(void)
         if (b_starts(g_topic, "core.collections")) {
             char tag[16];
             char pid[80], state[16] = "";
-            if (o_get(g_ev, "ready", tag, sizeof tag)) {
+            if (o_get(g_ev, "found", tag, sizeof tag)) {
+                /* The first archives answered: shown while others are asked. */
+                if (g_screen == SC_FIND && b_eq(tag, g_wait_find) && take(tag, g_res, sizeof g_res)) draw_found();
+            } else if (o_get(g_ev, "ready", tag, sizeof tag)) {
                 on_ready(tag);
             } else if (o_get(g_ev, "progress", pid, sizeof pid)) {
                 o_get(g_ev, "state", state, sizeof state);
@@ -2495,35 +2551,27 @@ static int shared_line(const char *line, char *id, unsigned idn, char *name, uns
     return 1;
 }
 
-/* A torrent's reference in [line]: `@X6ABCD...` as written in text, or the
- * app's link to it (xprs://in/x6abcd...?at=x1abcd). Its X6 into [id], what
- * follows the X6 as written ('-' or '/' first, capitals) into [rest], the
- * station in `at=` into [holder] (left as it is when none). 0: none. What
- * [rest] means is the core's to say (op resolve). */
+/* What the address in [line] names, read by the core (op read): X6 and the
+ * whole key, or the short name (@X6ABCD...). Its X6 into [id], what follows it
+ * into [rest], the station in `at=` into [holder] (left as it is when none),
+ * the whole address into g_ref_whole ('' when only the short name was given).
+ * 0: none; -1: another torrent goes by the same short name here. */
 static int link_line(const char *line, char *id, unsigned idn, char *rest, unsigned rn,
                      char *holder, unsigned hn)
 {
-    const char *at = 0;
-    for (const char *p = line; *p && !at; p = p + 1) {
-        if (p[0] == '@' && (p[1] == 'X' || p[1] == 'x') && p[2] == '6') at = p + 1;
-        else if (b_starts(p, "/in/x6") || b_starts(p, "/in/X6")) at = p + 4;
-    }
-    if (!at) return 0;
-    char run[240];
-    unsigned n = 0;
-    while (n + 1 < sizeof run && ((at[n] >= 'a' && at[n] <= 'z') || is_call(at[n]) || at[n] == '-' || at[n] == '/')) {
-        run[n] = (at[n] >= 'a' && at[n] <= 'z') ? (char)(at[n] - 32) : at[n];
-        n++;
-    }
-    while (n && (run[n - 1] == '-' || run[n - 1] == '/')) n--;
-    run[n] = 0;
-    unsigned k = 0;
-    while (run[k] && run[k] != '-' && run[k] != '/') k++;
-    if (k < 4 || k > 7 || k + 1 > idn) return 0;
-    for (unsigned i = 0; i < k; i++) id[i] = run[i];
-    id[k] = 0;
-    b_cpy(rest, run + k, rn);
-    for (const char *p = at + n; *p; p = p + 1) {
+    char req[1100] = "{\"op\":\"read\",\"ref\":\"", got[700], here[12] = "";
+    b_jesc(req, line, sizeof req - 4);
+    b_cat(req, "\"}", sizeof req);
+    int n = hal_collections(req, b_len(req), got, sizeof got - 1);
+    if (n <= 0) return 0;
+    got[n] = 0;
+    g_ref_whole[0] = 0;
+    rest[0] = 0;
+    if (!o_get(got, "x6", id, idn)) return 0;
+    o_get(got, "whole", g_ref_whole, sizeof g_ref_whole);
+    o_get(got, "place", rest, rn);
+    o_get(got, "here", here, sizeof here);
+    for (const char *p = line; *p; p = p + 1) {
         if ((*p == '#' || *p == '&' || *p == '?') && b_starts(p + 1, "at=")) {
             const char *q = p + 4;
             unsigned j = 0;
@@ -2532,7 +2580,14 @@ static int link_line(const char *line, char *id, unsigned idn, char *rest, unsig
             upper(holder);
         }
     }
-    return 1;
+    return b_eq(here, "other") ? -1 : 1;
+}
+
+static void same_name(void)
+{
+    say("{\"type\":\"ui.prompt\",\"id\":\"noop\",\"title\":\"Another torrent has this name\","
+        "\"body\":\"A different torrent with the same short name is already on this device. "
+        "Stop following it first to open this link.\",\"cancel\":\"Close\"}");
 }
 
 /* ── Opening a reference ───────────────────────────────────────────────── */
@@ -2598,12 +2653,27 @@ static void go_ref(const char *id, const char *rest, const char *holder)
     g_name[0] = 0;
     /* A reference does not say whether it is private: the holder's door
      * settles it (the core asks there first). */
-    if (act2("follow", "mode", "notify", "private", "unsure") != 0) { snack("Could not follow"); return; }
+    if (g_ref_whole[0]) {
+        const char *kv[] = {"id", g_id, "holder", g_holder, "whole", g_ref_whole,
+                            "mode", "notify", "private", "unsure"};
+        char tag[16];
+        ask_kv(tag, "follow", kv, 5);
+        if (!tag[0]) return;
+    } else if (act2("follow", "mode", "notify", "private", "unsure") != 0) { snack("Could not follow"); return; }
     b_cpy(g_go_id, id, sizeof g_go_id);
     b_cpy(g_go_rest, rest, sizeof g_go_rest);
     g_go_pending = 1;
     snack(holder[0] ? "Following"
                     : "Following. Locating the torrent");
+}
+
+/* Opens what the link [code] leads to; [holder]: who is known to have it. */
+static void open_link(const char *code, char *holder)
+{
+    char id[80], rest[260] = "";
+    int read = link_line(code, id, sizeof id, rest, sizeof rest, holder, 16);
+    if (read < 0) same_name();
+    else if (read) go_ref(id, rest, holder);
 }
 
 /* The list changed: a torrent followed from a reference is on it now. */
@@ -2671,11 +2741,8 @@ static void on_command(void)
     if (b_eq(cmd, "apply_url")) {
         /* A link this wapp claims (manifest provides.links): a reference
          * tapped in a chat, xprs://in/x6abcd-rest?at=x1abcd. */
-        char code[400], id[80], rest[240] = "", holder[16] = "";
-        if (m_get(g_msg, "code", code, sizeof code) &&
-            link_line(code, id, sizeof id, rest, sizeof rest, holder, sizeof holder)) {
-            go_ref(id, rest, holder);
-        }
+        char code[600], holder[16] = "";
+        if (m_get(g_msg, "code", code, sizeof code)) open_link(code, holder);
         return;
     }
     if (b_eq(cmd, "ready") || b_eq(cmd, "refresh")) {
@@ -2799,6 +2866,35 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "stats_open")) { open_stats(); return; }
+    if (b_eq(cmd, "find_open")) {
+        g_screen = SC_FIND;
+        g_res[0] = 0;
+        open_screen("Find torrents", "Find torrents");
+        nav("Find torrents");
+        draw_found();
+        return;
+    }
+    if (b_eq(cmd, "ff_go")) {
+        char q[104];
+        m_get(g_msg, "ff_q", q, sizeof q);
+        if (b_len(q) < 2) { snack("Enter at least two letters"); return; }
+        g_res[0] = 0;
+        ask(g_wait_find, "find", "q", q, 0, 0, 0, 0);
+        draw_found();
+        return;
+    }
+    if (b_eq(cmd, "ff_list_tap")) {
+        char id[12], link[600], holder[16] = "";
+        if (!m_get(g_msg, "ff_list_id", id, sizeof id) || id[0] < '0' || id[0] > '9') return;
+        const char *p = a_first(o_arr(g_res, "rows"));
+        for (unsigned i = b_atoi(id); p && i; i--) p = a_next(p);
+        if (!p || !o_get(p, "address", link, sizeof link)) return;
+        say("{\"type\":\"ui.screen.close\"}");
+        g_screen = SC_LIST;
+        open_link(link, holder);
+        if (g_screen == SC_LIST) draw_list();
+        return;
+    }
     if (b_eq(cmd, "st_tiles_tap")) {
         char id[16];
         if (m_get(g_msg, "st_tiles_id", id, sizeof id) && b_starts(id, "c:")) open_coll(b_atoi(id + 2));
@@ -2819,7 +2915,9 @@ static void on_command(void)
         m_get(g_msg, "fo_mode", mode, sizeof mode);
         name[0] = 0;
         upper(holder);
-        if (link_line(line, id, sizeof id, rest, sizeof rest, holder, sizeof holder)) {
+        int read = link_line(line, id, sizeof id, rest, sizeof rest, holder, sizeof holder);
+        if (read < 0) { same_name(); return; }
+        if (read) {
             /* A reference: opened if it is here, else followed from the
              * station given and opened where it points once it comes. */
             say("{\"type\":\"ui.screen.close\"}");
@@ -2830,7 +2928,7 @@ static void on_command(void)
         }
         if (
             !shared_line(line, id, sizeof id, name, sizeof name, holder[0] ? 0 : holder, sizeof holder)) {
-            snack("Paste the torrent link (@X6...)");
+            snack("Paste the torrent address");
             return;
         }
         /* An X6 needs no holder: the archivers are asked where it is. */
