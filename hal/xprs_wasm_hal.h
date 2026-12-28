@@ -2021,6 +2021,11 @@ int32_t hal_xprs_unlock(const char *id, uint32_t id_len,
  *   "scope"     "local" | "regional" | "global" | ISO 3166-1 codes (9.11)
  *   "text"      the words; a file token in them travels as `file:` (7.7)
  *   "r"         the section 5 identifier they answer (7.4)
+ *   "tag"       labels of the wapp's own choosing (4.5): lower-case letters,
+ *               digits and `-`, several with commas ("game,dragon"). They
+ *               stand outside the seal, and come back as "tag" in the row of
+ *               `xprs.message`: how a wapp knows the messages it wrote. Never
+ *               mark them in the words
  *   "kind"      "status": a status (section 16) to everybody in range
  *               instead of a message; "r", "edit" and "withdraw" as below
  *   "react"     "like" | "unlike" | "repost" | "unrepost": a reaction (7.5,

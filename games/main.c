@@ -343,9 +343,9 @@ static void play(const char *name, int anew) {
 
 /* ---- letters between players: private XPRS messages ----
  * Each is a sealed message between two people, which Chat shows too. A letter of
- * the game begins with the name of the game ("Dragon: ..."), and only those and
- * the answers to them are shown here: the rest of the person's mail is theirs to
- * read in Chat. They are kept in memory while the game is open, never written.
+ * the game has the labels `game` and the name of the game (`tag:`, XPRS.md 4.5),
+ * and only those and the answers to them are shown here: the rest of the person's
+ * mail is theirs to read in Chat. They are kept in memory while the game is open, never written.
  * The station is asked for them when a game is opened, when somebody wrote and in
  * the post office; `core.mail` says that all it has were told. */
 typedef struct { char who[24], id[12], text[400]; unsigned long long ts; int mine; } letter;
@@ -391,12 +391,31 @@ static const char *after(const char *s, const char *what) {
   return 0;
 }
 static int find_in(const char *s, const char *what) { return after(s, what) != 0; }
-/* The words behind "Dragon: ", or null when it is not of this game. */
-static const char *of_game(const char *text) {
+/* The labels of the letters of this game: `game,dragon`. */
+static const char *game_tag(void) {
+  static char t[40];
+  t[0] = 0;
+  cli__cat(t, sizeof t, "game,");
+  cli__cat(t, sizeof t, g_cur >= 0 ? g_stories[g_cur].id : "");
+  return t;
+}
+/* Is the name of this game among the labels [tag]? */
+static int of_game(const char *tag) {
+  const char *id = g_stories[g_cur].id;
+  unsigned n = cli__len(id);
+  for (const char *p = tag; *p;) {
+    if (cli__pre(p, id) && (!p[n] || p[n] == ',')) return 1;
+    while (*p && *p != ',') p++;
+    if (*p) p++;
+  }
+  return 0;
+}
+/* What the game writes in somebody's name begins with "Dragon: " for who reads it
+ * in Chat. Here everything is of the game, so it is not said again. */
+static const char *words_of(const char *text) {
   const char *t = story_title();
-  if (!t[0] || !cli__pre(text, t)) return 0;
-  text += cli__len(t);
-  if (*text++ != ':') return 0;
+  if (!t[0] || !cli__pre(text, t) || text[cli__len(t)] != ':') return text;
+  text += cli__len(t) + 1;
   while (*text == ' ') text++;
   return text;
 }
@@ -444,7 +463,7 @@ static void letter_line(const letter *l) {
 }
 static void letter_came(const char *row) {
   static letter l;
-  static char text[440];
+  static char text[440], tag[120];
   char re[12];
   if (g_cur < 0 || !find_in(row, "\"sealed\":true")) return;
   cli__str(row, "remove", re, sizeof re);
@@ -456,16 +475,16 @@ static void letter_came(const char *row) {
     return;
   }
   cli__str(row, "content", text, sizeof text);
-  const char *words = of_game(text);
+  const char *words = words_of(text);
   cli__str(row, "edit", re, sizeof re);
   if (re[0]) {
     old = letter_at(re);
-    if (old >= 0) { g_let[old].text[0] = 0; cli__cat(g_let[old].text, sizeof g_let[old].text, words ? words : text); }
+    if (old >= 0) { g_let[old].text[0] = 0; cli__cat(g_let[old].text, sizeof g_let[old].text, words); }
     return;
   }
   cli__str(row, "r", re, sizeof re);
-  if (!words && letter_at(re) >= 0) words = text;      /* an answer from Chat */
-  if (!words || !words[0]) return;
+  cli__str(row, "tag", tag, sizeof tag);
+  if (!words[0] || (!of_game(tag) && letter_at(re) < 0)) return;   /* or an answer from Chat */
   l.text[0] = 0;
   cli__cat(l.text, sizeof l.text, words);
   cli__str(row, "from", l.who, sizeof l.who);
@@ -509,33 +528,29 @@ static void letters_with(const char *who) {
     letter_line(l);
   }
 }
-/* [text] begins with the name of the game: who reads it in Chat knows what it is about. */
 static int letter_post(const char *to, const char *text) {
   static char j[2600];
   static letter l;
   char id[16] = "";
   j[0] = 0;
   cli__cat(j, sizeof j, "{\"to\":\""); cli__cat(j, sizeof j, to);
-  cli__cat(j, sizeof j, "\",\"want\":3,\"text\":\""); cli__esc(j, sizeof j, text);
+  cli__cat(j, sizeof j, "\",\"want\":3,\"tag\":\""); cli__cat(j, sizeof j, game_tag());
+  cli__cat(j, sizeof j, "\",\"text\":\""); cli__esc(j, sizeof j, text);
   cli__cat(j, sizeof j, "\"}");
   int r = hal_xprs_post(j, cli__len(j), id, sizeof id);
   if (r != 1 && r != 4) return 0;
-  const char *words = of_game(text);
+  const char *words = words_of(text);
   l.who[0] = l.id[0] = l.text[0] = 0;
   cli__cat(l.who, sizeof l.who, to); cli__cat(l.id, sizeof l.id, id);
-  cli__cat(l.text, sizeof l.text, words ? words : text);
+  cli__cat(l.text, sizeof l.text, words);
   l.ts = hal_time_epoch();
   l.mine = 1;
   letter_keep(&l);
   return 1;
 }
 static int letter_send(const char *words) {
-  static char text[1200];
   const char *to = story_writing();
-  text[0] = 0;
-  if (!of_game(words)) { cli__cat(text, sizeof text, story_title()); cli__cat(text, sizeof text, ": "); }
-  cli__cat(text, sizeof text, words);
-  int ok = letter_post(to, text);
+  int ok = letter_post(to, words);
   if (ok) {
     char t[160] = "";
     cli__cat(t, sizeof t, wtr("cli.letter_sent", "Your letter is on its way to")); cli__cat(t, sizeof t, " ");
