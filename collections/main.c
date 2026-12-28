@@ -1883,7 +1883,7 @@ static void draw_file(void)
             b_cat(g_io, ",{\"id\":\"play\",\"icon\":\"play\",\"tint\":\"green\",\"title\":\"Play now\","
                         "\"subtitle\":\"The rest downloads while it plays\","
                         "\"action\":\"f_play\",\"actionLabel\":\"Play\",\"actionStyle\":\"filled\"}", sizeof g_io);
-        b_cat(g_io, "]}]}", sizeof g_io);
+        b_cat(g_io, "]}", sizeof g_io);
     }
     /* What it is: where, how big, what its owner says of it, its name on
      * the network. */
