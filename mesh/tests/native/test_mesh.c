@@ -49,11 +49,14 @@ int main(void) {
      * nothing. What module_init() emitted is the frame that matters. */
     check(!cap_contains("\"type\":\"ui.graph.set\""),
           "the graph is not built at boot (the host fills it as it opens)");
-    check(cap_contains("\"type\":\"ui.map.markers.clear\"") && cap_contains("\"type\":\"ui.map.status\""),
-          "the stations map is drawn at start: a JSON page never says ready");
+    check(cap_contains("\"field\":\"stations\""), "the list is drawn at start, from the copy");
     check(cap_contains("\"type\":\"ui.graph.hubs\""), "hubs forwarded to host");
     check(cap_contains("rns.beleth.net:4242"), "hub endpoint forwarded");
     check(cap_contains("\"connected\":true"), "hub connected flag forwarded");
+    cap_clear();
+    module_tick();
+    check(cap_contains("\"type\":\"ui.map.markers.clear\"") && cap_contains("\"type\":\"ui.map.status\""),
+          "the map on the first tick: a JSON page never says ready");
     cap_clear();
     settle();
     settle();

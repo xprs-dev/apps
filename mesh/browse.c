@@ -1077,11 +1077,12 @@ void browse_init(void)
     push_list();
     g_list_dirty = 2;
     /* A JSON page has no "ready" (only an HTML one sends it): the page is
-     * open when the wapp starts, so its map is drawn now, and its list
-     * half up over it (on a phone; a wide screen has it beside the map). */
+     * open when the wapp starts, so its map is drawn on the first tick, and
+     * its list is half up over it (on a phone; a wide screen has it beside
+     * the map). Both here held the page for 118 ms (2026-12-29). */
     g_page = 1;
     say("{\"type\":\"ui.drawer\",\"state\":\"half\"}");
-    push_map();
+    g_map_dirty = 1;
     wst_begin(1);
 }
 
@@ -1114,7 +1115,7 @@ int browse_tick(void)
     /* One piece of work a tick, in turn: a few pages of the archive, the list,
      * the map. All three in one held the page for 130 ms as it opened (stall
      * gate, 2026-12-29). */
-    static int turn, heard;
+    static int turn = 1, heard;              /* the map first */
     for (int k = 0; k < 4; k++) {
         turn = (turn + 1) % 3;
         if (turn == 0) {
