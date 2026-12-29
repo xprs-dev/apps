@@ -1113,8 +1113,8 @@ int browse_tick(void)
     /* One piece of work a tick, in turn: a few pages of the archive, the list,
      * the map. All three in one held the page for 130 ms as it opened (stall
      * gate, 2026-12-29). */
-    static int turn;
-    for (int k = 0; k < 3; k++) {
+    static int turn, heard;
+    for (int k = 0; k < 4; k++) {
         turn = (turn + 1) % 3;
         if (turn == 0) {
             /* The copy of the archive catches up, and is asked to every two
@@ -1123,7 +1123,14 @@ int browse_tick(void)
             wst_begin(0);
         } else if (turn == 1) {
             if (!g_list_dirty) continue;
-            heard_sync(g_list_dirty == 2);
+            /* Who is heard now is read in one tick, the list drawn in the next. */
+            if (!heard) {
+                unsigned long long at = g_heard_at;
+                heard_sync(g_list_dirty == 2);
+                heard = 1;
+                if (g_heard_at != at) { turn = 0; return 1; }
+            }
+            heard = 0;
             push_list();
             return 1;
         } else if (g_map_dirty) {

@@ -875,6 +875,18 @@ static void push_detail(const char *obj) {
 }
 
 /* ── Module entry points ─────────────────────────────────────────────── */
+/* What still has to be drawn, one piece a tick: the stations, the packets and
+ * what is carried in one go held the page for 182 ms as it opened (stall gate,
+ * 2026-12-29). */
+enum { D_STATIONS = 1, D_PACKETS = 2, D_CARRY = 4, D_REMOTE = 8 };
+static int g_draw;
+static void draw_one(void) {
+    if (g_draw & D_STATIONS)      { g_draw &= ~D_STATIONS; push_stations(); }
+    else if (g_draw & D_PACKETS)  { g_draw &= ~D_PACKETS;  push_packets(); }
+    else if (g_draw & D_CARRY)    { g_draw &= ~D_CARRY;    push_carry_switch(); push_held(); }
+    else if (g_draw & D_REMOTE)   { g_draw &= ~D_REMOTE;   push_remote(); }
+}
+
 int32_t module_init(void) {
     hal_log(6, "[xprs] listening to the air", 27);
     /* The core says when the station table or the traffic ring moved. This
@@ -895,10 +907,8 @@ int32_t module_init(void) {
         hal_event_subscribe(t, str_len(t));
     }
     favs_load();
-    push_stations();
-    push_packets();
-    push_carry_switch();
-    push_held();
+    g_draw = D_STATIONS | D_PACKETS | D_CARRY;
+    draw_one();
     return 0;
 }
 
@@ -914,14 +924,14 @@ static void drain_core_events(void) {
         any = 1;
     }
     if (!any) return;
-    push_stations();
-    push_packets();
-    push_remote();
+    g_draw |= D_STATIONS | D_PACKETS | D_REMOTE;
 }
 
-/* No clock. Everything this screen shows is either a core state change, which
- * arrives on core.monitor, or a tap, which arrives as a command. */
+/* Everything this screen shows is either a core state change, which arrives on
+ * core.monitor, or a tap, which arrives as a command. The tick draws what one of
+ * them left to draw, and is nothing when nothing moved. */
 int32_t module_tick(void) {
+    if (g_draw) draw_one();
     return 0;
 }
 
@@ -938,11 +948,8 @@ int32_t module_handle_event(void) {
 
     if (str_eq(cmd, "ready") || str_eq(cmd, "refresh")) {
         favs_load();
+        g_draw |= D_PACKETS | D_CARRY | D_REMOTE;
         push_stations();
-        push_packets();
-        push_carry_switch();
-        push_held();
-        push_remote();
         return 0;
     }
 
@@ -1019,6 +1026,7 @@ int32_t module_handle_event(void) {
 }
 
 /* 0 = no clock: see module_tick. */
-int32_t module_tick_interval_ms(void) { return 0; }
+/* Only with a screen; read once, as the engine starts. */
+int32_t module_tick_interval_ms(void) { return hal_ui_attached() ? 700 : 0; }
 
 void module_destroy(void) {}
