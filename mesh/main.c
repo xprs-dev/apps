@@ -403,4 +403,7 @@ void module_destroy(void) {
 }
 
 /* See module_tick: the list's redraw, when it is due. */
-uint32_t module_tick_interval_ms(void) { return 5000; }
+/* Two seconds and one piece of work each: five pieces come round as often as
+ * the five seconds with all of them did. With nothing moved a tick is a few
+ * comparisons. */
+uint32_t module_tick_interval_ms(void) { return 2000; }

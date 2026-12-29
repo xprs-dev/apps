@@ -1110,17 +1110,28 @@ void browse_changed(const char *topic)
 
 int browse_tick(void)
 {
-    int drew = g_list_dirty || g_map_dirty;
-    /* The copy of the archive catches up a few pages a tick, and is asked
-     * to every two minutes (wst_begin keeps the pace). */
-    if (wst_busy()) wst_step();
-    else wst_begin(0);
-    if (g_list_dirty) {
-        heard_sync(g_list_dirty == 2);
-        push_list();
+    /* One piece of work a tick, in turn: a few pages of the archive, the list,
+     * the map. All three in one held the page for 130 ms as it opened (stall
+     * gate, 2026-12-29). */
+    static int turn;
+    for (int k = 0; k < 3; k++) {
+        turn = (turn + 1) % 3;
+        if (turn == 0) {
+            /* The copy of the archive catches up, and is asked to every two
+             * minutes (wst_begin keeps the pace). */
+            if (wst_busy()) { wst_step(); return 1; }
+            wst_begin(0);
+        } else if (turn == 1) {
+            if (!g_list_dirty) continue;
+            heard_sync(g_list_dirty == 2);
+            push_list();
+            return 1;
+        } else if (g_map_dirty) {
+            push_map();
+            return 1;
+        }
     }
-    if (g_map_dirty) push_map();
-    return drew;
+    return 0;
 }
 
 /* A station opened from the list, a marker or Show on map. */

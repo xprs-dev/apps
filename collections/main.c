@@ -1537,10 +1537,13 @@ static void draw_found(void)
             b_cat(sub, "  ·  ", sizeof sub);
             b_cat(sub, name, sizeof sub);
         } else {
-            b_files(sub, files, sizeof sub);
-            b_cat(sub, "  ·  ", sizeof sub);
-            b_size(sub, b_atoll(bytes), sizeof sub);
-            b_cat(sub, "  ·  ", sizeof sub);
+            /* Known by its name alone: its archives were not reached. */
+            if (b_atoi(files)) {
+                b_files(sub, files, sizeof sub);
+                b_cat(sub, "  ·  ", sizeof sub);
+                b_size(sub, b_atoll(bytes), sizeof sub);
+                b_cat(sub, "  ·  ", sizeof sub);
+            }
             b_cat(sub, x6, sizeof sub);
         }
         if (i) b_cat(g_io, ",", sizeof g_io);

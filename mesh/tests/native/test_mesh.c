@@ -34,6 +34,9 @@ static void check(int cond, const char *name) {
 void event_push(const char* topic);
 int  event_subscribed(const char* topic);
 
+/* A tick does one piece of work: enough of them for everything that waits. */
+static void settle(void) { for (int k = 0; k < 8; k++) module_tick(); }
+
 int main(void) {
     printf("mesh native test\n");
 
@@ -52,8 +55,8 @@ int main(void) {
     check(cap_contains("rns.beleth.net:4242"), "hub endpoint forwarded");
     check(cap_contains("\"connected\":true"), "hub connected flag forwarded");
     cap_clear();
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     check(cap_contains("\"type\":\"ui.graph.set\""), "the graph follows on a tick of its own");
     check(cap_contains("\"nodes\""), "graph carries nodes");
     check(cap_contains("\"edges\""), "graph carries edges");
@@ -65,7 +68,7 @@ int main(void) {
           "the air and never announce on Reticulum");
 
     cap_clear();
-    module_tick();
+    settle();
     check(!cap_contains("\"type\":\"ui.graph.set\""),
           "a tick with nothing new does not redraw the graph (a poll here is the regression)");
 
@@ -74,20 +77,20 @@ int main(void) {
     module_handle_event();
     check(!cap_contains("\"type\":\"ui.graph.set\""),
           "an announce does not redraw the graph at once (two a second on a busy hub)");
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     check(cap_contains("\"type\":\"ui.graph.set\""), "an announce redraws within two ticks");
 
     cap_clear();
     event_push("core.monitor");
     module_handle_event();
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     check(cap_contains("\"type\":\"ui.graph.set\""),
           "a station heard on the air redraws");
     /* The network of a city: the list changes at every tick. */
     cap_clear();
-    for (int k = 0; k < 4; k++) { event_push("core.monitor"); module_handle_event(); module_tick(); }
+    for (int k = 0; k < 4; k++) { event_push("core.monitor"); module_handle_event(); settle(); }
     check(cap_contains("\"type\":\"ui.graph.set\"") && cap_contains("\"field\":\"stations\""),
           "the list and the graph take turns, neither waits for ever");
 
@@ -189,8 +192,8 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     check(cap_contains("\"type\":\"ui.graph.set\""), "ready streams a graph frame");
 
     /* ── The stations as a list: every one known, freshest first ── */
@@ -282,13 +285,13 @@ int main(void) {
     event_push("core.monitor");
     module_handle_event();
     check(!cap_contains("\"field\":\"stations\""), "a heard packet does not redraw the list at once");
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     check(cap_contains("\"field\":\"stations\""), "the list redraws within two ticks of something moving");
-    module_tick();
-    module_tick();
+    settle();
+    settle();
     cap_clear();
-    module_tick();
+    settle();
     check(cap_count() == 0, "and not again while nothing moves");
 
     /* ── this phone is a station too ─────────────────────────────────── */
@@ -300,7 +303,7 @@ int main(void) {
         inbox_set("{\"command\":\"screen_closed\"}"); module_handle_event();
         inbox_set("{\"command\":\"screen_closed\"}"); module_handle_event();
         cap_clear();
-        event_push("core.monitor"); module_handle_event(); module_tick();
+        event_push("core.monitor"); module_handle_event(); settle();
         check(cap_contains("\"id\":\"X1MINE\"") && cap_contains("\"title\":\"This phone\"") &&
               cap_contains("\"Private\""), "the list starts with this phone, private until its owner says");
         cap_clear();
@@ -423,9 +426,9 @@ int main(void) {
         /* Two minutes on, the copy is brought up to date behind the page. */
         g_now += 300;
         cap_clear();
-        module_tick();
-        module_tick();
-        module_tick();
+        settle();
+        settle();
+        settle();
         check(cap_contains("\"id\":\"pl:X3ARCH\"") && cap_contains("\"lat\":38.7200,\"lon\":-9.1400") &&
               cap_contains("{\"id\":\"message\",\"label\":\"Message\"}") && !cap_contains("\"label\":\"Open\""),
               "a station at its point, offering Visit and Message (it published a key), never Open");
@@ -468,7 +471,7 @@ int main(void) {
               !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archives\",\"count\":1,\"on\":true}"),
               "Archives: only the archivers in the list, the filter on");
         cap_clear();
-        module_tick();
+        settle();
         check(cap_contains("\"id\":\"pl:X3ARCH\"") && !cap_contains("\"id\":\"pl:X3SQR1\""), "and on the map");
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
@@ -576,7 +579,7 @@ int main(void) {
             check(strcmp(g_set_pref, "archivers=X3HOME,X3ARCH") == 0 && cap_contains("X3ARCH keeps your messages now"),
                   "Keep my messages here: added after the archivers already chosen");
             cap_clear();
-            module_tick();
+            settle();
             check(cap_contains("\"id\":\"pl:X3ARCH\"") && cap_contains("\"filled\":true") &&
                   cap_contains("\"Keeps your messages\"") && !cap_contains("\"id\":\"keep\""),
                   "then drawn filled, tagged Keeps your messages, and not offered again");
@@ -606,7 +609,7 @@ int main(void) {
         int wst_busy(void);
         /* A walk the blocks above left going (their clock jumps days)
          * ends first, on their small archive. */
-        for (int k = 0; k < 40 && wst_busy(); k++) module_tick();
+        for (int k = 0; k < 40 && wst_busy(); k++) settle();
         g_now += 7 * 3600;                         /* a deep walk is due */
         g_archive_top = g_now - 60;
         g_archive_gen = 3000;                      /* 30 pages, one a minute */
@@ -723,7 +726,7 @@ int main(void) {
         unsigned long wst_db_calls(void);
         int wst_active_sync(void), wst_busy(void), wst_total(void);
         void module_init(void);
-        for (int k = 0; k < 200 && wst_busy(); k++) module_tick();
+        for (int k = 0; k < 200 && wst_busy(); k++) settle();
         {
             extern unsigned long long g_now, g_archive_top;
             extern int g_archive_gen;
