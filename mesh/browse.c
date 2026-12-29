@@ -1108,8 +1108,9 @@ void browse_changed(const char *topic)
     g_list_dirty = 2;
 }
 
-void browse_tick(void)
+int browse_tick(void)
 {
+    int drew = g_list_dirty || g_map_dirty;
     /* The copy of the archive catches up a few pages a tick, and is asked
      * to every two minutes (wst_begin keeps the pace). */
     if (wst_busy()) wst_step();
@@ -1119,6 +1120,7 @@ void browse_tick(void)
         push_list();
     }
     if (g_map_dirty) push_map();
+    return drew;
 }
 
 /* A station opened from the list, a marker or Show on map. */

@@ -4,7 +4,8 @@
 void browse_init(void);
 /* A core topic was published. */
 void browse_changed(const char *topic);
-void browse_tick(void);
+/* 1 when it redrew something: the rest waits for the next tick. */
+int browse_tick(void);
 /* 1 when the command was this file's. */
 int browse_command(const char *cmd, const char *full);
 /* The host's setViewport: where the map was left, kept for the next visit. */

@@ -44,15 +44,19 @@ int main(void) {
      * This used to clear the capture buffer and then assert on module_tick(),
      * which has been empty since the wapp stopped polling: six assertions on
      * nothing. What module_init() emitted is the frame that matters. */
-    check(cap_contains("\"type\":\"ui.graph.set\""), "boot pushes graph to host");
-    check(cap_contains("\"nodes\""), "graph carries nodes");
-    check(cap_contains("\"edges\""), "graph carries edges");
+    check(!cap_contains("\"type\":\"ui.graph.set\""),
+          "the graph is not built at boot (the host fills it as it opens)");
+    check(cap_contains("\"type\":\"ui.map.markers.clear\"") && cap_contains("\"type\":\"ui.map.status\""),
+          "the stations map is drawn at start: a JSON page never says ready");
     check(cap_contains("\"type\":\"ui.graph.hubs\""), "hubs forwarded to host");
     check(cap_contains("rns.beleth.net:4242"), "hub endpoint forwarded");
     check(cap_contains("\"connected\":true"), "hub connected flag forwarded");
-
-    check(cap_contains("\"type\":\"ui.map.markers.clear\"") && cap_contains("\"type\":\"ui.map.status\""),
-          "the stations map is drawn at start: a JSON page never says ready");
+    cap_clear();
+    module_tick();
+    module_tick();
+    check(cap_contains("\"type\":\"ui.graph.set\""), "the graph follows on a tick of its own");
+    check(cap_contains("\"nodes\""), "graph carries nodes");
+    check(cap_contains("\"edges\""), "graph carries edges");
 
     /* ── it redraws on a core event, and on nothing else ── */
     check(event_subscribed("core.rns.graph"), "subscribed to the announce topic");
@@ -71,14 +75,21 @@ int main(void) {
     check(!cap_contains("\"type\":\"ui.graph.set\""),
           "an announce does not redraw the graph at once (two a second on a busy hub)");
     module_tick();
-    check(cap_contains("\"type\":\"ui.graph.set\""), "an announce redraws on the next tick");
+    module_tick();
+    check(cap_contains("\"type\":\"ui.graph.set\""), "an announce redraws within two ticks");
 
     cap_clear();
     event_push("core.monitor");
     module_handle_event();
     module_tick();
+    module_tick();
     check(cap_contains("\"type\":\"ui.graph.set\""),
           "a station heard on the air redraws");
+    /* The network of a city: the list changes at every tick. */
+    cap_clear();
+    for (int k = 0; k < 4; k++) { event_push("core.monitor"); module_handle_event(); module_tick(); }
+    check(cap_contains("\"type\":\"ui.graph.set\"") && cap_contains("\"field\":\"stations\""),
+          "the list and the graph take turns, neither waits for ever");
 
     cap_clear();
     module_handle_event();
@@ -178,6 +189,8 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
+    module_tick();
+    module_tick();
     check(cap_contains("\"type\":\"ui.graph.set\""), "ready streams a graph frame");
 
     /* ── The stations as a list: every one known, freshest first ── */
@@ -270,7 +283,10 @@ int main(void) {
     module_handle_event();
     check(!cap_contains("\"field\":\"stations\""), "a heard packet does not redraw the list at once");
     module_tick();
-    check(cap_contains("\"field\":\"stations\""), "the list redraws on the tick after something moved");
+    module_tick();
+    check(cap_contains("\"field\":\"stations\""), "the list redraws within two ticks of something moving");
+    module_tick();
+    module_tick();
     cap_clear();
     module_tick();
     check(cap_count() == 0, "and not again while nothing moves");

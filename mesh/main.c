@@ -144,17 +144,20 @@ static void push_graph(void) {
      * fitted at 138, which is why it was never noticed. */
     char filter[256];
     build_filter(filter, sizeof(filter));
-    int n = hal_rns_nodes(filter, str_len(filter), g_data, sizeof(g_data));
+    /* Read where it is sent from: copied and measured from the start again,
+     * 70 KB were walked four times more. */
+    static const char head[] = "{\"type\":\"ui.graph.set\",\"payload\":";
+    const unsigned h = sizeof(head) - 1;
+    str_copy(g_msg, head, sizeof(g_msg));
+    int n = hal_rns_nodes(filter, str_len(filter), g_msg + h, sizeof(g_msg) - h - 2);
     if (n < 0) {
         hal_log(3, "[mesh] graph too big for buffer — narrow the filter", 53);
         return;
     }
     if (n == 0) return;
-    g_data[n] = '\0';
-    str_copy(g_msg, "{\"type\":\"ui.graph.set\",\"payload\":", sizeof(g_msg));
-    str_cat(g_msg, g_data, sizeof(g_msg));
-    str_cat(g_msg, "}", sizeof(g_msg));
-    send_msg(g_msg);
+    g_msg[h + (unsigned)n] = '}';
+    g_msg[h + (unsigned)n + 1] = '\0';
+    hal_msg_send(g_msg, h + (unsigned)n + 1);
 }
 
 /* ── Hubs (host-native list) ─────────────────────────────────────────── *
@@ -171,11 +174,10 @@ static void push_hubs(void) {
     send_msg(g_msg);
 }
 
-/* Push everything the UI needs for a fresh frame. */
-static void push_all(void) {
-    push_graph();
-    push_hubs();
-}
+/* What the next ticks redraw, one of them each: the graph, the connections and
+ * the station list together held the page for 200 ms (stall gate, 2026-12-28). */
+static int g_graph_dirty, g_hubs_dirty;
+static void push_all(void) { g_graph_dirty = g_hubs_dirty = 1; }
 
 /* ── Incoming-event helpers ──────────────────────────────────────────── */
 /* Extract a string value for "key":"..." from [buf] into [out]. Returns 1 if
@@ -329,14 +331,16 @@ void module_init(void) {
         hal_event_subscribe(t2, str_len(t2));
     }
     load_state();
-    push_all();
+    /* A JSON page never says "ready". The graph fills itself from the host as
+     * it opens and is redrawn from the next tick on. */
+    push_hubs();
+    g_graph_dirty = 1;
     browse_init();
 }
 
 /* The core says its state moved; redraw what depends on it. The event carries
  * a revision, not the data -- we read what we always read, when there is a
  * reason to rather than on a clock. */
-static int g_graph_dirty;
 static void drain_core_events(void) {
     static char topic[48];
     static char data[256];
@@ -353,15 +357,20 @@ static void drain_core_events(void) {
     }
     /* A busy room is two packets a second and each redraw was 200 ms of
      * reads and JSON (performance.md 8): once a tick, like the list. */
-    if (any) g_graph_dirty = 1;
+    if (any) push_all();
 }
 
 /* The graph and the station list redraw here, at most once a tick, when the
  * core said something moved since the last one. */
 void module_tick(void) {
     if (g_terminal) return;
-    if (g_graph_dirty) { g_graph_dirty = 0; push_all(); }
-    browse_tick();
+    /* The list of a busy network changes at every tick: the graph has the
+     * tick after it. */
+    static int turn;
+    if (!(turn && (g_graph_dirty || g_hubs_dirty)) && browse_tick()) { turn = 1; return; }
+    turn = 0;
+    if (g_graph_dirty) { g_graph_dirty = 0; push_graph(); }
+    else if (g_hubs_dirty) { g_hubs_dirty = 0; push_hubs(); }
 }
 
 void module_handle_event(void) {
