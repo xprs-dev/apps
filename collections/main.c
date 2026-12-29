@@ -296,7 +296,7 @@ static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
 enum { SC_LIST, SC_FIND, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS, SC_PEOPLE, SC_DETAILS, SC_LOOK,
-       SC_EDIT, SC_STATS };
+       SC_EDIT, SC_STATS, SC_COPIES, SC_SHARING };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
 
@@ -306,6 +306,8 @@ static char g_dir[1024];         /* the folder a new collection is made from */
 enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND };
 static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
+static char g_wait_copies[16], g_wait_keep[16], g_drop_dev[16];
+static int g_alone;              /* the open torrent is followed privately */
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
@@ -460,6 +462,7 @@ static void show_text(const char *title, const char *body, const char *copy)
  * accents live in one place. Never a website address. */
 
 static char g_wait_ref[16];
+static int g_follow_alone;            /* the follow being made is a private one */
 static char g_ref_whole[72];       /* the whole address given, for the follow */
 
 static void ask_kv(char *tag, const char *op, const char *const *kv, int n);
@@ -828,7 +831,7 @@ static void coll_info(void)
 {
     const char *p = open_row();
     char v[24] = "", files[12] = "", bytes[24] = "", mode[12] = "", check[12] = "", news[12] = "",
-         keeping[8] = "";
+         alone[8] = "", hosted[24] = "", kept_for[20] = "", keeping[8] = "";
     char members[12] = "", priv[8] = "", asked_n[12] = "";
     if (p) {
         /* Opened by an address, its name comes with the list. */
@@ -845,6 +848,9 @@ static void coll_info(void)
         o_get(p, "files", files, sizeof files);
         o_get(p, "bytes", bytes, sizeof bytes);
         o_get(p, "mode", mode, sizeof mode);
+        o_get(p, "alone", alone, sizeof alone);
+        o_get(p, "hosted", hosted, sizeof hosted);
+        o_get(p, "keptFor", kept_for, sizeof kept_for);
         o_get(p, "check", check, sizeof check);
         o_get(p, "news", news, sizeof news);
         /* The top level holds what the torrent does. */
@@ -853,6 +859,7 @@ static void coll_info(void)
     }
     look_of(g_id, g_role, g_look_icon, sizeof g_look_icon, g_look_tint, sizeof g_look_tint);
     g_private = b_eq(priv, "true");
+    g_alone = b_eq(alone, "true");
     g_closed = b_eq(check, "closed");
     int own = b_eq(g_role, "own"), local = own || b_eq(g_role, "kept");
     about_begin();
@@ -886,6 +893,17 @@ static void coll_info(void)
           "Visibility", seen);
     about("download", "Kept", b_eq(g_role, "kept") ? "Full copy on this device"
                      : b_eq(keeping, "true") ? "Full copy downloading" : "");
+    char shares[80] = "";
+    if (kept_for[0]) {
+        b_cpy(shares, "Full copy kept for ", sizeof shares);
+        b_cat(shares, kept_for, sizeof shares);
+    } else if (g_alone) {
+        b_cpy(shares, "Followed privately: nothing is shared", sizeof shares);
+    } else if (b_atoll(hosted) > 0) {
+        b_size(shares, b_atoll(hosted), sizeof shares);
+        b_cat(shares, " kept here for others", sizeof shares);
+    }
+    about(g_alone ? "visibility_off" : "cloud_upload", "Sharing", shares);
     about("notifications", "New files", b_atoi(news) ? news : "");
     about("tune", "Downloads", b_eq(mode, "wifi") ? "Wi-Fi only" : b_eq(mode, "any") ? "Any network"
                      : mode[0] ? "Notify only" : "");
@@ -937,6 +955,9 @@ static void coll_info(void)
     hidden("c_wifi", own || g_private);
     hidden("c_any", own || g_private);
     hidden("c_unfollow", own);
+    hidden("c_alone", own || g_private || g_alone || kept_for[0]);
+    hidden("c_unalone", own || g_private || !g_alone);
+    hidden("c_copies", g_private);
     hidden("c_forget", !own);
     hidden("c_search", !local && !b_atoi(files));
 }
@@ -1012,12 +1033,161 @@ static void draw_details(void)
     b_jesc(g_io, link, sizeof g_io);
     b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
     b_cat(g_io, g_private ? "For people with access" : "Anyone with the address can open it", sizeof g_io);
-    b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share\"}]}]},"
+    b_cat(g_io, "\",\"buttons\":[{\"icon\":\"share\",\"action\":\"c_link\",\"tip\":\"Share\"}]}", sizeof g_io);
+    if (!g_private)
+        b_cat(g_io, ",{\"id\":\"copies\",\"icon\":\"devices\",\"tint\":\"green\",\"title\":\"Copies\","
+                    "\"subtitle\":\"The devices that have it\",\"chevron\":true}", sizeof g_io);
+    b_cat(g_io, "]},"
                 "{\"title\":\"On this device\",\"items\":[{\"id\":\"look\",\"icon\":\"", sizeof g_io);
     b_cat(g_io, g_look_icon, sizeof g_io);
     b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
     b_cat(g_io, g_look_tint, sizeof g_io);
     b_cat(g_io, "\",\"title\":\"Icon and colour\",\"subtitle\":\"Shown in your list\",\"chevron\":true}]}]}", sizeof g_io);
+    say(g_io);
+}
+
+/* One row of a list: id, icon, colour, title and what is under it. */
+static void row(int *n, const char *id, const char *icon, const char *tint, const char *title,
+                const char *under, const char *more)
+{
+    if ((*n)++) b_cat(g_io, ",", sizeof g_io);
+    b_cat(g_io, "{\"id\":\"", sizeof g_io);
+    b_jesc(g_io, id, sizeof g_io);
+    b_cat(g_io, "\",\"icon\":\"", sizeof g_io);
+    b_cat(g_io, icon, sizeof g_io);
+    b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
+    b_cat(g_io, tint, sizeof g_io);
+    b_cat(g_io, "\",\"title\":\"", sizeof g_io);
+    b_jesc(g_io, title, sizeof g_io);
+    b_cat(g_io, "\",\"subtitle\":\"", sizeof g_io);
+    b_jesc(g_io, under, sizeof g_io);
+    b_cat(g_io, "\"", sizeof g_io);
+    b_cat(g_io, more, sizeof g_io);
+    b_cat(g_io, "}", sizeof g_io);
+}
+
+/* The copies of the open torrent: this device, then every device known to
+ * have it, whole or how much of it. */
+static char g_copies[8192];
+static void draw_copies(void)
+{
+    int n = 0, whole_n = 0;
+    char of[12] = "", w[8] = "", f[12] = "", under[160];
+    o_get(g_copies, "of", of, sizeof of);
+    const char *h = wapp_ai__get(g_copies, g_copies + b_len(g_copies), "here");
+    if (h) { o_get(h, "whole", w, sizeof w); o_get(h, "files", f, sizeof f); }
+    int own = b_eq(g_role, "own");
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"k_list\",\"sections\":[{\"title\":\"This device\",\"items\":[", sizeof g_io);
+    if (own || b_eq(w, "true")) { b_cpy(under, "Full copy", sizeof under); whole_n = 1; }
+    else if (g_alone) b_cpy(under, "Followed privately: not shared", sizeof under);
+    else { b_cpy(under, f[0] ? f : "0", sizeof under); b_cat(under, " of ", sizeof under); b_cat(under, of[0] ? of : "?", sizeof under); b_cat(under, " files", sizeof under); }
+    row(&n, "here", "smartphone", "blue", "This device", under, "");
+    b_cat(g_io, "]},{\"title\":\"Other devices\",\"items\":[", sizeof g_io);
+    n = 0;
+    for (const char *q = a_first(o_arr(g_copies, "rows")); q && b_len(g_io) + 700 < sizeof g_io; q = a_next(q)) {
+        char call[16] = "", away[8] = "", answer[8] = "";
+        w[0] = 0; f[0] = 0;
+        o_get(q, "call", call, sizeof call);
+        o_get(q, "whole", w, sizeof w);
+        o_get(q, "files", f, sizeof f);
+        o_get(q, "away", away, sizeof away);
+        o_get(q, "answer", answer, sizeof answer);
+        const char *tint = "grey";
+        if (b_eq(w, "true")) { b_cpy(under, "Full copy", sizeof under); tint = "green"; whole_n = whole_n + 1; }
+        else if (f[0] && !b_eq(f, "0")) {
+            b_cpy(under, f, sizeof under); b_cat(under, " of ", sizeof under);
+            b_cat(under, of[0] ? of : "?", sizeof under); b_cat(under, " files", sizeof under);
+            tint = "blue";
+        }
+        else if (b_eq(answer, "403")) b_cpy(under, "Its owner has not allowed you to keep torrents there", sizeof under);
+        else if (b_eq(answer, "429")) b_cpy(under, "Not enough space for you there", sizeof under);
+        else if (b_eq(answer, "202")) b_cpy(under, "Accepted. It is downloading", sizeof under);
+        else if (b_eq(answer, "0")) b_cpy(under, "Asked. Waiting for its answer", sizeof under);
+        else b_cpy(under, b_eq(away, "true") ? "Not reachable now" : "Nothing of it yet", sizeof under);
+        int asked = answer[0] && !b_eq(answer, "403") && !b_eq(answer, "429");
+        row(&n, call, "dns", tint, call, under,
+            asked ? ",\"buttons\":[{\"icon\":\"close\",\"action\":\"k_drop\",\"tip\":\"Stop keeping it there\"}]" : "");
+    }
+    if (g_wait_copies[0]) {
+        /* What is known already stands; the devices are still being asked. */
+        row(&n, "none", "hourglass_empty", "amber", "Looking for copies", "The devices that have it are asked",
+            ",\"progress\":-1");
+        b_cat(g_io, "]}]}", sizeof g_io);
+        say(g_io);
+        return;
+    }
+    if (!n) row(&n, "none", "info", "grey", own ? "No other device has it yet" : "No other device was found",
+                "Everyone who follows it shares part of it", "");
+    b_cat(g_io, "]},{\"title\":\"\",\"items\":[", sizeof g_io);
+    n = 0;
+    char t[60] = "";
+    b_num(t, (unsigned)whole_n, sizeof t);
+    b_cat(t, whole_n == 1 ? " full copy" : " full copies", sizeof t);
+    row(&n, "sum", whole_n > 1 ? "check_circle" : "warning", whole_n > 1 ? "green" : "orange", t,
+        whole_n > 1 ? "It stays available when one device is gone" : "If that device is lost, so is the torrent", "");
+    b_cat(g_io, "]}]}", sizeof g_io);
+    say(g_io);
+}
+
+static void open_copies(void)
+{
+    g_screen = SC_COPIES;
+    open_screen("Copies", "Copies");
+    hidden("k_add", !b_eq(g_role, "own"));
+    g_copies[0] = 0;
+    ask(g_wait_copies, "copies", "id", g_id, 0, 0, 0, 0);
+    draw_copies();
+}
+
+/* What this device gives to others, and whose torrents it keeps whole. */
+static char g_sharing[8192];
+static void draw_sharing(const char *k, const char *v, const char *k2, const char *v2)
+{
+    char req[200] = "{\"op\":\"sharing\"", mb[12] = "", used[24] = "", on[8] = "", under[160], b[40];
+    if (k) { b_cat(req, ",\"", sizeof req); b_cat(req, k, sizeof req); b_cat(req, "\":\"", sizeof req); b_jesc(req, v, sizeof req); b_cat(req, "\"", sizeof req); }
+    if (k2) { b_cat(req, ",\"", sizeof req); b_cat(req, k2, sizeof req); b_cat(req, "\":\"", sizeof req); b_jesc(req, v2, sizeof req); b_cat(req, "\"", sizeof req); }
+    b_cat(req, "}", sizeof req);
+    int got = hal_collections(req, b_len(req), g_sharing, sizeof g_sharing - 1);
+    g_sharing[got > 0 ? got : 0] = 0;
+    o_get(g_sharing, "mb", mb, sizeof mb);
+    o_get(g_sharing, "used", used, sizeof used);
+    o_get(g_sharing, "on", on, sizeof on);
+    int yes = !b_eq(on, "false"), n = 0;
+    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"h_list\",\"sections\":[{\"title\":\"What you follow\",\"items\":[", sizeof g_io);
+    row(&n, "on", yes ? "toggle_on" : "toggle_off", yes ? "green" : "grey", "Share what you follow",
+        yes ? "On Wi-Fi, others can get it from this device" : "Off", "");
+    b[0] = 0;
+    b_size(b, (long long)b_atoi(mb) * 1000000, sizeof b);
+    b_cpy(under, "Space for files of torrents you follow. Used now: ", sizeof under);
+    char u[40]; b_size(u, b_atoll(used), sizeof u);
+    b_cat(under, u, sizeof under);
+    row(&n, "mb", "storage", "blue", b, under, ",\"chevron\":true");
+    b_cat(g_io, "]},{\"title\":\"People who can keep torrents here\",\"items\":[", sizeof g_io);
+    n = 0;
+    for (const char *q = a_first(o_arr(g_sharing, "allowed")); q && b_len(g_io) + 600 < sizeof g_io; q = a_next(q)) {
+        char call[20] = "", bytes[24] = "";
+        o_get(q, "call", call, sizeof call);
+        o_get(q, "bytes", bytes, sizeof bytes);
+        b[0] = 0;
+        b_size(b, b_atoll(bytes), sizeof b);
+        b_cpy(under, "Up to ", sizeof under); b_cat(under, b, sizeof under);
+        row(&n, call, "person", "blue", call, under, ",\"buttons\":[{\"icon\":\"close\",\"action\":\"h_remove\",\"tip\":\"Remove\"}]");
+    }
+    if (!n) row(&n, "nobody", "info", "grey", "Nobody", "Add a person to keep full copies of their torrents on this device", "");
+    n = 0;
+    for (const char *q = a_first(o_arr(g_sharing, "kept")); q && b_len(g_io) + 600 < sizeof g_io; q = a_next(q)) {
+        char name[100] = "", who[20] = "", bytes[24] = "";
+        if (!n) b_cat(g_io, "]},{\"title\":\"Kept for others\",\"items\":[", sizeof g_io);
+        o_get(q, "name", name, sizeof name);
+        o_get(q, "for", who, sizeof who);
+        o_get(q, "bytes", bytes, sizeof bytes);
+        b[0] = 0;
+        b_size(b, b_atoll(bytes), sizeof b);
+        b_cpy(under, "For ", sizeof under); b_cat(under, who, sizeof under);
+        b_cat(under, "  \u00b7  ", sizeof under); b_cat(under, b, sizeof under);
+        row(&n, "kept", "folder", "green", name[0] ? name : "A torrent", under, "");
+    }
+    b_cat(g_io, "]}]}", sizeof g_io);
     say(g_io);
 }
 
@@ -1345,7 +1515,7 @@ static void draw_items(void)
 }
 
 /* What the archives found: torrents, then files, each opened by its link. */
-static char g_wait_find[16];
+static char g_wait_find[16], g_wait_like[16];
 static void draw_found(void)
 {
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"ff_list\",\"sections\":[{\"items\":[", sizeof g_io);
@@ -1396,6 +1566,20 @@ static void draw_found(void)
         b_cat(g_io, b_atoi(n) ? "{\"icon\":\"search\",\"tint\":\"grey\",\"id\":\"none\",\"title\":\"Nothing found\"}"
                               : "{\"icon\":\"cloud_off\",\"tint\":\"grey\",\"id\":\"none\",\"title\":\"No archive answered\","
                                 "\"subtitle\":\"Check the connection and try again\"}", sizeof g_io);
+        i = 1;
+    }
+    /* A search that did not reach every archive says so. */
+    const char *s = g_wait_find[0] ? 0 : a_first(o_arr(g_res, "silent"));
+    char n[8] = "";
+    o_get(g_res, "answered", n, sizeof n);
+    if (s && b_atoi(n)) {
+        unsigned away = 0;
+        for (; s; s = a_next(s)) away = away + 1;
+        if (i) b_cat(g_io, ",", sizeof g_io);
+        b_cat(g_io, "{\"icon\":\"cloud_off\",\"tint\":\"grey\",\"id\":\"none\",\"title\":\"", sizeof g_io);
+        b_num(g_io, away, sizeof g_io);
+        b_cat(g_io, away == 1 ? " archive did not answer" : " archives did not answer", sizeof g_io);
+        b_cat(g_io, "\",\"subtitle\":\"There may be more. Search again later\"}", sizeof g_io);
     }
     b_cat(g_io, "]}]}", sizeof g_io);
     say(g_io);
@@ -1574,6 +1758,37 @@ static void on_prompt(void)
         if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
         upper(who);
         send_link(who);
+        return;
+    }
+    if (b_eq(id, "k_dev")) {
+        char who[20];
+        if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
+        upper(who);
+        ask(g_wait_keep, "keep_on", "id", g_id, "device", who, 0, 0);
+        return;
+    }
+    if (b_eq(id, "k_off")) {
+        ask(g_wait_keep, "keep_on", "id", g_id, "device", g_drop_dev, "on", "false");
+        return;
+    }
+    if (b_eq(id, "h_mb")) {
+        char gb[12], mb[16] = "";
+        if (!m_get(g_msg, "prompt_input", gb, sizeof gb) || !gb[0]) return;
+        b_num(mb, b_atoi(gb) * 1000, sizeof mb);
+        draw_sharing("mb", mb, 0, 0);
+        return;
+    }
+    if (b_eq(id, "h_who")) {
+        char line[40], who[20] = "";
+        if (!m_get(g_msg, "prompt_input", line, sizeof line) || !line[0]) return;
+        /* CALLSIGN and how many GB; ten when no number is given. */
+        unsigned i = 0;
+        for (; line[i] && line[i] != ' ' && i + 1 < sizeof who; i++) who[i] = line[i];
+        who[i] = 0;
+        upper(who);
+        while (line[i] == ' ') i++;
+        if (!who[0]) return;
+        draw_sharing("call", who, "gb", line[i] ? line + i : "10");
         return;
     }
     if (b_eq(id, "n_who")) {
@@ -1866,6 +2081,7 @@ static void draw_file(void)
     int own = b_eq(g_role, "own");
     hidden("f_edit", !own);
     struct kind k = kind_of(name);
+    hidden("f_similar", !b_eq(k.icon, "image"));
     /* The file itself, with what opens it. */
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"f_comp\",\"sections\":[{\"title\":\"\",\"items\":[{\"id\":\"self\",\"icon\":\"", sizeof g_io);
     b_cat(g_io, k.icon, sizeof g_io);
@@ -2312,6 +2528,16 @@ static void on_ready(const char *tag)
                             : "Visibility: public");
             if (g_screen == SC_DETAILS) draw_details();
         }
+    } else if (g_wait_copies[0] && b_eq(tag, g_wait_copies)) {
+        g_wait_copies[0] = 0;
+        if (take(tag, g_copies, sizeof g_copies) && !failed(g_copies) && g_screen == SC_COPIES) draw_copies();
+    } else if (g_wait_keep[0] && b_eq(tag, g_wait_keep)) {
+        char r[400];
+        g_wait_keep[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r)) {
+            snack("The device was asked");
+            if (g_screen == SC_COPIES) { ask(g_wait_copies, "copies", "id", g_id, 0, 0, 0, 0); draw_copies(); }
+        }
     } else if (g_wait_meta[0] && b_eq(tag, g_wait_meta)) {
         char r[2048];
         g_wait_meta[0] = 0;
@@ -2383,6 +2609,19 @@ static void on_ready(const char *tag)
             snack(t);
             redraw_dl();
         }
+    } else if (g_wait_like[0] && b_eq(tag, g_wait_like)) {
+        char r[200], q[40];
+        g_wait_like[0] = 0;
+        if (take(tag, r, sizeof r) && !failed(r) && o_get(r, "q", q, sizeof q)) {
+            say("{\"type\":\"ui.screen.close\"}");
+            g_screen = SC_FIND;
+            g_res[0] = 0;
+            open_screen("Find torrents", "Similar pictures");
+            nav("Similar pictures");
+            field_str("ff_q", "");
+            ask(g_wait_find, "find", "q", q, 0, 0, 0, 0);
+            draw_found();
+        }
     } else if (g_wait_find[0] && b_eq(tag, g_wait_find)) {
         g_wait_find[0] = 0;
         if (g_screen == SC_FIND) {
@@ -2412,6 +2651,10 @@ static void drain_events(void)
                 if (g_screen == SC_FIND && b_eq(tag, g_wait_find) && take(tag, g_res, sizeof g_res)) draw_found();
             } else if (o_get(g_ev, "ready", tag, sizeof tag)) {
                 on_ready(tag);
+            } else if (o_get(g_ev, "copies", pid, sizeof pid)) {
+                /* A device answered whether it keeps the open torrent. */
+                if (g_screen == SC_COPIES && b_eq(pid, g_id) && !g_wait_copies[0])
+                    ask(g_wait_copies, "copies", "id", g_id, 0, 0, 0, 0);
             } else if (o_get(g_ev, "progress", pid, sizeof pid)) {
                 o_get(g_ev, "state", state, sizeof state);
                 load_list();
@@ -2622,9 +2865,11 @@ static void go_ref(const char *id, const char *rest, const char *holder)
      * settles it (the core asks there first). */
     if (g_ref_whole[0]) {
         const char *kv[] = {"id", g_id, "holder", g_holder, "whole", g_ref_whole,
-                            "mode", "notify", "private", "unsure"};
+                            "mode", "notify", "private", "unsure",
+                            "alone", g_follow_alone ? "true" : "false"};
         char tag[16];
-        ask_kv(tag, "follow", kv, 5);
+        ask_kv(tag, "follow", kv, 6);
+        g_follow_alone = 0;
         if (!tag[0]) return;
     } else if (act2("follow", "mode", "notify", "private", "unsure") != 0) { snack("Could not follow"); return; }
     b_cpy(g_go_id, id, sizeof g_go_id);
@@ -2759,7 +3004,55 @@ static void on_command(void)
             return;
         }
     }
+    if (g_screen == SC_COPIES) {
+        if (b_eq(cmd, "k_add")) {
+            say("{\"type\":\"ui.prompt\",\"id\":\"k_dev\",\"title\":\"Keep on another device\","
+                "\"body\":\"The device downloads a full copy by itself. Its owner must have allowed you first.\","
+                "\"input\":{\"hint\":\"Callsign of the device, X3...\",\"max\":12},\"confirm\":\"Ask\"}");
+            return;
+        }
+        if (b_eq(cmd, "k_drop")) {
+            if (!m_get(g_msg, "k_list_id", g_drop_dev, sizeof g_drop_dev) || !g_drop_dev[0]) return;
+            say("{\"type\":\"ui.prompt\",\"id\":\"k_off\",\"title\":\"Stop keeping it there?\","
+                "\"body\":\"The device deletes its copy.\",\"confirm\":\"Stop\"}");
+            return;
+        }
+    }
+    if (g_screen == SC_SHARING) {
+        char hid[20] = "";
+        if (b_eq(cmd, "h_add")) {
+            say("{\"type\":\"ui.prompt\",\"id\":\"h_who\",\"title\":\"Allow a person\","
+                "\"body\":\"They can ask this device to keep full copies of their torrents, up to the size you give. "
+                "You can read the files it keeps.\","
+                "\"input\":{\"hint\":\"Callsign and GB, for example X1ABCD 100\",\"max\":30},\"confirm\":\"Allow\"}");
+            return;
+        }
+        if (b_eq(cmd, "h_remove")) {
+            if (m_get(g_msg, "h_list_id", hid, sizeof hid) && hid[0]) draw_sharing("call", hid, "gb", "0");
+            return;
+        }
+        if (b_eq(cmd, "h_list_tap")) {
+            m_get(g_msg, "h_list_id", hid, sizeof hid);
+            if (b_eq(hid, "on")) {
+                char on[8] = "";
+                o_get(g_sharing, "on", on, sizeof on);
+                draw_sharing("on", b_eq(on, "false") ? "true" : "false", 0, 0);
+            } else if (b_eq(hid, "mb")) {
+                say("{\"type\":\"ui.prompt\",\"id\":\"h_mb\",\"title\":\"Space for others\","
+                    "\"body\":\"How many GB this device gives to files of the torrents you follow. 0 gives none.\","
+                    "\"input\":{\"hint\":\"GB\",\"max\":6},\"confirm\":\"Save\"}");
+            }
+            return;
+        }
+    }
+    if (b_eq(cmd, "share_open")) {
+        g_screen = SC_SHARING;
+        open_screen("Sharing", "Sharing");
+        draw_sharing(0, 0, 0, 0);
+        return;
+    }
     if (b_eq(cmd, "nav_back")) {
+        if (g_screen == SC_COPIES) { reopen_coll(); return; }
         if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS || g_screen == SC_PEOPLE ||
             g_screen == SC_DETAILS) {
             reopen_coll();
@@ -2833,6 +3126,12 @@ static void on_command(void)
         draw_found();
         return;
     }
+    /* What the picture on screen looks like is worked out by the core, then
+     * looked for as words are. */
+    if (b_eq(cmd, "f_similar")) {
+        ask(g_wait_like, "likeness", "id", g_id, "path", g_fpath, 0, 0);
+        return;
+    }
     if (b_eq(cmd, "ff_list_tap")) {
         char id[12], link[600], holder[16] = "";
         if (!m_get(g_msg, "ff_list_id", id, sizeof id) || id[0] < '0' || id[0] > '9') return;
@@ -2863,6 +3162,9 @@ static void on_command(void)
         m_get(g_msg, "fo_id", line, sizeof line);
         m_get(g_msg, "fo_holder", holder, sizeof holder);
         m_get(g_msg, "fo_mode", mode, sizeof mode);
+        char alone[8] = "";
+        m_get(g_msg, "fo_alone", alone, sizeof alone);
+        g_follow_alone = b_eq(alone, "true") || b_eq(alone, "1");
         name[0] = 0;
         upper(holder);
         int read = link_line(line, id, sizeof id, rest, sizeof rest, holder, sizeof holder);
@@ -2898,6 +3200,8 @@ static void on_command(void)
         int priv = has_word(line, "(private)");
         if (act2("follow", "mode", priv ? "notify" : (mode[0] ? mode : "notify"),
                  "private", priv ? "true" : "false") != 0) { snack("Could not follow"); return; }
+        if (g_follow_alone) act("alone", "on", "true");
+        g_follow_alone = 0;
         snack(priv ? "Following. Access depends on the owner"
                    : "Following");
         say("{\"type\":\"ui.screen.close\"}");
@@ -2940,6 +3244,7 @@ static void on_command(void)
             if (!m_get(g_msg, "d_list_id", id, sizeof id)) return;
             if (b_eq(id, "lnk")) share_link(coll_title_top(), "");
             else if (b_eq(id, "look")) open_look();
+            else if (b_eq(id, "copies")) open_copies();
             else if (b_eq(id, "who")) ask_who();
             else if (b_starts(id, "src:")) {
                 unsigned n = b_atoi(id + 4);
@@ -3090,6 +3395,13 @@ static void on_command(void)
         if (b_eq(cmd, "c_notify")) { act("mode", "mode", "notify"); snack("Downloads: notify only"); return; }
         if (b_eq(cmd, "c_wifi")) { act("mode", "mode", "wifi"); snack("Downloads: Wi-Fi only"); return; }
         if (b_eq(cmd, "c_any")) { act("mode", "mode", "any"); snack("Downloads: any network"); return; }
+        if (b_eq(cmd, "c_copies")) { open_copies(); return; }
+        if (b_eq(cmd, "c_alone") || b_eq(cmd, "c_unalone")) {
+            int on = b_eq(cmd, "c_alone");
+            act("alone", "on", on ? "true" : "false");
+            snack(on ? "Followed privately. Nothing of it is shared" : "Followed publicly. This device shares it too");
+            return;
+        }
         if (b_eq(cmd, "c_forget")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"c_forget\",\"title\":\"Remove ", sizeof g_io);
             b_jesc(g_io, coll_title_top(), sizeof g_io);

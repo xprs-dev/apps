@@ -1768,7 +1768,19 @@ int32_t hal_bot_group(const char *req, uint32_t req_len, char *out, uint32_t out
  * with hal_media_add_source (callsign of the holder), hal_media_fetch and
  * hal_media_open, as any file.
  * Returns bytes written, 0 queued, -1 malformed, -3 not ready, or the
- * negated size needed. */
+ * negated size needed. * Following is hosting (XPRS.md 12.9.2):
+ *   {"op":"alone","id":..,"on":"true"}      follow privately: nothing of it is
+ *                                           given to others ("false": again)
+ *   {"op":"copies","id":..,"req":..}        queued: {"of":files,"here":{whole,
+ *                                           files},"rows":[{call,whole?,files?,
+ *                                           away?,answer?}]}
+ *   {"op":"keep_on","id":..,"device":..}    queued: ask that device to keep a
+ *                                           whole copy ("on":"false": stop)
+ *   {"op":"sharing"}                        at once: {on,mb,used,kept,allowed};
+ *                                           with "mb", "on", or "call" and "gb"
+ *                                           it sets them first
+ *   {"op":"likeness","id":..,"path":..}     queued: {"q":"like:.."}, for "find"
+ */
 __attribute__((import_module("hal"), import_name("collections")))
 int32_t hal_collections(const char *req, uint32_t req_len, char *out, uint32_t out_cap);
 

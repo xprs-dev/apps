@@ -18,6 +18,12 @@
      },
      {
       "$": "action",
+      "name": "share_open",
+      "label": "Sharing",
+      "icon": "tune"
+     },
+     {
+      "$": "action",
       "name": "stats_open",
       "label": "Statistics",
       "icon": "bar_chart"
@@ -155,6 +161,24 @@
        },
        {
         "$": "action",
+        "name": "c_alone",
+        "label": "Follow privately",
+        "icon": "visibility_off"
+       },
+       {
+        "$": "action",
+        "name": "c_unalone",
+        "label": "Follow publicly",
+        "icon": "visibility"
+       },
+       {
+        "$": "action",
+        "name": "c_copies",
+        "label": "Copies",
+        "icon": "devices"
+       },
+       {
+        "$": "action",
         "name": "c_unfollow",
         "label": "Stop following",
         "icon": "close"
@@ -195,6 +219,12 @@
       "name": "f_link",
       "label": "Share address",
       "icon": "link"
+     },
+     {
+      "$": "action",
+      "name": "f_similar",
+      "label": "Find similar pictures",
+      "icon": "image_search"
      },
      {
       "$": "action",
@@ -283,6 +313,14 @@
     ]
    },
    {
+    "$": "field",
+    "name": "fo_alone",
+    "$type": "bool",
+    "label": "Follow privately",
+    "default": false,
+    "tip": "Nothing of it is shared from this device, and nobody sees that you follow it."
+   },
+   {
     "$": "action",
     "name": "fo_go",
     "label": "Follow",
@@ -368,6 +406,64 @@
     "layout": "headers",
     "empty_title": "Only you see it",
     "empty": "Add people by their callsign. Nobody else can see it, or that it exists."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Copies",
+  "icon": "devices",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
+    "children": [
+     {
+      "$": "action",
+      "name": "k_add",
+      "label": "Keep on another device",
+      "icon": "add"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "k_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Looking for copies",
+    "empty": "The devices that have this torrent are being asked."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "Sharing",
+  "icon": "tune",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
+    "children": [
+     {
+      "$": "action",
+      "name": "h_add",
+      "label": "Allow a person",
+      "icon": "person_add"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "h_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "",
+    "empty": ""
    }
   ]
  },
