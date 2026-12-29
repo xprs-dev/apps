@@ -1,6 +1,6 @@
 [
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Torrents",
   "icon": "hub",
   "tip": "Share folders as torrents, and follow torrents from other stations.",
@@ -53,7 +53,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Torrent",
   "icon": "hub",
   "hidden": true,
@@ -204,7 +204,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "File",
   "icon": "description",
   "hidden": true,
@@ -245,7 +245,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Find torrents",
   "icon": "search",
   "hidden": true,
@@ -269,7 +269,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Follow",
   "icon": "add",
   "hidden": true,
@@ -330,7 +330,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Search",
   "icon": "search",
   "hidden": true,
@@ -352,7 +352,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Moderators",
   "icon": "groups",
   "hidden": true,
@@ -381,7 +381,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "People",
   "icon": "lock",
   "hidden": true,
@@ -410,7 +410,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Copies",
   "icon": "devices",
   "hidden": true,
@@ -439,7 +439,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Sharing",
   "icon": "tune",
   "hidden": true,
@@ -468,7 +468,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Details",
   "icon": "info",
   "hidden": true,
@@ -484,7 +484,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Look",
   "icon": "palette",
   "hidden": true,
@@ -499,7 +499,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Edit",
   "icon": "edit",
   "hidden": true,
@@ -540,7 +540,7 @@
   ]
  },
  {
-  "$": "screen",
+  "$": "screen", "terminal": false, 
   "name": "Statistics",
   "icon": "bar_chart",
   "hidden": true,

@@ -28,6 +28,13 @@
  *                       What answers either has "next":"1", so a wapp in the
  *                       middle of something can tell it from a command typed
  *                       anew after the person left
+ *   cli_wait("Looking for it")
+ *                       the answer comes after this call, when an event brings
+ *                       it: printed then, and cli_over() says that this was all.
+ *                       The person waits that long, or gives up with Ctrl-C
+ *                       ("command":"cli.stop": ask for nothing more)
+ *   cli_bad("...")      a line that says it did not work: a script that ran the
+ *                       command sees an error
  *   everything a screen is sent (ui.people.set, ui.prompt, ui.convo.*, notify)
  *   is drawn as text by the host
  *
@@ -158,6 +165,23 @@ static inline void cli_print(const char *text) {
   cli__cat(m, sizeof m, "\"}");
   hal_msg_send(m, cli__len(m));
 }
+
+/* {"type":[type],"text":[text]} */
+static inline void cli__say(const char *type, const char *text) {
+  static char m[2400];
+  m[0] = 0;
+  cli__cat(m, sizeof m, "{\"type\":\"");
+  cli__cat(m, sizeof m, type);
+  cli__cat(m, sizeof m, "\",\"text\":\"");
+  cli__esc(m, sizeof m - 4, text);
+  cli__cat(m, sizeof m, "\"}");
+  hal_msg_send(m, cli__len(m));
+}
+/* It did not work, and why. */
+static inline void cli_bad(const char *text) { cli__say("cli.bad", text); }
+/* The answer comes later (top of this file); [text] may be "". */
+static inline void cli_wait(const char *text) { cli__say("cli.wait", text); }
+static inline void cli_over(void) { cli__say("cli.over", ""); }
 
 /* ---- Tab ---- */
 static char cli__opts[8192];

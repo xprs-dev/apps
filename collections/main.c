@@ -19,6 +19,8 @@
  *   Follow       a link, or an id and the station that holds it
  *   Statistics   what is shared, sent and received
  *
+ * In a terminal it is a folder with commands instead (terminal.h).
+ *
  * An address is X6 and its whole key, then a place in it (core
  * collection_ref.dart): no website is part of it. Follow reads it here.
  *
@@ -2639,6 +2641,9 @@ static void on_ready(const char *tag)
     }
 }
 
+static int g_term;                /* this is a terminal: terminal.h has the screen */
+static void t_event(void);
+
 static void drain_events(void)
 {
     while (hal_event_available()) {
@@ -2646,6 +2651,7 @@ static void drain_events(void)
         if (n >= sizeof g_ev) n = sizeof g_ev - 1;
         g_ev[n] = 0;
         g_topic[sizeof g_topic - 1] = 0;
+        if (g_term) { t_event(); continue; }
         if (b_starts(g_topic, "core.collections")) {
             char tag[16];
             char pid[80], state[16] = "";
@@ -3483,11 +3489,15 @@ static void open_view(void)
     draw_list();
 }
 
+#include "terminal.h"
+
 /* ── Entry points ─────────────────────────────────────────────────────── */
 int32_t module_init(void)
 {
     static const char t1[] = "core.collections";
     hal_event_subscribe(t1, sizeof t1 - 1);
+    g_term = hal_ui_attached() == 2;
+    if (g_term) return 0;
     load_list();
     draw_list();
     return 0;
@@ -3507,6 +3517,7 @@ int32_t module_handle_event(void)
         if (n == 0) break;
         if (n >= sizeof g_msg) n = sizeof g_msg - 1;
         g_msg[n] = 0;
+        if (g_term) { t_message(); continue; }
         char type[24] = "";
         if (m_get(g_msg, "type", type, sizeof type) && b_eq(type, "fs.picked")) { on_picked(); continue; }
         if (b_eq(type, "view.open")) { open_view(); continue; }

@@ -1043,6 +1043,15 @@ is the reference (`mesh/cli.c`): stations by distance, each a folder with its de
 `cli_ls_row` says too that a row has news. A screen with `"terminal": false` shows neither
 its fields nor its actions there.
 
+**An answer that takes its time** (a question to other stations, a folder that is read).
+A command that cannot answer inside the call says `cli_wait("Looking for it")`, returns,
+prints what it has when the event comes, and ends with `cli_over()`. The prompt comes back
+only then, and a program that was started with that one command (`xprs torrents get 2`)
+ends only then. Ctrl+C gives up waiting: the wapp gets `cli.stop` and asks for nothing
+more. `cli_bad("There is no such torrent.")` is an answer that says it did not work: it is
+red, and the program ends with an error for whatever script called it. The reference is
+`collections/terminal.h`.
+
 `hal_ui_attached()` is 2 in a terminal: a wapp with a map or a picture draws none there.
 
 **Two kinds of place.** A wapp with rooms (`group`, `$type: rooms`) shows each as a

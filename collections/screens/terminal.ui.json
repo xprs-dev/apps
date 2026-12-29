@@ -1,0 +1,74 @@
+[
+  {
+    "$": "command",
+    "name": "torrents",
+    "folders": true,
+    "pages": true
+  },
+  {
+    "$": "command",
+    "name": "go",
+    "tip": "2 alone opens number 2 of the list.",
+    "bare": "^\\d+$"
+  },
+  {
+    "$": "command",
+    "name": "find",
+    "tip": "find field day looks for torrents and files. find photo.jpg looks for who has this picture of yours, and for pictures like it."
+  },
+  {
+    "$": "command",
+    "name": "get",
+    "tip": "get 2 downloads number 2 of the list, get alone the folder you are in, get X6... an address. get 2 --to DIR puts it somewhere else."
+  },
+  {
+    "$": "command",
+    "name": "pause",
+    "tip": "pause 2 stops a download, pause all stops every one."
+  },
+  {
+    "$": "command",
+    "name": "resume",
+    "tip": "resume 2 goes on where it was, resume all with every one."
+  },
+  {
+    "$": "command",
+    "name": "keep",
+    "tip": "keep 2 on keeps all of it here, with every change, and gives it to others. keep 2 off ends that."
+  },
+  {
+    "$": "command",
+    "name": "updates",
+    "tip": "updates 2 on downloads new files of a torrent by itself, updates 2 notify only tells you."
+  },
+  {
+    "$": "command",
+    "name": "remove",
+    "tip": "remove 2 takes it off the list. You are asked whether its files go too."
+  },
+  {
+    "$": "command",
+    "name": "share",
+    "tip": "share FOLDER gives a folder of this computer to others."
+  },
+  {
+    "$": "command",
+    "name": "refresh",
+    "tip": "refresh 2 reads the folder of a torrent of yours again."
+  },
+  {
+    "$": "command",
+    "name": "address",
+    "tip": "address 2 shows what others need to get it."
+  },
+  {
+    "$": "command",
+    "name": "copies",
+    "tip": "copies 2 shows who has it, and how much of it."
+  },
+  {
+    "$": "command",
+    "name": "folder",
+    "tip": "folder shows where your torrents are kept. folder DIR keeps them there."
+  }
+]
