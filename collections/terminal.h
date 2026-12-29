@@ -207,6 +207,9 @@ static const char *state_text(const char *p, char *d, unsigned cap)
         count_files(t, o_num(p, "files"), sizeof t);
         b_cat(d, t, cap);
         ink = "0a";
+    } else if (b_eq(s, "checking")) {
+        b_cpy(d, "checking", cap);
+        ink = "0b";
     } else if (b_eq(s, "loading")) {
         percent(d, have, size, cap);
         if (speed) { b_cat(d, "  ", cap); t[0] = 0; b_size(t, speed, sizeof t); b_cat(d, t, cap); b_cat(d, "/s", cap); }
@@ -338,6 +341,7 @@ static const char *entry_state(const char *p, int dir, char *d, unsigned cap)
     if (b_eq(s, "done")) { b_cpy(d, "whole", cap); return "0a"; }
     if (b_eq(s, "paused")) { b_cpy(d, "paused at ", cap); b_cat(d, v, cap); b_cat(d, "%", cap); return "f8"; }
     if (b_eq(s, "failed")) { b_cpy(d, "stopped", cap); return "09"; }
+    if (b_eq(s, "checking")) { b_cpy(d, "checking", cap); return "0b"; }
     b_cpy(d, v, cap);
     b_cat(d, "%", cap);
     return "0e";
