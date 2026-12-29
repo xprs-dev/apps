@@ -1073,8 +1073,9 @@ void browse_init(void)
     read_host();
     wst_me(g_me);
     wst_follow();
-    heard_sync(0);
+    /* The copy first; who is heard now is read on a tick and drawn after. */
     push_list();
+    g_list_dirty = 2;
     /* A JSON page has no "ready" (only an HTML one sends it): the page is
      * open when the wapp starts, so its map is drawn now, and its list
      * half up over it (on a phone; a wide screen has it beside the map). */

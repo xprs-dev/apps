@@ -5,4 +5,5 @@ MODULE_DEPS := $(wildcard *.h) $(wildcard ../sdk/*.h) $(wildcard ../hal/*.h) ../
 
 include ../sdk/Makefile.common
 
-CFLAGS += -I../alerts -I../sdk
+# One page of the archive a tick: a tick is one piece of work (stall gate, 2026-12-29).
+CFLAGS += -I../alerts -I../sdk -DW_STEP_PAGES=1

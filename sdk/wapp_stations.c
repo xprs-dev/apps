@@ -704,7 +704,9 @@ void wst_named(const char *call_, const char *nick, unsigned long long ts)
  * so a long archive is read once over as many visits as it takes instead
  * of from the top on every open. The first walk of all is a deep one. */
 #define W_PAGE       100
+#ifndef W_STEP_PAGES
 #define W_STEP_PAGES 2
+#endif
 #define W_EVERY_S    120ULL
 #define W_FULL_S     (6ULL * 3600ULL)
 #define W_MARGIN_S   3600ULL
