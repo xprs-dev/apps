@@ -120,6 +120,14 @@ static int t_now(const char *op, const char *const *kv, int n, char *buf, unsign
     buf[r > 0 ? r : 0] = 0;
     return r > 0;
 }
+/* On a station torrents are only looked at; what is downloaded goes to the
+ * computer of the person. */
+static int o_yes(const char *p, const char *k);
+static int t_only_looks(void)
+{
+    char can[64];
+    return t_now("caps", 0, 0, can, sizeof can) && !o_yes(can, "write");
+}
 static void t_load(void) { t_now("rows", 0, 0, t_rows, sizeof t_rows); }
 
 /* ── the torrents here ─────────────────────────────────────────────────── */
@@ -249,7 +257,7 @@ static void line_of(unsigned number, const char *name, int dir, unsigned long lo
     unsigned room = t_cols > (int)(16 + wide + 8) ? (unsigned)t_cols - 16 - wide : 8;
     if (t_widest && room > t_widest + 1) room = t_widest + 1;
     t_num(n, number, sizeof n);
-    b_size(size, bytes, sizeof size);
+    if (bytes || !dir || state[0]) b_size(size, bytes, sizeof size);
     b_cpy(nm, name, sizeof nm);
     if (dir) b_cat(nm, "/", sizeof nm);
     l_begin();
@@ -277,7 +285,10 @@ static void draw_top(void)
         if (u_len(nm) > t_widest) t_widest = u_len(nm);
     }
     if (!n) {
-        cli_print("There are no torrents here yet. find WORDS looks for some, share FOLDER gives one of yours to others.");
+        if (t_only_looks())
+            cli_print("find WORDS looks for torrents, cd 1 looks into the first one found. To download, type xprs torrents on your own computer.");
+        else
+            cli_print("There are no torrents here yet. find WORDS looks for some, share FOLDER gives one of yours to others.");
         return;
     }
     unsigned from = t_most ? (n > (unsigned)t_most ? n - (unsigned)t_most : 0) : n > 40 ? n - 40 : 0;
@@ -628,6 +639,8 @@ static void do_get(const char *args)
         }
     }
     if (!what[0] && !t_id[0]) { cli_bad("What shall be loaded? Type its number, or an address that begins with X6."); return; }
+    /* Nobody is asked for a folder for what is not there. */
+    if (!is_x6(what) && !t_id[0] && !(t_numbers_found && is_digits(what)) && !target(what)) return;
     /* Where to, asked once in a life. */
     if (!to[0] && !t_get[0]) {
         b_cpy(t_get, args, sizeof t_get);
@@ -811,7 +824,8 @@ static int draw_hits(const char *arr, unsigned from)
             b_cat(w, in, sizeof w);
             line_of(i + 1, last, 0, o_num(p, "size"), w, "f8", wide);
         } else {
-            count_files(of, o_num(p, "files"), sizeof of);
+            of[0] = 0; /* a list nobody has read yet says nothing of its size */
+            if (o_num(p, "files")) count_files(of, o_num(p, "files"), sizeof of);
             line_of(i + 1, in, 1, o_num(p, "bytes"), of, "f8", wide);
         }
     }
@@ -827,7 +841,7 @@ static void do_share(const char *args)
     if (*s) b_cpy(dir, args, sizeof dir);
     if (!dir[0]) { cli_bad("Which folder of this computer? Example: share ~/Music"); return; }
     const char *kv[2] = {"folder", dir};
-    t_ask(T_GIVE, "give", kv, 1, "Reading the folder");
+    t_ask(T_GIVE, "give", kv, 1, t_only_looks() ? "" : "Reading the folder");
 }
 static void do_refresh(const char *args)
 {
@@ -1084,7 +1098,10 @@ static int t_ready(const char *tag)
         t_get[0] = 0;
         b_cpy(m, e, sizeof m);
         if (m[0] >= 'a' && m[0] <= 'z') m[0] = (char)(m[0] - 32);
-        b_cat(m, ".", sizeof m);
+        /* One that ends with a line of its own (an address) gets no full stop. */
+        unsigned ml = b_len(m);
+        if (ml && m[ml - 1] == '\n') m[ml - 1] = 0;
+        else b_cat(m, ".", sizeof m);
         cli_bad(m);
         t_over();
         return 1;
@@ -1135,7 +1152,8 @@ static int t_ready(const char *tag)
             if (o_num(t_ans, "answered")) cli_print("Nothing was found.");
             else cli_bad("No archive answered. Is this computer online?");
         } else {
-            cli_print("get 1 loads the first one, 1 alone looks into it.");
+            cli_print(t_only_looks() ? "1 looks into the first one, get 1 says how to load it on your own computer."
+                                     : "get 1 loads the first one, 1 alone looks into it.");
         }
         break;
     }
