@@ -33,6 +33,16 @@
   },
   {
     "$": "command",
+    "name": "open",
+    "tip": "open 3 shows a file that is here with another program of this computer."
+  },
+  {
+    "$": "command",
+    "name": "play",
+    "tip": "play 3 plays a film or a song, also while it loads."
+  },
+  {
+    "$": "command",
     "name": "keep",
     "tip": "keep 2 on keeps all of it here, with every change, and gives it to others. keep 2 off ends that."
   },
@@ -49,7 +59,12 @@
   {
     "$": "command",
     "name": "share",
-    "tip": "share FOLDER gives a folder of this computer to others."
+    "tip": "share FOLDER gives a folder of this computer to others. share --private FOLDER only to people you let in."
+  },
+  {
+    "$": "command",
+    "name": "add",
+    "tip": "add ~/film.mp4 puts a file or a folder into the torrent of yours you are in. In the list: add 2 ~/film.mp4."
   },
   {
     "$": "command",
@@ -65,6 +80,36 @@
     "$": "command",
     "name": "copies",
     "tip": "copies 2 shows who has it, and how much of it."
+  },
+  {
+    "$": "command",
+    "name": "private",
+    "tip": "private on closes a torrent of yours to all but the people you let in, private off opens it."
+  },
+  {
+    "$": "command",
+    "name": "people",
+    "tip": "people shows who may see a private torrent of yours, and who asks to."
+  },
+  {
+    "$": "command",
+    "name": "invite",
+    "tip": "invite X1ABCD lets somebody into it. In a folder of it, into that folder only."
+  },
+  {
+    "$": "command",
+    "name": "uninvite",
+    "tip": "uninvite X1ABCD takes them out again."
+  },
+  {
+    "$": "command",
+    "name": "host",
+    "tip": "host 10 GB gives room on this computer to files that others look for, host off ends that."
+  },
+  {
+    "$": "command",
+    "name": "allow",
+    "tip": "allow X1ABCD 5 GB lets somebody have torrents of theirs kept whole on this computer."
   },
   {
     "$": "command",
