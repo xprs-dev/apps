@@ -68,6 +68,8 @@
   "prompt.newfolder_body": "Uma pasta para um tema dentro deste grupo. Os seus membros são convidados para ela.",
   "prompt.folder_name_hint": "nome da pasta",
   "msg.no_key_note": "Ainda não há chave para este contacto - foi pedida. A sua mensagem NÃO foi enviada; tente de novo dentro de momentos.",
+  "msg.licence": "Não enviada: é preciso um indicativo licenciado para responder aqui",
+  "msg.licence_note": "Não enviada. Esta pessoa está no radioamadorismo, e só quem tem um indicativo licenciado pode responder ali. Se tiver um, adicione-o ao seu perfil.",
   "msg.no_key": "Ainda não há chave para este contacto",
   "msg.foreign_sealed_a": "Este contacto está em ",
   "msg.foreign_sealed_b": ", que não consegue abrir uma mensagem selada. A sua mensagem NÃO foi enviada. A conversa passou a texto simples e atravessa um canal público que qualquer pessoa por perto pode ler; envie de novo se não se importar.",

@@ -1128,6 +1128,13 @@ static int32_t say(const char *room, const char *text, const char *r,
  * the words left (or wait for a key: 4), 0 when they did not and was said. */
 static int said(const char *room, const char *text, int32_t rc) {
   if (rc == -2) { group_refused(room, text); return 0; }
+  if (rc == -4) {
+    /* The core's verdict: whoever is answered is on licensed radio (6.4.1).
+     * In the room as well: a notice alone can pass unseen. */
+    sysnote(room, wtr("msg.licence_note", "Not sent. This person is on amateur radio, and only people with a licensed callsign may answer there. If you have one, add it to your profile."));
+    notify("warning", wtr("msg.licence", "Not sent: you need a licensed callsign to answer here"));
+    return 0;
+  }
   if (rc == -1) {
     /* A core from before the outbox: it refused, and the words did not go. */
     sysnote(room, wtr("msg.no_key_note", "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment."));
@@ -3267,9 +3274,24 @@ static void info_publish(const char *room, const char *mid) {
     s_cat(out, room_is_private(room) ? ",\"sealedRoom\":true" : ",\"sealedRoom\":false", sizeof(out));
   }
   { char sender[24] = ""; jstr(stored, "sender", sender, sizeof(sender));
-    char origin[48] = ""; jstr(stored, "origin", origin, sizeof(origin));
-    const char *net = origin[0] ? origin : xprs_network_name(sender);
-    if (net && net[0]) { s_cat(out, ",\"net\":\"", sizeof(out)); jesc(out, sizeof(out), net); s_cat(out, "\"", sizeof(out)); } }
+    char origin[48] = "", auth[32] = "";
+    jstr(stored, "origin", origin, sizeof(origin)); jstr(stored, "auth", auth, sizeof(auth));
+    /* "APRS \xc2\xb7 144.800 MHz": the network, and where it was heard. For a packet
+     * of ours a radio here heard, the first word is the band. */
+    char head[24] = ""; const char *rest = "";
+    { unsigned i = 0;
+      while (origin[i] && !s_pre(origin + i, " \xc2\xb7 ") && i + 1 < sizeof(head)) { head[i] = origin[i]; i += 1; }
+      head[i] = 0;
+      if (origin[i]) rest = origin + i + 4; }
+    int theirs = s_pre(auth, "open:") || s_pre(auth, "carried:");
+    const char *net = theirs && head[0] ? head : xprs_network_name(sender);
+    if (net && net[0]) { s_cat(out, ",\"net\":\"", sizeof(out)); jesc(out, sizeof(out), net); s_cat(out, "\"", sizeof(out)); }
+    if (rest[0]) {
+      s_cat(out, ",\"heardOn\":\"", sizeof(out)); jesc(out, sizeof(out), rest);
+      if (!theirs && head[0]) { s_cat(out, " \xc2\xb7 ", sizeof(out)); jesc(out, sizeof(out), head); }
+      s_cat(out, "\"", sizeof(out));
+    }
+    if (theirs || (net && net[0])) s_cat(out, ",\"carried\":true", sizeof(out)); }
   /* The archived packet, when this station kept it. */
   char q[80] = "{\"id\":\"";
   s_cat(q, mid, sizeof(q)); s_cat(q, "\",\"limit\":1}", sizeof(q));

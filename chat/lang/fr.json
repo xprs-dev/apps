@@ -68,6 +68,8 @@
   "prompt.newfolder_body": "Un dossier pour un sujet dans ce groupe. Ses membres y sont invités.",
   "prompt.folder_name_hint": "nom du dossier",
   "msg.no_key_note": "Pas encore de clé pour ce contact - elle a été demandée. Votre message n'a PAS été envoyé ; réessayez dans un instant.",
+  "msg.licence": "Non envoyé : il faut un indicatif officiel pour répondre ici",
+  "msg.licence_note": "Non envoyé. Cette personne est sur la radio amateur, où seules les personnes ayant un indicatif officiel peuvent répondre. Si vous en avez un, ajoutez-le à votre profil.",
   "msg.no_key": "Pas encore de clé pour ce contact",
   "msg.foreign_sealed_a": "Ce contact est sur ",
   "msg.foreign_sealed_b": ", qui ne peut pas ouvrir un message scellé. Votre message n'a PAS été envoyé. La conversation passe en texte clair et traverse un canal public lisible par quiconque à proximité ; renvoyez si cela vous convient.",

@@ -68,6 +68,8 @@
   "prompt.newfolder_body": "Ein Ordner für ein Thema in dieser Gruppe. Ihre Mitglieder werden dazu eingeladen.",
   "prompt.folder_name_hint": "Ordnername",
   "msg.no_key_note": "Noch kein Schlüssel für diesen Kontakt - er wurde angefragt. Deine Nachricht wurde NICHT gesendet; versuche es gleich noch einmal.",
+  "msg.licence": "Nicht gesendet: Zum Antworten ist hier ein zugeteiltes Rufzeichen nötig",
+  "msg.licence_note": "Nicht gesendet. Diese Person ist im Amateurfunk, und dort dürfen nur Personen mit einem zugeteilten Rufzeichen antworten. Wenn Sie eines haben, tragen Sie es in Ihr Profil ein.",
   "msg.no_key": "Noch kein Schlüssel für diesen Kontakt",
   "msg.foreign_sealed_a": "Dieser Kontakt ist auf ",
   "msg.foreign_sealed_b": ", wo eine versiegelte Nachricht nicht geöffnet werden kann. Deine Nachricht wurde NICHT gesendet. Das Gespräch ist jetzt Klartext und läuft über einen öffentlichen Kanal, den jeder in der Nähe mitlesen kann; sende erneut, wenn das in Ordnung ist.",

@@ -312,21 +312,6 @@ void fmt_date_at(char *b, unsigned long long e) {
 }
 
 /* ── the view (ui.* out) ──────────────────────────────────────────── */
-static const char *via_label(const char *via) {
-  if (!via || !via[0]) return "";
-  if (s_eq(via, "ble"))     return "BLE";
-  if (s_eq(via, "lan"))     return "LAN";
-  if (s_eq(via, "espnow"))  return "ESP-NOW";
-  if (s_eq(via, "lora"))    return "LoRa";
-  if (s_eq(via, "wifi"))    return "WiFi";
-  if (s_eq(via, "vhf"))     return "VHF";
-  if (s_eq(via, "uhf"))     return "UHF";
-  if (s_eq(via, "hf"))      return "HF";
-  if (s_eq(via, "rns"))     return "Reticulum";
-  if (s_eq(via, "custody")) return wtr("label.carried", "Carried");
-  return via;
-}
-
 /* One row of the index as the host's list row. */
 static void emit_upsert(const char *id, int bump, int select) {
   pj_t p; pj_init(&p); pj_str(&p, id);
@@ -719,42 +704,26 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   s_cat(m, "\",\"mid\":\"", sizeof(m)); jesc(m, sizeof(m), mid);
   s_cat(m, "\"", sizeof(m));
   if (parent && parent[0]) { s_cat(m, ",\"parent\":\"", sizeof(m)); jesc(m, sizeof(m), parent); s_cat(m, "\"", sizeof(m)); }
-  /* How it got here. A message a station carried in (a relay chain on the
-   * wire) says who handed it over, "via X3ABCD": the bearer alone read
-   * "LAN" on a message from somebody far away that a station at home had
-   * repeated, as if its author were on the home network. */
-  { char lab[48] = "";
-    const char *last = path && path[0] ? path : "";
-    for (const char *c = last; *c; c += 1) if (*c == ',' && c[1]) last = c + 1;
-    if (!last[0] && via && via[0] == '~') last = via + 1;   /* as stored */
-    if (last[0] && !s_eq(dir, "out")) {
-      s_cpy(lab, wtr("label.via", "via"), sizeof(lab));
-      s_cat(lab, " ", sizeof(lab)); s_cat(lab, last, sizeof(lab));
-    } else if (via && via[0]) s_cpy(lab, via_label(via), sizeof(lab));
-    /* A bridged network's own bearer (`telegram`) is the network tag below
-     * again: one tag, not the same word twice. */
-    { const char *net = xprs_network_name(sender);
-      if (lab[0] && net && net[0]) {
-        int same = 1;
-        for (int i = 0; same; i++) {
-          char x = lab[i], y = net[i];
-          if (x >= 'A' && x <= 'Z') x = (char)(x - 'A' + 'a');
-          if (y >= 'A' && y <= 'Z') y = (char)(y - 'A' + 'a');
-          if (x != y) same = 0;
-          else if (!x) break;
-        }
-        if (same) lab[0] = 0;
-      } }
-    /* Heard on the frequency itself: the origin below says the band already. */
-    if (origin && origin[0] && lab[0] && s_pre(origin, lab)) lab[0] = 0;
-    if (lab[0]) { s_cat(m, ",\"via\":\"", sizeof(m)); jesc(m, sizeof(m), lab); s_cat(m, "\"", sizeof(m)); } }
-  /* The network a foreign sender belongs to (Meshtastic/MeshCore), so a
-   * bubble can wear a tag beside the bearer -- most people do not know an
-   * MT callsign is a Meshtastic node bridged in. "" for one of ours. */
-  { const char *net = origin && origin[0] ? origin : xprs_network_name(sender);
-    if (net && net[0]) { s_cat(m, ",\"net\":\"", sizeof(m)); jesc(m, sizeof(m), net); s_cat(m, "\"", sizeof(m)); } }
-  /* The same words by themselves, for a place that has no tags (a terminal). */
-  if (origin && origin[0]) { s_cat(m, ",\"origin\":\"", sizeof(m)); jesc(m, sizeof(m), origin); s_cat(m, "\"", sizeof(m)); }
+  /* One label, and only for words of another network: "APRS", "Telegram". Words
+   * of ours carry none, whatever brought them here. The frequency, the station
+   * that brought them in and the way they took are on the Info page. */
+  char tag[24] = "";
+  if (origin && auth && (s_pre(auth, "open:") || s_pre(auth, "carried:"))) {
+    unsigned i = 0;
+    for (; origin[i] && !s_pre(origin + i, " \xc2\xb7 ") && i + 1 < sizeof(tag); i += 1) tag[i] = origin[i];
+    tag[i] = 0;
+  }
+  if (!tag[0]) s_cpy(tag, xprs_network_name(sender), sizeof(tag));
+  if (tag[0]) {
+    s_cat(m, ",\"net\":\"", sizeof(m)); jesc(m, sizeof(m), tag); s_cat(m, "\"", sizeof(m));
+    /* The same words by themselves, for a place that has no tags (a terminal). */
+    s_cat(m, ",\"origin\":\"", sizeof(m)); jesc(m, sizeof(m), tag); s_cat(m, "\"", sizeof(m));
+  }
+  /* How it reached this device, for the Info page of a message the archive did
+   * not keep: the bearer, or "~" and the station that handed it over. */
+  if (via && via[0] && via[0] != '~') {
+    s_cat(m, ",\"bearer\":\"", sizeof(m)); jesc(m, sizeof(m), via); s_cat(m, "\"", sizeof(m));
+  }
   /* The section 13 relay path (`via:` on the wire): who carried it here. For
    * a bridged Meshtastic message this names the bridge (e.g. your own
    * station). Live only -- not stored, so a reload shows the bearer but not

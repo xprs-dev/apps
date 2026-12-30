@@ -30,7 +30,7 @@ void mock_og_reset(int self_role); void mock_og_self(int role); void mock_og_mod
 void mock_public_reset(int listed); void mock_public_removed(const char* id); const char* mock_moderate_ask(void);
 int log_count(const char*); void log_clear(void);
 void mock_set_time(uint64_t); void mock_kv_set(const char*, const char*); int mock_kv_exists(const char*);
-const char* mock_last_wire(void); void mock_set_history(const char*); void mock_query_cap(uint32_t);
+const char* mock_last_wire(void); void mock_set_post_rc(int32_t); void mock_set_history(const char*); void mock_query_cap(uint32_t);
 const char* mock_bcast_scope(void); void mock_bcast_scope_clear(void);
 const char* mock_reads(void); int mock_reads_count(void); void mock_reads_clear(void);
 void mock_set_groups(const char*);
@@ -3152,9 +3152,8 @@ TEST(a_bridged_meshtastic_message_carries_its_network_and_relay_path) {
   module_handle_event();
   const char *m = cap_find("ui.convo.msg");
   CHECK(m && strstr(m, "\"from\":\"MT66B7F06F\""));
-  /* A station carried it in, so the label names who handed it over rather
-   * than the bearer (chat 0.10.17). */
-  CHECK(m && strstr(m, "\"via\":\"via X3SEP2\""));
+  /* One label: the network. Who handed it over is on the Info page. */
+  CHECK(m && !strstr(m, "\"via\":"));
   CHECK(m && strstr(m, "\"net\":\"Meshtastic\""));  /* the tag beside it */
   CHECK(m && strstr(m, "\"path\":\"X3SEP2\""));      /* who carried it here */
   /* One of ours carries no net tag and (heard direct) no path. */
@@ -3628,19 +3627,40 @@ static void radio_packet(const char *id, const char *from, const char *more, con
 TEST(words_a_radio_heard_say_which_network_and_frequency) {
   fresh();
   radio_packet("ra0001", "CT1ABC-9", "\"carried\":\"aprs\",\"carriedName\":\"APRS\",\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\",\"via\":\"X3NODE\",", "lan");
-  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"via\":\"via X3NODE\""));
+  CHECK(cap_contains("\"net\":\"APRS\"") && !cap_contains("\"via\":\"via X3NODE\"") && !cap_contains("144.800"));
   CHECK(cap_contains("\"text\":\"on my way\""));
   cap_clear();
   /* One of ours, heard on the frequency itself: the band once, not twice. */
   radio_packet("ra0002", "CT7ME", "\"carried\":\"\",\"freq\":\"144.800MHz\",\"via\":\"\",", "vhf");
-  CHECK(cap_contains("\"net\":\"VHF \xc2\xb7 144.800 MHz\"") && !cap_contains("\"via\":\"VHF\""));
+  CHECK(!cap_contains("\"net\":") && !cap_contains("\"via\":"));
   cap_clear();
   /* A network the callsign names, and no frequency: as before. */
   radio_packet("ra0003", "X1PEER", "\"carried\":\"\",\"via\":\"\",", "lan");
-  CHECK(!cap_contains("\"net\":") && cap_contains("\"via\":\"LAN\""));
+  CHECK(!cap_contains("\"net\":") && !cap_contains("\"via\":") && cap_contains("\"bearer\":\"lan\""));
   cap_clear();
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
-  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"net\":\"VHF \xc2\xb7 144.800 MHz\""));
+  CHECK(cap_contains("\"net\":\"APRS\"") && !cap_contains("\"net\":\"VHF\""));
+  /* The Info page has the rest, for theirs and for ours alike. */
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_info\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"ra0001\"}"); module_handle_event();
+  CHECK(cap_contains("ui.convo.info") && cap_contains("\"net\":\"APRS\"") && cap_contains("\"heardOn\":\"144.800 MHz\"") && cap_contains("\"carried\":true"));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_info\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"ra0002\"}"); module_handle_event();
+  CHECK(!cap_contains("\"net\":") && cap_contains("\"heardOn\":\"144.800 MHz \xc2\xb7 VHF\"") && !cap_contains("\"carried\":true"));
+}
+
+/* The core refuses an answer to somebody on licensed radio from a person with
+ * no issued callsign: said in the room, in words, and nothing is shown as sent. */
+TEST(an_answer_that_needs_a_licence_is_refused_with_the_reason) {
+  fresh();
+  radio_packet("ra0011", "CT1ABC-9", "\"carried\":\"aprs\",\"carriedOpen\":true,\"carriedName\":\"APRS\",\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\",\"via\":\"X3NODE\",", "lan");
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
+  cap_clear();
+  mock_set_post_rc(-4);
+  inbox_set("{\"command\":\"rooms_send\",\"rooms_convo\":\"#REGIONAL\",\"rooms_input\":\"I am here\",\"rooms_parent\":\"ra0011\"}"); module_handle_event();
+  mock_set_post_rc(0);
+  CHECK(cap_contains("licensed callsign") && cap_contains("\"sys\":true"));
+  CHECK(!cap_contains("\"text\":\"I am here\""));
 }
 
 /* Read back from the archive (a wapp newly installed, a room emptied), a message
@@ -3657,7 +3677,7 @@ TEST(a_radio_message_read_back_says_the_same) {
   module_init(); module_handle_event();
   inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
   CHECK(cap_contains("\"mid\":\"rb0001\"") && cap_contains("\"from\":\"CT1ABC-9\""));
-  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"via\":\"via X3NODE\""));
+  CHECK(cap_contains("\"net\":\"APRS\"") && !cap_contains("\"via\":\"via X3NODE\"") && !cap_contains("144.800"));
   CHECK(!cap_contains("carried:aprs") && cap_contains("\"auth\":\"open:aprs\""));
   mock_set_history("[]");
 }

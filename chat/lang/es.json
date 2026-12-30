@@ -68,6 +68,8 @@
   "prompt.newfolder_body": "Una carpeta para un tema dentro de este grupo. Sus miembros quedan invitados a ella.",
   "prompt.folder_name_hint": "nombre de la carpeta",
   "msg.no_key_note": "Aún no hay clave para este contacto - se ha pedido. Tu mensaje NO se envió; inténtalo de nuevo en un momento.",
+  "msg.licence": "No enviado: hace falta un indicativo oficial para responder aquí",
+  "msg.licence_note": "No enviado. Esta persona está en la radioafición, y allí solo pueden responder quienes tienen un indicativo oficial. Si tiene uno, añádalo a su perfil.",
   "msg.no_key": "Aún no hay clave para este contacto",
   "msg.foreign_sealed_a": "Este contacto está en ",
   "msg.foreign_sealed_b": ", que no puede abrir un mensaje sellado. Tu mensaje NO se envió. La conversación ahora es texto plano y cruza un canal público que cualquiera cerca puede leer; envíalo de nuevo si te parece bien.",

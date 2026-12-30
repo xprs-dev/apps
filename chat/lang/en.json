@@ -71,6 +71,8 @@
   "prompt.newfolder_body": "A folder for one topic inside this group. Its members are invited to it.",
   "prompt.folder_name_hint": "folder name",
   "msg.no_key_note": "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment.",
+  "msg.licence": "Not sent: you need a licensed callsign to answer here",
+  "msg.licence_note": "Not sent. This person is on amateur radio, and only people with a licensed callsign may answer there. If you have one, add it to your profile.",
   "msg.no_key": "No key for this contact yet",
   "msg.foreign_sealed_a": "This contact is on ",
   "msg.foreign_sealed_b": ", which cannot open a sealed message. Your message was NOT sent. The conversation is now plain text and crosses a public channel anyone nearby can read; send again if that is fine.",

@@ -245,7 +245,9 @@ static int pj(const char* j,const char* k,char* o,size_t cap){
 }
 static int mock_open_name(const char* a){ char k[24]; int32_t n=hal_xprs_kind(a,strlen(a),k,sizeof k); return n==4&&!memcmp(k,"open",4); }
 static void upper_in_place(char* c){ for(;*c;c+=1) *c=(char)toupper((unsigned char)*c); }
+static int32_t g_post_rc; void mock_set_post_rc(int32_t rc){ g_post_rc=rc; }
 int32_t hal_xprs_post(const char* j,uint32_t jl,char* id,uint32_t cap){
+  if(g_post_rc) return g_post_rc;  /* the core refuses */
   char js[2400]; snprintf(js,sizeof js,"%.*s",(int)jl,j); snprintf(g_last_post,sizeof g_last_post,"%s",js);
   static char text[1000]; char to[24],sc[16],r[72],react[8],ed[16],wd[16],pass[80],want[8],hide[8];
   pj(js,"to",to,sizeof to); pj(js,"scope",sc,sizeof sc); pj(js,"text",text,sizeof text);
