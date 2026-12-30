@@ -118,6 +118,10 @@ int  wst_take(const char *row);
 /* A station this device hears now, how (local|regional|global) and when
  * (epoch s): kept beside what the archive says. */
 void wst_heard(const char *call, const char *reach, unsigned long long ts);
+/* Where one of them says it is, as the core heard it (any packet with pos:).
+ * 1 when that is new, 0 when it was known, -1 when the station is not listed
+ * yet (wst_active_sync lists it): tell it again after that. */
+int wst_placed(const char *call, const char *pos, unsigned long long ts);
 /* A station named by the archivers (hal_xprs_names): its name and when it
  * was heard of, so a search finds it before its identity is walked. */
 void wst_named(const char *call, const char *nick, unsigned long long ts);

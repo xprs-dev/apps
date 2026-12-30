@@ -434,6 +434,7 @@ typedef struct {
 #define WST_MEMO_MAX 5600
 typedef struct {
     char call[12], reach[10], had;
+    unsigned at;                 /* its place, as one number; 0: not looked at yet */
     unsigned long long act, hts;
 } memo_t;
 static memo_t g_memo[WST_MEMO_MAX];
@@ -461,6 +462,13 @@ static int memo_at(const char *call, int *found)
     return lo;
 }
 
+static unsigned place_of(const char *pos)
+{
+    unsigned h = 5381;
+    for (const char *q = pos; *q; q += 1) h = h * 33 + (unsigned char)*q;
+    return h ? h : 1;
+}
+
 static void memo_put(const char *call, const st_row_t *r)
 {
     if (!g_memo_seeded) return;
@@ -484,6 +492,7 @@ static void memo_put(const char *call, const st_row_t *r)
     g_memo[i].had = (char)(r->had ? 1 : 0);
     g_memo[i].act = r->act;
     g_memo[i].hts = r->hts;
+    g_memo[i].at = place_of(r->pos);
 }
 
 /* The whole table's four values, a page of 200 by callsign at a time. */
@@ -657,6 +666,37 @@ int wst_take(const char *row)
     }
     if (t > r.seen) r.seen = t;
     if (o.had && same(&o, &r)) return 0;
+    row_write(call, &r);
+    return 1;
+}
+
+/* Where a station heard now says it is, told by the core with the list of
+ * them: an observation (XPRS.md 15.1) carries a place too, and none of those
+ * is in the archive this table is read from. */
+int wst_placed(const char *call_, const char *pos, unsigned long long ts)
+{
+    char call[16], mid[40] = "";
+    long half = 0;
+    wst_base_call(call, sizeof call, call_);
+    if (!pos || !pos[0] || !call[0] || (g_me[0] && al_eq(call, g_me))) return 0;
+    if (!wst_pos_square(pos, mid, sizeof mid, &half) || !mid[0]) return 0;
+    {
+        const memo_t *m = memo_of(call);
+        if (m && m->had && m->at == place_of(mid)) return 0;
+    }
+    st_row_t o, r;
+    row_read(call, &o);
+    /* Told every minute: written when it moved, or was never placed. */
+    if (o.had && al_eq(o.pos, mid)) return 0;
+    /* A licensed callsign is listed on the core's word (wst_active_sync), not
+     * on its shape: once it is there, it has its place. */
+    if (!o.had && !wst_xprs_call(call)) return -1;
+    if (o.had && ts < o.pts) return 0;
+    r = o;
+    al_cpy(r.pos, mid, sizeof r.pos);
+    r.half = half;
+    r.pts = ts;
+    if (ts > r.seen) r.seen = ts;
     row_write(call, &r);
     return 1;
 }

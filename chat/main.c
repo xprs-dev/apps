@@ -1384,6 +1384,10 @@ static void on_core_packet(const char *topic, const char *row) {
    * bearer, which the core spells `bearer`): who carried this packet here. For
    * a bridged Meshtastic sender it names the bridge. Shown in the info dialog. */
   char path[96] = ""; jstr(row, "via", path, sizeof(path));
+  /* A gateway heard it on an amateur radio frequency (its label says so,
+   * XPRS.md 4.5): that is how it came, whoever passed it on since. */
+  { char t[40] = "";
+    if (pkt_get(row, "tag", t, sizeof(t)) && s_eq(t, "aprs")) s_cpy(bearer, "aprs", sizeof(bearer)); }
   /* 9.2.1: a packet carrying an `xr:` field has obfuscated content -- the only
    * honest marker (bars in the text are not). It rides through to the row so a
    * bubble renders tappable with a tip; the reveal itself is the core's. */

@@ -85,6 +85,7 @@ int32_t hal_rns_status(char *out, uint32_t cap) {
     memcpy(out, s, n); return (int32_t)n;
 }
 
+int g_radio_row;      /* somebody heard on a radio (VHF) in the list */
 int32_t hal_rns_hubs(char *out, uint32_t cap) {
     const char *s = "[{\"endpoint\":\"rns.beleth.net:4242\",\"connected\":true},"
                     "{\"endpoint\":\"offline.example:4242\",\"connected\":false}]";
@@ -210,6 +211,10 @@ int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap)
         snprintf(host, sizeof host, "{\"call\":\"X1MINE\",\"serving\":%s,\"share\":{\"busy\":false,\"done\":0,\"total\":0,\"failed\":0}%s}",
                  g_host_serving ? "true" : "false", g_host_place);
         a = host;
+    } else if (g_radio_row && strstr(r, "\"get\":\"list\"") && strstr(r, "\"scope\":\"all\"") && strstr(r, "\"offset\":0")) {
+        a = "{\"counts\":{},\"scope\":\"all\",\"total\":2,\"offset\":0,\"rows\":["
+            "{\"call\":\"X3PTZM\",\"kind\":\"station\",\"reach\":\"local\",\"bearers\":[\"lan\"],\"age_s\":12,\"api\":true},"
+            "{\"call\":\"CT4WX\",\"kind\":\"station\",\"reach\":\"regional\",\"bearers\":[\"vhf\"],\"age_s\":30,\"api\":false,\"pos\":\"38.7000,-9.1833\"}]}";
     } else if (strstr(r, "\"get\":\"list\"")) {
         if (strstr(r, "\"scope\":\"all\"") && strstr(r, "\"offset\":0"))
             a = "{\"counts\":{\"local\":2,\"regional\":0,\"global\":1,\"all\":3},\"scope\":\"all\",\"total\":3,\"offset\":0,"
@@ -392,6 +397,7 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
     /* A licensed station the core counts (XPRS.md: X3 or a licensed
      * callsign): the wapp takes the core's word, whatever the shape. */
     if (nc < 400) { strcpy(calls[nc], "CT1LIC"); tss[nc++] = g_now - 600; }
+    if (g_radio_row && nc < 400) { strcpy(calls[nc], "CT4WX"); tss[nc++] = g_now - 30; }
     const char *on[2] = {"X3PTZM", "X1NEAR"};
     for (int i = 0; i < 2 - g_active_quiet; i++) {
         int j = 0;

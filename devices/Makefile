@@ -56,7 +56,7 @@ LDFLAGS := \
 # openh264 asks for POSIX semaphores its own threading uses; wasi has none
 # and the decoder runs single-threaded here. The stubs are the player
 # wapp's, for the same reason.
-C_SRCS   := main.c stations.c things.c wire.c rtsp.c md5.c ../mp4player/vendor/wasi_thread_stubs.c
+C_SRCS   := main.c stations.c things.c radios.c wire.c rtsp.c md5.c ../mp4player/vendor/wasi_thread_stubs.c
 CXX_SRCS := h264.cpp \
 	$(wildcard $(OH)/common/src/*.cpp) \
 	$(wildcard $(OH)/decoder/core/src/*.cpp) \

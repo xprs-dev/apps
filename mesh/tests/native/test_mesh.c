@@ -719,6 +719,29 @@ int main(void) {
         strcpy(g_names, "[]");
     }
 
+    /* ── Somebody a radio of this device hears ── */
+    {
+        extern int g_radio_row;
+        extern unsigned long long g_now;
+        int wst_row(const char *call, char *out, unsigned cap);
+        char row[600] = "";
+        g_radio_row = 1;
+        g_now += 120;
+        cap_clear();
+        inbox_set("{\"command\":\"ready\"}");
+        for (int k = 0; k < 30; k++) settle();
+        g_now += 30;                       /* listed first, placed at the next look */
+        for (int k = 0; k < 10; k++) settle();
+        check(wst_row("CT4WX", row, sizeof row) && strstr(row, "38.7000"), "by radio: its place is known from what it said");
+        check(cap_contains("\"title\":\"By radio\""), "by radio: a group of its own");
+        const char *at = 0;
+        for (int k = 0; k < 4000 && !at; k++) at = strstr(cap_at(k), "\"title\":\"CT4WX\"");
+        const char *end = at ? strchr(at, '}') : 0;
+        const char *visit = at ? strstr(at, "st_visit") : 0;
+        check(at && (!visit || visit > end), "by radio: nothing to visit");
+        g_radio_row = 0;
+    }
+
     /* ── A pass that changes nothing asks the store nothing ──
      * Who is active and who is heard were compared with the table a row at
      * a time: a statement per station at every pass, a few thousand a

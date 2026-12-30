@@ -13,6 +13,8 @@
  *                firmware, diagnostics and answers (XPRS.md 11.8-11.10, 15.5)
  *   things.c     equipment: what each one is, what it says, its picture and
  *                live view, and being told when it rings (11.7-11.7.2)
+ *   radios.c     a software radio on USB: its frequency, what it hears and
+ *                where that goes (11.7.1, 9.11.5)
  *
  * This file is the shell. A wapp has one inbox and one event queue, so the
  * shell reads both and hands each command and event to the half it belongs
@@ -142,6 +144,7 @@ static void draw_list(void)
     int any = 0;
     dv_cpy(g_list, "{\"type\":\"ui.people.set\",\"field\":\"devices\",\"sections\":[", sizeof g_list);
     th_list_prepare();
+    part(rd_sections(), &any);
     part(st_sections(0), &any);
     part(th_sections(0), &any);
     part(st_sections(1), &any);
@@ -160,6 +163,7 @@ static void drain_events(void)
         dv_topic[sizeof dv_topic - 1] = 0;
         st_event();
         th_event();
+        rd_event();
     }
 }
 
@@ -179,6 +183,11 @@ static void on_command(void)
     char cmd[40] = "";
     if (!dv_json(dv_buf, "command", cmd, sizeof cmd)) {
         th_command();                 /* the host opening us at one thing */
+        return;
+    }
+    if (rd_command(cmd)) {
+        g_front = th_screen() ? DV_TH : st_screen() ? DV_ST : rd_screen() ? DV_RD : 0;
+        g_list_dirty = 1;
         return;
     }
     if (dv_eq(cmd, "ready") || dv_eq(cmd, "refresh")) {
@@ -201,7 +210,8 @@ static void on_command(void)
     }
     if (dv_eq(cmd, "devices_tap")) {
         char id[70];
-        if (dv_json(dv_buf, "devices_id", id, sizeof id) && th_has(id)) th_open(id);
+        if (dv_json(dv_buf, "devices_id", id, sizeof id) && rd_has(id)) rd_open(id);
+        else if (th_has(id)) th_open(id);
         else st_command();
         return;
     }
@@ -214,6 +224,7 @@ int32_t module_init(void)
 {
     st_init();
     th_init();
+    rd_init();
     g_list_dirty = 1;
     draw_list();
     return 0;

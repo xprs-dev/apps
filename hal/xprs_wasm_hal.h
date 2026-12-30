@@ -1907,6 +1907,40 @@ int32_t hal_flash_cancel(void);
 __attribute__((import_module("hal"), import_name("flash_state")))
 int32_t hal_flash_state(char *out, uint32_t out_cap);
 
+/* ── Radios on USB (permission device.radio) ───────────────────────────
+ * A software radio (HackRF, RTL-SDR) plugged into this device. The core
+ * reads it, understands the packets on its frequency (APRS and XPRS) and
+ * hands them on like anything heard; each radio is an X4 the device speaks
+ * for (XPRS.md 11.7.1). A wapp sets it and shows it, and hears `core.radio`
+ * {topic,rev} whenever anything moved. Listening only. */
+
+/* Look again what is plugged in. 0 on a platform without radios. */
+__attribute__((import_module("hal"), import_name("radio_scan")))
+int32_t hal_radio_scan(void);
+
+/* Everything:
+ *   {"supported","radios":[{"call" (X4...),"name","nick","model","plugged",
+ *     "on","listening","error","freq" (MHz),"gain" (0..100),
+ *     "messages","positions" (what is let in),"level","floor" (dB),
+ *     "offset" (Hz),"frames","nearly","since",
+ *     "said","reported","xprs","sent" (counts),
+ *     "protocols":[{"id","name","about","carrier","on"}],
+ *     "traffic":[{"n","at" (epoch),"dir":"in"|"out","from","kind","carrier",
+ *               "took":said|reported|taken|repeated|tooSoon|notForUs|off|unknown,
+ *               "words","through","level","raw"}] (newest first)}],
+ *    "places":[{"freq" (MHz),"name"}] (where each protocol is usually heard)}
+ * Returns the bytes written, or the negated size needed. */
+__attribute__((import_module("hal"), import_name("radio_state")))
+int32_t hal_radio_state(char *out, uint32_t out_cap);
+
+/* Set one, JSON, any of them:
+ *   {"radio":"X4ABCD","on":true,"freq":"144.800","gain":60,"nick":"roof",
+ *    "protocol":"aprs","listen":false,"messages":true,"positions":true}
+ * "listen" is about the protocol named beside it. What it refuses is written to [why] in words; returns their length, 0
+ * when everything was taken. */
+__attribute__((import_module("hal"), import_name("radio_set")))
+int32_t hal_radio_set(const char *json, uint32_t json_len, char *why, uint32_t why_cap);
+
 /* ── Firmware over the air (permission device.flash) ───────────────────
  * firmware/docs/update-carriers.md. A station's owner updates it from this
  * phone over Bluetooth (via "ble": the phone dials the station, signs the

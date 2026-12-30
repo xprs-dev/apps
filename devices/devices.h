@@ -1,11 +1,11 @@
 /*
- * devices.h -- what the three sources of this wapp ask of each other.
+ * devices.h -- what the four sources of this wapp ask of each other.
  *
  * main.c is the shell: it owns the one inbox, the one event queue, the
  * subscriptions and the one list. stations.c is everything about a station
  * (a board on the cable, a station on the air, what its owner sets) and
  * things.c everything about equipment (an X4 callsign: what it is, what it
- * says, its picture). Neither half reads the inbox or the queue itself: two
+ * says, its picture), radios.c the software radios on USB. Neither half reads the inbox or the queue itself: two
  * readers of one queue each lose what the other took.
  */
 #ifndef DEVICES_H
@@ -13,6 +13,7 @@
 
 #define DV_ST 1
 #define DV_TH 2
+#define DV_RD 4
 
 /* The page clock, while a page is open (main.c). */
 #define PAGE_TICK_MS 400
@@ -50,6 +51,16 @@ int  th_has(const char *call);
 void th_open(const char *call);
 void th_list_prepare(void);
 const char *th_sections(int part);   /* 0 pinned, 1 nearby and archived */
+
+/* The radios on USB of this device (radios.c). rd_command returns 1 when the
+ * command was its own. */
+void rd_init(void);
+void rd_event(void);
+int  rd_command(const char *cmd);
+int  rd_screen(void);
+int  rd_has(const char *id);
+void rd_open(const char *id);
+const char *rd_sections(void);
 
 /* The module's entry points (main.c), for the native tests. */
 int32_t module_init(void);

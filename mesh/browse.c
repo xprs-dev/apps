@@ -151,12 +151,14 @@ static int heard_find(const char *call)
 
 /* The heard list into the table, a page at a time, at most every 20 s (or
  * at once when the core said the room moved and 5 s have passed). */
+static unsigned long long g_again_at;    /* when to look again, 0 for not */
 static void heard_sync(int moved)
 {
     unsigned long long now = hal_time_epoch();
     if (g_heard_at && now < g_heard_at + (moved ? 5 : 20)) return;
     g_heard_at = now;
     g_nheard = 0;
+    int unlisted = 0;
     wst_batch(1);                        /* what changed, in one commit */
     for (int off = 0; off < 600; off += 60) {
         al_cpy(g_req, "{\"get\":\"list\",\"scope\":\"all\",\"offset\":", sizeof g_req);
@@ -175,6 +177,14 @@ static void heard_sync(int moved)
              * every few seconds of a station's age. */
             unsigned age = num(g_obj, "age_s");
             wst_heard(base, reach, (now > age ? now - age : now) / 60 * 60);
+            {
+                char pos[40];
+                if (al_json(g_obj, "pos", pos, sizeof pos) && pos[0]) {
+                    int is = wst_placed(base, pos, (now > age ? now - age : now) / 60 * 60);
+                    if (is > 0) g_map_dirty = 1;
+                    if (is < 0) unlisted = 1;
+                }
+            }
             if (g_nheard < HEARD_MAX) {
                 int i = g_nheard++;
                 al_cpy(g_heard[i].call, base, sizeof g_heard[i].call);
@@ -194,6 +204,8 @@ static void heard_sync(int moved)
      * answer, the launcher's numbers, read with the heard list. A change
      * moves markers; the pills follow either way. */
     if (wst_active_sync()) g_map_dirty = 1;
+    /* Listed only now: its place at the next look, soon. */
+    if (unlisted) g_again_at = now + 2;
     if (g_page) wst_status();
 }
 
@@ -269,16 +281,26 @@ static void push_chips(void)
 
 /* The list's sections: how a station is reached now (its bearers as the
  * core lists them), and those heard of but not heard now. */
-#define GROUPS 4
-static int g_folded[GROUPS] = { 0, 0, 0, 1 };
+#define GROUPS 5
+static int g_folded[GROUPS] = { 0, 0, 0, 0, 1 };
+
+/* Heard on a band this device only listens to (a radio on USB, or a station
+ * that passes on what one heard): there is nothing to open there. */
+static int listened_to(const char *how)
+{
+    for (const char *q = how; *q; q++)
+        if (al_starts(q, "VHF") || al_starts(q, "UHF") || (al_starts(q, "HF") && (q == how || q[-1] == ' '))) return 1;
+    return 0;
+}
 
 static int group_of(int h)
 {
-    if (h < 0) return 3;
+    if (h < 0) return 4;
     const char *how = g_heard[h].how;
     for (const char *q = how; *q; q++) if (al_starts(q, "Bluetooth")) return 0;
     for (const char *q = how; *q; q++) if (al_starts(q, "LAN")) return 1;
-    return 2;
+    for (const char *q = how; *q; q++) if (al_starts(q, "LoRa")) return 2;
+    return listened_to(how) ? 2 : 3;
 }
 
 static const char *group_title(int grp)
@@ -286,7 +308,8 @@ static const char *group_title(int grp)
     switch (grp) {
     case 0: return wtr("list.group.bluetooth", "Over Bluetooth");
     case 1: return wtr("list.group.lan", "On the local network");
-    case 2: return wtr("list.group.hubs", "Through the internet hubs");
+    case 2: return wtr("list.group.radio", "By radio");
+    case 3: return wtr("list.group.hubs", "Through the internet hubs");
     default: return wtr("list.group.earlier", "Not heard now");
     }
 }
@@ -396,7 +419,8 @@ static void push_list(void)
             /* The row's button: a station (an X3, an archiver) is visited, a
              * person (X1) who can be messaged is written to. */
             (void)archive;
-            if (!al_starts(call, "X1")) al_cat(g_out, ",\"action\":\"st_visit\",\"actionLabel\":\"Visit\"", sizeof g_out);
+            if (h >= 0 && !g_heard[h].api && listened_to(g_heard[h].how)) (void)0;
+            else if (!al_starts(call, "X1")) al_cat(g_out, ",\"action\":\"st_visit\",\"actionLabel\":\"Visit\"", sizeof g_out);
             else if (key[0]) al_cat(g_out, ",\"action\":\"st_msg\",\"actionLabel\":\"Message\"", sizeof g_out);
             al_cat(g_out, "}", sizeof g_out);
             listed++;
@@ -1116,6 +1140,11 @@ int browse_tick(void)
      * the map. All three in one held the page for 130 ms as it opened (stall
      * gate, 2026-12-29). */
     static int turn = 1, heard;              /* the map first */
+    if (g_again_at && hal_time_epoch() >= g_again_at) {
+        g_again_at = g_heard_at = 0;
+        g_list_dirty = 1;
+        heard = 0;
+    }
     for (int k = 0; k < 4; k++) {
         turn = (turn + 1) % 3;
         if (turn == 0) {

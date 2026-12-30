@@ -312,6 +312,12 @@ void fmt_date_at(char *b, unsigned long long e) {
 }
 
 /* ── the view (ui.* out) ──────────────────────────────────────────── */
+/* How a message came, as main.c names it and as a row keeps it. */
+static int said_on_aprs(const char *via) {
+  return via && via[0] == 'a' && via[1] == 'p' && via[2] == 'r' && via[3] == 's' &&
+         (!via[4] || via[4] == '~');
+}
+
 static const char *via_label(const char *via) {
   if (!via || !via[0]) return "";
   if (s_eq(via, "ble"))     return "BLE";
@@ -320,6 +326,7 @@ static const char *via_label(const char *via) {
   if (s_eq(via, "lora"))    return "LoRa";
   if (s_eq(via, "wifi"))    return "WiFi";
   if (s_eq(via, "vhf"))     return "VHF";
+  if (s_eq(via, "aprs"))    return "APRS";
   if (s_eq(via, "uhf"))     return "UHF";
   if (s_eq(via, "hf"))      return "HF";
   if (s_eq(via, "rns"))     return "Reticulum";
@@ -712,7 +719,11 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   jesc(m, sizeof(m), id);
   s_cat(m, "\",\"dir\":\"", sizeof(m)); s_cat(m, dir, sizeof(m));
   s_cat(m, "\",\"from\":\"", sizeof(m)); jesc(m, sizeof(m), sender);
-  s_cat(m, "\",\"text\":\"", sizeof(m)); jesc(m, sizeof(m), body);
+  s_cat(m, "\",\"text\":\"", sizeof(m));
+  /* Said on APRS: drawn in front of the words and never part of them, so a
+   * reply or a copy of the packet does not carry it on. */
+  if (said_on_aprs(via)) jesc(m, sizeof(m), "[APRS] ");
+  jesc(m, sizeof(m), body);
   s_cat(m, "\",\"time\":\"", sizeof(m)); s_cat(m, t, sizeof(m));
   s_cat(m, "\",\"date\":\"", sizeof(m)); s_cat(m, dstr, sizeof(m));
   s_cat(m, "\",\"key\":\"", sizeof(m)); jesc(m, sizeof(m), mid);
@@ -726,7 +737,9 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   { char lab[48] = "";
     const char *last = path && path[0] ? path : "";
     for (const char *c = last; *c; c += 1) if (*c == ',' && c[1]) last = c + 1;
-    if (!last[0] && via && via[0] == '~') last = via + 1;   /* as stored */
+    /* as stored: "~X3ABCD", or "aprs~X3ABCD" */
+    if (!last[0] && via && via[0] == '~') last = via + 1;
+    if (!last[0] && said_on_aprs(via) && via[4] == '~') last = via + 5;
     if (last[0] && !s_eq(dir, "out")) {
       s_cpy(lab, wtr("label.via", "via"), sizeof(lab));
       s_cat(lab, " ", sizeof(lab)); s_cat(lab, last, sizeof(lab));
@@ -1381,11 +1394,15 @@ int room_admit(const room_msg_t *m0) {
   const char *via = m->via ? m->via : "";
   /* Carried in by a station: what is kept is who handed it over ("~X3ABCD"),
    * so the bubble says the same after a reload as when it arrived. */
-  char handed[16] = "";
+  char handed[24] = "";
+  /* Heard on an amateur radio frequency and brought in by a gateway: kept
+   * with it ("aprs~X3ABCD"), because the callsign alone does not say so. */
+  int aprs = s_eq(via, "aprs");
   if (m->path && m->path[0] && !s_eq(m->dir, "out")) {
     const char *last = m->path;
     for (const char *c = last; *c; c += 1) if (*c == ',' && c[1]) last = c + 1;
-    handed[0] = '~'; s_cpy(handed + 1, last, sizeof(handed) - 1);
+    s_cpy(handed, aprs ? "aprs~" : "~", sizeof(handed));
+    s_cat(handed, last, sizeof(handed));
     via = handed;
   }
   const char *auth = m->auth ? m->auth : "";

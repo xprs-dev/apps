@@ -2008,5 +2008,200 @@
     "icon": "save"
    }
   ]
+ },
+ {
+  "$": "screen",
+  "name": "Radio",
+  "icon": "cell_tower",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_now",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "action",
+    "name": "rd_start",
+    "label": "Start listening",
+    "icon": "play_arrow",
+    "style": "primary"
+   },
+   {
+    "$": "action",
+    "name": "rd_stop",
+    "label": "Stop listening",
+    "icon": "stop"
+   },
+   {
+    "$": "action",
+    "name": "rd_open_tune",
+    "label": "Frequency and protocols",
+    "icon": "tune"
+   },
+   {
+    "$": "action",
+    "name": "rd_open_setup",
+    "label": "Settings",
+    "icon": "settings"
+   },
+   {
+    "$": "field",
+    "name": "rd_stats",
+    "$type": "stats"
+   },
+   {
+    "$": "field",
+    "name": "rd_traffic",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "action",
+    "name": "rd_open_all",
+    "label": "All traffic",
+    "icon": "list"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioTraffic",
+  "icon": "list",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_all",
+    "$type": "people",
+    "empty": "Nothing yet."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioPacket",
+  "icon": "info",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_packet",
+    "$type": "details",
+    "empty": "",
+    "layout": "rows"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioTune",
+  "icon": "tune",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_freq",
+    "$type": "string",
+    "label": "Frequency in MHz",
+    "hint": "144.800",
+    "max": 12
+   },
+   {
+    "$": "action",
+    "name": "rd_tune",
+    "label": "Tune",
+    "icon": "cell_tower",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "rd_protocols",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_places",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioSetup",
+  "icon": "settings",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_name",
+    "$type": "string",
+    "label": "Name",
+    "hint": "roof, car, balcony",
+    "max": 24
+   },
+   {
+    "$": "field",
+    "name": "rd_gain",
+    "$type": "enum",
+    "label": "Amplification",
+    "default": "60",
+    "children": [
+     {
+      "$": "option",
+      "name": "20",
+      "label": "Low, near strong senders"
+     },
+     {
+      "$": "option",
+      "name": "40",
+      "label": "Medium low"
+     },
+     {
+      "$": "option",
+      "name": "60",
+      "label": "Medium"
+     },
+     {
+      "$": "option",
+      "name": "80",
+      "label": "High"
+     },
+     {
+      "$": "option",
+      "name": "100",
+      "label": "Highest, for weak senders"
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "rd_msgs",
+    "$type": "bool",
+    "label": "APRS messages into the Regional chat",
+    "default": true,
+    "tip": "Marked as APRS. People near you on XPRS see them too."
+   },
+   {
+    "$": "field",
+    "name": "rd_pos",
+    "$type": "bool",
+    "label": "APRS positions and weather to the map",
+    "default": true
+   },
+   {
+    "$": "action",
+    "name": "rd_save",
+    "label": "Save",
+    "icon": "save",
+    "style": "primary"
+   }
+  ]
  }
 ]

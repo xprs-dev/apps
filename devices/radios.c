@@ -1,0 +1,544 @@
+/*
+ * radios.c -- the software radios plugged into this device: a HackRF, an
+ * RTL-SDR stick.
+ *
+ * Each is an X4 (XPRS.md 11.7.1) that this device speaks for. The core reads
+ * it, understands what it hears and hands that on; this half shows what the
+ * core says of it (hal_radio_state) and sends what the person set
+ * (hal_radio_set). It never sees a sample or a packet.
+ */
+#include "../hal/xprs_wasm_hal.h"
+#include "wire.h"
+#include "devices.h"
+
+static char g_state[65536];
+static char g_radio[30720];      /* one radio out of it */
+static char g_row[1600];         /* one line of its traffic */
+static char g_out[24576];
+static char g_list[2048], g_was[2048];
+static char g_sel[16];           /* the radio whose page is open */
+static char g_frames_was[24];
+static char g_view[12];          /* the panel over its page: Traffic, Packet, Tune, Setup */
+static char g_under[12];         /* the panel a packet was opened from */
+static long g_packet;            /* the number of the packet shown */
+static int  g_have;
+
+static void say(const char *m) { hal_msg_send(m, dv_len(m)); }
+
+static int yes(const char *json, const char *key)
+{
+    char v[8] = "";
+    dv_json(json, key, v, sizeof v);
+    return dv_eq(v, "true") || dv_eq(v, "1");
+}
+
+static long num(const char *json, const char *key)
+{
+    char v[24] = "";
+    if (!dv_json(json, key, v, sizeof v)) return 0;
+    const char *p = v;
+    int neg = *p == '-';
+    if (neg) p++;
+    long n = 0;
+    for (; *p >= '0' && *p <= '9'; p++) n = n * 10 + (*p - '0');
+    return neg ? -n : n;
+}
+
+static void read_state(void)
+{
+    int32_t n = hal_radio_state(g_state, sizeof g_state - 1);
+    g_have = n > 0;
+    g_state[n > 0 ? n : 0] = 0;
+}
+
+/* The radio [call] into g_radio. */
+static int find(const char *call)
+{
+    char c[16];
+    for (const char *p = dv_json_arr(g_state, "radios"); p; ) {
+        p = dv_json_next(p, g_radio, sizeof g_radio);
+        if (p && dv_json(g_radio, "call", c, sizeof c) && dv_eq(c, call)) return 1;
+    }
+    return 0;
+}
+
+int rd_has(const char *id)
+{
+    read_state();
+    return g_have && id[0] == 'X' && id[1] == '4' && find(id);
+}
+
+/* ── Words ────────────────────────────────────────────────────────────── */
+static void row(char *d, unsigned cap, const char *id, const char *title,
+                const char *sub, const char *tags, const char *icon, int dim, int *first)
+{
+    if (!*first) dv_cat(d, ",", cap);
+    *first = 0;
+    dv_cat(d, "{\"id\":\"", cap);         dv_jesc(d, id, cap);
+    dv_cat(d, "\",\"title\":\"", cap);    dv_jesc(d, title, cap);
+    dv_cat(d, "\",\"subtitle\":\"", cap); dv_jesc(d, sub, cap);
+    dv_cat(d, "\",\"tags\":[", cap);      dv_cat(d, tags, cap);
+    dv_cat(d, "],\"icon\":\"", cap);      dv_cat(d, icon, cap);
+    dv_cat(d, dim ? "\",\"dim\":true}" : "\"}", cap);
+}
+
+/* What it is doing, in one line. */
+static void doing(char *out, unsigned cap)
+{
+    char e[80] = "", f[20] = "";
+    dv_json(g_radio, "error", e, sizeof e);
+    dv_json(g_radio, "freq", f, sizeof f);
+    out[0] = 0;
+    if (!yes(g_radio, "plugged")) dv_cpy(out, "Not plugged in", cap);
+    else if (dv_eq(e, "no permission")) dv_cpy(out, "This account may not open it", cap);
+    else if (e[0]) { dv_cpy(out, "Stopped: ", cap); dv_cat(out, e, cap); }
+    else if (yes(g_radio, "listening")) { dv_cpy(out, "Listening on ", cap); dv_cat(out, f, cap); dv_cat(out, " MHz", cap); }
+    else if (yes(g_radio, "on")) dv_cpy(out, "Starting", cap);
+    else dv_cpy(out, "Not listening", cap);
+}
+
+static void word_tag(char *tags, unsigned cap, const char *v);
+
+/* ── The one list ─────────────────────────────────────────────────────── */
+static const char *sections(void)
+{
+    g_list[0] = 0;
+    read_state();
+    if (!g_have) return g_list;
+    int first = 1;
+    for (const char *p = dv_json_arr(g_state, "radios"); p; ) {
+        p = dv_json_next(p, g_radio, sizeof g_radio);
+        if (!p) break;
+        char call[16] = "", name[64] = "", model[40] = "", sub[160] = "", w[100], tags[64] = "";
+        dv_json(g_radio, "call", call, sizeof call);
+        dv_json(g_radio, "name", name, sizeof name);
+        dv_json(g_radio, "model", model, sizeof model);
+        if (first) dv_cpy(g_list, "{\"title\":\"Radios on this device\",\"items\":[", sizeof g_list);
+        dv_cpy(sub, call, sizeof sub);
+        if (model[0] && !dv_eq(model, name)) { dv_cat(sub, " · ", sizeof sub); dv_cat(sub, model, sizeof sub); }
+        doing(w, sizeof w);
+        dv_cat(sub, " · ", sizeof sub);
+        dv_cat(sub, w, sizeof sub);
+        if (yes(g_radio, "listening")) {
+            for (const char *q = dv_json_arr(g_radio, "protocols"); q; ) {
+                char pn[24] = "";
+                q = dv_json_next(q, g_row, sizeof g_row);
+                if (!q || !yes(g_row, "on")) continue;
+                dv_json(g_row, "name", pn, sizeof pn);
+                word_tag(tags, sizeof tags, pn);
+            }
+        }
+        row(g_list, sizeof g_list, call, name, sub, tags, "cell_tower", !yes(g_radio, "plugged"), &first);
+    }
+    if (!first) dv_cat(g_list, "]}", sizeof g_list);
+    return g_list;
+}
+
+const char *rd_sections(void)
+{
+    dv_cpy(g_was, sections(), sizeof g_was);
+    return g_list;
+}
+
+/* ── The page of one radio ────────────────────────────────────────────── */
+static void set_text(const char *field, const char *suffix, const char *value)
+{
+    char m[260] = "{\"type\":\"ui.field.set\",\"field\":\"";
+    dv_cat(m, field, sizeof m);
+    dv_cat(m, suffix, sizeof m);
+    dv_cat(m, "\",\"value\":\"", sizeof m);
+    dv_jesc(m, value, sizeof m);
+    dv_cat(m, "\"}", sizeof m);
+    say(m);
+}
+
+static void set_flag(const char *field, const char *suffix, int on)
+{
+    char m[120] = "{\"type\":\"ui.field.set\",\"field\":\"";
+    dv_cat(m, field, sizeof m);
+    dv_cat(m, suffix, sizeof m);
+    dv_cat(m, on ? "\",\"value\":true}" : "\",\"value\":false}", sizeof m);
+    say(m);
+}
+
+static void note(const char *title, const char *text)
+{
+    char m[420] = "{\"type\":\"ui.field.set\",\"field\":\"rd_now\",\"value\":[{\"title\":\"\",\"items\":[{\"label\":\"";
+    dv_jesc(m, title, sizeof m);
+    dv_cat(m, "\",\"value\":\"", sizeof m);
+    dv_jesc(m, text, sizeof m);
+    dv_cat(m, "\"}]}]}", sizeof m);
+    say(m);
+}
+
+static void tile(const char *id, const char *label, long value, const char *unit, const char *hint)
+{
+    char v[24] = "";
+    if (value < 0) dv_cpy(v, "-", sizeof v);
+    dv_cat_u(v, (unsigned long long)(value < 0 ? -value : value), sizeof v);
+    if (g_out[dv_len(g_out) - 1] != '[') dv_cat(g_out, ",", sizeof g_out);
+    dv_cat(g_out, "{\"id\":\"", sizeof g_out);        dv_cat(g_out, id, sizeof g_out);
+    dv_cat(g_out, "\",\"label\":\"", sizeof g_out);   dv_cat(g_out, label, sizeof g_out);
+    dv_cat(g_out, "\",\"value\":\"", sizeof g_out);   dv_cat(g_out, v, sizeof g_out);
+    dv_cat(g_out, "\",\"unit\":\"", sizeof g_out);    dv_cat(g_out, unit, sizeof g_out);
+    dv_cat(g_out, "\",\"hint\":\"", sizeof g_out);    dv_cat(g_out, hint, sizeof g_out);
+    dv_cat(g_out, "\"}", sizeof g_out);
+}
+
+/* What became of it, in the words of the page. */
+static const char *went(const char *took)
+{
+    if (dv_eq(took, "said")) return "Regional chat";
+    if (dv_eq(took, "reported")) return "map";
+    if (dv_eq(took, "taken")) return "taken in";
+    if (dv_eq(took, "repeated")) return "said again";
+    if (dv_eq(took, "tooSoon")) return "unchanged";
+    if (dv_eq(took, "off")) return "switched off";
+    if (dv_eq(took, "unknown")) return "unknown words";
+    return "not taken in";
+}
+
+/* The clock of the day, UTC as every time of the protocol. */
+static void clock_of(const char *row_json, char *out, unsigned cap)
+{
+    char t[24];
+    out[0] = 0;
+    dv_stamp(t, sizeof t, (unsigned long long)num(row_json, "at"));
+    if (dv_len(t) >= 19) { t[19] = 0; dv_cpy(out, t + 11, cap); dv_cat(out, " UTC", cap); }
+}
+
+static void word_tag(char *tags, unsigned cap, const char *v)
+{
+    if (!v[0]) return;
+    dv_cat(tags, tags[0] ? ",\"" : "\"", cap);
+    dv_jesc(tags, v, cap);
+    dv_cat(tags, "\"", cap);
+}
+
+/* What was heard and what was sent, newest first: [most] lines into [field]. */
+static void draw_traffic(const char *field, int most)
+{
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
+    dv_cat(g_out, field, sizeof g_out);
+    dv_cat(g_out, "\",\"sections\":[{\"title\":\"Traffic\",\"items\":[", sizeof g_out);
+    int first = 1, n = 0;
+    for (const char *p = dv_json_arr(g_radio, "traffic"); p && n < most; n++) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        char from[24] = "", kind[12] = "", took[16] = "", words[300] = "", thr[24] = "", dir[6] = "", id[16] = "";
+        char sub[360] = "", tags[160] = "", at[24], title[48];
+        dv_json(g_row, "n", id, sizeof id);
+        dv_json(g_row, "from", from, sizeof from);
+        dv_json(g_row, "kind", kind, sizeof kind);
+        dv_json(g_row, "took", took, sizeof took);
+        dv_json(g_row, "words", words, sizeof words);
+        dv_json(g_row, "through", thr, sizeof thr);
+        dv_json(g_row, "dir", dir, sizeof dir);
+        int out = dv_eq(dir, "out");
+        clock_of(g_row, at, sizeof at);
+        dv_cpy(sub, at, sizeof sub);
+        dv_cat(sub, " · ", sizeof sub);
+        dv_cat(sub, words, sizeof sub);
+        word_tag(tags, sizeof tags, out ? "Sent" : "Received");
+        word_tag(tags, sizeof tags, kind);
+        if (!out) word_tag(tags, sizeof tags, went(took));
+        if (thr[0]) { char t[40] = "through "; dv_cat(t, thr, sizeof t); word_tag(tags, sizeof tags, t); }
+        dv_cpy(title, from[0] ? from : "Not understood", sizeof title);
+        row(g_out, sizeof g_out, id, title, sub, tags, out ? "arrow_upward" : "arrow_downward", 0, &first);
+    }
+    if (first) row(g_out, sizeof g_out, "none", "Nothing yet",
+                   yes(g_radio, "listening") ? "What is heard on this frequency shows up here."
+                                             : "Start listening to see what is on this frequency.",
+                   "", "radar", 1, &first);
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+}
+
+static void info(const char *label, const char *value)
+{
+    if (!value[0]) return;
+    if (g_out[dv_len(g_out) - 1] != '[') dv_cat(g_out, ",", sizeof g_out);
+    dv_cat(g_out, "{\"label\":\"", sizeof g_out);    dv_jesc(g_out, label, sizeof g_out);
+    dv_cat(g_out, "\",\"value\":\"", sizeof g_out);  dv_jesc(g_out, value, sizeof g_out);
+    dv_cat(g_out, "\"}", sizeof g_out);
+}
+
+/* One packet whole: the words, and the packet as it was on the air. */
+static void draw_packet(void)
+{
+    dv_cpy(g_out, "{\"type\":\"ui.field.set\",\"field\":\"rd_packet\",\"value\":[{\"title\":\"\",\"items\":[", sizeof g_out);
+    int found = 0;
+    for (const char *p = dv_json_arr(g_radio, "traffic"); p; ) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p || num(g_row, "n") != g_packet) continue;
+        char v[700] = "", d[6] = "";
+        found = 1;
+        dv_json(g_row, "dir", d, sizeof d);
+        int out = dv_eq(d, "out");
+        dv_json(g_row, "from", v, sizeof v);               info("From", v);
+        v[0] = 0; dv_json(g_row, "words", v, sizeof v);    info("Words", v);
+        clock_of(g_row, v, sizeof v);                      info(out ? "Sent at" : "Received at", v);
+        v[0] = 0; dv_json(g_row, "kind", v, sizeof v);     info("Protocol", v);
+        v[0] = 0; dv_json(g_row, "carrier", v, sizeof v);  info("Carried by", v);
+        v[0] = 0; dv_json(g_row, "through", v, sizeof v);  info("Repeated by", v);
+        if (!out) {
+            char t[16] = "";
+            dv_json(g_row, "took", t, sizeof t);           info("What became of it", went(t));
+            long db = num(g_row, "level") - num(g_radio, "floor");
+            if (db > 0 && num(g_radio, "floor") > -120) {
+                v[0] = 0; dv_cat_u(v, (unsigned long long)db, sizeof v);
+                dv_cat(v, " dB above the noise", sizeof v); info("Signal", v);
+            }
+        }
+        v[0] = 0; dv_json(g_row, "raw", v, sizeof v);      info("On the air", v);
+        break;
+    }
+    if (!found) info("Now", "This packet is no longer kept");
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+}
+
+/* What it can listen for, a switch each, and where that is usually heard.
+ * Both lists are the core's: a protocol it learns shows up by itself. */
+static void draw_tune(void)
+{
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"rd_protocols\",\"sections\":[{\"title\":\"Protocols it listens for\",\"items\":[", sizeof g_out);
+    int first = 1;
+    for (const char *p = dv_json_arr(g_radio, "protocols"); p; ) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        char id[16] = "", name[24] = "", about[120] = "", carrier[40] = "", sub[200], tags[80] = "";
+        dv_json(g_row, "id", id, sizeof id);
+        dv_json(g_row, "name", name, sizeof name);
+        dv_json(g_row, "about", about, sizeof about);
+        dv_json(g_row, "carrier", carrier, sizeof carrier);
+        int on = yes(g_row, "on");
+        dv_cpy(sub, about, sizeof sub);
+        word_tag(tags, sizeof tags, on ? "On" : "Off");
+        word_tag(tags, sizeof tags, carrier);
+        row(g_out, sizeof g_out, id, name, sub, tags, on ? "check_circle" : "block", !on, &first);
+    }
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+
+    char f[20] = "";
+    dv_json(g_radio, "freq", f, sizeof f);
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"rd_places\",\"sections\":[{\"title\":\"Usual frequencies\",\"items\":[", sizeof g_out);
+    first = 1;
+    for (const char *p = dv_json_arr(g_state, "places"); p; ) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        char fr[20] = "", name[80] = "", title[32], tags[20] = "";
+        dv_json(g_row, "freq", fr, sizeof fr);
+        dv_json(g_row, "name", name, sizeof name);
+        dv_cpy(title, fr, sizeof title);
+        dv_cat(title, " MHz", sizeof title);
+        if (dv_eq(fr, f)) word_tag(tags, sizeof tags, "Set now");
+        row(g_out, sizeof g_out, fr, title, name, tags, "cell_tower", 0, &first);
+    }
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+}
+
+static void draw(int all)
+{
+    if (!g_sel[0] || !hal_ui_attached()) return;
+    read_state();
+    if (!g_have || !find(g_sel)) { note("Now", "This radio is gone"); return; }
+    char w[120], e[80] = "", seen[24] = "";
+    doing(w, sizeof w);
+    dv_json(g_radio, "error", e, sizeof e);
+    if (dv_eq(e, "no permission"))
+        dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
+    note("Now", w);
+    int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
+    set_flag("rd_start", "__hidden", on && !e[0]);
+    set_flag("rd_stop", "__hidden", !on || e[0]);
+
+    dv_cpy(g_out, "{\"type\":\"ui.stats.set\",\"field\":\"rd_stats\",\"tiles\":[", sizeof g_out);
+    if (listening && num(g_radio, "level") > -120)
+        tile("rd1", "Signal", num(g_radio, "level") - num(g_radio, "floor"), "dB", "above the noise");
+    tile("rd2", "Received", num(g_radio, "frames"), "", "packets");
+    tile("rd3", "Sent", num(g_radio, "sent"), "", "it only listens");
+    dv_cat(g_out, "]}", sizeof g_out);
+    say(g_out);
+
+    /* The traffic is drawn again when there is some, not at every level. */
+    dv_json(g_radio, "frames", seen, sizeof seen);
+    if (all || !dv_eq(seen, g_frames_was)) {
+        dv_cpy(g_frames_was, seen, sizeof g_frames_was);
+        draw_traffic("rd_traffic", 6);
+        if (dv_eq(g_view, "Traffic")) draw_traffic("rd_all", 30);
+    }
+    if (all && dv_eq(g_view, "Tune")) draw_tune();
+    if (all && dv_eq(g_view, "Packet")) draw_packet();
+}
+
+/* What a person types in is filled in as its panel opens, and left alone. */
+static void fill(void)
+{
+    char v[64] = "";
+    dv_json(g_radio, "nick", v, sizeof v);
+    set_text("rd_name", "", v);
+    v[0] = 0; dv_json(g_radio, "freq", v, sizeof v);
+    set_text("rd_freq", "", v);
+    long g = num(g_radio, "gain");
+    set_text("rd_gain", "", g <= 30 ? "20" : g <= 50 ? "40" : g <= 70 ? "60" : g <= 90 ? "80" : "100");
+    set_flag("rd_msgs", "", yes(g_radio, "messages"));
+    set_flag("rd_pos", "", yes(g_radio, "positions"));
+}
+
+static void open_screen(const char *name, const char *title)
+{
+    char m[200] = "{\"type\":\"ui.screen.open\",\"name\":\"";
+    dv_cat(m, name, sizeof m);
+    dv_cat(m, "\",\"title\":\"", sizeof m);
+    dv_jesc(m, title, sizeof m);
+    dv_cat(m, "\"}", sizeof m);
+    dv_front(DV_RD);
+    say(m);
+}
+
+static void open_page(void)
+{
+    char t[90] = "";
+    read_state();
+    find(g_sel);
+    dv_json(g_radio, "name", t, sizeof t);
+    dv_cat(t, " · ", sizeof t);
+    dv_cat(t, g_sel, sizeof t);
+    g_view[0] = 0;
+    open_screen("Radio", t);
+    draw(1);
+}
+
+static void open_panel(const char *view, const char *title)
+{
+    char name[24] = "Radio";
+    dv_cat(name, view, sizeof name);
+    dv_cpy(g_view, view, sizeof g_view);
+    open_screen(name, title);
+    read_state();
+    find(g_sel);
+    if (dv_eq(view, "Tune") || dv_eq(view, "Setup")) fill();
+    draw(1);
+}
+
+void rd_open(const char *id)
+{
+    if (!rd_has(id)) return;
+    dv_cpy(g_sel, id, sizeof g_sel);
+    open_page();
+}
+
+int rd_screen(void) { return g_sel[0] != 0; }
+
+/* ── What the shell hands over ────────────────────────────────────────── */
+static void send_set(const char *more)
+{
+    char m[400] = "{\"radio\":\"", why[160] = "";
+    dv_cat(m, g_sel, sizeof m);
+    dv_cat(m, "\"", sizeof m);
+    dv_cat(m, more, sizeof m);
+    dv_cat(m, "}", sizeof m);
+    int32_t n = hal_radio_set(m, dv_len(m), why, sizeof why - 1);
+    why[n > 0 ? n : 0] = 0;
+    if (why[0]) {
+        char t[260] = "{\"type\":\"notify\",\"level\":\"warning\",\"title\":\"";
+        dv_jesc(t, why, sizeof t);
+        dv_cat(t, "\"}", sizeof t);
+        say(t);
+    }
+}
+
+int rd_command(const char *cmd)
+{
+    if (dv_eq(cmd, "ready") || dv_eq(cmd, "refresh")) {
+        hal_radio_scan();
+        return 0;                 /* the other halves want it too */
+    }
+    if (dv_eq(cmd, "screen_closed") || dv_eq(cmd, "back")) {
+        if (!g_sel[0]) return 0;
+        /* A panel goes back to where it was opened from, the page to the list. */
+        if (dv_eq(g_view, "Packet") && dv_eq(g_under, "Traffic")) open_panel("Traffic", "All traffic");
+        else if (g_view[0]) open_page();
+        else g_sel[0] = 0;
+        return 1;
+    }
+    if (!g_sel[0]) return 0;
+    if (dv_eq(cmd, "rd_start")) { send_set(",\"on\":true"); draw(1); return 1; }
+    if (dv_eq(cmd, "rd_stop"))  { send_set(",\"on\":false"); draw(1); return 1; }
+    if (dv_eq(cmd, "rd_open_all"))   { open_panel("Traffic", "All traffic"); return 1; }
+    if (dv_eq(cmd, "rd_open_tune"))  { open_panel("Tune", "Frequency and protocols"); return 1; }
+    if (dv_eq(cmd, "rd_open_setup")) { open_panel("Setup", "Settings"); return 1; }
+    if (dv_eq(cmd, "rd_traffic_tap") || dv_eq(cmd, "rd_all_tap")) {
+        char id[16] = "";
+        dv_json(dv_buf, dv_eq(cmd, "rd_all_tap") ? "rd_all_id" : "rd_traffic_id", id, sizeof id);
+        if (id[0] < '0' || id[0] > '9') return 1;
+        g_packet = 0;
+        for (const char *q = id; *q >= '0' && *q <= '9'; q++) g_packet = g_packet * 10 + (*q - '0');
+        dv_cpy(g_under, g_view, sizeof g_under);
+        open_panel("Packet", "Packet");
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_protocols_tap")) {
+        char id[16] = "", more[90] = ",\"protocol\":\"";
+        dv_json(dv_buf, "rd_protocols_id", id, sizeof id);
+        read_state();
+        if (!find(g_sel)) return 1;
+        for (const char *p = dv_json_arr(g_radio, "protocols"); p; ) {
+            char is[16] = "";
+            p = dv_json_next(p, g_row, sizeof g_row);
+            if (!p) break;
+            dv_json(g_row, "id", is, sizeof is);
+            if (!dv_eq(is, id)) continue;
+            dv_jesc(more, id, sizeof more);
+            dv_cat(more, yes(g_row, "on") ? "\",\"listen\":false" : "\",\"listen\":true", sizeof more);
+            send_set(more);
+            draw(1);
+            break;
+        }
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_places_tap") || dv_eq(cmd, "rd_tune")) {
+        char v[32] = "", more[80] = ",\"freq\":\"";
+        dv_json(dv_buf, dv_eq(cmd, "rd_tune") ? "rd_freq" : "rd_places_id", v, sizeof v);
+        dv_jesc(more, v, sizeof more);
+        dv_cat(more, "\"", sizeof more);
+        send_set(more);
+        read_state();
+        if (find(g_sel)) fill();
+        draw(1);
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_save")) {
+        char v[64], more[300] = ",\"nick\":\"";
+        v[0] = 0; dv_json(dv_buf, "rd_name", v, sizeof v);
+        dv_jesc(more, v, sizeof more);
+        dv_cat(more, "\",\"gain\":", sizeof more);
+        v[0] = 0; dv_json(dv_buf, "rd_gain", v, sizeof v);
+        dv_cat(more, v[0] >= '1' && v[0] <= '9' ? v : "60", sizeof more);
+        dv_cat(more, yes(dv_buf, "rd_msgs") ? ",\"messages\":true" : ",\"messages\":false", sizeof more);
+        dv_cat(more, yes(dv_buf, "rd_pos") ? ",\"positions\":true" : ",\"positions\":false", sizeof more);
+        send_set(more);
+        read_state();
+        if (find(g_sel)) open_page();
+        return 1;
+    }
+    return 0;
+}
+
+void rd_event(void)
+{
+    if (!dv_eq(dv_topic, "core.radio")) return;
+    if (g_sel[0]) { draw(0); return; }
+    /* The level moves every two seconds; the list says none of it. */
+    if (!dv_eq(sections(), g_was)) dv_list_dirty();
+}
+
+/* A headless engine has no list to draw and is not woken for one. */
+void rd_init(void)
+{
+    g_sel[0] = g_view[0] = g_was[0] = 0;
+    if (hal_ui_attached()) dv_sub(DV_RD, "core.radio", 1);
+}
