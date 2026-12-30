@@ -3613,6 +3613,36 @@ TEST(info_tells_the_words_versions_and_how_the_packet_travelled) {
 
 /* Sent again (rooms_repeat): the archived packet goes back to the core as
  * the core parsed it, its JSON form, signature included; never a wire. */
+/* XPRS.md 9.11.5: words a radio heard. The core says which network and which
+ * frequency (carriedName, carriedFreq); the bubble wears it, the words stay the
+ * sender's own, and a reload says the same. */
+static void radio_packet(const char *id, const char *from, const char *more, const char *bearer) {
+  static char row[900];
+  snprintf(row, sizeof(row),
+    "{\"id\":\"%s\",\"type\":\"message\",\"from\":\"%s\",\"to\":\"\",\"scope\":\"regional\",\"inRange\":true,%s"
+    "\"bearer\":\"%s\",\"sig\":\"unsigned\",\"forUs\":false,\"sealed\":false,"
+    "\"fields\":[[\"t\",\"message\"],[\"f\",\"%s\"],[\"ts\",\"2026-12-30_12:00:00\"],[\"m\",\"on my way\"]]}", id, from, more, bearer, from);
+  event_push("xprs.message", row);
+  module_handle_event();
+}
+TEST(words_a_radio_heard_say_which_network_and_frequency) {
+  fresh();
+  radio_packet("ra0001", "CT1ABC-9", "\"carried\":\"aprs\",\"carriedName\":\"APRS\",\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\",\"via\":\"X3NODE\",", "lan");
+  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"via\":\"via X3NODE\""));
+  CHECK(cap_contains("\"text\":\"on my way\""));
+  cap_clear();
+  /* One of ours, heard on the frequency itself: the band once, not twice. */
+  radio_packet("ra0002", "CT7ME", "\"carried\":\"\",\"freq\":\"144.800MHz\",\"via\":\"\",", "vhf");
+  CHECK(cap_contains("\"net\":\"VHF \xc2\xb7 144.800 MHz\"") && !cap_contains("\"via\":\"VHF\""));
+  cap_clear();
+  /* A network the callsign names, and no frequency: as before. */
+  radio_packet("ra0003", "X1PEER", "\"carried\":\"\",\"via\":\"\",", "lan");
+  CHECK(!cap_contains("\"net\":") && cap_contains("\"via\":\"LAN\""));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
+  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"net\":\"VHF \xc2\xb7 144.800 MHz\""));
+}
+
 TEST(a_repeat_hands_the_core_the_packet_it_parsed) {
   fresh();
   mock_set_history(
@@ -4822,6 +4852,7 @@ int main(void) {
   run_a_request_to_join_reaches_the_moderator_who_accepts_it();
   run_a_new_group_is_public_unless_the_toggle_says_private();
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
+  run_words_a_radio_heard_say_which_network_and_frequency();
   run_a_repeat_hands_the_core_the_packet_it_parsed();
   run_a_telegram_group_page_shows_its_ids_and_topics();
   run_the_table_of_who_may_ask_for_attention();

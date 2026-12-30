@@ -1921,7 +1921,9 @@ int32_t hal_radio_scan(void);
 /* Everything:
  *   {"supported","radios":[{"call" (X4...),"name","nick","model","plugged",
  *     "on","listening","error","freq" (MHz),"gain" (0..100),
- *     "messages","positions" (what is let in),"level","floor" (dB),
+ *     "switches":[{"id","protocol","name","about","on"}] (what is let in),
+ *     "silent" (why it sends nothing, "" when it can),"simulated",
+ *     "level","floor" (dB),
  *     "offset" (Hz),"frames","nearly","since",
  *     "said","reported","xprs","sent" (counts),
  *     "protocols":[{"id","name","about","carrier","on"}],
@@ -1936,7 +1938,9 @@ int32_t hal_radio_state(char *out, uint32_t out_cap);
 /* Set one, JSON, any of them:
  *   {"radio":"X4ABCD","on":true,"freq":"144.800","gain":60,"nick":"roof",
  *    "protocol":"aprs","listen":false,"messages":true,"positions":true}
- * "listen" is about the protocol named beside it. What it refuses is written to [why] in words; returns their length, 0
+ * "listen" is about the protocol named beside it, "messages" and
+ * "positions" are ids of "switches", "forget":true drops a radio that is no
+ * longer plugged in. What it refuses is written to [why] in words; returns their length, 0
  * when everything was taken. */
 __attribute__((import_module("hal"), import_name("radio_set")))
 int32_t hal_radio_set(const char *json, uint32_t json_len, char *why, uint32_t why_cap);

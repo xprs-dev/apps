@@ -2036,6 +2036,15 @@
    },
    {
     "$": "action",
+    "name": "rd_forget",
+    "label": "Remove",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Remove this radio?",
+    "confirm-text": "Its callsign and its settings are deleted. Plugged in again, it starts as a new radio."
+   },
+   {
+    "$": "action",
     "name": "rd_open_tune",
     "label": "Frequency and protocols",
     "icon": "tune"
@@ -2125,6 +2134,13 @@
    },
    {
     "$": "field",
+    "name": "rd_switches",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
     "name": "rd_places",
     "$type": "people",
     "inline": true,
@@ -2179,21 +2195,6 @@
       "label": "Highest, for weak senders"
      }
     ]
-   },
-   {
-    "$": "field",
-    "name": "rd_msgs",
-    "$type": "bool",
-    "label": "APRS messages into the Regional chat",
-    "default": true,
-    "tip": "Marked as APRS. People near you on XPRS see them too."
-   },
-   {
-    "$": "field",
-    "name": "rd_pos",
-    "$type": "bool",
-    "label": "APRS positions and weather to the map",
-    "default": true
    },
    {
     "$": "action",

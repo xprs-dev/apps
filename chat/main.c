@@ -684,7 +684,7 @@ static int admit(const char *room, const char *mid, const char *dir,
                  const char *path) {
   char title[ROOM_TITLE_MAX]; room_title(room, title, sizeof(title));
   room_msg_t m = { room, title, mid, dir, sender, body, parent, via, auth,
-                   rid, status, ts, enc, obf, 0, replay, 0 };
+                   rid, status, ts, enc, obf, 0, replay, 0, 0 };
   m.path = path;
   return room_admit(&m);
 }
@@ -693,7 +693,7 @@ static void sysnote(const char *room, const char *text) {
   char h[5]; msg_id(room, text, h);
   char mid[40] = "sys:"; char nb[24]; u_lltoa(hal_time_epoch(), nb);
   s_cat(mid, nb, sizeof(mid)); s_cat(mid, ":", sizeof(mid)); s_cat(mid, h, sizeof(mid));
-  room_msg_t m = { room, 0, mid, "in", "", text, "", "", "", "", "", 0, 0, 0, 1, 0, 0 };
+  room_msg_t m = { room, 0, mid, "in", "", text, "", "", "", "", "", 0, 0, 0, 1, 0, 0, 0 };
   room_admit(&m);
 }
 /* The core refused a post to a closed group we are not a member of (26.7).
@@ -1371,6 +1371,39 @@ static const char *room_for(const char *to, const char *scope, int in_range,
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
  * `content`, after the core has reassembled and unsealed them. */
+/* A frequency as people read it: "144.800MHz" with a space before the unit. */
+static void cat_freq(char *d, const char *f, unsigned cap) {
+  char one[2] = "";
+  int unit = 0;
+  for (; *f; f += 1) {
+    if (!unit && ((*f >= 'A' && *f <= 'Z') || (*f >= 'a' && *f <= 'z'))) { unit = 1; s_cat(d, " ", cap); }
+    one[0] = *f; s_cat(d, one, cap);
+  }
+}
+
+/* Where words from a radio or another network came from, as the core says it
+ * (XPRS.md 9.11.5), in words for a person: "APRS \xc2\xb7 144.800 MHz" for what a
+ * gateway brought in, "VHF \xc2\xb7 144.800 MHz" for a packet of ours this device
+ * heard on a frequency itself. "" for everything else: a network the callsign
+ * names already has its tag. */
+static void origin_of(const char *row, const char *bearer, char *out, unsigned cap) {
+  char name[24] = "", freq[24] = "", link[12] = "";
+  out[0] = 0;
+  jstr(row, "carriedFreq", freq, sizeof(freq));
+  jstr(row, "carriedLink", link, sizeof(link));
+  if (freq[0] || link[0]) jstr(row, "carriedName", name, sizeof(name));
+  else {
+    jstr(row, "freq", freq, sizeof(freq));
+    if (freq[0]) for (unsigned i = 0; bearer[i] && i + 1 < sizeof(name); i += 1) {
+      name[i] = (char)(bearer[i] >= 'a' && bearer[i] <= 'z' ? bearer[i] - 32 : bearer[i]);
+      name[i + 1] = 0;
+    }
+  }
+  if (!name[0]) return;
+  s_cpy(out, name, cap);
+  if (freq[0]) { s_cat(out, " \xc2\xb7 ", cap); cat_freq(out, freq, cap); }
+}
+
 static int g_refilling;   /* group_refill, into the room on screen: our own words too */
 static int g_refill_old;  /* group_refill, any room: said before, rings and counts nothing */
 static void on_core_packet(const char *topic, const char *row) {
@@ -1384,10 +1417,6 @@ static void on_core_packet(const char *topic, const char *row) {
    * bearer, which the core spells `bearer`): who carried this packet here. For
    * a bridged Meshtastic sender it names the bridge. Shown in the info dialog. */
   char path[96] = ""; jstr(row, "via", path, sizeof(path));
-  /* A gateway heard it on an amateur radio frequency (its label says so,
-   * XPRS.md 4.5): that is how it came, whoever passed it on since. */
-  { char t[40] = "";
-    if (pkt_get(row, "tag", t, sizeof(t)) && s_eq(t, "aprs")) s_cpy(bearer, "aprs", sizeof(bearer)); }
   /* 9.2.1: a packet carrying an `xr:` field has obfuscated content -- the only
    * honest marker (bars in the text are not). It rides through to the row so a
    * bubble renders tappable with a tip; the reveal itself is the core's. */
@@ -1523,8 +1552,11 @@ static void on_core_packet(const char *topic, const char *row) {
   /* Somebody outside a closed group asking to join (10.3): the core hands it
    * only to the group's admin and moderators. Kept as a request, not a post. */
   if (xgroup_is(room) && jbool(row, "request")) { join_request_note(room, from, m, ts); return; }
-  admit(room, id, mine ? "out" : "in", mine ? g_call : from, m, parent, bearer, auth, 0, ts, "", "",
-        said_before, obf, path);
+  char origin[48]; origin_of(row, bearer, origin, sizeof(origin));
+  char title[ROOM_TITLE_MAX]; room_title(room, title, sizeof(title));
+  room_msg_t said = { room, title, id, mine ? "out" : "in", mine ? g_call : from, m, parent, bearer, auth,
+                      "", "", ts, 0, obf, 0, said_before, path, origin };
+  room_admit(&said);
 }
 
 /* A group room made now (a folder found under one of our groups, a group
@@ -3216,7 +3248,8 @@ static void info_publish(const char *room, const char *mid) {
     s_cat(out, room_is_private(room) ? ",\"sealedRoom\":true" : ",\"sealedRoom\":false", sizeof(out));
   }
   { char sender[24] = ""; jstr(stored, "sender", sender, sizeof(sender));
-    const char *net = xprs_network_name(sender);
+    char origin[48] = ""; jstr(stored, "origin", origin, sizeof(origin));
+    const char *net = origin[0] ? origin : xprs_network_name(sender);
     if (net && net[0]) { s_cat(out, ",\"net\":\"", sizeof(out)); jesc(out, sizeof(out), net); s_cat(out, "\"", sizeof(out)); } }
   /* The archived packet, when this station kept it. */
   char q[80] = "{\"id\":\"";

@@ -312,12 +312,6 @@ void fmt_date_at(char *b, unsigned long long e) {
 }
 
 /* ── the view (ui.* out) ──────────────────────────────────────────── */
-/* How a message came, as main.c names it and as a row keeps it. */
-static int said_on_aprs(const char *via) {
-  return via && via[0] == 'a' && via[1] == 'p' && via[2] == 'r' && via[3] == 's' &&
-         (!via[4] || via[4] == '~');
-}
-
 static const char *via_label(const char *via) {
   if (!via || !via[0]) return "";
   if (s_eq(via, "ble"))     return "BLE";
@@ -326,7 +320,6 @@ static const char *via_label(const char *via) {
   if (s_eq(via, "lora"))    return "LoRa";
   if (s_eq(via, "wifi"))    return "WiFi";
   if (s_eq(via, "vhf"))     return "VHF";
-  if (s_eq(via, "aprs"))    return "APRS";
   if (s_eq(via, "uhf"))     return "UHF";
   if (s_eq(via, "hf"))      return "HF";
   if (s_eq(via, "rns"))     return "Reticulum";
@@ -697,7 +690,7 @@ static void emit_view(const char *room, const char *mid, const room_view_t *v) {
 static void emit_msg(const char *id, const char *mid, const char *dir,
                      const char *sender, unsigned long long ts, const char *body,
                      const char *parent, const char *via, const char *path,
-                     const char *auth,
+                     const char *auth, const char *origin,
                      int enc, const char *rid, const char *status, int sys,
                      int priv, int obf, const room_view_t *v) {
   /* A message that has been corrected or withdrawn is drawn as it stands now:
@@ -719,11 +712,7 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   jesc(m, sizeof(m), id);
   s_cat(m, "\",\"dir\":\"", sizeof(m)); s_cat(m, dir, sizeof(m));
   s_cat(m, "\",\"from\":\"", sizeof(m)); jesc(m, sizeof(m), sender);
-  s_cat(m, "\",\"text\":\"", sizeof(m));
-  /* Said on APRS: drawn in front of the words and never part of them, so a
-   * reply or a copy of the packet does not carry it on. */
-  if (said_on_aprs(via)) jesc(m, sizeof(m), "[APRS] ");
-  jesc(m, sizeof(m), body);
+  s_cat(m, "\",\"text\":\"", sizeof(m)); jesc(m, sizeof(m), body);
   s_cat(m, "\",\"time\":\"", sizeof(m)); s_cat(m, t, sizeof(m));
   s_cat(m, "\",\"date\":\"", sizeof(m)); s_cat(m, dstr, sizeof(m));
   s_cat(m, "\",\"key\":\"", sizeof(m)); jesc(m, sizeof(m), mid);
@@ -737,9 +726,7 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
   { char lab[48] = "";
     const char *last = path && path[0] ? path : "";
     for (const char *c = last; *c; c += 1) if (*c == ',' && c[1]) last = c + 1;
-    /* as stored: "~X3ABCD", or "aprs~X3ABCD" */
-    if (!last[0] && via && via[0] == '~') last = via + 1;
-    if (!last[0] && said_on_aprs(via) && via[4] == '~') last = via + 5;
+    if (!last[0] && via && via[0] == '~') last = via + 1;   /* as stored */
     if (last[0] && !s_eq(dir, "out")) {
       s_cpy(lab, wtr("label.via", "via"), sizeof(lab));
       s_cat(lab, " ", sizeof(lab)); s_cat(lab, last, sizeof(lab));
@@ -758,12 +745,16 @@ static void emit_msg(const char *id, const char *mid, const char *dir,
         }
         if (same) lab[0] = 0;
       } }
+    /* Heard on the frequency itself: the origin below says the band already. */
+    if (origin && origin[0] && lab[0] && s_pre(origin, lab)) lab[0] = 0;
     if (lab[0]) { s_cat(m, ",\"via\":\"", sizeof(m)); jesc(m, sizeof(m), lab); s_cat(m, "\"", sizeof(m)); } }
   /* The network a foreign sender belongs to (Meshtastic/MeshCore), so a
    * bubble can wear a tag beside the bearer -- most people do not know an
    * MT callsign is a Meshtastic node bridged in. "" for one of ours. */
-  { const char *net = xprs_network_name(sender);
+  { const char *net = origin && origin[0] ? origin : xprs_network_name(sender);
     if (net && net[0]) { s_cat(m, ",\"net\":\"", sizeof(m)); jesc(m, sizeof(m), net); s_cat(m, "\"", sizeof(m)); } }
+  /* The same words by themselves, for a place that has no tags (a terminal). */
+  if (origin && origin[0]) { s_cat(m, ",\"origin\":\"", sizeof(m)); jesc(m, sizeof(m), origin); s_cat(m, "\"", sizeof(m)); }
   /* The section 13 relay path (`via:` on the wire): who carried it here. For
    * a bridged Meshtastic message this names the bridge (e.g. your own
    * station). Live only -- not stored, so a reload shows the bearer but not
@@ -1361,7 +1352,7 @@ int room_admit(const room_msg_t *m0) {
                  m->ts ? m->ts : hal_time_epoch(), m->body,
                  m->parent ? m->parent : "", m->via ? m->via : "",
                  m->path ? m->path : "",
-                 m->auth ? m->auth : "", m->enc, m->rid ? m->rid : "",
+                 m->auth ? m->auth : "", m->origin ? m->origin : "", m->enc, m->rid ? m->rid : "",
                  m->status ? m->status : "", m->sys, 0, m->obf, 0);
         /* The row is already stored (read_sent=0), so flushing acks it now --
          * the page engine is the one that knows it is being read on screen. */
@@ -1394,18 +1385,15 @@ int room_admit(const room_msg_t *m0) {
   const char *via = m->via ? m->via : "";
   /* Carried in by a station: what is kept is who handed it over ("~X3ABCD"),
    * so the bubble says the same after a reload as when it arrived. */
-  char handed[24] = "";
-  /* Heard on an amateur radio frequency and brought in by a gateway: kept
-   * with it ("aprs~X3ABCD"), because the callsign alone does not say so. */
-  int aprs = s_eq(via, "aprs");
+  char handed[16] = "";
   if (m->path && m->path[0] && !s_eq(m->dir, "out")) {
     const char *last = m->path;
     for (const char *c = last; *c; c += 1) if (*c == ',' && c[1]) last = c + 1;
-    s_cpy(handed, aprs ? "aprs~" : "~", sizeof(handed));
-    s_cat(handed, last, sizeof(handed));
+    handed[0] = '~'; s_cpy(handed + 1, last, sizeof(handed) - 1);
     via = handed;
   }
   const char *auth = m->auth ? m->auth : "";
+  const char *origin = m->origin ? m->origin : "";
   const char *rid = m->rid ? m->rid : "";
   const char *status = m->status ? m->status : "";
   /* ARRIVING now is not being SAID now. There is no server here: a station
@@ -1427,9 +1415,9 @@ int room_admit(const room_msg_t *m0) {
     pj_str(&p, m->mid); pj_str(&p, m->dir); pj_str(&p, sender); pj_int(&p, (long long)ts);
     pj_str(&p, body); pj_str(&p, parent); pj_str(&p, via); pj_str(&p, auth);
     pj_int(&p, m->enc ? 1 : 0); pj_str(&p, rid); pj_str(&p, status); pj_int(&p, m->sys ? 1 : 0);
-    pj_int(&p, m->obf ? 1 : 0);
-    if (db_exec(h, "INSERT INTO messages(mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf)"
-                   " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", pj_done(&p)) != 0) return -1; }
+    pj_int(&p, m->obf ? 1 : 0); pj_str(&p, origin);
+    if (db_exec(h, "INSERT INTO messages(mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf,origin)"
+                   " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", pj_done(&p)) != 0) return -1; }
 
   /* Corrections or a withdrawal that arrived BEFORE this original (7.8.1): the
    * row is born already corrected, or already gone. */
@@ -1495,7 +1483,7 @@ int room_admit(const room_msg_t *m0) {
   emit_upsert(m->room, !m->replay, 0);
   if (!m->sys) lift_parent(m->room);
   emit_msg(m->room, m->mid, m->dir, sender, ts, body, parent, via,
-           m->path ? m->path : "", auth,
+           m->path ? m->path : "", auth, origin,
            m->enc, rid, status, m->sys, 0, m->obf, viewed ? &view : 0);
   /* Hearts that arrived before the words they name: a member catching up is
    * replayed newest first, so a like can land ahead of its message. They are
@@ -1625,7 +1613,7 @@ int room_version_add(const char *room, const char *root, const char *vid, int ki
   if (made) {
     /* The bubble does not exist yet: draw it, then it can be corrected. */
     emit_upsert(room, 0, 0);
-    emit_msg(room, root, "in", sender, ts ? ts : hal_time_epoch(), body, "", "", "", "", enc,
+    emit_msg(room, root, "in", sender, ts ? ts : hal_time_epoch(), body, "", "", "", "", "", enc,
              "", "", 0, 0, 0, &v);
   } else {
     emit_view(room, root, &v);
@@ -1723,7 +1711,7 @@ void room_history(const char *room, const char *mid) {
 }
 
 /* The columns a bubble is drawn from (emit_stored). */
-#define ROW_COLS "mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf,nver,deleted"
+#define ROW_COLS "mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf,nver,deleted,origin"
 static void emit_stored(const char *id, int h, const char *row);
 
 /* A message that waited in the core's outbox for its recipient's key went at
@@ -1834,7 +1822,7 @@ int room_info(const char *room, const char *mid, char *out, unsigned cap) {
   if (h < 0) return 0;
   static char rowbuf[2000];
   pj_t p; pj_init(&p); pj_str(&p, mid);
-  if (db_query(h, "SELECT mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf,nver,deleted,seq "
+  if (db_query(h, "SELECT mid,dir,sender,ts,body,parent,via,auth,enc,rid,status,sys,obf,nver,deleted,origin,seq "
                   "FROM messages WHERE mid=? LIMIT 1", pj_done(&p), rowbuf, sizeof(rowbuf)) <= 0) return 0;
   const char *cur = rowbuf; static char obj[1900];
   if (!next_object(&cur, obj, sizeof(obj))) return 0;
@@ -1852,7 +1840,8 @@ int room_info(const char *room, const char *mid, char *out, unsigned cap) {
 /* One stored row of room [id] (selected with ROW_COLS) as a bubble, drawn as
  * it stands now. */
 static void emit_stored(const char *id, int h, const char *row) {
-  char mid[40], dir[8], sender[24], parent[40], via[16], auth[32], rid[40], status[16];
+  char mid[40], dir[8], sender[24], parent[40], via[16], auth[32], rid[40], status[16], origin[48];
+  jstr(row, "origin", origin, sizeof(origin));
   static char body[BODY_MAX + 1];
   jstr(row, "mid", mid, sizeof(mid)); jstr(row, "dir", dir, sizeof(dir));
   jstr(row, "sender", sender, sizeof(sender)); jstr(row, "body", body, sizeof(body));
@@ -1866,7 +1855,7 @@ static void emit_stored(const char *id, int h, const char *row) {
     if (room_resolve(h, id, mid, &view, 0, 0, 0) >= 0) viewed = 1;
   }
   emit_msg(id, mid, dir, sender, (unsigned long long)jint(row, "ts"), body, parent, via,
-           "", auth, (int)jint(row, "enc"), rid, status, (int)jint(row, "sys"), 0,
+           "", auth, origin, (int)jint(row, "enc"), rid, status, (int)jint(row, "sys"), 0,
            (int)jint(row, "obf"), viewed ? &view : 0);
 }
 

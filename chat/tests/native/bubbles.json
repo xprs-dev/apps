@@ -370,5 +370,8 @@
 {"type":"ui.convo.msg","id":"#X5ROOM","dir":"in","from":"X1BEA","text":"lunch on sunday","time":"11:06","date":"2026-09-04","key":"ab12cd","mid":"ab12cd","auth":"verified","enc":true,"ts":1788520000,"backfill":true},
 {"type":"ui.convo.msg","id":"#PICNIC","dir":"out","from":"X1TEST","text":"Great, I will bring a frisbee","time":"11:06","date":"2026-09-04","key":"s00018","mid":"s00018","parent":"c51151","auth":"verified","ts":1788520000,"backfill":true},
 {"type":"ui.convo.msg","id":"#X5ROOM","dir":"in","from":"","text":"You are no longer a member of this group. New messages are not shown here, and you cannot post.","time":"11:06","date":"2026-09-04","key":"sys:1788520000:d351","mid":"sys:1788520000:d351","sys":true,"ts":1788520000,"backfill":true},
+{"type":"ui.convo.msg","id":"#REGIONAL","dir":"in","from":"CT1ABC-9","text":"on my way","time":"12:00","date":"2026-12-30","key":"ra0001","mid":"ra0001","via":"via X3NODE","net":"APRS · 144.800 MHz","origin":"APRS · 144.800 MHz","auth":"carried:aprs","ts":1798632000,"backfill":true},
+{"type":"ui.convo.msg","id":"#REGIONAL","dir":"in","from":"CT7ME","text":"on my way","time":"12:00","date":"2026-12-30","key":"ra0002","mid":"ra0002","net":"VHF · 144.800 MHz","origin":"VHF · 144.800 MHz","ts":1798632000,"backfill":true},
+{"type":"ui.convo.msg","id":"#REGIONAL","dir":"in","from":"X1PEER","text":"on my way","time":"12:00","date":"2026-12-30","key":"ra0003","mid":"ra0003","via":"LAN","ts":1798632000,"backfill":true},
 {"type":"ui.convo.msg","id":"TG1234567890H","dir":"in","from":"TG1234567890H","text":"said before the mapping","time":"22:13","date":"2023-11-14","key":"tbl900","mid":"tbl900","net":"Telegram","ts":1700000000,"backfill":true}
 ]

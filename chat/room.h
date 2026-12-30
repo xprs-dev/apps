@@ -51,6 +51,8 @@ typedef struct {
   const char *path;     /* section 13 relay chain (`via:` on the wire), or NULL:
                            who carried it here. Shown in the info dialog; live
                            only, not stored. */
+  const char *origin;   /* the radio or the network it came from, in words
+                           ("APRS \xc2\xb7 144.800 MHz"), or NULL */
 } room_msg_t;
 
 /* Open the index, create the schema, make sure "#LOCAL" exists. [self] is

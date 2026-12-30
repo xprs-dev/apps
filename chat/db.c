@@ -352,6 +352,10 @@ void db_init_room(int h) {
    * partly obfuscated, so it renders tappable with a tip. ALTER for older
    * tables; the duplicate-column error is ignored (db_exec never throws). */
   db_exec(h, "ALTER TABLE messages ADD COLUMN obf INTEGER NOT NULL DEFAULT 0", 0);
+  /* How words from a radio or another network got here, as the core said it:
+   * "APRS \xc2\xb7 144.800 MHz". Not worked out again from the callsign, which
+   * does not always say it. '' for everything else. */
+  db_exec(h, "ALTER TABLE messages ADD COLUMN origin TEXT NOT NULL DEFAULT ''", 0);
   /* XPRS.md 7.8. A message is never overwritten: `body` stays the ORIGINAL
    * for good, and every correction, withdrawal and moderator act on it is a
    * row in `versions`, keyed on the packet that made it. What is shown is

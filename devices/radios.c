@@ -321,6 +321,24 @@ static void draw_tune(void)
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
 
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"rd_switches\",\"sections\":[{\"title\":\"What it lets in\",\"items\":[", sizeof g_out);
+    first = 1;
+    for (const char *p = dv_json_arr(g_radio, "switches"); p; ) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        char id[24] = "", name[80] = "", about[120] = "", proto[24] = "", tags[60] = "";
+        dv_json(g_row, "id", id, sizeof id);
+        dv_json(g_row, "name", name, sizeof name);
+        dv_json(g_row, "about", about, sizeof about);
+        dv_json(g_row, "protocol", proto, sizeof proto);
+        int on = yes(g_row, "on");
+        word_tag(tags, sizeof tags, on ? "On" : "Off");
+        word_tag(tags, sizeof tags, proto);
+        row(g_out, sizeof g_out, id, name, about, tags, on ? "check_circle" : "block", !on, &first);
+    }
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+
     char f[20] = "";
     dv_json(g_radio, "freq", f, sizeof f);
     dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"rd_places\",\"sections\":[{\"title\":\"Usual frequencies\",\"items\":[", sizeof g_out);
@@ -352,19 +370,23 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     note("Now", w);
     int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
-    set_flag("rd_start", "__hidden", on && !e[0]);
-    set_flag("rd_stop", "__hidden", !on || e[0]);
+    int here = yes(g_radio, "plugged");
+    set_flag("rd_start", "__hidden", !here || (on && !e[0]));
+    set_flag("rd_stop", "__hidden", !here || !on || e[0]);
+    set_flag("rd_forget", "__hidden", here);
 
     dv_cpy(g_out, "{\"type\":\"ui.stats.set\",\"field\":\"rd_stats\",\"tiles\":[", sizeof g_out);
     if (listening && num(g_radio, "level") > -120)
         tile("rd1", "Signal", num(g_radio, "level") - num(g_radio, "floor"), "dB", "above the noise");
     tile("rd2", "Received", num(g_radio, "frames"), "", "packets");
-    tile("rd3", "Sent", num(g_radio, "sent"), "", "it only listens");
+    char still[60] = "";
+    dv_json(g_radio, "silent", still, sizeof still);
+    tile("rd3", "Sent", num(g_radio, "sent"), "", still[0] ? still : "packets");
     dv_cat(g_out, "]}", sizeof g_out);
     say(g_out);
 
     /* The traffic is drawn again when there is some, not at every level. */
-    dv_json(g_radio, "frames", seen, sizeof seen);
+    dv_cat_u(seen, (unsigned long long)(num(g_radio, "frames") + num(g_radio, "sent")), sizeof seen);
     if (all || !dv_eq(seen, g_frames_was)) {
         dv_cpy(g_frames_was, seen, sizeof g_frames_was);
         draw_traffic("rd_traffic", 6);
@@ -384,8 +406,6 @@ static void fill(void)
     set_text("rd_freq", "", v);
     long g = num(g_radio, "gain");
     set_text("rd_gain", "", g <= 30 ? "20" : g <= 50 ? "40" : g <= 70 ? "60" : g <= 90 ? "80" : "100");
-    set_flag("rd_msgs", "", yes(g_radio, "messages"));
-    set_flag("rd_pos", "", yes(g_radio, "positions"));
 }
 
 static void open_screen(const char *name, const char *title)
@@ -500,6 +520,31 @@ int rd_command(const char *cmd)
         }
         return 1;
     }
+    if (dv_eq(cmd, "rd_switches_tap")) {
+        char id[24] = "", more[60] = ",\"";
+        dv_json(dv_buf, "rd_switches_id", id, sizeof id);
+        read_state();
+        if (!find(g_sel)) return 1;
+        for (const char *p = dv_json_arr(g_radio, "switches"); p; ) {
+            char is[24] = "";
+            p = dv_json_next(p, g_row, sizeof g_row);
+            if (!p) break;
+            dv_json(g_row, "id", is, sizeof is);
+            if (!dv_eq(is, id)) continue;
+            dv_jesc(more, id, sizeof more);
+            dv_cat(more, yes(g_row, "on") ? "\":false" : "\":true", sizeof more);
+            send_set(more);
+            draw(1);
+            break;
+        }
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_forget")) {
+        send_set(",\"forget\":true");
+        read_state();
+        if (!find(g_sel)) { g_sel[0] = 0; say("{\"type\":\"ui.screen.close\"}"); }
+        return 1;
+    }
     if (dv_eq(cmd, "rd_places_tap") || dv_eq(cmd, "rd_tune")) {
         char v[32] = "", more[80] = ",\"freq\":\"";
         dv_json(dv_buf, dv_eq(cmd, "rd_tune") ? "rd_freq" : "rd_places_id", v, sizeof v);
@@ -518,8 +563,6 @@ int rd_command(const char *cmd)
         dv_cat(more, "\",\"gain\":", sizeof more);
         v[0] = 0; dv_json(dv_buf, "rd_gain", v, sizeof v);
         dv_cat(more, v[0] >= '1' && v[0] <= '9' ? v : "60", sizeof more);
-        dv_cat(more, yes(dv_buf, "rd_msgs") ? ",\"messages\":true" : ",\"messages\":false", sizeof more);
-        dv_cat(more, yes(dv_buf, "rd_pos") ? ",\"positions\":true" : ",\"positions\":false", sizeof more);
         send_set(more);
         read_state();
         if (find(g_sel)) open_page();
