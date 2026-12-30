@@ -38,6 +38,7 @@ uint32_t hal_kv_get(const char *k, uint32_t kl, char *v, uint32_t vc) { (void)k;
 int32_t hal_kv_set(const char *k, uint32_t kl, const char *v, uint32_t vl) { (void)k; (void)kl; (void)v; (void)vl; return 0; }
 int32_t hal_ui_attached(void) { return g_attached; }
 uint64_t hal_time_ms(void) { return 0; }
+int32_t hal_time_utc_offset(void) { return 60; }
 int32_t hal_radio_scan(void) { g_scans++; return 1; }
 int32_t hal_radio_state(char *o, uint32_t cap)
 {
@@ -68,7 +69,7 @@ static const char *RADIO =
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
     "\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
-    "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
+    "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"freq\":\"144.800\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
     "\"through\":\"CT1DIG\",\"level\":-21,\"raw\":\"CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3\"}]}],"
     "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"}]}";
 static void radio(int on, const char *err, int frames)
@@ -105,7 +106,7 @@ int main(void)
 
     cmd("{\"command\":\"rd_traffic_tap\",\"fields\":{\"rd_traffic_id\":\"7\"}}");
     ok(HAS("\"name\":\"RadioPacket\"") && HAS("CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3"), "a packet as it was on the air");
-    ok(HAS("AX.25, 1200 baud") && HAS("20 dB above the noise") && HAS("Repeated by"), "and what is known of it");
+    ok(HAS("144.800 MHz") && HAS("11:00:31") && HAS("AX.25, 1200 baud") && HAS("20 dB above the noise") && HAS("Repeated by"), "and what is known of it");
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("\"name\":\"Radio\",\"title\":\"HackRF One"), "back to the page of the radio");
     cmd("{\"command\":\"rd_open_all\"}");
@@ -139,7 +140,8 @@ int main(void)
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"nick\":\"roof \\\"n\\\"\",\"gain\":80}"), "Save sends all of it");
     g_why = "A frequency is a number in MHz";
     cmd("{\"command\":\"rd_tune\",\"fields\":{\"rd_freq\":\"abc\"}}");
-    ok(HAS("\"notify\"") && HAS("A frequency is a number in MHz"), "a refusal is said");
+    ok(HAS("\"field\":\"rd_tuned\"") && HAS("Not changed") && HAS("A frequency is a number in MHz"), "a refusal is said where it happened");
+    ok(!HAS("\"field\":\"rd_freq\""), "and what was typed stays");
     g_why = "";
 
     radio(1, "no permission", 1);

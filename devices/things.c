@@ -1100,6 +1100,7 @@ void th_list_prepare(void)
                 if (!dv_json(g_row, "kind", kind, sizeof kind) || !dv_eq(kind, "device")) continue;
                 if (!dv_json(g_row, "id", id, sizeof id)) continue;
                 if (pinned(id) || listed(nearby, nnearby, id) || nnearby >= TH_MAX) continue;
+                if (rd_has(id)) continue;       /* a radio of this device: listed as one */
                 dv_cpy(nearby[nnearby++], id, CALL_MAX);
             }
             p = last;
@@ -1111,7 +1112,7 @@ void th_list_prepare(void)
     /* In the archive: devices whose identity this station holds. */
     load_known();
     for (int i = 0; i < g_nknown && nknown < TH_MAX; i++) {
-        if (pinned(g_known[i]) || listed(nearby, nnearby, g_known[i])) continue;
+        if (pinned(g_known[i]) || listed(nearby, nnearby, g_known[i]) || rd_has(g_known[i])) continue;
         dv_cpy(known[nknown++], g_known[i], CALL_MAX);
     }
 

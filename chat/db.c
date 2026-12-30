@@ -388,7 +388,7 @@ void db_init_room(int h) {
  * handle on it asks one keyed read instead of the statements above (fourteen
  * at every first open of every room, in each engine). Raise the number with
  * any change to db_init_room. */
-#define ROOM_SCHEMA 3
+#define ROOM_SCHEMA 4
 int db_room_current(int h) {
   return db_int(h, "SELECT CAST(v AS INTEGER) AS n FROM meta WHERE k='schema' LIMIT 1", 0, 0) == ROOM_SCHEMA;
 }

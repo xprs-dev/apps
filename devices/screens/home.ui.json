@@ -2127,6 +2127,12 @@
    },
    {
     "$": "field",
+    "name": "rd_tuned",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
     "name": "rd_protocols",
     "$type": "people",
     "inline": true,

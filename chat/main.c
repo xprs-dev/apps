@@ -676,6 +676,49 @@ static void xgroups_refresh(void) {
  * The core composes and signs the receipt; what it cannot observe is that a
  * person opened the thread. Ids wait here until they do. RAM on purpose: a
  * receipt lost to a restart is a tick that stays grey, not a message lost. */
+/* A frequency as people read it: "144.800MHz" with a space before the unit. */
+static void cat_freq(char *d, const char *f, unsigned cap) {
+  char one[2] = "";
+  int unit = 0;
+  for (; *f; f += 1) {
+    if (!unit && ((*f >= 'A' && *f <= 'Z') || (*f >= 'a' && *f <= 'z'))) { unit = 1; s_cat(d, " ", cap); }
+    one[0] = *f; s_cat(d, one, cap);
+  }
+}
+
+/* Where words from a radio or another network came from, as the core says it
+ * (XPRS.md 9.11.5), in words for a person: "APRS \xc2\xb7 144.800 MHz" for what a
+ * gateway brought in, "VHF \xc2\xb7 144.800 MHz" for a packet of ours this device
+ * heard on a frequency itself. "" for everything else: a network the callsign
+ * names already has its tag. */
+static void origin_of(const char *row, const char *bearer, char *out, unsigned cap) {
+  char name[24] = "", freq[24] = "", link[12] = "";
+  out[0] = 0;
+  jstr(row, "carriedFreq", freq, sizeof(freq));
+  jstr(row, "carriedLink", link, sizeof(link));
+  if (freq[0] || link[0]) jstr(row, "carriedName", name, sizeof(name));
+  else {
+    jstr(row, "freq", freq, sizeof(freq));
+    if (freq[0]) for (unsigned i = 0; bearer[i] && i + 1 < sizeof(name); i += 1) {
+      name[i] = (char)(bearer[i] >= 'a' && bearer[i] <= 'z' ? bearer[i] - 32 : bearer[i]);
+      name[i + 1] = 0;
+    }
+  }
+  if (!name[0]) return;
+  s_cpy(out, name, cap);
+  if (freq[0]) { s_cat(out, " \xc2\xb7 ", cap); cat_freq(out, freq, cap); }
+}
+
+/* The mark of a gateway: "carried:<network>" where that network knows who speaks
+ * on it (the core says), "open:<network>" for one where anybody can say any name
+ * and nobody can get a sealed letter (APRS); "" for words of ours. */
+static void carried_mark(const char *row, char *out, unsigned cap) {
+  char net[20] = "";
+  jstr(row, "carried", net, sizeof(net));
+  s_cpy(out, !net[0] ? "" : jbool(row, "carriedOpen") ? "open:" : "carried:", cap);
+  s_cat(out, net, cap);
+}
+
 /* ── Admitting, in this file's vocabulary ─────────────────────────────── */
 static int admit(const char *room, const char *mid, const char *dir,
                  const char *sender, const char *body, const char *parent,
@@ -980,10 +1023,18 @@ static int xroom_backfill_one(const char *room, const char *scope, int *read) {
      * packet, so read it from there or the bars stop being tappable after a
      * restart. pkt_get truncates into a small buffer and still answers 1. */
     char xrv[8]; int obf = pkt_get(slice, "xr", xrv, sizeof(xrv)) ? 1 : 0;
-    if (admit(xroom, id, mine ? "out" : "in", mine ? g_call : from, body, parent,
-              bearer, s_eq(sig, "verified") ? "verified" : "", 0,
-              (uint64_t)jint(slice, "ts"), "", "", 1, obf, "") == 1)
-      kept++;
+    /* As it is said when it arrives (on_core_packet): the sender with their
+     * extension, who handed it on, and the radio or the network it came from. */
+    char whole[24] = "", path[96] = "", origin[48], mark[32];
+    if (pkt_get(slice, "f", whole, sizeof(whole)) && s_pre(whole, from)) s_cpy(from, whole, sizeof(from));
+    pkt_get(slice, "via", path, sizeof(path));
+    origin_of(slice, bearer, origin, sizeof(origin));
+    carried_mark(slice, mark, sizeof(mark));
+    char title[ROOM_TITLE_MAX]; room_title(xroom, title, sizeof(title));
+    room_msg_t said = { xroom, title, id, mine ? "out" : "in", mine ? g_call : from, body, parent, bearer,
+                        s_eq(sig, "verified") ? "verified" : mark, "", "",
+                        (unsigned long long)jint(slice, "ts"), 0, obf, 0, 1, path, origin };
+    if (room_admit(&said) == 1) kept++;
   }
   *read += rows;
   return kept;
@@ -1371,39 +1422,6 @@ static const char *room_for(const char *to, const char *scope, int in_range,
  * and its provenance. Undirected traffic and open-group bulletins render from
  * here. A 1:1 and a closed-group post arrive in the other shape, with
  * `content`, after the core has reassembled and unsealed them. */
-/* A frequency as people read it: "144.800MHz" with a space before the unit. */
-static void cat_freq(char *d, const char *f, unsigned cap) {
-  char one[2] = "";
-  int unit = 0;
-  for (; *f; f += 1) {
-    if (!unit && ((*f >= 'A' && *f <= 'Z') || (*f >= 'a' && *f <= 'z'))) { unit = 1; s_cat(d, " ", cap); }
-    one[0] = *f; s_cat(d, one, cap);
-  }
-}
-
-/* Where words from a radio or another network came from, as the core says it
- * (XPRS.md 9.11.5), in words for a person: "APRS \xc2\xb7 144.800 MHz" for what a
- * gateway brought in, "VHF \xc2\xb7 144.800 MHz" for a packet of ours this device
- * heard on a frequency itself. "" for everything else: a network the callsign
- * names already has its tag. */
-static void origin_of(const char *row, const char *bearer, char *out, unsigned cap) {
-  char name[24] = "", freq[24] = "", link[12] = "";
-  out[0] = 0;
-  jstr(row, "carriedFreq", freq, sizeof(freq));
-  jstr(row, "carriedLink", link, sizeof(link));
-  if (freq[0] || link[0]) jstr(row, "carriedName", name, sizeof(name));
-  else {
-    jstr(row, "freq", freq, sizeof(freq));
-    if (freq[0]) for (unsigned i = 0; bearer[i] && i + 1 < sizeof(name); i += 1) {
-      name[i] = (char)(bearer[i] >= 'a' && bearer[i] <= 'z' ? bearer[i] - 32 : bearer[i]);
-      name[i + 1] = 0;
-    }
-  }
-  if (!name[0]) return;
-  s_cpy(out, name, cap);
-  if (freq[0]) { s_cat(out, " \xc2\xb7 ", cap); cat_freq(out, freq, cap); }
-}
-
 static int g_refilling;   /* group_refill, into the room on screen: our own words too */
 static int g_refill_old;  /* group_refill, any room: said before, rings and counts nothing */
 static void on_core_packet(const char *topic, const char *row) {
@@ -1442,9 +1460,10 @@ static void on_core_packet(const char *topic, const char *row) {
   /* Carried in by a gateway from another network (the core names it): the
    * other network vouched for the author, so it is drawn as trusted from
    * there, never as an unsigned stranger. */
-  char carried[32] = "carried:";
+  char carried[32] = "carried:", mark[32];
   jstr(row, "carried", carried + 8, sizeof(carried) - 8);
-  const char *auth = s_eq(sigv, "verified") ? "verified" : carried[8] ? carried : "";
+  carried_mark(row, mark, sizeof(mark));
+  const char *auth = s_eq(sigv, "verified") ? "verified" : mark;
 
   char scope[16] = ""; jstr(row, "scope", scope, sizeof(scope));
   char rbuf[40];

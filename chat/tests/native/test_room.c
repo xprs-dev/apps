@@ -3643,6 +3643,54 @@ TEST(words_a_radio_heard_say_which_network_and_frequency) {
   CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"net\":\"VHF \xc2\xb7 144.800 MHz\""));
 }
 
+/* Read back from the archive (a wapp newly installed, a room emptied), a message
+ * says what it said when it arrived: the sender with the extension, the network,
+ * the frequency, who heard it. */
+TEST(a_radio_message_read_back_says_the_same) {
+  fresh();
+  mock_set_history(
+    "[{\"id\":\"rb0001\",\"ts\":1700000000,\"bearer\":\"vhf\",\"from\":\"CT1ABC\",\"to\":\"\",\"type\":\"message\",\"own\":false,"
+    "\"sig\":\"unsigned\",\"scope\":\"regional\",\"carried\":\"aprs\",\"carriedName\":\"APRS\",\"carriedOpen\":true,"
+    "\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\","
+    "\"wire\":\"t:message f:CT1ABC-9 ts:2023-11-14_22:13:20 scope:regional link:vhf freq:144.800MHz znet:aprs via:X3NODE m:on my way\"}]");
+  module_destroy(); cap_clear();
+  module_init(); module_handle_event();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
+  CHECK(cap_contains("\"mid\":\"rb0001\"") && cap_contains("\"from\":\"CT1ABC-9\""));
+  CHECK(cap_contains("\"net\":\"APRS \xc2\xb7 144.800 MHz\"") && cap_contains("\"via\":\"via X3NODE\""));
+  CHECK(!cap_contains("carried:aprs") && cap_contains("\"auth\":\"open:aprs\""));
+  mock_set_history("[]");
+}
+
+/* A room file of an earlier build: it has messages, and says it is up to date.
+ * The empty rooms of the tests above never see that (2026-12-30: a column was
+ * added without raising ROOM_SCHEMA, every test passed, and on a real profile
+ * each room was empty and took nothing in). */
+TEST(a_room_of_an_earlier_build_keeps_its_words_and_takes_new_ones) {
+  fresh();
+  { int h = db_open("rooms/_hREGIONAL.zx");
+    CHECK(h >= 0);
+    db_exec(h, "CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT, mid TEXT NOT NULL UNIQUE,"
+               "dir TEXT NOT NULL, sender TEXT NOT NULL, ts INTEGER NOT NULL, body TEXT NOT NULL,"
+               "parent TEXT NOT NULL DEFAULT '', via TEXT NOT NULL DEFAULT '', auth TEXT NOT NULL DEFAULT '',"
+               "enc INTEGER NOT NULL DEFAULT 0, rid TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '',"
+               "sys INTEGER NOT NULL DEFAULT 0)", 0);
+    static const char *const later[] = { "read_sent", "obf", "nver", "orphan", "deleted" };
+    for (unsigned i = 0; i < sizeof(later) / sizeof(later[0]); i++) {
+      char q[120]; snprintf(q, sizeof(q), "ALTER TABLE messages ADD COLUMN %s INTEGER NOT NULL DEFAULT 0", later[i]);
+      db_exec(h, q, 0);
+    }
+    db_exec(h, "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)", 0);
+    db_exec(h, "INSERT INTO meta(k,v) VALUES('schema','3')", 0);
+    db_exec(h, "INSERT INTO messages(mid,dir,sender,ts,body) VALUES('old001','in','X1PEER',1700000000,'said last year')", 0);
+    db_close(h); }
+  radio_packet("ra0009", "CT1ABC-9", "\"carried\":\"aprs\",\"carriedName\":\"APRS\",\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\",\"via\":\"X3NODE\",", "lan");
+  CHECK(cap_contains("\"mid\":\"ra0009\""));
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_open\",\"rooms_convo\":\"#REGIONAL\"}"); module_handle_event();
+  CHECK(cap_contains("said last year") && cap_contains("\"mid\":\"ra0009\""));
+}
+
 TEST(a_repeat_hands_the_core_the_packet_it_parsed) {
   fresh();
   mock_set_history(
@@ -4853,6 +4901,8 @@ int main(void) {
   run_a_new_group_is_public_unless_the_toggle_says_private();
   run_info_tells_the_words_versions_and_how_the_packet_travelled();
   run_words_a_radio_heard_say_which_network_and_frequency();
+  run_a_radio_message_read_back_says_the_same();
+  run_a_room_of_an_earlier_build_keeps_its_words_and_takes_new_ones();
   run_a_repeat_hands_the_core_the_packet_it_parsed();
   run_a_telegram_group_page_shows_its_ids_and_topics();
   run_the_table_of_who_may_ask_for_attention();

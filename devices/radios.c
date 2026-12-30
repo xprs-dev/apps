@@ -22,6 +22,7 @@ static char g_view[12];          /* the panel over its page: Traffic, Packet, Tu
 static char g_under[12];         /* the panel a packet was opened from */
 static long g_packet;            /* the number of the packet shown */
 static int  g_have;
+static char g_why[160];          /* why the core refused what was set last, or "" */
 
 static void say(const char *m) { hal_msg_send(m, dv_len(m)); }
 
@@ -98,6 +99,7 @@ static void doing(char *out, unsigned cap)
 }
 
 static void word_tag(char *tags, unsigned cap, const char *v);
+static void answer(const char *field, const char *title, const char *text);
 
 /* ── The one list ─────────────────────────────────────────────────────── */
 static const char *sections(void)
@@ -198,13 +200,13 @@ static const char *went(const char *took)
     return "not taken in";
 }
 
-/* The clock of the day, UTC as every time of the protocol. */
+/* The clock of the day where the person is. */
 static void clock_of(const char *row_json, char *out, unsigned cap)
 {
     char t[24];
     out[0] = 0;
-    dv_stamp(t, sizeof t, (unsigned long long)num(row_json, "at"));
-    if (dv_len(t) >= 19) { t[19] = 0; dv_cpy(out, t + 11, cap); dv_cat(out, " UTC", cap); }
+    dv_stamp(t, sizeof t, (unsigned long long)(num(row_json, "at") + (long)hal_time_utc_offset() * 60));
+    if (dv_len(t) >= 19) { t[19] = 0; dv_cpy(out, t + 11, cap); }
 }
 
 static void word_tag(char *tags, unsigned cap, const char *v)
@@ -236,8 +238,11 @@ static void draw_traffic(const char *field, int most)
         dv_json(g_row, "dir", dir, sizeof dir);
         int out = dv_eq(dir, "out");
         clock_of(g_row, at, sizeof at);
+        char fr[24] = "";
+        dv_json(g_row, "freq", fr, sizeof fr);
         dv_cpy(sub, at, sizeof sub);
         dv_cat(sub, " · ", sizeof sub);
+        if (fr[0]) { dv_cat(sub, fr, sizeof sub); dv_cat(sub, " MHz · ", sizeof sub); }
         dv_cat(sub, words, sizeof sub);
         word_tag(tags, sizeof tags, out ? "Sent" : "Received");
         word_tag(tags, sizeof tags, kind);
@@ -248,7 +253,8 @@ static void draw_traffic(const char *field, int most)
     }
     if (first) row(g_out, sizeof g_out, "none", "Nothing yet",
                    yes(g_radio, "listening") ? "What is heard on this frequency shows up here."
-                                             : "Start listening to see what is on this frequency.",
+                   : yes(g_radio, "plugged") ? "Start listening to see what is on this frequency."
+                                             : "Plug it in to listen with it.",
                    "", "radar", 1, &first);
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
@@ -278,6 +284,8 @@ static void draw_packet(void)
         dv_json(g_row, "from", v, sizeof v);               info("From", v);
         v[0] = 0; dv_json(g_row, "words", v, sizeof v);    info("Words", v);
         clock_of(g_row, v, sizeof v);                      info(out ? "Sent at" : "Received at", v);
+        v[0] = 0; dv_json(g_row, "freq", v, sizeof v);
+        if (v[0]) { dv_cat(v, " MHz", sizeof v);           info("Frequency", v); }
         v[0] = 0; dv_json(g_row, "kind", v, sizeof v);     info("Protocol", v);
         v[0] = 0; dv_json(g_row, "carrier", v, sizeof v);  info("Carried by", v);
         v[0] = 0; dv_json(g_row, "through", v, sizeof v);  info("Repeated by", v);
@@ -441,6 +449,7 @@ static void open_panel(const char *view, const char *title)
     read_state();
     find(g_sel);
     if (dv_eq(view, "Tune") || dv_eq(view, "Setup")) fill();
+    if (dv_eq(view, "Tune")) answer("rd_tuned", "", "");
     draw(1);
 }
 
@@ -463,12 +472,21 @@ static void send_set(const char *more)
     dv_cat(m, "}", sizeof m);
     int32_t n = hal_radio_set(m, dv_len(m), why, sizeof why - 1);
     why[n > 0 ? n : 0] = 0;
-    if (why[0]) {
-        char t[260] = "{\"type\":\"notify\",\"level\":\"warning\",\"title\":\"";
-        dv_jesc(t, why, sizeof t);
-        dv_cat(t, "\"}", sizeof t);
-        say(t);
-    }
+    dv_cpy(g_why, why, sizeof g_why);
+}
+
+/* What came of it, below the button that was pressed. */
+static void answer(const char *field, const char *title, const char *text)
+{
+    char m[420] = "{\"type\":\"ui.field.set\",\"field\":\"";
+    dv_cat(m, field, sizeof m);
+    if (!text[0]) { dv_cat(m, "\",\"value\":[]}", sizeof m); say(m); return; }
+    dv_cat(m, "\",\"value\":[{\"title\":\"\",\"items\":[{\"label\":\"", sizeof m);
+    dv_jesc(m, title, sizeof m);
+    dv_cat(m, "\",\"value\":\"", sizeof m);
+    dv_jesc(m, text, sizeof m);
+    dv_cat(m, "\"}]}]}", sizeof m);
+    say(m);
 }
 
 int rd_command(const char *cmd)
@@ -552,7 +570,14 @@ int rd_command(const char *cmd)
         dv_cat(more, "\"", sizeof more);
         send_set(more);
         read_state();
-        if (find(g_sel)) fill();
+        if (find(g_sel)) {
+            char f[40] = "";
+            /* Refused: what was typed stays, to be corrected. */
+            if (!g_why[0]) fill();
+            dv_json(g_radio, "freq", f, sizeof f);
+            dv_cat(f, " MHz", sizeof f);
+            answer("rd_tuned", g_why[0] ? "Not changed" : "Tuned to", g_why[0] ? g_why : f);
+        }
         draw(1);
         return 1;
     }
