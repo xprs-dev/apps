@@ -2046,8 +2046,14 @@
    {
     "$": "action",
     "name": "rd_open_tune",
-    "label": "Frequency and protocols",
+    "label": "Frequencies",
     "icon": "tune"
+   },
+   {
+    "$": "action",
+    "name": "rd_open_use",
+    "label": "Who may use it",
+    "icon": "people"
    },
    {
     "$": "action",
@@ -2112,30 +2118,30 @@
   "children": [
    {
     "$": "field",
+    "name": "rd_channels",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
     "name": "rd_freq",
     "$type": "string",
-    "label": "Frequency in MHz",
-    "hint": "144.800",
+    "label": "Another frequency in MHz",
+    "hint": "145.825",
     "max": 12
    },
    {
     "$": "action",
     "name": "rd_tune",
-    "label": "Tune",
-    "icon": "cell_tower",
+    "label": "Add frequency",
+    "icon": "add",
     "style": "primary"
    },
    {
     "$": "field",
     "name": "rd_tuned",
     "$type": "details",
-    "empty": ""
-   },
-   {
-    "$": "field",
-    "name": "rd_protocols",
-    "$type": "people",
-    "inline": true,
     "empty": ""
    },
    {
@@ -2150,6 +2156,88 @@
     "name": "rd_places",
     "$type": "people",
     "inline": true,
+    "empty": ""
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioChannel",
+  "icon": "cell_tower",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_channel",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_protocols",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "action",
+    "name": "rd_drop",
+    "label": "Stop listening here",
+    "icon": "delete"
+   },
+   {
+    "$": "action",
+    "name": "rd_first",
+    "label": "Make this the main frequency",
+    "icon": "arrow_upward"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioUse",
+  "icon": "people",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_use",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_operator",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_allowed",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_allow",
+    "$type": "string",
+    "label": "Callsign",
+    "hint": "CALLSIGN",
+    "max": 16
+   },
+   {
+    "$": "action",
+    "name": "rd_allow_add",
+    "label": "Add callsign",
+    "icon": "add",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "rd_allowed_why",
+    "$type": "details",
     "empty": ""
    }
   ]
@@ -2201,6 +2289,14 @@
       "label": "Highest, for weak senders"
      }
     ]
+   },
+   {
+    "$": "field",
+    "name": "rd_sim",
+    "$type": "bool",
+    "label": "Simulation",
+    "default": false,
+    "tip": "Exchanges packets with other simulated radios instead of using the antenna. For trying things out: nothing goes on the air, and what is received stays on this device."
    },
    {
     "$": "action",

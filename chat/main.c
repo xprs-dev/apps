@@ -707,6 +707,7 @@ static void origin_of(const char *row, const char *bearer, char *out, unsigned c
   if (!name[0]) return;
   s_cpy(out, name, cap);
   if (freq[0]) { s_cat(out, " \xc2\xb7 ", cap); cat_freq(out, freq, cap); }
+  if (jbool(row, "carriedSim")) s_cat(out, " \xc2\xb7 simulated", cap);
 }
 
 /* The mark of a gateway: "carried:<network>" where that network knows who speaks

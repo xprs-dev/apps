@@ -62,19 +62,27 @@ static void event(const char *t) { g_said[0] = 0; snprintf(g_topic, sizeof g_top
 
 static const char *RADIO =
     "{\"supported\":true,\"radios\":[{\"call\":\"X4HACK\",\"name\":\"HackRF One\",\"nick\":\"\",\"model\":\"HackRF One\","
-    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"it only listens\",\"sent\":1,"
-    "\"level\":-20,\"floor\":-41,\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
-    "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true},"
-    "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true}],"
+    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
+    "\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
+    "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
+    "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true},"
+    "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true}]}%s],"
     "\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
     "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"freq\":\"144.800\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
     "\"through\":\"CT1DIG\",\"level\":-21,\"raw\":\"CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3\"}]}],"
     "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"}]}";
+static const char *SECOND =
+    ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,"
+    "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false},"
+    "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false}]}";
+static const char *g_use = "nobody", *g_oper = "";
+static int g_two;
 static void radio(int on, const char *err, int frames)
 {
-    snprintf(g_state, sizeof g_state, RADIO, on ? "true" : "false", on && !err[0] ? "true" : "false", err, frames);
+    snprintf(g_state, sizeof g_state, RADIO, on ? "true" : "false", on && !err[0] ? "true" : "false", err,
+             g_use, g_oper, frames, g_two ? "true" : "false", g_two ? SECOND : "");
 }
 
 int main(void)
@@ -98,7 +106,7 @@ int main(void)
     event("core.radio");
     ok(HAS("Listening on 144.800 MHz"), "the page says so");
     ok(HAS("\"value\":\"21\",\"unit\":\"dB\""), "the signal above the noise");
-    ok(HAS("\"label\":\"Sent\",\"value\":\"1\"") && HAS("it only listens"), "what it sent, and why no more");
+    ok(HAS("\"label\":\"Sent\",\"value\":\"1\"") && HAS("set to receive only"), "what it sent, and why no more");
     ok(HAS("CT1ABC-9") && HAS("@CT2XYZ on \\\"my\\\" way") && HAS("\"Received\",\"APRS\",\"Regional chat\",\"through CT1DIG\""), "what came in and where it went");
     ok(HAS("\"title\":\"CT7ME-5\"") && HAS("\"Sent\",\"APRS\"]"), "what went out, told apart");
     event("core.radio");
@@ -117,33 +125,71 @@ int main(void)
     cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_tune\"}");
-    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_freq\",\"value\":\"144.800\""), "the frequency");
-    ok(HAS("\"id\":\"xprs\",\"title\":\"XPRS\"") && HAS("\"On\",\"AX.25, 1200 baud\""), "the protocols the core knows");
-    ok(HAS("144.390 MHz") && HAS("Set now"), "the usual frequencies");
-    cmd("{\"command\":\"rd_protocols_tap\",\"fields\":{\"rd_protocols_id\":\"aprs\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"protocol\":\"aprs\",\"listen\":false}"), "a tap switches a protocol");
+    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"id\":\"144.800\",\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe · XPRS, APRS\""), "the frequency it listens on");
+    ok(HAS("\"tags\":[\"Main\"]") && !HAS("One after the other"), "the main one, heard all the time");
+    ok(HAS("144.390 MHz") && HAS("\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe\",\"tags\":[\"On\"]"), "the usual frequencies");
     ok(HAS("\"id\":\"messages\",\"title\":\"Into the chat\"") && HAS("\"Off\",\"APRS\""), "what it lets in, as the core lists it");
     cmd("{\"command\":\"rd_switches_tap\",\"fields\":{\"rd_switches_id\":\"positions\"}}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"positions\":true}"), "a tap turns one of them");
     cmd("{\"command\":\"rd_places_tap\",\"fields\":{\"rd_places_id\":\"144.390\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"144.390\"}"), "a tap tunes to a usual frequency");
-    cmd("{\"command\":\"rd_tune\",\"fields\":{\"rd_freq\":\"145.825\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"145.825\"}"), "or to the one typed");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"add\":\"144.390\"}"), "a tap adds a usual frequency");
+    cmd("{\"command\":\"rd_tune\",\"fields\":{\"rd_freq\":\"437.550\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"add\":\"437.550\"}") && HAS("\"rd_freq\",\"value\":\"\""), "or the one typed");
+    g_why = "A frequency is a number in MHz";
+    cmd("{\"command\":\"rd_tune\",\"fields\":{\"rd_freq\":\"abc\"}}");
+    ok(HAS("\"field\":\"rd_tuned\"") && HAS("Not added") && HAS("A frequency is a number in MHz"), "a refusal is said where it happened");
+    ok(!HAS("\"field\":\"rd_freq\""), "and what was typed stays");
+    g_why = "";
     event("core.radio");
     ok(!HAS("\"rd_freq\""), "what is being typed is left alone");
+    g_two = 1;
+    radio(1, "", 1);
+    g_set[0] = 0;
+    cmd("{\"command\":\"rd_places_tap\",\"fields\":{\"rd_places_id\":\"144.800\"}}");
+    ok(!g_set[0] && HAS("\"name\":\"RadioChannel\",\"title\":\"144.800 MHz\""), "one it has already is shown");
+    ok(HAS("21 dB above the noise") && HAS("3 packets") && HAS("Nothing: set to receive only"), "and what is known of it");
+    ok(HAS("\"rd_first__hidden\",\"value\":true") && HAS("\"rd_drop__hidden\",\"value\":false"), "the main one cannot be made main, but left");
+    cmd("{\"command\":\"rd_protocols_tap\",\"fields\":{\"rd_protocols_id\":\"aprs\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"144.800\",\"protocol\":\"aprs\",\"listen\":false}"), "a tap switches a protocol there");
+    cmd("{\"command\":\"screen_closed\"}");
+    ok(HAS("\"name\":\"RadioTune\"") && HAS("One after the other") && HAS("No protocol"), "back to the frequencies, now two in turn");
+    cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"turns\"}}");
+    ok(!HAS("ui.screen.open"), "an explanation opens nothing");
+    cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"437.550\"}}");
+    ok(HAS("437.550 MHz") && HAS("1 packet") && HAS("Sending"), "the other one");
+    cmd("{\"command\":\"rd_first\"}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"first\":\"437.550\"}"), "made the main one");
+    cmd("{\"command\":\"rd_drop\"}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"remove\":\"437.550\"}") && HAS("\"name\":\"RadioTune\""), "or left, and back to the list");
+    cmd("{\"command\":\"screen_closed\"}");
+    ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800, 437.550 MHz") && HAS("Receive only"), "the page says all of it");
+
+    cmd("{\"command\":\"rd_open_use\"}");
+    ok(HAS("\"name\":\"RadioUse\"") && HAS("Everybody with a licence") && HAS("\"title\":\"Receive only\",\"subtitle\":\"Nothing is sent\",\"tags\":[\"Set now\"]"), "who may use it");
+    ok(HAS("\"rd_allow__hidden\",\"value\":true") && !HAS("CT3AAA"), "the list of callsigns only where it counts");
+    g_use = "chosen";
+    radio(1, "", 1);
+    cmd("{\"command\":\"rd_use_tap\",\"fields\":{\"rd_use_id\":\"chosen\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"use\":\"chosen\"}"), "a tap chooses");
+    ok(HAS("\"title\":\"CT3AAA\"") && HAS("\"title\":\"X1QZ3N\"") && HAS("rd_disallow") && HAS("\"rd_allow__hidden\",\"value\":false"), "the callsigns, each to be removed");
+    ok(HAS("your profile has no licensed callsign"), "why nothing goes out yet");
+    g_oper = "CT7ME";
+    radio(1, "", 1);
+    cmd("{\"command\":\"rd_allow_add\",\"fields\":{\"rd_allow\":\"CT1ABC\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"allow\":\"CT1ABC\"}") && HAS("\"Operator\",\"value\":\"CT7ME. Everything") && HAS("\"rd_allow\",\"value\":\"\""), "one more");
+    g_why = "Write the callsign of a person";
+    cmd("{\"command\":\"rd_allow_add\",\"fields\":{\"rd_allow\":\"?\"}}");
+    ok(HAS("\"field\":\"rd_allowed_why\"") && HAS("Write the callsign of a person") && !HAS("\"field\":\"rd_allow\","), "or why not");
+    g_why = "";
+    cmd("{\"command\":\"rd_disallow\",\"fields\":{\"rd_allowed_id\":\"CT3AAA\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"disallow\":\"CT3AAA\"}"), "one less");
     cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_setup\"}");
-    ok(HAS("\"rd_gain\",\"value\":\"60\""), "its settings are filled in");
+    ok(HAS("\"rd_gain\",\"value\":\"60\"") && HAS("\"rd_sim\",\"value\":false") && HAS("\"rd_sim__hidden\",\"value\":false"), "its settings are filled in");
 
-    cmd("{\"command\":\"rd_save\",\"fields\":{\"rd_name\":\"roof \\\"n\\\"\",\"rd_gain\":\"80\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"nick\":\"roof \\\"n\\\"\",\"gain\":80}"), "Save sends all of it");
-    g_why = "A frequency is a number in MHz";
-    cmd("{\"command\":\"rd_tune\",\"fields\":{\"rd_freq\":\"abc\"}}");
-    ok(HAS("\"field\":\"rd_tuned\"") && HAS("Not changed") && HAS("A frequency is a number in MHz"), "a refusal is said where it happened");
-    ok(!HAS("\"field\":\"rd_freq\""), "and what was typed stays");
-    g_why = "";
-
+    cmd("{\"command\":\"rd_save\",\"fields\":{\"rd_name\":\"roof \\\"n\\\"\",\"rd_gain\":\"80\",\"rd_sim\":true}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"nick\":\"roof \\\"n\\\"\",\"gain\":80,\"simulate\":true}"), "Save sends all of it");
     radio(1, "no permission", 1);
     event("core.radio");
     ok(HAS("This account may not open it") && HAS("\"rd_start__hidden\",\"value\":false"), "a radio it may not open");
@@ -151,7 +197,7 @@ int main(void)
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("Radios on this device"), "back is the list");
     cmd("{\"command\":\"rd_start\"}");
-    ok(strstr(g_set, "abc") != 0, "no radio open, nothing sent");
+    ok(strstr(g_set, "simulate") != 0, "no radio open, nothing sent");
 
     /* Pulled out: nothing to start, and it can be removed. */
     radio(1, "", 1);

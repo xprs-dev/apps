@@ -3647,6 +3647,11 @@ TEST(words_a_radio_heard_say_which_network_and_frequency) {
   cap_clear();
   inbox_set("{\"command\":\"rooms_info\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"ra0002\"}"); module_handle_event();
   CHECK(!cap_contains("\"net\":") && cap_contains("\"heardOn\":\"144.800 MHz \xc2\xb7 VHF\"") && !cap_contains("\"carried\":true"));
+  /* A simulated radio says so. */
+  radio_packet("ra0004", "CT1ABC-9", "\"carried\":\"aprs\",\"carriedName\":\"APRS\",\"carriedLink\":\"vhf\",\"carriedFreq\":\"144.800MHz\",\"carriedSim\":true,\"via\":\"X3NODE\",", "vhf");
+  cap_clear();
+  inbox_set("{\"command\":\"rooms_info\",\"rooms_convo\":\"#REGIONAL\",\"rooms_mid\":\"ra0004\"}"); module_handle_event();
+  CHECK(cap_contains("\"heardOn\":\"144.800 MHz \xc2\xb7 simulated\""));
 }
 
 /* The core refuses an answer to somebody on licensed radio from a person with
