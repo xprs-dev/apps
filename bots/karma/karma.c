@@ -610,6 +610,38 @@ static const char *help_x =
     "around the world, or /games to play a game with me. Just write to me "
     "whenever you need something.";
 
+/* The core is told that account [tg] said it is [x1]: with the statement of
+ * the person that is the whole link, and only then do they speak as one. */
+static void link_said(const char *tg, const char *x1)
+{
+    char addr[40] = "TG";
+    append(addr, tg, sizeof addr);
+    group_person("telegram", addr, x1);
+}
+
+/* Those linked before she could say so: a few a minute after a start, once
+ * the groups she runs are known. */
+static char links_from[32];
+static int links_done;
+static void links_minute(void)
+{
+    if (links_done || minute < 1) return;
+    char p[96], rows[200], tg[32], x1[16];
+    for (int n = 0; n < 10; n++) {
+        params1(p, sizeof p, links_from);
+        db_query("SELECT tg, x1 FROM links WHERE tg>? ORDER BY tg LIMIT 1", p, rows, sizeof rows);
+        tg[0] = x1[0] = 0;
+        json_get(rows, "tg", tg, sizeof tg);
+        json_get(rows, "x1", x1, sizeof x1);
+        if (!tg[0]) {
+            links_done = 1;
+            return;
+        }
+        bot__cpy(links_from, tg, sizeof links_from);
+        if (x1[0]) link_said(tg, x1);
+    }
+}
+
 /* Link Telegram account [tg] (@[tguser]) to [x1], telling both sides. */
 static void make_link(const char *tg, const char *tguser, const char *x1)
 {
@@ -627,6 +659,7 @@ static void make_link(const char *tg, const char *tguser, const char *x1)
     append(p, "\",\"", sizeof p); append_json(p, x1, sizeof p);
     append(p, "\",\"\"]", sizeof p);
     db_exec("INSERT OR REPLACE INTO links(tg,tguser,x1,since) VALUES(?,?,?,?)", p);
+    link_said(tg, x1);
     tg_banner(tg, lang_of(tg), &K_LINKED, x1, "");
     /* Said unsealed, so it names no account: whoami answers in private. */
     send_to(x1, "All set, your account is now connected to this callsign. Write whoami if you want to check.");
@@ -942,6 +975,7 @@ void every_minute(void)
     if (minute % 60 == 0) db_exec("DELETE FROM tries", 0);
     ctx_expire();
     bridge_minute();
+    links_minute();
     pump();
     warm();
     poll_telegram();

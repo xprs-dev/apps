@@ -596,6 +596,18 @@ static int group_remove(const char *group, const char *calls)
     return bot__group(q, sizeof q);
 }
 
+/* Account [data] of network [idtype] told this bot there that it is [call] on
+ * XPRS: one half of the link, the person states the other. 1 when kept. */
+static int group_person(const char *idtype, const char *data, const char *call)
+{
+    char q[256] = "";
+    pkt_put(q, sizeof q, "op", "person");
+    pkt_put(q, sizeof q, "idtype", idtype);
+    pkt_put(q, sizeof q, "data", data);
+    pkt_put(q, sizeof q, "call", call);
+    return bot__group(q, sizeof q);
+}
+
 /* Rename group or folder [group], one the bot administers, to [nick]: the
  * words as people write them, accents kept, up to 50 characters (the core
  * keeps them within the format's bounds). 1 when said. */
@@ -817,14 +829,18 @@ static void bot__post(const char *row)
     if (!bot__get(row, "call", from, sizeof from) || !from[0]) bot__get(row, "from", from, sizeof from);
     if (!from[0] || bot__eq(from, bot__me)) return;
     if (bot__eq(from, bot__owner) && !bot__owner_posts) return;
-    /* Words this bot carried in from another network never go back. */
+    /* Words this bot carried in from its network never go back there. An
+     * answer from a third network, which names it (znet:), is new there; one
+     * of a simulated radio (zsim:) goes nowhere. */
     {
-        char via[64];
+        char via[64], net[24], sim[4];
         field(row, "via", via, sizeof via);
+        field(row, "znet", net, sizeof net);
+        field(row, "zsim", sim, sizeof sim);
         unsigned k = 0;
         while (via[k] && via[k] != ',') k++;
         via[k] = 0;
-        if (via[0] && bot__eq(via, bot__me)) return;
+        if (sim[0] || (via[0] && !net[0] && bot__eq(via, bot__me))) return;
     }
     bot__get(row, "id", id, sizeof id);
     if (!id[0]) return;

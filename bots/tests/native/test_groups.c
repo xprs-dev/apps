@@ -128,6 +128,12 @@ int main(void)
     event("xprs.message", "{\"id\":\"b8b8b8\",\"type\":\"message\",\"from\":\"TG512345679\",\"to\":\"#X5BRG0\","
                           "\"packet\":{\"f\":\"TG512345679\",\"m\":\"other gateway\",\"via\":\"X2OTH0,X3ST00\"}}");
     CHECK(g_posts == before + 1, "what another gateway carried in is");
+    event("xprs.message", "{\"id\":\"b9b9b9\",\"type\":\"message\",\"from\":\"CT2XYZ-9\",\"to\":\"#X5BRG0\","
+                          "\"packet\":{\"f\":\"CT2XYZ-9\",\"znet\":\"aprs\",\"m\":\"good\",\"via\":\"X2ME00\"}}");
+    CHECK(g_posts == before + 2, "an answer from a third network, through this bot, is new to its own");
+    event("xprs.message", "{\"id\":\"bababa\",\"type\":\"message\",\"from\":\"CT2XYZ-9\",\"to\":\"#X5BRG0\","
+                          "\"packet\":{\"f\":\"CT2XYZ-9\",\"znet\":\"aprs\",\"zsim\":\"1\",\"m\":\"good\",\"via\":\"X2ME00\"}}");
+    CHECK(g_posts == before + 2, "what a simulated radio heard goes nowhere");
 
     printf(g_fail ? "\n%d FAILED\n" : "\nall passed\n", g_fail);
     return g_fail ? 1 : 0;
