@@ -1280,7 +1280,13 @@ static int dl_text(const char *dl, char *sub, unsigned sn, char *bar, unsigned b
             }
         }
     } else {
-        b_cpy(sub, b_eq(st, "paused") ? "Paused" : b_eq(st, "finding") ? "Finding sources" : "Queued", sn);
+        /* Whoever has it said something: it is being woken, its owner is asked,
+         * or it is not reached. The core says it in words. */
+        char words[64] = "";
+        if (b_eq(st, "finding")) o_get(dl, "words", words, sizeof words);
+        if (words[0] >= 'a' && words[0] <= 'z') words[0] = (char)(words[0] - 32);
+        b_cpy(sub, b_eq(st, "paused") ? "Paused" : !b_eq(st, "finding") ? "Queued"
+                   : words[0] ? words : "Finding sources", sn);
         if (v) { b_cat(sub, "  \u00b7  ", sn); b_cat(sub, pct, sn); b_cat(sub, "%", sn); }
     }
     b_cpy(bar, v >= 100 ? "1" : "0.", bn);
