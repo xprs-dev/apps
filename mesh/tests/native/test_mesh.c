@@ -518,8 +518,8 @@ int main(void) {
         {
             /* Whoever the gateways brought in is listed with the network
              * they are on, a pill for each network; All is everybody a
-             * message can get to, so a Telegram account is under its own
-             * pill only, and an e-mail address is nobody a map lists. */
+             * message can get to; a Telegram account has no pill (found by
+             * search only), and an e-mail address is nobody a map lists. */
             extern int g_bridged;
             int wst_active_sync(void);
             g_bridged = 1;
@@ -536,7 +536,7 @@ int main(void) {
                   "All lists nobody reached through an account");
             check(cap_contains("{\"id\":\"net:meshtastic\",\"label\":\"Meshtastic\",\"count\":2,\"on\":false}") &&
                   cap_contains("{\"id\":\"net:aprs\",\"label\":\"APRS\",\"count\":1,\"on\":false}") &&
-                  cap_contains("{\"id\":\"net:telegram\",\"label\":\"Telegram\",\"count\":1,\"on\":false}") &&
+                  !cap_contains("\"id\":\"net:telegram\"") &&
                   cap_contains("{\"id\":\"bots\",\"label\":\"Bots\",\"count\":1,\"on\":false}") &&
                   !cap_contains("\"id\":\"net:email\"") && !cap_contains("\"id\":\"net:xprs\""),
                   "a pill for each network somebody is on, and for the bots");
@@ -555,7 +555,7 @@ int main(void) {
             module_handle_event();
             check(cap_contains("\"title\":\"TG1234567890\",\"subtitle\":\"Telegram\"") &&
                   !cap_contains("\"actionLabel\":\"Message\""),
-                  "Telegram: listed under its own pill, with nothing to press");
+                  "Telegram has no pill; asked for by name it is listed with nothing to press");
             cap_clear();
             inbox_set("{\"command\":\"map_filter\",\"id\":\"people\"}");
             module_handle_event();

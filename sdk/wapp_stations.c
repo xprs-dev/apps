@@ -1503,10 +1503,13 @@ int wst_kinds(const wst_filter_t *f, char *out, unsigned cap)
     kind_pill(f, "archive", "Archives", 1, &n, out, cap);
     kind_pill(f, "other", "Stations", 1, &n, out, cap);
     kind_pill(f, "bots", "Bots", 0, &n, out, cap);
-    /* Whoever the gateways brought in, a pill for each network the core
-     * names, in its order (most first) and under its name. */
+    /* Whoever the gateways brought in, a pill for each network on the air
+     * that the core names, in its order (most first) and under its name. A
+     * network behind an account (Telegram, e-mail) has none: the owner wants
+     * XPRS and the networks its radios reach (2026-12-31). */
     for (int i = 0; i < g_nnet; i++) {
         char k[24] = "net:";
+        if (!g_net[i].reach) continue;
         al_cat(k, g_net[i].id, sizeof k);
         kind_pill(f, k, g_net[i].name, 0, &n, out, cap);
     }
