@@ -35,6 +35,13 @@ static int yes(const char *json, const char *key)
     return dv_eq(v, "true") || dv_eq(v, "1");
 }
 
+/* Is it said at all? */
+static int has(const char *json, const char *key)
+{
+    char v[24] = "";
+    return dv_json(json, key, v, sizeof v) && v[0];
+}
+
 static long num(const char *json, const char *key)
 {
     char v[24] = "";
@@ -244,6 +251,7 @@ static const char *went(const char *took)
     if (dv_eq(took, "repeated")) return "said again";
     if (dv_eq(took, "tooSoon")) return "unchanged";
     if (dv_eq(took, "off")) return "switched off";
+    if (dv_eq(took, "read")) return "read here only";
     if (dv_eq(took, "unknown")) return "unknown words";
     return "not taken in";
 }
@@ -374,25 +382,71 @@ static void people(const char *field, const char *title)
     dv_cat(g_out, "\",\"items\":[", sizeof g_out);
 }
 
+/* "APRS in Europe · 12 messages an hour · 90% of the time". */
+static void how_much(char *out, unsigned cap)
+{
+    if (has(g_row, "hourly")) {
+        long n = num(g_row, "hourly");
+        if (out[0]) dv_cat(out, " · ", cap);
+        if (n > 0) {
+            dv_cat_u(out, (unsigned long long)n, cap);
+            dv_cat(out, n == 1 ? " message an hour" : " messages an hour", cap);
+        } else dv_cat(out, "quiet", cap);
+    }
+    if (has(g_row, "share")) {
+        if (out[0]) dv_cat(out, " · ", cap);
+        dv_cat_u(out, (unsigned long long)num(g_row, "share"), cap);
+        dv_cat(out, "% of the time", cap);
+    }
+}
+
+/* Did what the page says of where it listens change? */
+static int tune_moved(void)
+{
+    static char was[400];
+    char now[400] = "";
+    for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        dv_cat(now, yes(g_row, "now") ? "n" : "-", sizeof now);
+        dv_cat(now, yes(g_row, "busy") ? "b" : "-", sizeof now);
+        how_much(now, sizeof now);
+    }
+    if (dv_eq(now, was)) return 0;
+    dv_cpy(was, now, sizeof was);
+    return 1;
+}
+
 /* The frequencies, what is let in, and where people are usually heard. The
  * lists are the core's: a protocol it learns shows up by itself. */
 static void draw_tune(void)
 {
-    int first = 1, turns = 0;
+    int first = 1, turns = 0, busy = 0, known = 0, all = 0;
+    char where[90] = "";
     people("rd_channels", "Listening on");
     char still[60] = "";
     dv_json(g_radio, "silent", still, sizeof still);
     for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!p) break;
-        char f[20] = "", name[80] = "", title[32], tags[160] = "";
+        char f[20] = "", name[140] = "", title[32], tags[160] = "";
         dv_json(g_row, "freq", f, sizeof f);
         dv_json(g_row, "name", name, sizeof name);
         dv_cpy(title, f, sizeof title);
         dv_cat(title, " MHz", sizeof title);
         if (yes(g_row, "sky")) word_tag(tags, sizeof tags, "Satellite");
         if (yes(g_row, "first") && !still[0]) word_tag(tags, sizeof tags, "Sends here");
-        if (yes(g_row, "turns")) turns = 1;
+        all++;
+        if (yes(g_row, "turns")) {
+            turns = 1;
+            if (yes(g_row, "now")) word_tag(tags, sizeof tags, "Listening now");
+            if (has(g_row, "busy")) known = 1;
+            if (yes(g_row, "busy")) {
+                if (busy++) dv_cat(where, ", ", sizeof where);
+                dv_cat(where, f, sizeof where);
+            }
+            how_much(name, sizeof name);
+        }
         row(g_out, sizeof g_out, f, title, name, tags, "cell_tower", 0, &first);
         g_out[dv_len(g_out) - 1] = 0;
         dv_cat(g_out, ",\"chevron\":true}", sizeof g_out);
@@ -400,8 +454,17 @@ static void draw_tune(void)
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
     details("rd_turns");
-    if (turns) info("One after the other",
-                    "These are too far apart to be heard together. The radio changes every five seconds, so some messages are missed.");
+    if (turns) {
+        char w[260] = "";
+        if (busy) {
+            dv_cat(w, "Mostly on ", sizeof w);
+            dv_cat(w, where, sizeof w);
+            dv_cat(w, " MHz, where most is said.", sizeof w);
+            if (busy < all) dv_cat(w, " The others are checked for one minute every ten minutes.", sizeof w);
+        } else if (known) dv_cat(w, "Nothing heard yet. The radio listens for one minute on each in turn.", sizeof w);
+        else dv_cat(w, "The radio stays where most is said, and checks the others.", sizeof w);
+        info("Too far apart to be heard together", w);
+    }
     details_end();
 
     people("rd_switches", "What to show");
@@ -418,7 +481,7 @@ static void draw_tune(void)
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
 
-    people("rd_places", "Suggestions");
+    people("rd_places", "Presets");
     first = 1;
     for (const char *p = dv_json_arr(g_state, "places"); p; ) {
         static char place[200];
@@ -430,7 +493,9 @@ static void draw_tune(void)
         dv_cpy(title, fr, sizeof title);
         dv_cat(title, " MHz", sizeof title);
         if (find_freq(fr)) continue;         /* it has that one */
-        row(g_out, sizeof g_out, fr, title, name, "", "cell_tower", 0, &first);
+        char tags[60] = "";
+        if (yes(place, "sky")) word_tag(tags, sizeof tags, "Satellite");
+        row(g_out, sizeof g_out, fr, title, name, tags, "cell_tower", 0, &first);
         /* What a tap does stands on the row. */
         g_out[dv_len(g_out) - 1] = 0;
         dv_cat(g_out, ",\"action\":\"rd_places_tap\",\"actionLabel\":\"Add\"}", sizeof g_out);
@@ -651,7 +716,7 @@ static void draw(int all)
         draw_traffic("rd_traffic", 6);
         if (dv_eq(g_view, "Traffic")) draw_traffic("rd_all", 30);
     }
-    if (all && dv_eq(g_view, "Tune")) draw_tune();
+    if (dv_eq(g_view, "Tune") && (tune_moved() || all)) draw_tune();
     if (dv_eq(g_view, "Channel") && (channel_moved() || all)) draw_channel();
     if (all && dv_eq(g_view, "Use")) draw_use();
     if (all && dv_eq(g_view, "Packet")) draw_packet();
@@ -702,7 +767,7 @@ static void open_panel(const char *view, const char *title)
     read_state();
     find(g_sel);
     if (dv_eq(view, "Setup")) fill();
-    if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); answer("rd_tuned", "", ""); }
+    if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); set_flag("rd_new_sky", "", 0); answer("rd_tuned", "", ""); }
     if (dv_eq(view, "Use"))  { set_text("rd_allow", "", ""); answer("rd_allowed_why", "", ""); }
     draw(1);
 }

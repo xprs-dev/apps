@@ -2131,9 +2131,16 @@
    },
    {
     "$": "field",
+    "name": "rd_places",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
     "name": "rd_freq",
     "$type": "string",
-    "label": "Add a frequency in MHz",
+    "label": "Another frequency in MHz",
     "hint": "145.825",
     "max": 12
    },
@@ -2161,13 +2168,6 @@
    {
     "$": "field",
     "name": "rd_switches",
-    "$type": "people",
-    "inline": true,
-    "empty": ""
-   },
-   {
-    "$": "field",
-    "name": "rd_places",
     "$type": "people",
     "inline": true,
     "empty": ""

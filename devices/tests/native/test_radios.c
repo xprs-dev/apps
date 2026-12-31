@@ -67,15 +67,15 @@ static const char *RADIO =
     "\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
-    "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
+    "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"now\":true,\"busy\":true,\"hourly\":12,\"share\":90,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true},"
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true}]}%s],"
     "\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
     "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"freq\":\"144.800\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
     "\"through\":\"CT1DIG\",\"level\":-21,\"raw\":\"CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3\"}]}],"
-    "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"}]}";
+    "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"},{\"freq\":\"439.9875\",\"name\":\"DAPNET\"}]}";
 static const char *SECOND =
-    ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,\"sky\":true,\"shift\":\"+6.2\",\"passing\":true,\"passes\":3,\"lasts\":9,\"last\":2000,\"next\":9000,"
+    ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"now\":false,\"busy\":false,\"hourly\":0,\"share\":10,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,\"sky\":true,\"shift\":\"+6.2\",\"passing\":true,\"passes\":3,\"lasts\":9,\"last\":2000,\"next\":9000,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false},"
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false}]}";
 static const char *g_use = "nobody", *g_oper = "";
@@ -128,7 +128,9 @@ int main(void)
     cmd("{\"command\":\"rd_open_tune\"}");
     ok(HAS("\"name\":\"RadioTune\"") && HAS("\"id\":\"144.800\",\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe\",\"tags\":[]"), "the frequency it listens on");
     ok(!HAS("One after the other"), "heard all the time");
+    ok(HAS("\"field\":\"rd_new_sky\",\"value\":false}"), "nothing of the last one typed is left, the satellite switch included");
     ok(HAS("144.390 MHz") && HAS("\"action\":\"rd_places_tap\",\"actionLabel\":\"Add\"}"), "the suggestions, each with what a tap does");
+    ok(HAS("\"title\":\"439.9875 MHz\",\"subtitle\":\"DAPNET\""), "and with what is there");
     ok(HAS("\"title\":\"Into the chat\",\"subtitle\":\"a\",\"switch\":true}") && HAS("\"title\":\"To the map\",\"subtitle\":\"b\",\"switch\":false}"), "what it shows: switches that say on or off");
     cmd("{\"command\":\"rd_switches_tap\",\"fields\":{\"rd_switches_id\":\"positions\"}}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"positions\":true}"), "a tap turns one of them");
@@ -153,7 +155,7 @@ int main(void)
     cmd("{\"command\":\"rd_protocols_tap\",\"fields\":{\"rd_protocols_id\":\"aprs\"}}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"144.800\",\"protocol\":\"aprs\",\"listen\":false}"), "a tap switches a protocol there");
     cmd("{\"command\":\"screen_closed\"}");
-    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_turns\"") && HAS("some messages are missed") && HAS("\"tags\":[\"Satellite\"]"), "back to the frequencies, now two in turn");
+    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_turns\"") && HAS("checked for one minute every ten minutes") && HAS("Mostly on 144.800 MHz") && HAS("APRS in Europe · 12 messages an hour · 90% of the time\",\"tags\":[\"Listening now\"]") && HAS("\"subtitle\":\"quiet · 10% of the time\"") && HAS("\"tags\":[\"Satellite\"]"), "back to the frequencies, now two in turn");
     cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"437.550\"}}");
     ok(HAS("437.550 MHz") && HAS("1 packet"), "the other one");
     ok(HAS("\"title\":\"Satellite tracking\",\"subtitle\":\"Passing now, heard +6.2 kHz beside its frequency\",\"switch\":true}"), "what was learned there by listening");
