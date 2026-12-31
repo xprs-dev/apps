@@ -37,7 +37,8 @@ void hal_event_unsubscribe(const char *t, uint32_t n) { (void)t; (void)n; }
 uint32_t hal_kv_get(const char *k, uint32_t kl, char *v, uint32_t vc) { (void)k; (void)kl; (void)v; (void)vc; return 0; }
 int32_t hal_kv_set(const char *k, uint32_t kl, const char *v, uint32_t vl) { (void)k; (void)kl; (void)v; (void)vl; return 0; }
 int32_t hal_ui_attached(void) { return g_attached; }
-uint64_t hal_time_ms(void) { return 0; }
+uint64_t hal_time_ms(void) { return 99999999; }
+uint64_t hal_time_epoch(void) { return 1000; }
 int32_t hal_time_utc_offset(void) { return 60; }
 int32_t hal_radio_scan(void) { g_scans++; return 1; }
 int32_t hal_radio_state(char *o, uint32_t cap)
@@ -69,7 +70,7 @@ static const char *RADIO =
     "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true},"
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true}]}%s],"
-    "\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
+    "\"place\":\"50.11,8.68\",\"placed\":\"device\",\"sky\":[{\"id\":\"iss\",\"title\":\"Space station\",\"info\":\"Repeats\",\"at\":\"145.825\",\"choices\":[{\"freq\":\"145.825\",\"usual\":true,\"waits\":\"\"},{\"freq\":\"437.825\",\"usual\":false,\"waits\":\"144.800\"}],%s}],\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
     "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"freq\":\"144.800\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
     "\"through\":\"CT1DIG\",\"level\":-21,\"raw\":\"CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3\"}]}],"
     "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"}]}";
@@ -79,10 +80,11 @@ static const char *SECOND =
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false}]}";
 static const char *g_use = "nobody", *g_oper = "";
 static int g_two;
+static const char *g_skystate = "\"follow\":false,\"age\":-1,\"passes\":[]";
 static void radio(int on, const char *err, int frames)
 {
     snprintf(g_state, sizeof g_state, RADIO, on ? "true" : "false", on && !err[0] ? "true" : "false", err,
-             g_use, g_oper, frames, g_two ? "true" : "false", g_two ? SECOND : "");
+             g_use, g_oper, frames, g_two ? "true" : "false", g_two ? SECOND : "", g_skystate);
 }
 
 int main(void)
@@ -161,6 +163,28 @@ int main(void)
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"remove\":\"437.550\"}") && HAS("\"name\":\"RadioTune\""), "or left, and back to the list");
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800, 437.550 MHz") && HAS("Receive only"), "the page says all of it");
+
+    /* Satellites: off, then followed, then overhead. */
+    cmd("{\"command\":\"rd_open_sky\"}");
+    ok(HAS("\"name\":\"RadioSky\"") && HAS("\"title\":\"Space station\"") && HAS("\"Off\"") && HAS("\"rd_sky_at__hidden\",\"value\":true"), "satellites, none followed");
+    cmd("{\"command\":\"rd_sky_tap\",\"fields\":{\"rd_sky_id\":\"iss\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"145.825\"}"), "a tap follows it on its usual frequency");
+    g_skystate = "\"follow\":true,\"age\":0,\"up\":34,\"towards\":\"south-west\",\"until\":52980,\"got\":2,\"passes\":[{\"start\":52320,\"end\":52980,\"top\":62,\"from\":\"west\",\"to\":\"east\"},{\"start\":144000,\"end\":144600,\"top\":18,\"from\":\"north-west\",\"to\":\"south\"}]";
+    radio(1, "", 1);
+    event("core.radio");
+    ok(HAS("34 degrees up in the south-west, until 15:43") && HAS("\"Heard so far\",\"value\":\"2 packets\""), "overhead now");
+    ok(HAS("\"15:32\",\"value\":\"Until 15:43, 62 degrees at its highest, west to east\"") && HAS("\"Tomorrow 17:00\""), "and the next passes");
+    ok(HAS("\"title\":\"437.825 MHz\",\"subtitle\":\"Not heard while it passes: 144.800\""), "what another frequency costs");
+    ok(HAS("\"Space station\",\"value\":\"34 degrees up"), "the page of the radio says so too");
+    event("core.radio");
+    ok(!HAS("rd_passes"), "nothing moved, nothing drawn");
+    cmd("{\"command\":\"rd_sky_at_tap\",\"fields\":{\"rd_sky_at_id\":\"iss 437.825\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"437.825\"}"), "the other frequency");
+    cmd("{\"command\":\"rd_sky_tap\",\"fields\":{\"rd_sky_id\":\"iss\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"\"}"), "a second tap leaves it");
+    cmd("{\"command\":\"rd_place_set\",\"fields\":{\"rd_place\":\"50.11, 8.68\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"place\":\"50.11, 8.68\"}") && HAS("\"Saved\""), "where the antenna is");
+    cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_use\"}");
     ok(HAS("\"name\":\"RadioUse\"") && HAS("Everybody with a licence") && HAS("\"title\":\"Receive only\",\"subtitle\":\"Nothing is sent\",\"tags\":[\"Set now\"]"), "who may use it");

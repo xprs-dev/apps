@@ -2051,6 +2051,12 @@
    },
    {
     "$": "action",
+    "name": "rd_open_sky",
+    "label": "Satellites",
+    "icon": "public"
+   },
+   {
+    "$": "action",
     "name": "rd_open_use",
     "label": "Who may use it",
     "icon": "people"
@@ -2196,6 +2202,62 @@
     "name": "rd_first",
     "label": "Make this the main frequency",
     "icon": "arrow_upward"
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "name": "RadioSky",
+  "icon": "public",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rd_sky",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_sky_now",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_sky_at",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_passes",
+    "$type": "details",
+    "empty": "",
+    "layout": "rows"
+   },
+   {
+    "$": "field",
+    "name": "rd_place",
+    "$type": "string",
+    "label": "Place of the antenna",
+    "hint": "50.11, 8.68",
+    "tip": "Latitude and longitude. It is needed to know when a satellite passes, and stays on this device. Leave it empty to use the place of this device.",
+    "max": 40
+   },
+   {
+    "$": "action",
+    "name": "rd_place_set",
+    "label": "Save place",
+    "icon": "check"
+   },
+   {
+    "$": "field",
+    "name": "rd_placed",
+    "$type": "details",
+    "empty": ""
    }
   ]
  },
