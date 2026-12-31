@@ -2133,14 +2133,22 @@
     "$": "field",
     "name": "rd_freq",
     "$type": "string",
-    "label": "Another frequency in MHz",
+    "label": "Add a frequency in MHz",
     "hint": "145.825",
     "max": 12
    },
    {
+    "$": "field",
+    "name": "rd_new_sky",
+    "$type": "bool",
+    "label": "It is a satellite",
+    "default": false,
+    "tip": "On for a satellite that passes over. Off for a station on the ground."
+   },
+   {
     "$": "action",
     "name": "rd_tune",
-    "label": "Add frequency",
+    "label": "Add",
     "icon": "add",
     "style": "primary"
    },
@@ -2180,23 +2188,9 @@
    },
    {
     "$": "field",
-    "name": "rd_shift",
-    "$type": "string",
-    "label": "Shift in kHz",
-    "hint": "-3.5",
-    "tip": "Above the frequency without a sign, below it with a minus.",
-    "max": 8
-   },
-   {
-    "$": "action",
-    "name": "rd_shift_set",
-    "label": "Save shift",
-    "icon": "check"
-   },
-   {
-    "$": "field",
-    "name": "rd_shifted",
-    "$type": "details",
+    "name": "rd_kind",
+    "$type": "people",
+    "inline": true,
     "empty": ""
    },
    {
@@ -2209,13 +2203,13 @@
    {
     "$": "action",
     "name": "rd_drop",
-    "label": "Stop listening here",
+    "label": "Remove this frequency",
     "icon": "delete"
    },
    {
     "$": "action",
     "name": "rd_first",
-    "label": "Make this the main frequency",
+    "label": "Send on this frequency",
     "icon": "arrow_upward"
    }
   ]
@@ -2314,26 +2308,6 @@
       "$": "option",
       "name": "100",
       "label": "Highest, for weak senders"
-     }
-    ]
-   },
-   {
-    "$": "field",
-    "name": "rd_doppler",
-    "$type": "enum",
-    "label": "Doppler shift",
-    "default": "auto",
-    "tip": "A satellite is heard a little beside its frequency, and that changes while it passes. Automatic finds and follows it. By hand, you write the shift on the page of each frequency.",
-    "children": [
-     {
-      "$": "option",
-      "name": "auto",
-      "label": "Automatic"
-     },
-     {
-      "$": "option",
-      "name": "hand",
-      "label": "By hand"
      }
     ]
    },

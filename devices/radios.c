@@ -85,6 +85,19 @@ static void row(char *d, unsigned cap, const char *id, const char *title,
     dv_cat(d, dim ? "\",\"dim\":true}" : "\"}", cap);
 }
 
+/* A row that is a setting: [kind] "switch" is on or off, "chosen" the one of several
+ * that holds. The host draws the state; no icon or word stands for it. */
+static void setting(const char *kind, const char *id, const char *title, const char *sub, int on, int *first)
+{
+    if (!*first) dv_cat(g_out, ",", sizeof g_out);
+    *first = 0;
+    dv_cat(g_out, "{\"id\":\"", sizeof g_out);         dv_jesc(g_out, id, sizeof g_out);
+    dv_cat(g_out, "\",\"title\":\"", sizeof g_out);    dv_jesc(g_out, title, sizeof g_out);
+    dv_cat(g_out, "\",\"subtitle\":\"", sizeof g_out); dv_jesc(g_out, sub, sizeof g_out);
+    dv_cat(g_out, "\",\"", sizeof g_out);              dv_cat(g_out, kind, sizeof g_out);
+    dv_cat(g_out, on ? "\":true}" : "\":false}", sizeof g_out);
+}
+
 /* The frequency [freq] into g_row. */
 static int find_freq(const char *freq)
 {
@@ -361,27 +374,14 @@ static void people(const char *field, const char *title)
     dv_cat(g_out, "\",\"items\":[", sizeof g_out);
 }
 
-/* The protocols of the frequency in g_row that are on, a label each. */
-static void protocol_tags(char *tags, unsigned cap)
-{
-    int any = 0;
-    for (const char *p = dv_json_arr(g_row, "protocols"); p; ) {
-        char name[24] = "";
-        p = dv_json_next(p, g_item, sizeof g_item);
-        if (!p || !yes(g_item, "on")) continue;
-        dv_json(g_item, "name", name, sizeof name);
-        word_tag(tags, cap, name);
-        any = 1;
-    }
-    if (!any) word_tag(tags, cap, "No protocol");
-}
-
 /* The frequencies, what is let in, and where people are usually heard. The
  * lists are the core's: a protocol it learns shows up by itself. */
 static void draw_tune(void)
 {
     int first = 1, turns = 0;
-    people("rd_channels", "Listens on");
+    people("rd_channels", "Listening on");
+    char still[60] = "";
+    dv_json(g_radio, "silent", still, sizeof still);
     for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!p) break;
@@ -390,10 +390,12 @@ static void draw_tune(void)
         dv_json(g_row, "name", name, sizeof name);
         dv_cpy(title, f, sizeof title);
         dv_cat(title, " MHz", sizeof title);
-        if (yes(g_row, "first")) word_tag(tags, sizeof tags, "Main");
-        protocol_tags(tags, sizeof tags);
+        if (yes(g_row, "sky")) word_tag(tags, sizeof tags, "Satellite");
+        if (yes(g_row, "first") && !still[0]) word_tag(tags, sizeof tags, "Sends here");
         if (yes(g_row, "turns")) turns = 1;
         row(g_out, sizeof g_out, f, title, name, tags, "cell_tower", 0, &first);
+        g_out[dv_len(g_out) - 1] = 0;
+        dv_cat(g_out, ",\"chevron\":true}", sizeof g_out);
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
@@ -402,37 +404,36 @@ static void draw_tune(void)
                     "These are too far apart to be heard together. The radio changes every five seconds, so some messages are missed.");
     details_end();
 
-    people("rd_switches", "What it lets in");
+    people("rd_switches", "What to show");
     first = 1;
     for (const char *p = dv_json_arr(g_radio, "switches"); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!p) break;
-        char id[24] = "", name[80] = "", about[120] = "", proto[24] = "", tags[60] = "";
+        char id[24] = "", name[80] = "", about[120] = "";
         dv_json(g_row, "id", id, sizeof id);
         dv_json(g_row, "name", name, sizeof name);
         dv_json(g_row, "about", about, sizeof about);
-        dv_json(g_row, "protocol", proto, sizeof proto);
-        int on = yes(g_row, "on");
-        word_tag(tags, sizeof tags, on ? "On" : "Off");
-        word_tag(tags, sizeof tags, proto);
-        row(g_out, sizeof g_out, id, name, about, tags, on ? "check_circle" : "block", !on, &first);
+        setting("switch", id, name, about, yes(g_row, "on"), &first);
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
 
-    people("rd_places", "Usual frequencies");
+    people("rd_places", "Suggestions");
     first = 1;
     for (const char *p = dv_json_arr(g_state, "places"); p; ) {
         static char place[200];
         p = dv_json_next(p, place, sizeof place);
         if (!p) break;
-        char fr[20] = "", name[80] = "", title[32], tags[20] = "";
+        char fr[20] = "", name[80] = "", title[32];
         dv_json(place, "freq", fr, sizeof fr);
         dv_json(place, "name", name, sizeof name);
         dv_cpy(title, fr, sizeof title);
         dv_cat(title, " MHz", sizeof title);
-        if (find_freq(fr)) word_tag(tags, sizeof tags, "On");
-        row(g_out, sizeof g_out, fr, title, name, tags, tags[0] ? "check_circle" : "cell_tower", 0, &first);
+        if (find_freq(fr)) continue;         /* it has that one */
+        row(g_out, sizeof g_out, fr, title, name, "", "cell_tower", 0, &first);
+        /* What a tap does stands on the row. */
+        g_out[dv_len(g_out) - 1] = 0;
+        dv_cat(g_out, ",\"action\":\"rd_places_tap\",\"actionLabel\":\"Add\"}", sizeof g_out);
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
@@ -460,33 +461,53 @@ static void when(long at, char *out, unsigned cap)
     out[n + 5] = 0;
 }
 
-/* What was measured on the frequency in g_row: how far beside it the last one
- * was heard, and the passes learned from that. */
-static void measured(void)
+/* What was learned of the satellite on the frequency in g_row, by listening: it
+ * stands in the row of the switch, so that nothing on the page moves with it. */
+static void measured(char *v, unsigned cap)
 {
-    char v[120], s[12] = "", t[24];
-    dv_json(g_row, "shift", s, sizeof s);
-    if (s[0]) {
-        dv_cpy(v, s, sizeof v);
-        dv_cat(v, yes(g_row, "passing") ? " kHz and falling: a satellite is passing" : " kHz, the last one heard", sizeof v);
-        info("Doppler shift", v);
-    }
-    long n = num(g_row, "passes");
-    if (!n) return;
+    char s[12] = "", t[24];
+    long n = num(g_row, "passes"), next = num(g_row, "next");
     v[0] = 0;
-    dv_cat_u(v, (unsigned long long)n, sizeof v);
-    dv_cat(v, n == 1 ? " heard, " : " heard, about ", sizeof v);
-    dv_cat_u(v, (unsigned long long)num(g_row, "lasts"), sizeof v);
-    dv_cat(v, num(g_row, "lasts") == 1 ? " minute long, the last " : " minutes long, the last ", sizeof v);
-    when(num(g_row, "last"), t, sizeof t);
-    dv_cat(v, t, sizeof v);
-    info("Satellite passes", v);
-    if (num(g_row, "next")) {
-        when(num(g_row, "next"), t, sizeof t);
-        dv_cpy(v, "About ", sizeof v);
-        dv_cat(v, t, sizeof v);
-        info("Next one expected", v);
+    if (!yes(g_row, "sky")) { dv_cpy(v, "Switch on if a satellite uses this frequency", cap); return; }
+    dv_json(g_row, "shift", s, sizeof s);
+    if (yes(g_row, "passing")) {
+        dv_cpy(v, "Passing now, heard ", cap);
+        dv_cat(v, s, cap);
+        dv_cat(v, " kHz beside its frequency", cap);
+    } else if (!n) dv_cpy(v, "No pass heard yet", cap);
+    else {
+        dv_cpy(v, "Last pass ", cap);
+        when(num(g_row, "last"), t, sizeof t);
+        dv_cat(v, t, cap);
+        dv_cat(v, ", ", cap);
+        dv_cat_u(v, (unsigned long long)num(g_row, "lasts"), cap);
+        dv_cat(v, num(g_row, "lasts") == 1 ? " minute long" : " minutes long", cap);
+        if (next) {
+            when(next, t, sizeof t);
+            dv_cat(v, ". Next about ", cap);
+            dv_cat(v, t, cap);
+        }
     }
+}
+
+/* Did anything change on the frequency whose page is open? The level alone moves
+ * all the time and says nothing. */
+static int channel_moved(void)
+{
+    static const char *const KEYS[] = { "frames", "sky", "shift", "passing", "passes", "last", "next" };
+    static char was[120];
+    char is[120], v[24];
+    if (!find_freq(g_freq)) return 0;
+    dv_cpy(is, g_freq, sizeof is);
+    for (unsigned k = 0; k < sizeof KEYS / sizeof KEYS[0]; k++) {
+        v[0] = 0;
+        dv_json(g_row, KEYS[k], v, sizeof v);
+        dv_cat(is, " ", sizeof is);
+        dv_cat(is, v, sizeof is);
+    }
+    int moved = !dv_eq(is, was);
+    dv_cpy(was, is, sizeof was);
+    return moved;
 }
 
 /* One frequency: what is listened for there, each a switch. */
@@ -495,26 +516,13 @@ static void draw_channel(void)
     char v[80] = "";
     if (!find_freq(g_freq)) return;
     details("rd_channel");
-    dv_json(g_row, "name", v, sizeof v);
-    info("Usual for", v);
-    long db = num(g_row, "level") - num(g_row, "floor");
-    if (yes(g_radio, "listening") && num(g_row, "level") > -120) {
-        v[0] = 0; dv_cat_u(v, (unsigned long long)(db < 0 ? 0 : db), sizeof v);
-        dv_cat(v, " dB above the noise", sizeof v);
-        info("Signal", v);
-    }
-    v[0] = 0; dv_cat_u(v, (unsigned long long)num(g_row, "frames"), sizeof v);
+    dv_cat_u(v, (unsigned long long)num(g_row, "frames"), sizeof v);
     dv_cat(v, num(g_row, "frames") == 1 ? " packet" : " packets", sizeof v);
     info("Received", v);
-    measured();
     v[0] = 0; dv_json(g_radio, "silent", v, sizeof v);
-    if (v[0]) { char no[100] = "Nothing: "; dv_cat(no, v, sizeof no); info("Sending", no); }
-    else info("Sending", yes(g_row, "first") ? "What you say goes out here" : "Only answers to people heard here");
     details_end();
-    set_flag("rd_first", "__hidden", yes(g_row, "first"));
-    v[0] = 0; dv_json(g_radio, "doppler", v, sizeof v);
-    set_flag("rd_shift", "__hidden", !dv_eq(v, "hand"));
-    set_flag("rd_shift_set", "__hidden", !dv_eq(v, "hand"));
+    /* Where it sends is a question only for a radio that can. */
+    set_flag("rd_first", "__hidden", v[0] || yes(g_row, "first"));
     {
         char all[80];
         freqs(all, sizeof all);              /* reads into g_row */
@@ -524,20 +532,24 @@ static void draw_channel(void)
         find_freq(g_freq);
     }
 
-    people("rd_protocols", "Protocols it listens for");
     int first = 1;
+    char sat[160];
+    measured(sat, sizeof sat);
+    people("rd_kind", "");
+    setting("switch", "sky", "Satellite tracking", sat, yes(g_row, "sky"), &first);
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+
+    people("rd_protocols", "Protocols");
+    first = 1;
     for (const char *p = dv_json_arr(g_row, "protocols"); p; ) {
         p = dv_json_next(p, g_item, sizeof g_item);
         if (!p) break;
-        char id[16] = "", name[24] = "", about[120] = "", carrier[40] = "", tags[80] = "";
+        char id[16] = "", name[24] = "", about[120] = "";
         dv_json(g_item, "id", id, sizeof id);
         dv_json(g_item, "name", name, sizeof name);
         dv_json(g_item, "about", about, sizeof about);
-        dv_json(g_item, "carrier", carrier, sizeof carrier);
-        int on = yes(g_item, "on");
-        word_tag(tags, sizeof tags, on ? "On" : "Off");
-        word_tag(tags, sizeof tags, carrier);
-        row(g_out, sizeof g_out, id, name, about, tags, on ? "check_circle" : "block", !on, &first);
+        setting("switch", id, name, about, yes(g_item, "on"), &first);
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
@@ -552,9 +564,7 @@ static void draw_use(void)
     people("rd_use", "Who may send with this radio");
     int first = 1;
     for (int k = 0; k < USES_N; k++) {
-        int is = dv_eq(u, USES[k].id);
-        row(g_out, sizeof g_out, USES[k].id, USES[k].name, USES[k].about, is ? "\"Set now\"" : "",
-            is ? "check_circle" : USES[k].icon, 0, &first);
+        setting("chosen", USES[k].id, USES[k].name, USES[k].about, dv_eq(u, USES[k].id), &first);
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
@@ -642,7 +652,7 @@ static void draw(int all)
         if (dv_eq(g_view, "Traffic")) draw_traffic("rd_all", 30);
     }
     if (all && dv_eq(g_view, "Tune")) draw_tune();
-    if (all && dv_eq(g_view, "Channel")) draw_channel();
+    if (dv_eq(g_view, "Channel") && (channel_moved() || all)) draw_channel();
     if (all && dv_eq(g_view, "Use")) draw_use();
     if (all && dv_eq(g_view, "Packet")) draw_packet();
 }
@@ -654,8 +664,6 @@ static void fill(void)
     dv_json(g_radio, "nick", v, sizeof v);
     set_text("rd_name", "", v);
     set_flag("rd_sim", "", yes(g_radio, "simulated"));
-    v[0] = 0; dv_json(g_radio, "doppler", v, sizeof v);
-    set_text("rd_doppler", "", v[0] ? v : "auto");
     set_flag("rd_sim", "__hidden", !yes(g_radio, "antenna"));
     long g = num(g_radio, "gain");
     set_text("rd_gain", "", g <= 30 ? "20" : g <= 50 ? "40" : g <= 70 ? "60" : g <= 90 ? "80" : "100");
@@ -694,12 +702,6 @@ static void open_panel(const char *view, const char *title)
     read_state();
     find(g_sel);
     if (dv_eq(view, "Setup")) fill();
-    if (dv_eq(view, "Channel") && find_freq(g_freq)) {
-        char v[12] = "";
-        dv_json(g_row, "hand", v, sizeof v);
-        set_text("rd_shift", "", v);
-        answer("rd_shifted", "", "");
-    }
     if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); answer("rd_tuned", "", ""); }
     if (dv_eq(view, "Use"))  { set_text("rd_allow", "", ""); answer("rd_allowed_why", "", ""); }
     draw(1);
@@ -843,15 +845,13 @@ int rd_command(const char *cmd)
         }
         return 1;
     }
-    if (dv_eq(cmd, "rd_shift_set")) {
-        char v[16] = "", more[90] = ",\"freq\":\"";
-        dv_json(dv_buf, "rd_shift", v, sizeof v);
+    if (dv_eq(cmd, "rd_kind_tap")) {
+        char more[90] = ",\"freq\":\"";
+        read_state();
+        if (!find(g_sel) || !find_freq(g_freq)) return 1;
         dv_jesc(more, g_freq, sizeof more);
-        dv_cat(more, "\",\"shift\":\"", sizeof more);
-        dv_jesc(more, v, sizeof more);
-        dv_cat(more, "\"", sizeof more);
+        dv_cat(more, yes(g_row, "sky") ? "\",\"sky\":false" : "\",\"sky\":true", sizeof more);
         send_set(more);
-        answer("rd_shifted", g_why[0] ? "Not saved" : "Saved", g_why[0] ? g_why : v);
         draw(1);
         return 1;
     }
@@ -889,9 +889,12 @@ int rd_command(const char *cmd)
         if (!typed && find(g_sel) && find_freq(v)) { open_channel(v); return 1; }
         dv_jesc(more, v, sizeof more);
         dv_cat(more, "\"", sizeof more);
+        if (typed) {
+            dv_cat(more, yes(dv_buf, "rd_new_sky") ? ",\"sky\":true" : ",\"sky\":false", sizeof more);
+        }
         send_set(more);
         /* Refused: what was typed stays, to be corrected. */
-        if (typed && !g_why[0]) set_text("rd_freq", "", "");
+        if (typed && !g_why[0]) { set_text("rd_freq", "", ""); set_flag("rd_new_sky", "", 0); }
         answer("rd_tuned", "Not added", g_why);
         draw(1);
         return 1;
@@ -903,8 +906,6 @@ int rd_command(const char *cmd)
         dv_cat(more, "\",\"gain\":", sizeof more);
         v[0] = 0; dv_json(dv_buf, "rd_gain", v, sizeof v);
         dv_cat(more, v[0] >= '1' && v[0] <= '9' ? v : "60", sizeof more);
-        v[0] = 0; dv_json(dv_buf, "rd_doppler", v, sizeof v);
-        if (v[0]) dv_cat(more, dv_eq(v, "hand") ? ",\"doppler\":\"hand\"" : ",\"doppler\":\"auto\"", sizeof more);
         read_state();
         if (find(g_sel) && yes(g_radio, "antenna"))
             dv_cat(more, yes(dv_buf, "rd_sim") ? ",\"simulate\":true" : ",\"simulate\":false", sizeof more);
