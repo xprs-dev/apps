@@ -251,7 +251,9 @@ static const char *went(const char *took)
     if (dv_eq(took, "repeated")) return "said again";
     if (dv_eq(took, "tooSoon")) return "unchanged";
     if (dv_eq(took, "off")) return "switched off";
-    if (dv_eq(took, "read")) return "read here only";
+    if (dv_eq(took, "read")) return "private, for another pager";
+    if (dv_eq(took, "toYou")) return "private, for you";
+    if (dv_eq(took, "service")) return "clocks and names";
     if (dv_eq(took, "unknown")) return "unknown words";
     return "not taken in";
 }
@@ -575,6 +577,33 @@ static int channel_moved(void)
     return moved;
 }
 
+/* The pagers of the person here, where the radio listens for pagers. */
+static void draw_pagers(int show)
+{
+    set_flag("rd_pagers", "__hidden", !show);
+    set_flag("rd_pager", "__hidden", !show);
+    set_flag("rd_pager_add", "__hidden", !show);
+    if (!show) return;
+    people("rd_pagers", "Your pagers");
+    int first = 1;
+    for (const char *p = dv_json_arr(g_radio, "pagers"); p; ) {
+        char n[12] = "", whose[24] = "";
+        p = dv_json_next(p, g_item, sizeof g_item);
+        if (!p) break;
+        dv_json(g_item, "number", n, sizeof n);
+        dv_json(g_item, "whose", whose, sizeof whose);
+        if (!first) dv_cat(g_out, ",", sizeof g_out);
+        first = 0;
+        dv_cat(g_out, "{\"id\":\"", sizeof g_out);      dv_jesc(g_out, n, sizeof g_out);
+        dv_cat(g_out, "\",\"title\":\"", sizeof g_out); dv_jesc(g_out, n, sizeof g_out);
+        dv_cat(g_out, "\",\"subtitle\":\"Private messages to ", sizeof g_out); dv_jesc(g_out, whose, sizeof g_out);
+        dv_cat(g_out, "\",\"icon\":\"person\",\"buttons\":[{\"icon\":\"remove\",\"action\":\"rd_pager_drop\",\"tip\":\"Remove\"}]}", sizeof g_out);
+    }
+    if (first) row(g_out, sizeof g_out, "none", "No pager yet", "Add its number. What is sent to it arrives in your chat, for you alone.", "", "person", 1, &first);
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+}
+
 /* One frequency: what is listened for there, each a switch. */
 static void draw_channel(void)
 {
@@ -605,6 +634,7 @@ static void draw_channel(void)
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
 
+    int paged = 0;
     people("rd_protocols", "Protocols");
     first = 1;
     for (const char *p = dv_json_arr(g_row, "protocols"); p; ) {
@@ -615,9 +645,11 @@ static void draw_channel(void)
         dv_json(g_item, "name", name, sizeof name);
         dv_json(g_item, "about", about, sizeof about);
         setting("switch", id, name, about, yes(g_item, "on"), &first);
+        if (dv_eq(id, "pagers") && yes(g_item, "on")) paged = 1;
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
+    draw_pagers(paged);
 }
 
 /* Who may use it, and for "Chosen callsigns" the list of them. */
@@ -768,6 +800,7 @@ static void open_panel(const char *view, const char *title)
     find(g_sel);
     if (dv_eq(view, "Setup")) fill();
     if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); set_flag("rd_new_sky", "", 0); answer("rd_tuned", "", ""); }
+    if (dv_eq(view, "Channel")) { set_text("rd_pager", "", ""); answer("rd_pager_why", "", ""); }
     if (dv_eq(view, "Use"))  { set_text("rd_allow", "", ""); answer("rd_allowed_why", "", ""); }
     draw(1);
 }
@@ -858,6 +891,19 @@ int rd_command(const char *cmd)
         send_set(more);
         answer("rd_allowed_why", "Not added", g_why);
         if (add && !g_why[0]) set_text("rd_allow", "", "");
+        draw(1);
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_pager_add") || dv_eq(cmd, "rd_pager_drop")) {
+        int add = dv_eq(cmd, "rd_pager_add");
+        char n[20] = "", more[60] = ",\"";
+        dv_json(dv_buf, add ? "rd_pager" : "rd_pagers_id", n, sizeof n);
+        dv_cat(more, add ? "pager\":\"" : "noPager\":\"", sizeof more);
+        dv_jesc(more, n, sizeof more);
+        dv_cat(more, "\"", sizeof more);
+        send_set(more);
+        answer("rd_pager_why", "Not added", g_why);
+        if (add && !g_why[0]) set_text("rd_pager", "", "");
         draw(1);
         return 1;
     }

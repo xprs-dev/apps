@@ -63,7 +63,7 @@ static void event(const char *t) { g_said[0] = 0; snprintf(g_topic, sizeof g_top
 
 static const char *RADIO =
     "{\"supported\":true,\"radios\":[{\"call\":\"X4HACK\",\"name\":\"HackRF One\",\"nick\":\"\",\"model\":\"HackRF One\","
-    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
+    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"pagers\":[{\"number\":\"1234567\",\"whose\":\"X1QZ3N\"}],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
     "\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
@@ -77,7 +77,8 @@ static const char *RADIO =
 static const char *SECOND =
     ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"now\":false,\"busy\":false,\"hourly\":0,\"share\":10,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,\"sky\":true,\"shift\":\"+6.2\",\"passing\":true,\"passes\":3,\"lasts\":9,\"last\":2000,\"next\":9000,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false},"
-    "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false}]}";
+    "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false},"
+    "{\"id\":\"pagers\",\"name\":\"Pagers\",\"about\":\"p\",\"carrier\":\"POCSAG\",\"on\":true}]}";
 static const char *g_use = "nobody", *g_oper = "";
 static int g_two;
 static void radio(int on, const char *err, int frames)
@@ -158,6 +159,15 @@ int main(void)
     ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_turns\"") && HAS("checked for one minute every ten minutes") && HAS("Mostly on 144.800 MHz") && HAS("APRS in Europe · 12 messages an hour · 90% of the time\",\"tags\":[\"Listening now\"]") && HAS("\"subtitle\":\"quiet · 10% of the time\"") && HAS("\"tags\":[\"Satellite\"]"), "back to the frequencies, now two in turn");
     cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"437.550\"}}");
     ok(HAS("437.550 MHz") && HAS("1 packet"), "the other one");
+    ok(HAS("\"rd_pager__hidden\",\"value\":false") && HAS("Private messages to X1QZ3N") && HAS("rd_pager_drop"), "my pager, where pagers are heard");
+    cmd("{\"command\":\"rd_pager_add\",\"fields\":{\"rd_pager\":\"7654321\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"pager\":\"7654321\"}") && HAS("\"rd_pager\",\"value\":\"\""), "one more pager");
+    g_why = "The number of a pager is between 1 and 2097151";
+    cmd("{\"command\":\"rd_pager_add\",\"fields\":{\"rd_pager\":\"x\"}}");
+    ok(HAS("\"field\":\"rd_pager_why\"") && HAS("between 1 and 2097151") && !HAS("\"field\":\"rd_pager\","), "or why not");
+    g_why = "";
+    cmd("{\"command\":\"rd_pager_drop\",\"fields\":{\"rd_pagers_id\":\"1234567\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"noPager\":\"1234567\"}"), "one pager less");
     ok(HAS("\"title\":\"Satellite tracking\",\"subtitle\":\"Passing now, heard +6.2 kHz beside its frequency\",\"switch\":true}"), "what was learned there by listening");
     ok(HAS("\"title\":\"APRS\",\"subtitle\":\"Radio amateurs\",\"switch\":false}"), "one switch for it, one for each protocol");
     event("core.radio");

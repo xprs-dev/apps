@@ -146,6 +146,7 @@ const char *xprs_network_name(const char *addr) {
       else if (colon[0] == 'm' && colon[1] == 'e' && colon[2] == 's' &&
                colon[3] == 'h' && colon[4] == 'c') net = "MeshCore";
       else if (colon[0] == 't' && colon[1] == 'e' && colon[2] == 'l') net = "Telegram";
+      else if (colon[0] == 'p' && colon[1] == 'a' && colon[2] == 'g') net = "Pager";
       else net = "another network";
     }
   }

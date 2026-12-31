@@ -2201,6 +2201,34 @@
     "empty": ""
    },
    {
+    "$": "field",
+    "name": "rd_pagers",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_pager",
+    "$type": "string",
+    "label": "Number of your pager",
+    "hint": "1234567",
+    "max": 7
+   },
+   {
+    "$": "action",
+    "name": "rd_pager_add",
+    "label": "Add pager",
+    "icon": "add",
+    "style": "primary"
+   },
+   {
+    "$": "field",
+    "name": "rd_pager_why",
+    "$type": "details",
+    "empty": ""
+   },
+   {
     "$": "action",
     "name": "rd_drop",
     "label": "Remove this frequency",

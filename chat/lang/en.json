@@ -71,6 +71,8 @@
   "prompt.newfolder_body": "A folder for one topic inside this group. Its members are invited to it.",
   "prompt.folder_name_hint": "folder name",
   "msg.no_key_note": "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment.",
+  "msg.one_way_note": "This came from a pager network, which only sends. Your message was NOT sent: nobody can be answered there.",
+  "msg.one_way": "Not sent: a pager network cannot be answered",
   "msg.licence": "Not sent: you need a licensed callsign to answer here",
   "msg.licence_note": "Not sent. This person is on amateur radio, and only people with a licensed callsign may answer there. If you have one, add it to your profile.",
   "msg.no_key": "No key for this contact yet",

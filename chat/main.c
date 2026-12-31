@@ -1136,6 +1136,12 @@ static int said(const char *room, const char *text, int32_t rc) {
     notify("warning", wtr("msg.licence", "Not sent: you need a licensed callsign to answer here"));
     return 0;
   }
+  if (rc == -5) {
+    /* The core's verdict: that network only speaks. */
+    sysnote(room, wtr("msg.one_way_note", "This came from a pager network, which only sends. Your message was NOT sent: nobody can be answered there."));
+    notify("warning", wtr("msg.one_way", "Not sent: a pager network cannot be answered"));
+    return 0;
+  }
   if (rc == -1) {
     /* A core from before the outbox: it refused, and the words did not go. */
     sysnote(room, wtr("msg.no_key_note", "No key for this contact yet - asked for it. Your message was NOT sent; try again in a moment."));

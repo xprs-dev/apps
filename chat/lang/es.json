@@ -68,6 +68,8 @@
   "prompt.newfolder_body": "Una carpeta para un tema dentro de este grupo. Sus miembros quedan invitados a ella.",
   "prompt.folder_name_hint": "nombre de la carpeta",
   "msg.no_key_note": "Aún no hay clave para este contacto - se ha pedido. Tu mensaje NO se envió; inténtalo de nuevo en un momento.",
+  "msg.one_way_note": "Esto vino de una red de buscapersonas, que solo envía. Su mensaje NO se envió: allí no se puede responder a nadie.",
+  "msg.one_way": "No enviado: no se puede responder a una red de buscapersonas",
   "msg.licence": "No enviado: hace falta un indicativo oficial para responder aquí",
   "msg.licence_note": "No enviado. Esta persona está en la radioafición, y allí solo pueden responder quienes tienen un indicativo oficial. Si tiene uno, añádalo a su perfil.",
   "msg.no_key": "Aún no hay clave para este contacto",
