@@ -350,10 +350,21 @@ int g_active_off = 0;   /* tests can switch the core's answer off */
 /* X1NEAR went quiet: no longer online, and with no packet in the archive
  * the core's day no longer names it. */
 int g_active_quiet = 0;
+/* Gateways brought people in: two Meshtastic nodes, an APRS station, a
+ * Telegram account and an e-mail address, and a bot is about. The core says
+ * the network of each row, and which networks are in reach. */
+int g_bridged = 0;
+static const char *bridged_net(const char *call) {
+    if (!strncmp(call, "MT", 2)) return "meshtastic";
+    if (!strcmp(call, "CT9APR")) return "aprs";
+    if (!strncmp(call, "TG", 2)) return "telegram";
+    if (strchr(call, '@')) return "email";
+    return "xprs";
+}
 static int32_t active_answer(const char *req, char *out, uint32_t cap) {
     const char *o = strstr(req, "\"offset\":");
     int from = o ? atoi(o + 9) : 0;
-    static char calls[400][16];
+    static char calls[400][24];
     static unsigned long long tss[400];
     int nc = 0;
     if (g_active_off) {
@@ -398,6 +409,11 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
      * callsign): the wapp takes the core's word, whatever the shape. */
     if (nc < 400) { strcpy(calls[nc], "CT1LIC"); tss[nc++] = g_now - 600; }
     if (g_radio_row && nc < 400) { strcpy(calls[nc], "CT4WX"); tss[nc++] = g_now - 30; }
+    if (g_bridged && nc + 6 < 400) {
+        static const char *const B[] = {"MT0C39F654", "MT0C39F655", "CT9APR", "TG123456789",
+                                        "SOMEBODY@EXAMPLE.ORG", "X2BOTT"};
+        for (int i = 0; i < 6; i++) { strcpy(calls[nc], B[i]); tss[nc++] = g_now - 900 - (unsigned)i * 60; }
+    }
     const char *on[2] = {"X3PTZM", "X1NEAR"};
     for (int i = 0; i < 2 - g_active_quiet; i++) {
         int j = 0;
@@ -408,10 +424,18 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
         }
         tss[j] = g_now;
     }
-    uint32_t n = (uint32_t)snprintf(out, cap, "{\"online\":%d,\"day\":%d,\"offset\":%d,\"rows\":[", 2 - g_active_quiet, nc, from);
-    for (int i = from; i < nc && i < from + 200 && n + 80 < cap; i++)
-        n += (uint32_t)snprintf(out + n, cap - n, "%s{\"call\":\"%s\",\"ts\":%llu%s}", i > from ? "," : "",
-                                calls[i], tss[i],
+    uint32_t n = (uint32_t)snprintf(out, cap, "{\"online\":%d,\"day\":%d,\"reach\":%d,\"nets\":[%s],\"offset\":%d,\"rows\":[",
+                                    2 - g_active_quiet, nc, g_bridged ? nc - 2 : nc,
+                                    g_bridged ? "{\"id\":\"xprs\",\"name\":\"XPRS\",\"n\":9,\"reach\":true},"
+                                                "{\"id\":\"meshtastic\",\"name\":\"Meshtastic\",\"n\":2,\"reach\":true},"
+                                                "{\"id\":\"aprs\",\"name\":\"APRS\",\"n\":1,\"reach\":true},"
+                                                "{\"id\":\"telegram\",\"name\":\"Telegram\",\"n\":1,\"reach\":false},"
+                                                "{\"id\":\"email\",\"name\":\"E-mail\",\"n\":1,\"reach\":false}"
+                                              : "{\"id\":\"xprs\",\"name\":\"XPRS\",\"n\":1,\"reach\":true}",
+                                    from);
+    for (int i = from; i < nc && i < from + 200 && n + 120 < cap; i++)
+        n += (uint32_t)snprintf(out + n, cap - n, "%s{\"call\":\"%s\",\"ts\":%llu,\"net\":\"%s\"%s}", i > from ? "," : "",
+                                calls[i], tss[i], bridged_net(calls[i]),
                                 (!strcmp(calls[i], "X3PTZM") || !strcmp(calls[i], "X1NEAR")) ? ",\"online\":true" : "");
     n += (uint32_t)snprintf(out + n, cap - n, "]}");
     return (int32_t)n;

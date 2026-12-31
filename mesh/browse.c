@@ -259,7 +259,8 @@ static void keep_here(const char *call)
     g_map_dirty = 1;
 }
 
-/* The filter over the map: All / Archivers / People / Other, with counts. */
+/* The filter over the map: All, People, Archives, Stations, Bots and each
+ * network a gateway brings people in from, with counts. */
 static void push_kinds(void)
 {
     static char k[600];
@@ -339,10 +340,10 @@ static void push_list(void)
         al_cat(g_out, " of ", sizeof g_out);
     }
     al_cat_u(g_out, (unsigned)total, sizeof g_out);
-    al_cat(g_out, total == 1 && !filtered ? " station" : " stations", sizeof g_out);
-    if (!g_f.q[0]) {
-        al_cat(g_out, " in the last 24 h", sizeof g_out);
-    }
+    /* With no search: everybody of the last 24 h a message can get to,
+     * people and stations of XPRS and whoever the gateways heard. */
+    if (!g_f.q[0]) al_cat(g_out, " in reach in the last 24 h", sizeof g_out);
+    else al_cat(g_out, total == 1 && !filtered ? " station" : " stations", sizeof g_out);
     al_cat(g_out, "\",\"items\":[", sizeof g_out);
     int shown = 0;
     /* The phone in the hand comes first: it is a station too. */
@@ -376,7 +377,7 @@ static void push_list(void)
         while (*p && *p != '[') p++;
         if (*p == '[') p++;
         while ((p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
-            char call[16], nick[48], pos[40], key[80], serve[96] = "", sub[200] = "", tags[120], a[24];
+            char call[16], nick[48], pos[40], key[80], serve[96] = "", sub[200] = "", tags[120], a[24], net[16] = "";
             if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
             /* Room for this row and the closing of the message, or stop. */
             if (al_len(g_out) > sizeof g_out - 900) break;
@@ -384,6 +385,7 @@ static void push_list(void)
             al_json(g_obj, "pos", pos, sizeof pos);
             al_json(g_obj, "key", key, sizeof key);
             al_json(g_obj, "serve", serve, sizeof serve);
+            al_json(g_obj, "net", net, sizeof net);
             int archive = 0;
             for (const char *q = serve; *q && !archive; q++) archive = al_starts(q, ",archive,");
             unsigned long long last = 0;
@@ -396,6 +398,11 @@ static void push_list(void)
             /* Its name, then what it is and how it is reached when heard here,
              * then what it serves and runs on. */
             if (nick[0]) al_cpy(sub, nick, sizeof sub);
+            /* Somebody a gateway brought in: the network they are on. */
+            if (net[0]) {
+                if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub);
+                al_cat(sub, wst_net_name(net), sizeof sub);
+            }
             if (h >= 0) {
                 if (sub[0]) al_cat(sub, " \xc2\xb7 ", sizeof sub);
                 al_cat(sub, kind_name(g_heard[h].kind), sizeof sub);
@@ -425,6 +432,11 @@ static void push_list(void)
              * person (X1) who can be messaged is written to. */
             (void)archive;
             if (h >= 0 && !g_heard[h].api && listened_to(g_heard[h].how)) (void)0;
+            /* Somebody of another network is written to through a gateway,
+             * where that network is on the air; there is no page to visit. */
+            else if (net[0]) {
+                if (wst_net_in_reach(net)) al_cat(g_out, ",\"action\":\"st_msg\",\"actionLabel\":\"Message\"", sizeof g_out);
+            }
             else if (!al_starts(call, "X1")) al_cat(g_out, ",\"action\":\"st_visit\",\"actionLabel\":\"Visit\"", sizeof g_out);
             else if (key[0]) al_cat(g_out, ",\"action\":\"st_msg\",\"actionLabel\":\"Message\"", sizeof g_out);
             al_cat(g_out, "}", sizeof g_out);

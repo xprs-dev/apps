@@ -118,10 +118,13 @@
   walked a few pages a tick, newest first, `since:` an hour before the newest
   held, a whole walk every six hours), `wst_heard` (what this device hears
   now), `wst_named` (what `hal_xprs_names` found), `wst_active_sync`
-  (with `active_from_core`: the core's "online now" and "last 24 h" answer,
-  `hal_station_read {"get":"active"}`, as the ONLY thing that makes a row
-  recent, so the list, the chips and the pills count what the launcher card
-  counts; `wst_online_now`/`wst_active_day` give its two numbers). The map: `wst_draw` /
+  (with `active_from_core`: the core's answer of who was active in the last
+  24 h, `hal_station_read {"get":"active"}`, as the ONLY thing that makes a
+  row recent, so the list, the chips and the pills count what the launcher
+  card counts; it also says the network of each row, kept in the column
+  `net`, empty for XPRS, and the names of the networks, `wst_net_name`,
+  `wst_net_in_reach`; `wst_online_now`/`wst_active_day` give who is heard now
+  and how many are in reach). The map: `wst_draw` /
   `wst_draw_f(filter)` (one marker per station, the freshest 1500, with
   `kind` archive/person/station, `tags`, and the actions Visit (every
   station), Message (a key) and Keep my messages here (an archive not yet
@@ -129,8 +132,10 @@
   asks); the host groups and fans them out), `wst_kinds` (the filter over
   the map, `ui.map.filter`, with counts) and `wst_status`. The list: `wst_filter_t` with `q`, `area` and tags
   (`serve:archive`, `source:solar`, `reach:local`, `placed`, `key`,
-  and `kind` "", "archive", "people", "other": the portal's
-  All/Archivers/People/Other),
+  and `kind` "" (everybody a message can get to), "people", "archive",
+  "other" (the other stations), "bots" and "net:<network>" (whoever a gateway
+  brought in from it): the pills All, People, Archives, Stations, Bots and one
+  for each network somebody is on),
   `wst_list`, `wst_count`, `wst_chips` (the tags with their counts, as a
   `$type:"chips"` value), `wst_row`, `wst_row_tags`. Any wapp that maps or
   lists stations uses it; a new kind of station is a new tag, no code.

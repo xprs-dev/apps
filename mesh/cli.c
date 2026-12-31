@@ -159,6 +159,8 @@ static const char *kind_word(const char *k)
     if (al_eq(k, "user")) return wtr("cli.kind.person", "person");
     if (al_eq(k, "device")) return wtr("cli.kind.device", "device");
     if (al_eq(k, "bot")) return wtr("cli.kind.bot", "bot");
+    /* Somebody a gateway heard on Meshtastic, MeshCore, APRS... */
+    if (al_starts(k, "foreign")) return wtr("cli.kind.other", "on another network");
     return wtr("cli.kind.station", "station");
 }
 

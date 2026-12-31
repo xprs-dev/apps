@@ -143,7 +143,8 @@ void wst_draw_f(const struct wst_filter *f);
  * the table, a page at a time; 1 when a row changed. Call it where the heard
  * list is read (it is the same kind of word). */
 int  wst_active_sync(void);
-/* The core's numbers from the last wst_active_sync (-1 before one). */
+/* The core's numbers from the last wst_active_sync (-1 before one): who is
+ * heard now, and how many of the last 24 h a message can get to. */
 int  wst_online_now(void);
 int  wst_active_day(void);
 /* The pills over the map: "N stations", "Updated <when>" (none with
@@ -156,15 +157,26 @@ int  wst_count_placed(void);
 typedef struct wst_filter {
     char q[40];          /* part of a callsign or a name, any case */
     char area[40];       /* only the stations at this point (a pos) */
-    char kind[12];       /* "" all, "archive", "people" (X1) or "other" */
+    char kind[24];       /* "" all in reach, "people" (X1), "archive", "bots"
+                          * (X2), "other" (the other stations), or
+                          * "net:<network>" for those a gateway brought in */
     char tags[8][28];    /* every one of these */
     int  ntags;
 } wst_filter_t;
 
-/* The filter over the map, the portal's All / Archivers / People / Other:
- * [{"id":"all","label":"All","count":N,"on":true},...] with the counts of
- * [f]'s search and tags. Bytes written. */
+/* The filter over the map: All (everybody a message can get to), People,
+ * Archives, Stations, Bots, then each network a gateway brought somebody in
+ * from, by the name the core gives it ("Meshtastic"), where anybody is:
+ * [{"id":"all","label":"All","count":N,"on":true},...,{"id":
+ * "net:meshtastic",...}] with the counts of [f]'s search and tags. Bytes
+ * written. */
 int  wst_kinds(const wst_filter_t *f, char *out, unsigned cap);
+/* The name people read for a network a row is on (its "net"), and whether
+ * somebody there is in reach (a network on the air) or only listed (one
+ * reached through an account): the core's word, from the last
+ * wst_active_sync. */
+const char *wst_net_name(const char *net);
+int  wst_net_in_reach(const char *net);
 /* The archivers that keep this phone's messages, from hal_xprs_archivers'
  * answer ({"list":[...]}): drawn filled, tagged "Keeps your messages",
  * and without the "Keep my messages here" action. */

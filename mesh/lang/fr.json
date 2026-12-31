@@ -32,6 +32,7 @@
   "cli.kind.person": "personne",
   "cli.kind.device": "appareil",
   "cli.kind.bot": "bot",
+  "cli.kind.other": "sur un autre réseau",
   "cli.kind.station": "station",
   "cli.one_station": "station",
   "cli.stations": "stations",

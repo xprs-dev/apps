@@ -357,6 +357,7 @@ static unsigned long long heard_floor(void)
 }
 
 static void memo_clear(void);
+static void nets_load(void);
 static int g_batch, g_batch_open;
 
 void wst_init(int32_t db, const wst_opts_t *o)
@@ -379,7 +380,8 @@ void wst_init(int32_t db, const wst_opts_t *o)
         hal_kv_get("pl_rule", 7, rule, sizeof rule - 1);
         rule_set = al_eq(rule, g_o.active_from_core ? "core" : "seen");
     }
-    if (rule_set && query_("SELECT act FROM places LIMIT 1", 0, g_one, sizeof g_one) >= 0) return;
+    nets_load();
+    if (rule_set && query_("SELECT net FROM places LIMIT 1", 0, g_one, sizeof g_one) >= 0) return;
     exec_("CREATE TABLE IF NOT EXISTS places (call TEXT PRIMARY KEY, nick TEXT,"
           " pos TEXT, half INTEGER, pts INTEGER, seen INTEGER)", 0);
     if (query_("SELECT last FROM places LIMIT 1", 0, g_one, sizeof g_one) < 0) {
@@ -399,6 +401,12 @@ void wst_init(int32_t db, const wst_opts_t *o)
         exec_("ALTER TABLE places ADD COLUMN act INTEGER", 0);
         exec_("UPDATE places SET act = 0", 0);
     }
+    /* The network a station is on, as the core says it (wst_active_sync):
+     * empty for XPRS, else its word ("meshtastic", "aprs"). */
+    if (query_("SELECT net FROM places LIMIT 1", 0, g_one, sizeof g_one) < 0) {
+        exec_("ALTER TABLE places ADD COLUMN net TEXT", 0);
+        exec_("UPDATE places SET net = ''", 0);
+    }
     /* "Last heard" by the rule in force, for rows written under another. */
     if (g_o.active_from_core) exec_("UPDATE places SET last = act", 0);
     hal_kv_set("pl_rule", 7, g_o.active_from_core ? "core" : "seen", 4);
@@ -414,7 +422,7 @@ void wst_follow(void)
 
 /* ── one station into the copy ────────────────────────────────────────── */
 typedef struct {
-    char nick[48], pos[40], serve[96], src[24], key[80], reach[12];
+    char nick[48], pos[40], serve[96], src[24], key[80], reach[12], net[16];
     long half;
     unsigned long long pts, seen, sts, kts, hts, act;
     int had;
@@ -433,7 +441,7 @@ typedef struct {
  * line, or more stations than lines, goes the old way. */
 #define WST_MEMO_MAX 5600
 typedef struct {
-    char call[12], reach[10], had;
+    char call[12], reach[10], had, net;   /* net: on another network */
     unsigned at;                 /* its place, as one number; 0: not looked at yet */
     unsigned long long act, hts;
 } memo_t;
@@ -490,6 +498,7 @@ static void memo_put(const char *call, const st_row_t *r)
     }
     al_cpy(g_memo[i].reach, r->reach, sizeof g_memo[i].reach);
     g_memo[i].had = (char)(r->had ? 1 : 0);
+    g_memo[i].net = (char)(r->net[0] ? 1 : 0);
     g_memo[i].act = r->act;
     g_memo[i].hts = r->hts;
     g_memo[i].at = place_of(r->pos);
@@ -506,7 +515,7 @@ static void memo_seed(void)
     g_memo_whole = 1;
     for (;;) {
         p_begin(); p_str(after); p_end();
-        if (query_("SELECT call, reach, act, hts FROM places WHERE call > ? ORDER BY call LIMIT 200",
+        if (query_("SELECT call, reach, act, hts, net FROM places WHERE call > ? ORDER BY call LIMIT 200",
                    1, rows, sizeof rows) <= 0) break;
         const char *p = rows_of(rows);
         int got = 0;
@@ -518,6 +527,7 @@ static void memo_seed(void)
             for (unsigned i = 0; i < sizeof r; i++) ((char *)&r)[i] = 0;
             r.had = 1;
             al_json(g_obj, "reach", r.reach, sizeof r.reach);
+            al_json(g_obj, "net", r.net, sizeof r.net);
             r.act = json_u(g_obj, "act");
             r.hts = json_u(g_obj, "hts");
             al_cpy(after, call, sizeof after);
@@ -549,7 +559,7 @@ static void row_read(const char *call, st_row_t *r)
 {
     for (unsigned i = 0; i < sizeof *r; i++) ((char *)r)[i] = 0;
     p_begin(); p_str(call); p_end();
-    if (query_("SELECT nick, pos, half, pts, seen, serve, src, sts, key, kts, reach, hts, act"
+    if (query_("SELECT nick, pos, half, pts, seen, serve, src, sts, key, kts, reach, hts, act, net"
                " FROM places WHERE call = ?", 1, g_one, sizeof g_one) <= 0) return;
     if (!al_json_next(rows_of(g_one), g_obj, sizeof g_obj)) { memo_put(call, r); return; }
     r->had = 1;
@@ -559,6 +569,7 @@ static void row_read(const char *call, st_row_t *r)
     al_json(g_obj, "src", r->src, sizeof r->src);
     al_json(g_obj, "key", r->key, sizeof r->key);
     al_json(g_obj, "reach", r->reach, sizeof r->reach);
+    al_json(g_obj, "net", r->net, sizeof r->net);
     r->half = (long)json_u(g_obj, "half");
     r->pts = json_u(g_obj, "pts");
     r->seen = json_u(g_obj, "seen");
@@ -585,9 +596,10 @@ static void row_write(const char *call, const st_row_t *r)
     }
     p_begin(); p_str(call); p_str(r->nick); p_str(r->pos); p_int((unsigned long long)r->half);
     p_int(r->pts); p_int(r->seen); p_str(r->serve); p_str(r->src); p_int(r->sts);
-    p_str(r->key); p_int(r->kts); p_str(r->reach); p_int(r->hts); p_int(r->act); p_int(last); p_end();
+    p_str(r->key); p_int(r->kts); p_str(r->reach); p_int(r->hts); p_int(r->act); p_int(last);
+    p_str(r->net); p_end();
     exec_("INSERT OR REPLACE INTO places (call, nick, pos, half, pts, seen, serve, src, sts,"
-          " key, kts, reach, hts, act, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 1);
+          " key, kts, reach, hts, act, last, net) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 1);
 }
 
 static int same(const st_row_t *a, const st_row_t *b)
@@ -596,7 +608,7 @@ static int same(const st_row_t *a, const st_row_t *b)
            a->pts == b->pts && a->seen == b->seen && al_eq(a->serve, b->serve) &&
            al_eq(a->src, b->src) && a->sts == b->sts && al_eq(a->key, b->key) &&
            a->kts == b->kts && al_eq(a->reach, b->reach) && a->hts == b->hts &&
-           a->act == b->act;
+           a->act == b->act && al_eq(a->net, b->net);
 }
 
 static unsigned long long g_top;   /* the newest row's ts seen by a walk */
@@ -946,8 +958,10 @@ int wst_is_mine(const char *call)
     return 0;
 }
 
-static const char *kind_of(const char *call, const char *serve)
+static const char *kind_of(const char *call, const char *serve, const char *net)
 {
+    /* Somebody of another network is a person there, as far as a map says. */
+    if (net[0]) return "person";
     for (const char *s = serve; *s; s++)
         if (al_starts(s, ",archive,")) return "archive";
     return al_starts(call, "X1") ? "person" : "station";
@@ -958,7 +972,7 @@ void wst_draw_f(const wst_filter_t *f)
     /* Every station that says where it is, one marker each, the freshest
      * DRAW_MAX: the host groups the near ones and fans out the ones on one
      * spot. The list's search and chips apply (not its area). */
-    char sql[1100] = "SELECT call, nick, pos, half, last, key, serve, src FROM places", w[600];
+    char sql[1100] = "SELECT call, nick, pos, half, last, key, serve, src, net FROM places", w[600];
     wst_filter_t g;
     if (f) { g = *f; g.area[0] = 0; }
     where_of(f ? &g : 0, w, sizeof w);
@@ -978,7 +992,9 @@ void wst_draw_f(const wst_filter_t *f)
         long half = (long)json_u(g_obj, "half");
         unsigned long long seen = json_u(g_obj, "last");
         if ((g_o.skip && g_o.skip(call)) || !wst_pos_ok(pos)) continue;
-        const char *kind = kind_of(call, serve);
+        char net[16] = "";
+        al_json(g_obj, "net", net, sizeof net);
+        const char *kind = kind_of(call, serve, net);
         /* The popup: its name; what it serves and runs on as tags; how
          * near the point is and how fresh. */
         char id[24] = "pl:", detail[400] = "", sq[24], acts[300] = "", tj[300] = "";
@@ -1054,6 +1070,76 @@ static void when(char *out, unsigned cap, unsigned long long epoch)
 static int g_online_now = -1, g_active_day = -1;
 int wst_online_now(void) { return g_online_now; }
 int wst_active_day(void) { return g_active_day; }
+
+/* The networks of the last answer of the core, as it names them: its word,
+ * the name people read, and whether somebody heard there is in reach (a
+ * network on the air) or only listed (reached through an account). Kept
+ * between starts, so the pills are right before the first answer. */
+#define WST_NETS 12
+static struct { char id[16], name[24]; int reach; } g_net[WST_NETS];
+static int g_nnet;
+
+static void nets_take(const char *arr)
+{
+    static char o[160];
+    const char *p = arr;
+    g_nnet = 0;
+    while (p && (p = al_json_next(p, o, sizeof o)) != 0 && g_nnet < WST_NETS) {
+        char id[16], reach[8] = "";
+        if (!al_json(o, "id", id, sizeof id) || !id[0] || al_eq(id, "xprs")) continue;
+        al_cpy(g_net[g_nnet].id, id, sizeof g_net[0].id);
+        if (!al_json(o, "name", g_net[g_nnet].name, sizeof g_net[0].name) || !g_net[g_nnet].name[0])
+            al_cpy(g_net[g_nnet].name, id, sizeof g_net[0].name);
+        al_json(o, "reach", reach, sizeof reach);
+        g_net[g_nnet++].reach = al_eq(reach, "true");
+    }
+}
+
+static void nets_load(void)
+{
+    static char v[1024];
+    int n = hal_kv_get("pl_nets", 7, v, sizeof v - 1);
+    g_nnet = 0;
+    if (n <= 0) return;
+    v[n] = 0;
+    nets_take(v + 1);
+}
+
+/* The "nets" array of an answer: taken, and kept when it changed. */
+static void nets_of_answer(const char *in)
+{
+    static char was[1024], now_[1024];
+    const char *a = al_json_arr(in, "nets");
+    if (!a) return;
+    /* From its opening bracket to its closing one. */
+    const char *b = a;
+    int depth = 1;
+    unsigned k = 0;
+    now_[k++] = '[';
+    for (; *b && depth && k + 1 < sizeof now_; b++) {
+        if (*b == '[') depth++;
+        else if (*b == ']') depth--;
+        now_[k++] = *b;
+    }
+    now_[k] = 0;
+    nets_take(now_ + 1);
+    int n = hal_kv_get("pl_nets", 7, was, sizeof was - 1);
+    was[n > 0 ? n : 0] = 0;
+    if (!al_eq(was, now_)) hal_kv_set("pl_nets", 7, now_, k);
+}
+
+const char *wst_net_name(const char *net)
+{
+    for (int i = 0; i < g_nnet; i++) if (al_eq(g_net[i].id, net)) return g_net[i].name;
+    return net;
+}
+
+int wst_net_in_reach(const char *net)
+{
+    if (!net[0]) return 1;
+    for (int i = 0; i < g_nnet; i++) if (al_eq(g_net[i].id, net)) return g_net[i].reach;
+    return 1;
+}
 
 /* The callsigns of the last whole answer, sorted, to let go of the rows it
  * no longer names (a row is the core's word only while the core says it). */
@@ -1151,25 +1237,34 @@ int wst_active_sync(void)
             char d[16];
             if (!al_json(in, "day", d, sizeof d)) break;   /* not an answer */
             g_online_now = (int)json_u(in, "online");
-            g_active_day = (int)json_u(in, "day");
+            /* How many a message can get to; an older core says the day. */
+            g_active_day = (int)json_u(in, al_json(in, "reach", d, sizeof d) ? "reach" : "day");
+            nets_of_answer(in);
         }
         const char *p = al_json_arr(in, "rows");
         int rows = 0;
         while (p && (p = al_json_next(p, g_obj, sizeof g_obj)) != 0) {
-            char call[16];
+            char call[64];
             rows++;
             if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
+            /* A callsign or a node of another network; an address longer
+             * than those (an e-mail address) is nobody a map lists. */
+            if (al_len(call) > 11) continue;
             if (g_ansn < WST_ANS_MAX) al_cpy(g_ans[g_ansn++], call, sizeof g_ans[0]);
             /* The core decided who counts (any callsign, licensed ones
              * too, never a group or another network's node): taken as
              * said, so the list and its counts are its numbers exactly. */
             if (g_me[0] && al_eq(call, g_me)) continue;
             unsigned long long ts = json_u(g_obj, "ts");
+            /* The network it is on: empty for XPRS, as the table keeps it. */
+            char net[16] = "";
+            al_json(g_obj, "net", net, sizeof net);
+            if (al_eq(net, "xprs")) net[0] = 0;
             /* As the table has it already (to the minute, as below). */
             {
                 const memo_t *m = memo_of(call);
                 if (m && !m->had && !g_o.keep_unplaced) continue;
-                if (m && m->had && m->act == ts / 60 * 60) continue;
+                if (m && m->had && m->act == ts / 60 * 60 && (m->net != 0) == (net[0] != 0)) continue;
             }
             st_row_t o, r;
             row_read(call, &o);
@@ -1182,6 +1277,7 @@ int wst_active_sync(void)
              * when it went back (online a minute ago, its last packet now). */
             ts = ts / 60 * 60;
             r.act = ts;
+            al_cpy(r.net, net, sizeof r.net);
             if (o.had && same(&o, &r)) continue;
             row_write(call, &r);
             changed = 1;
@@ -1253,12 +1349,22 @@ static void where_of(const wst_filter_t *f, char *w, unsigned cap)
     }
     if (list_floor() && !(f && f->q[0])) { al_cat(w, " AND last >= ?", cap); p_int(list_floor()); }
     if (f && f->area[0]) { al_cat(w, " AND pos = ?", cap); p_str(f->area); }
-    /* The portal's All / Archivers / People / Other. */
-    if (f && al_eq(f->kind, "archive")) al_cat(w, " AND serve LIKE '%,archive,%'", cap);
+    /* What they are. On XPRS: people (X1), archives, bots (X2) and the
+     * other stations; then a network each for whoever a gateway brought in
+     * ("net:meshtastic"). All is everybody a message can get to: a network
+     * reached through an account (Telegram) is under its own pill only. */
+    if (f && al_eq(f->kind, "archive")) al_cat(w, " AND net = '' AND serve LIKE '%,archive,%'", cap);
     else if (f && al_eq(f->kind, "people"))
-        al_cat(w, " AND call LIKE 'X1%' AND serve NOT LIKE '%,archive,%'", cap);
+        al_cat(w, " AND net = '' AND call LIKE 'X1%' AND serve NOT LIKE '%,archive,%'", cap);
+    else if (f && al_eq(f->kind, "bots"))
+        al_cat(w, " AND net = '' AND call LIKE 'X2%' AND serve NOT LIKE '%,archive,%'", cap);
     else if (f && al_eq(f->kind, "other"))
-        al_cat(w, " AND call NOT LIKE 'X1%' AND serve NOT LIKE '%,archive,%'", cap);
+        al_cat(w, " AND net = '' AND call NOT LIKE 'X1%' AND call NOT LIKE 'X2%'"
+                  " AND serve NOT LIKE '%,archive,%'", cap);
+    else if (f && al_starts(f->kind, "net:")) { al_cat(w, " AND net = ?", cap); p_str(f->kind + 4); }
+    else if (!(f && f->q[0]))
+        for (int i = 0; i < g_nnet; i++)
+            if (!g_net[i].reach) { al_cat(w, " AND net != ?", cap); p_str(g_net[i].id); }
     for (int i = 0; f && i < f->ntags; i++) {
         const char *t = f->tags[i];
         if (al_eq(t, "placed")) al_cat(w, " AND pos != ''", cap);
@@ -1283,7 +1389,7 @@ static void where_of(const wst_filter_t *f, char *w, unsigned cap)
 
 int wst_list(const wst_filter_t *f, int offset, int limit, char *out, unsigned cap)
 {
-    char sql[900] = "SELECT call, nick, pos, half, last, serve, src, key, reach, hts FROM places", w[600];
+    char sql[900] = "SELECT call, nick, pos, half, last, serve, src, key, reach, hts, net FROM places", w[600];
     where_of(f, w, sizeof w);
     p_int((unsigned long long)(limit > 0 ? limit : 50));
     p_int((unsigned long long)(offset > 0 ? offset : 0));
@@ -1305,8 +1411,9 @@ int wst_count(const wst_filter_t *f)
 
 int wst_total(void)
 {
-    p_begin(); p_str(g_me); p_int(list_floor()); p_end();
-    return one_int("SELECT COUNT(*) AS n FROM places WHERE call != ? AND last >= ?", 1);
+    /* Everybody a message can get to: All, with no search or tag. */
+    wst_filter_t all = {0};
+    return wst_count(&all);
 }
 
 int wst_kept(void)
@@ -1320,7 +1427,7 @@ int wst_row(const char *call, char *out, unsigned cap)
     char c[16];
     wst_base_call(c, sizeof c, call);
     p_begin(); p_str(c); p_end();
-    int n = query_("SELECT call, nick, pos, half, last, serve, src, key, reach, hts FROM places"
+    int n = query_("SELECT call, nick, pos, half, last, serve, src, key, reach, hts, net FROM places"
                    " WHERE call = ?", 1, g_one, sizeof g_one);
     if (n <= 0 || !al_json_next(rows_of(g_one), out, cap)) { out[0] = 0; return 0; }
     return (int)al_len(out);
@@ -1367,22 +1474,41 @@ static void chips_of_group(const char *sql, const char *col, const char *prefix,
     }
 }
 
+static void kind_pill(const wst_filter_t *f, const char *kind, const char *label, int always,
+                      int *n, char *out, unsigned cap)
+{
+    wst_filter_t g = {0};
+    if (f) { g = *f; g.area[0] = 0; }
+    al_cpy(g.kind, kind, sizeof g.kind);
+    int on = f ? al_eq(f->kind, kind) : !kind[0];
+    int count = wst_count(&g);
+    /* A kind nobody is of is not offered, unless it is the one chosen. */
+    if (!count && !always && !on) return;
+    if ((*n)++) al_cat(out, ",", cap);
+    al_cat(out, "{\"id\":\"", cap);
+    al_cat(out, kind[0] ? kind : "all", cap);
+    al_cat(out, "\",\"label\":\"", cap);
+    al_jesc(out, label, cap);
+    al_cat(out, "\",\"count\":", cap);
+    al_cat_u(out, (unsigned long long)count, cap);
+    al_cat(out, on ? ",\"on\":true}" : ",\"on\":false}", cap);
+}
+
 int wst_kinds(const wst_filter_t *f, char *out, unsigned cap)
 {
-    static const char *const K[4][2] = {{"", "All"}, {"archive", "Archives"}, {"people", "People"}, {"other", "Other"}};
+    int n = 0;
     al_cpy(out, "[", cap);
-    for (int i = 0; i < 4; i++) {
-        wst_filter_t g = {0};
-        if (f) { g = *f; g.area[0] = 0; }
-        al_cpy(g.kind, K[i][0], sizeof g.kind);
-        if (i) al_cat(out, ",", cap);
-        al_cat(out, "{\"id\":\"", cap);
-        al_cat(out, K[i][0][0] ? K[i][0] : "all", cap);
-        al_cat(out, "\",\"label\":\"", cap);
-        al_cat(out, K[i][1], cap);
-        al_cat(out, "\",\"count\":", cap);
-        al_cat_u(out, (unsigned long long)wst_count(&g), cap);
-        al_cat(out, (f ? al_eq(f->kind, K[i][0]) : !i) ? ",\"on\":true}" : ",\"on\":false}", cap);
+    kind_pill(f, "", "All", 1, &n, out, cap);
+    kind_pill(f, "people", "People", 1, &n, out, cap);
+    kind_pill(f, "archive", "Archives", 1, &n, out, cap);
+    kind_pill(f, "other", "Stations", 1, &n, out, cap);
+    kind_pill(f, "bots", "Bots", 0, &n, out, cap);
+    /* Whoever the gateways brought in, a pill for each network the core
+     * names, in its order (most first) and under its name. */
+    for (int i = 0; i < g_nnet; i++) {
+        char k[24] = "net:";
+        al_cat(k, g_net[i].id, sizeof k);
+        kind_pill(f, k, g_net[i].name, 0, &n, out, cap);
     }
     al_cat(out, "]", cap);
     return (int)al_len(out);

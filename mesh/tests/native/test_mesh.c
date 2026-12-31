@@ -223,7 +223,7 @@ int main(void) {
     cap_clear();
     inbox_set("{\"command\":\"ready\"}");
     module_handle_event();
-    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"4 stations in the last 24 h\""),
+    check(cap_contains("\"field\":\"stations\",\"sections\":[{\"title\":\"4 in reach in the last 24 h\""),
           "the list says how many stations are known");
     check(cap_contains("\"title\":\"X3PTZM\",\"subtitle\":\"Station \xc2\xb7 LAN, Bluetooth \xc2\xb7 420 m\""),
           "a station heard here says what it is, how it is heard and how far");
@@ -477,8 +477,8 @@ int main(void) {
               "no Open anywhere");
         check(cap_contains("\"type\":\"ui.map.filter\",\"items\":[{\"id\":\"all\",\"label\":\"All\"") &&
               cap_contains("{\"id\":\"archive\",\"label\":\"Archives\",\"count\":1,\"on\":false}") &&
-              cap_contains("{\"id\":\"people\",\"label\":\"People\"") && cap_contains("{\"id\":\"other\",\"label\":\"Other\""),
-              "the filter over the map: All, Archives, People, Other, with counts");
+              cap_contains("{\"id\":\"people\",\"label\":\"People\"") && cap_contains("{\"id\":\"other\",\"label\":\"Stations\""),
+              "the filter over the map: All, People, Archives, Stations, with counts");
         check(!cap_contains("\"id\":\"serve:archive\",\"label\"") &&
               cap_contains("\"id\":\"reach:local\",\"label\":\"Nearby\",\"count\":2") &&
               cap_contains("\"id\":\"source:solar\",\"label\":\"Solar\",\"count\":1"),
@@ -487,7 +487,7 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"archive\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"1 of 8 stations in the last 24 h\"") && cap_contains("\"title\":\"X3ARCH\"") &&
+        check(cap_contains("\"title\":\"1 of 8 in reach in the last 24 h\"") && cap_contains("\"title\":\"X3ARCH\"") &&
               !cap_contains("\"title\":\"X3SQR1\"") && cap_contains("{\"id\":\"archive\",\"label\":\"Archives\",\"count\":1,\"on\":true}"),
               "Archives: only the archivers in the list, the filter on");
         cap_clear();
@@ -496,7 +496,7 @@ int main(void) {
         cap_clear();
         inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
         module_handle_event();
-        check(cap_contains("\"title\":\"8 stations in the last 24 h\""), "All: every station heard of today");
+        check(cap_contains("\"title\":\"8 in reach in the last 24 h\""), "All: every station heard of today");
         check(cap_contains("\"title\":\"CT1LIC\""), "a licensed station the core counts is listed too");
         {
             /* Somebody online a minute ago with nothing in the archive goes
@@ -510,16 +510,70 @@ int main(void) {
             cap_clear();
             inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"\"}}");
             module_handle_event();
-            check(cap_contains("\"title\":\"7 stations in the last 24 h\""),
+            check(cap_contains("\"title\":\"7 in reach in the last 24 h\""),
                   "who the core stops naming stops counting here too");
             g_active_quiet = 0;
             wst_active_sync();
+        }
+        {
+            /* Whoever the gateways brought in is listed with the network
+             * they are on, a pill for each network; All is everybody a
+             * message can get to, so a Telegram account is under its own
+             * pill only, and an e-mail address is nobody a map lists. */
+            extern int g_bridged;
+            int wst_active_sync(void);
+            g_bridged = 1;
+            wst_active_sync();
+            cap_clear();
+            inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"\"}}");
+            module_handle_event();
+            check(cap_contains("\"title\":\"12 in reach in the last 24 h\""),
+                  "in reach: XPRS, the bot, and those on Meshtastic and APRS; not Telegram");
+            check(cap_contains("\"title\":\"MT0C39F654\",\"subtitle\":\"Meshtastic\"") &&
+                  cap_contains("\"title\":\"CT9APR\",\"subtitle\":\"APRS\""),
+                  "a row of another network says which");
+            check(!cap_contains("\"title\":\"TG123456789\"") && !cap_contains("EXAMPLE.ORG"),
+                  "All lists nobody reached through an account");
+            check(cap_contains("{\"id\":\"net:meshtastic\",\"label\":\"Meshtastic\",\"count\":2,\"on\":false}") &&
+                  cap_contains("{\"id\":\"net:aprs\",\"label\":\"APRS\",\"count\":1,\"on\":false}") &&
+                  cap_contains("{\"id\":\"net:telegram\",\"label\":\"Telegram\",\"count\":1,\"on\":false}") &&
+                  cap_contains("{\"id\":\"bots\",\"label\":\"Bots\",\"count\":1,\"on\":false}") &&
+                  !cap_contains("\"id\":\"net:email\"") && !cap_contains("\"id\":\"net:xprs\""),
+                  "a pill for each network somebody is on, and for the bots");
+            cap_clear();
+            inbox_set("{\"command\":\"map_filter\",\"id\":\"net:meshtastic\"}");
+            module_handle_event();
+            check(cap_contains("\"title\":\"2 of 12 in reach in the last 24 h\"") &&
+                  cap_contains("\"title\":\"MT0C39F655\"") && !cap_contains("\"title\":\"X3ARCH\"") &&
+                  cap_contains("\"id\":\"MT0C39F654\",\"call\":\"MT0C39F654\"") &&
+                  cap_contains("\"action\":\"st_msg\",\"actionLabel\":\"Message\""),
+                  "Meshtastic: its nodes alone, each with Message");
+            cap_clear();
+            inbox_set("{\"command\":\"map_filter\",\"id\":\"net:telegram\"}");
+            module_handle_event();
+            check(cap_contains("\"title\":\"TG123456789\",\"subtitle\":\"Telegram\"") &&
+                  !cap_contains("\"actionLabel\":\"Message\""),
+                  "Telegram: listed under its own pill, with nothing to press");
+            cap_clear();
+            inbox_set("{\"command\":\"map_filter\",\"id\":\"people\"}");
+            module_handle_event();
+            check(!cap_contains("\"title\":\"MT0C39F654\"") && !cap_contains("\"title\":\"X2BOTT\""),
+                  "People are the people of XPRS");
+            g_bridged = 0;
+            wst_active_sync();
+            cap_clear();
+            inbox_set("{\"command\":\"map_filter\",\"id\":\"all\"}");
+            module_handle_event();
+            check(cap_contains("\"title\":\"8 in reach in the last 24 h\""),
+                  "and who the core stops naming is gone again");
         }
 
         cap_clear();
         inbox_set("{\"command\":\"stations_search\",\"fields\":{\"stations_query\":\"sqr\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"2 of 8 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
+        /* A search reaches every station kept: the eight of today, and the
+         * five the gateways brought in a moment ago. */
+        check(cap_contains("\"title\":\"2 of 13 stations\"") && cap_contains("\"title\":\"X3SQR1\"") &&
               cap_contains("\"title\":\"X3SQR2\"") && !cap_contains("\"title\":\"X3ARCH\""),
               "a search finds by part of a callsign, any case");
         cap_clear();
@@ -552,13 +606,13 @@ int main(void) {
         /* X3ZZZZ, found by name above, is a name, not somebody heard: the
          * counts stay the core's 7. A search used to make whoever the
          * archivers' directory named "recent", and the count only grew. */
-        check(cap_contains("\"title\":\"2 of 8 stations in the last 24 h\"") && cap_contains("\"id\":\"area\"") &&
+        check(cap_contains("\"title\":\"2 of 8 in reach in the last 24 h\"") && cap_contains("\"id\":\"area\"") &&
               cap_contains("\"type\":\"ui.drawer\",\"state\":\"half\""),
               "a crowd too big to fan out: the drawer opens on the stations at that point");
         cap_clear();
         inbox_set("{\"command\":\"st_tags_tap\",\"fields\":{\"st_tags_id\":\"area\"}}");
         module_handle_event();
-        check(cap_contains("\"title\":\"8 stations in the last 24 h\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
+        check(cap_contains("\"title\":\"8 in reach in the last 24 h\"") && !cap_contains("\"id\":\"area\""), "its chip lets go of the square");
 
         cap_clear();
         inbox_set("{\"command\":\"marker_action\",\"id\":\"pl:X3ARCH\",\"action\":\"message\"}");
