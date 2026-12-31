@@ -37,11 +37,16 @@ static void all_put(const char *k, const char *v) {
   snprintf(g_all[i].v, sizeof g_all[i].v, "%s", v);
 }
 
-static char g_text[200000];
+static char *g_text;
 static void open_story(const char *path, const char *who) {
   FILE *f = fopen(path, "r");
   if (!f) { perror(path); exit(2); }
-  g_text[fread(g_text, 1, sizeof g_text - 1, f)] = 0;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  rewind(f);
+  free(g_text);
+  g_text = malloc((size_t)size + 1);
+  g_text[fread(g_text, 1, (size_t)size, f)] = 0;
   fclose(f);
   int bad = story_load(g_text);
   if (bad) { printf("%s line %d: %s\n", path, bad, story_error()); exit(1); }
@@ -205,6 +210,35 @@ int main(void) {
   ok(!said("X1AA00"), "nobody without a number found");
   ok(!said("X1AA13: 13"), "yesterday is not today");
   ok(said(". X1ZZZZ: 0 found today, best day 1"), "the one who reads sees their own place");
+
+  /* A script of a million lines: 142,857 scenes in a chain, each with seven lines.
+   * It loads, is walked from the first scene to one far away, and a small script
+   * loads after it. One line more is refused. */
+  {
+    enum { SCENES = 142857 };
+    char *big = malloc((size_t)SCENES * 120 + 64), *p = big;
+    for (int i = 0; i < SCENES; i++)
+      p += sprintf(p, "# Scene: s%d\n> You are in room %d.\n## Do:\n- Steps += 1\n## Choice:\n- [On](#scene-s%d)\n\n",
+                   i, i, (i + 1) % SCENES);
+    int lines = 0;
+    for (char *q = big; *q; q++) lines += *q == '\n';
+    ok(lines == 999999, "the long script has a million lines with its last one");
+    ok(story_load(big) == 0, "a script of a million lines loads");
+    story_io(out, rnd, "X1LONG");
+    story_begin();
+    story_look();
+    for (int i = 0; i < 5000; i++) pick(1);
+    ok(said("You are in room 5000."), "and is played far into it");
+    ok(story_value("Steps") == 5001, "with every scene on the way");
+    char kept[400];
+    ok(story_save(kept, sizeof kept) > 0 && strstr(kept, "scene=s5000"), "the place is kept");
+    strcpy(p, "\n\n");
+    ok(story_load(big) != 0, "one line more than a million is refused");
+    free(big);
+    ok(story_load("# Scene: a\n> small\n## Choice:\n- [go](#scene-a)\n") == 0, "a small script loads after the long one");
+    story_begin(); g_last[0] = 0; story_look();
+    ok(said("small"), "and is played");
+  }
 
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail != 0;

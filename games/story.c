@@ -6,14 +6,18 @@
  * enters it, so the engine is small and a script error is one line.
  */
 #include "story.h"
+#include <stdlib.h>
 
-#define SRC_MAX 220000
-#define LINES_MAX 8000
-#define BLOCKS_MAX 700
-#define VARS_MAX 160
+/* A script may be as long as a million lines. Nothing of that size is set
+ * aside before one is read: story_load takes what the script in hand needs. */
+#define SRC_MAX 64000000
+#define LINES_MAX 1000000
+#define VARS_MAX 1000
 #define TMP_MAX 24
 #define BV_MAX 40
-#define CARD_MAX 20
+#define CARD_MAX 40
+#define BOONS 48           /* what makes a character stronger for some days */
+#define MET 8             /* players faced today */
 #define ROSTER_MAX 60
 #define CH_MAX 48
 #define SLOTS 8
@@ -33,11 +37,15 @@
 typedef struct { char kind; const char *id; int a, b; } block;
 typedef struct { char name[24]; long long v; } var;
 
-static char g_src[SRC_MAX];
-static char *g_ln[LINES_MAX];
+static char *g_src;
+static char **g_ln;
 static int g_nl;
-static block g_bl[BLOCKS_MAX];
+static block *g_bl;
 static int g_nb;
+/* The parts by kind and name, so that a long script finds one at once:
+ * places of g_bl, 0 for an empty one, twice as many as there are parts. */
+static int *g_ix;
+static unsigned g_nix;
 static const char *g_title = "", *g_about = "", *g_start = "", *g_home = "";
 static char g_err[120];
 
@@ -129,8 +137,10 @@ void story_viewer(story_view v) { g_view = v; }
 void story_shared_place(int shared) { g_place = shared; }
 static void show(const char *kind, const char *text) { if (g_view) g_view(kind, text); }
 
+static int stars_plain(const char *line);
 static void say(const char *line) {
   if (g_view) { show("line", line); return; }
+  if (stars_plain(line)) return;
   if (g_out) g_out(line);
 }
 static int g_cols, g_rows;
@@ -157,7 +167,41 @@ static void hue(int color) {
 }
 /* One more byte of a character is not one more character. */
 static int more_of(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
-static void say_hued(const char *line) { if (g_ink) g_ink(line, g_hue); else say(line); }
+/* The stars behind a name, `*12`: white up to nine, another colour for every
+ * ten more. [have]: g_hue holds the ink of the line already. 1 when there are any. */
+static int star_color(long long n) {
+  static const int c[] = {15, 12, 10, 11, 208, 9, 13, 14};
+  return c[n / 10 > 7 ? 7 : n / 10];
+}
+static int stars_paint(const char *line, int have) {
+  int any = 0, ci = 0;
+  for (const char *p = line; *p; p++) {
+    if (more_of(*p)) continue;
+    if (*p == '*' && is_digit(p[1]) && (p == line || p[-1] == ' ')) {
+      const char *e = p + 1;
+      long long n = 0;
+      while (is_digit(*e) && e - p < 6) n = n * 10 + (*e++ - '0');
+      if (!is_alpha(*e) && !is_digit(*e) && n > 0) {
+        if (!any && !have) { g_hl = 0; for (const char *q = line; *q; q++) if (!more_of(*q)) hue(0); }
+        any = 1;
+        for (int k = 0; k < (int)(e - p); k++) {
+          unsigned at = 2u * (unsigned)(ci + k);
+          static const char hex[] = "0123456789abcdef";
+          int c = star_color(n);
+          if (at + 1 < g_hl) { g_hue[at] = hex[c >> 4 & 15]; g_hue[at + 1] = hex[c & 15]; }
+        }
+      }
+    }
+    ci++;
+  }
+  return any;
+}
+static int stars_plain(const char *line) {
+  if (!g_ink || !stars_paint(line, 0)) return 0;
+  g_ink(line, g_hue);
+  return 1;
+}
+static void say_hued(const char *line) { if (g_ink) { stars_paint(line, 1); g_ink(line, g_hue); } else say(line); }
 /* A line whose words go on under its own words: [in] is where they begin.
  * With [hued] its ink is in g_hue. */
 static void say_folded(char *t, int in, int hued) {
@@ -293,6 +337,7 @@ static int bag_count(void) { int n = 0; for (int i = 0; i < BAG; i++) if (g_bag[
 static const char *ep;
 static int e_depth;
 static long long e_or(void);
+static long long boon_count(const char *name, int days);
 
 static long long e_prim(void) {
   ep = skip(ep);
@@ -318,6 +363,14 @@ static long long e_prim(void) {
       ep = skip(ep);
       if (*ep == ')') ep++;
       v = owned(k);
+    } else if (*after == '(' && ((len == 5 && s_pre(n, "boons")) || (len == 8 && s_pre(n, "boondays")))) {
+      char k[24];                  /* `boons(Attack)`: how many work now; `boondays(Attack)`: until the next one ends */
+      unsigned i = 0;
+      for (ep = skip(after + 1); is_id(*ep); ep++) if (i + 1 < sizeof k) k[i++] = *ep;
+      k[i] = 0;
+      ep = skip(ep);
+      if (*ep == ')') ep++;
+      v = boon_count(k, len == 8);
     } else if (*after == '(') {
       long long a[2] = {0, 0}; int k = 0;
       ep = after + 1;
@@ -426,10 +479,25 @@ static long long calc(const char *s) { ep = s; e_depth = 0; return e_or(); }
 
 /* ---- blocks ---- */
 
+static unsigned b_hash(char kind, const char *id) {
+  unsigned h = 2166136261u ^ (unsigned char)kind;
+  while (*id) h = (h ^ (unsigned char)*id++) * 16777619u;
+  return h;
+}
 static int b_find(char kind, const char *id) {
-  for (int i = 0; i < g_nb; i++)
+  if (!g_nix) return -1;
+  for (unsigned at = b_hash(kind, id) % g_nix; g_ix[at]; at = (at + 1) % g_nix) {
+    int i = g_ix[at] - 1;
     if (g_bl[i].kind == kind && s_eq(g_bl[i].id, id)) return i;
+  }
   return -1;
+}
+/* Only the first part of a name is found by it, as before. */
+static void b_index(int i) {
+  if (b_find(g_bl[i].kind, g_bl[i].id) >= 0) return;
+  unsigned at = b_hash(g_bl[i].kind, g_bl[i].id) % g_nix;
+  while (g_ix[at]) at = (at + 1) % g_nix;
+  g_ix[at] = i + 1;
 }
 
 /* `- Key: value` of a block: the value, or null. */
@@ -549,9 +617,23 @@ static char target(const char *t, char *id) {
 
 static story_known g_known;
 void story_namer(story_known known) { g_known = known; }
+/* `- Star: Stars` in `# Players`: the value that counts the stars of a player.
+ * They stand behind the name wherever it is shown, as `*12`. */
+static int g_my = -1;             /* the `# Players` block */
+static const char *g_star, *g_harder;
+static long long stars_of(const char *name);
 static const char *named(const char *name) {
+  static char buf[4][80];
+  static int at;
   const char *n = g_known && name[0] ? g_known(name) : 0;
-  return n && n[0] ? n : name;
+  if (!n || !n[0]) n = name;
+  long long st = stars_of(name);
+  if (st <= 0) return n;
+  char *b = buf[at = (at + 1) & 3];
+  s_cpy(b, n, 64);
+  s_cat(b, " *", sizeof buf[0]);
+  s_num(b, st, sizeof buf[0]);
+  return b;
 }
 
 /* Who the fight is against: another player by name, else the opponent. */
@@ -562,7 +644,48 @@ static const char *foe_name(void) { return g_pvp[0] ? named(g_pvp) : b_name(g_fi
  * its numbers are added as those of an item are, from the character's
  * `Level` on, and only once where there are two of the same. */
 
-static int gives_num(const char *k) { return !s_eq(k, "Price") && !s_eq(k, "Level"); }
+static int gives_num(const char *k) { return !s_eq(k, "Price") && !s_eq(k, "Level") && !s_eq(k, "Bound"); }
+/* `- Bound: 1`: it belongs to who has it, and cannot be sold, sent or robbed. */
+static int is_bound(int ti) { return ti >= 0 && prop_num(ti, "Bound") > 0; }
+
+/* ---- boons ----
+ * `boon Attack 7 Attack * 3 / 100` adds that number to the value now and takes it
+ * away again after seven days, by itself. Each has its own end. */
+typedef struct { char name[24]; long long amt, end; int on; } boon;
+static boon g_boon[BOONS];
+static int g_nboon;
+static void boon_work(int i, int on) {
+  if (g_boon[i].on == on) return;
+  g_boon[i].on = on;
+  long long a = on ? g_boon[i].amt : -g_boon[i].amt;
+  v_set(g_boon[i].name, v_get(g_boon[i].name) + a);
+  if (s_eq(g_boon[i].name, "MaxHealth")) {
+    if (on) v_set("Health", v_get("Health") + a);
+    else if (v_get("Health") > v_get("MaxHealth")) v_set("Health", v_get("MaxHealth"));
+  }
+}
+static long long boon_count(const char *name, int days) {
+  long long n = 0, first = 0;
+  for (int i = 0; i < g_nboon; i++) {
+    if (!s_eq(g_boon[i].name, name)) continue;
+    n++;
+    if (!first || g_boon[i].end < first) first = g_boon[i].end;
+  }
+  return days ? (first ? first - v_get("Day") : 0) : n;
+}
+static void boon_add(const char *name, long long days, long long amt) {
+  if (g_nboon >= BOONS || !amt || days < 1 || !name[0]) return;
+  s_cpy(g_boon[g_nboon].name, name, sizeof g_boon[0].name);
+  g_boon[g_nboon].amt = amt;
+  g_boon[g_nboon].end = v_get("Day") + days;
+  g_boon[g_nboon].on = 0;
+  boon_work(g_nboon++, 1);
+}
+static void boon_out(int i) {
+  boon_work(i, 0);
+  for (int k = i; k + 1 < g_nboon; k++) g_boon[k] = g_boon[k + 1];
+  g_nboon--;
+}
 static void works(int slot, int on) {
   int at = 0; char key[24]; long long v;
   if (g_bag[slot] < 0 || g_works[slot] == on) return;
@@ -585,6 +708,7 @@ static void bag_fit(void) {
       for (int k = 0; k < i; k++) if (g_bag[k] == g_bag[i]) on = 0;
       if (on == pass) works(i, on);          /* first what stops, then what begins */
     }
+  for (int i = 0; i < g_nboon; i++) boon_work(i, 1);
 }
 static void thing_is(int ti, int slot) { g_it = ti; g_itat = slot; if (slot >= OFFER && slot < OFFER + OFFERS) g_off = g_offs[slot - OFFER]; }
 static int bag_add(int ti) {
@@ -628,8 +752,8 @@ static void fmt(char *d, unsigned cap, const char *s) {
   while (*s && l + 1 < cap) {
     const char *e = s + 1;
     if (*s == '{') while (*e && *e != '}' && *e != '{') e++;
-    if (*s != '{' || *e != '}' || e - s > 240) { d[l++] = *s++; d[l] = 0; continue; }
-    char in[244];
+    if (*s != '{' || *e != '}' || e - s > 480) { d[l++] = *s++; d[l] = 0; continue; }
+    char in[484];
     unsigned n = (unsigned)(e - s - 1);
     for (unsigned i = 0; i < n; i++) in[i] = s[1 + i];
     in[n] = 0;
@@ -784,6 +908,7 @@ static void view_top(void) {
  * bag stays: what is in it works again as soon as the level is right. */
 static void drop_all(void) {
   for (int k = 0; k < BAG; k++) works(k, 0);
+  for (int k = 0; k < g_nboon; k++) boon_work(k, 0);
   for (int k = 0; k < SLOTS; k++) {
     if (g_slot[k] < 0) continue;
     int at = 0; char key[24]; long long v;
@@ -803,6 +928,24 @@ static char g_big[4200];
 
 static void key2(char *k, unsigned cap, const char *a, const char *b) { s_cpy(k, a, cap); s_cat(k, b, cap); }
 
+static int card_read(const char *name, card *c);
+static long long card_get(const card *c, const char *name);
+static long long stars_of(const char *name) {
+  static struct { char name[24]; long long v, at; } seen[16];
+  static int next;
+  static card c;
+  if (!g_star || !name[0]) return 0;
+  if (s_eq(name, g_name)) return v_get(g_star);
+  if (s_eq(name, g_tc.name)) return card_get(&g_tc, g_star);
+  for (int i = 0; i < 16; i++) if (seen[i].at == g_now && g_now && s_eq(seen[i].name, name)) return seen[i].v;
+  long long v = card_read(name, &c) ? card_get(&c, g_star) : 0;
+  s_cpy(seen[next].name, name, sizeof seen[0].name);
+  seen[next].v = v;
+  seen[next].at = g_now;
+  next = (next + 1) & 15;
+  return v;
+}
+
 /* What lies in the bags of all, for the one who robs them: `b.NAME` is a list
  * of things by id. */
 static void bag_publish(void) {
@@ -811,7 +954,7 @@ static void bag_publish(void) {
   t[0] = 0;
   /* `Safe`: nobody finds this bag. */
   for (int i = 0; i < BAG && v_get("Safe") <= 0; i++) {
-    if (g_bag[i] < 0) continue;
+    if (g_bag[i] < 0 || is_bound(g_bag[i])) continue;
     if (t[0]) s_cat(t, ",", sizeof t);
     s_cat(t, g_bl[g_bag[i]].id, sizeof t);
   }
@@ -879,7 +1022,7 @@ static void card_write(const card *c) {
   if (!g_put) return;
   t[0] = 0;
   for (int i = 0; i < c->n; i++) {
-    if (s_eq(c->v[i].name, "Away")) continue;
+    if (s_eq(c->v[i].name, "Away") || s_eq(c->v[i].name, "Met")) continue;
     if (t[0]) s_cat(t, ";", sizeof t);
     s_cat(t, c->v[i].name, sizeof t);
     s_cat(t, "=", sizeof t);
@@ -899,8 +1042,21 @@ static void card_set(card *c, const char *name, long long v) {
   c->v[c->n++].v = v;
 }
 /* The one a line is about: `T.x` reads this card, `Away` is minutes since seen. */
+static char g_met[MET][24];     /* who was faced today (`meet`): `T.Met` is 1 for them */
+static long long g_metday;
+static int met(const char *name) {
+  if (g_metday != v_get("Day")) return 0;
+  for (int i = 0; i < MET; i++) if (g_met[i][0] && s_eq(g_met[i], name)) return 1;
+  return 0;
+}
+static void meet(const char *name) {
+  if (g_metday != v_get("Day")) { g_metday = v_get("Day"); for (int i = 0; i < MET; i++) g_met[i][0] = 0; }
+  if (!name[0] || met(name)) return;
+  for (int i = 0; i < MET; i++) if (!g_met[i][0]) { s_cpy(g_met[i], name, sizeof g_met[i]); return; }
+}
 static void target_set(const card *c) {
   g_tc = *c;
+  card_set(&g_tc, "Met", met(c->name));
   card_set(&g_tc, "Away", g_now > 0 ? (g_now - card_get(c, "seen")) / 60 : 0);
   g_tdirty = 0;
 }
@@ -1123,8 +1279,9 @@ static void sales_check(void) {
   if (!g_get || !g_put || !g_drop) return;
   if (g_yard && g_name[0] && !shared_read("y.", g_name, t, sizeof t)) {
     /* It was opened for a sale: the rest comes back, still locked. */
-    int left = 0;
-    for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
+    int left = 0, own[CHEST];
+    for (int k = 0; k < CHEST; k++) { own[k] = is_bound(g_chest[k]) ? g_chest[k] : -1; g_chest[k] = -1; }
+    for (int k = 0; k < CHEST; k++) if (own[k] >= 0) g_chest[left++] = own[k];
     for (int k = 0; k < CHEST; k++) {
       char no[36];
       offer o;
@@ -1165,16 +1322,13 @@ static void yard_publish(void) {
   if (!v_get("Chest") || !chest_count()) { if (g_yard) { shared_drop("y.", g_name); g_yard = 0; } return; }
   t[0] = 0;
   s_num(t, v_get("Day") - v_get("Owe") + v_get("Ahead") + (v_get("Bank") + v_get("Gold")) / (rent > 0 ? rent : 1), sizeof t);
-  for (int i = 0; i < CHEST; i++) if (g_chest[i] >= 0) { s_cat(t, " ", sizeof t); s_cat(t, g_bl[g_chest[i]].id, sizeof t); }
+  for (int i = 0; i < CHEST; i++) if (g_chest[i] >= 0 && !is_bound(g_chest[i])) { s_cat(t, " ", sizeof t); s_cat(t, g_bl[g_chest[i]].id, sizeof t); }
   shared_read("y.", g_name, was, sizeof was);
   if (!s_eq(t, was)) shared_write("y.", g_name, t);
   g_yard = 1;
 }
 
-static int my_block(void) {
-  for (int i = 0; i < g_nb; i++) if (g_bl[i].kind == 'L') return i;
-  return -1;
-}
+static int my_block(void) { return g_my; }
 static void unread_clear(void);
 static void answer_note(const char *to);
 /* The character's own card: the values the `# Players` block names. */
@@ -1472,6 +1626,45 @@ static void ring_show(const char *key, const char *lead, const char *none) {
     p = was ? e + 1 : e;
   }
 }
+/* `note text`: a line in the book of the character, with its day; `## Book:` shows
+ * the last twenty. A note left for another player (`tell note 20500|text`) names
+ * the day it is about before a `|`. */
+static void book_add(const char *text) {
+  char k[40], t[LINE_MAX];
+  const char *p = text;
+  long long day = 0;
+  if (!g_name[0]) return;
+  while (is_digit(*p)) day = day * 10 + (*p++ - '0');
+  if (*p == '|' && p > text) text = p + 1; else day = day_now();
+  t[0] = 0;
+  s_num(t, day, sizeof t); s_cat(t, "|", sizeof t); s_cat(t, skip(text), sizeof t);
+  key2(k, sizeof k, "l.", g_name);
+  ring_add(k, t, 20);
+}
+static void book_show(void) {
+  char k[40], t[LINE_MAX];
+  key2(k, sizeof k, "l.", g_name);
+  int n = g_get && g_name[0] ? g_get(k, g_big, sizeof g_big - 1) : 0;
+  if (n <= 0) { say(story_tr("story.nobook", "  Nothing is written here yet.")); return; }
+  g_big[n] = 0;
+  for (char *p = g_big; *p;) {
+    char *e = p;
+    long long day = 0;
+    while (*e && *e != '\n') e++;
+    char was = *e;
+    *e = 0;
+    while (is_digit(*p)) day = day * 10 + (*p++ - '0');
+    if (*p == '|') p++;
+    long long ago = day_now() - day;
+    s_cpy(t, "  ", sizeof t);
+    if (ago <= 0) s_cat(t, story_tr("story.today", "Today"), sizeof t);
+    else if (ago == 1) s_cat(t, story_tr("story.yesterday", "Yesterday"), sizeof t);
+    else { s_num(t, ago, sizeof t); s_cat(t, " ", sizeof t); s_cat(t, story_tr("story.daysago", "days ago"), sizeof t); }
+    s_cat(t, ": ", sizeof t); s_cat(t, p, sizeof t);
+    if (g_view) show("row", t + 2); else say_row(t, 0);
+    p = was ? e + 1 : e;
+  }
+}
 /* The players, the best first, each as the `- List:` line of `# Players` says. */
 static void players_show(void) {
   int bi = my_block();
@@ -1521,6 +1714,7 @@ static void inbox_run(void) {
   if (n <= 0) { hall_check(); return; }
   mail[n] = 0;
   g_put(k, "");
+  if (g_view) show("line", story_tr("story.foryou", "News for you:")); else say_in(story_tr("story.foryou", "News for you:"), YELLOW);
   for (char *p = mail; *p;) {
     char *e = p;
     while (*e && *e != '\n') e++;
@@ -1534,6 +1728,7 @@ static void inbox_run(void) {
 }
 
 enum { X_OK, X_STOP, X_GO, X_END };
+static void renew(const char *keep);
 static char g_go[ID_MAX];
 static int g_endk;
 
@@ -1642,7 +1837,7 @@ static int thing_word(const char **s) {
     /* Out of the chest: for sale at `Want` gold, or gone (`scrap`). */
     int at = g_itat - IN_CHEST, no = -1;
     for (int i = SALES - 1; i >= 0; i--) if (!g_sale[i][0]) no = i;
-    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && (which == 14 || (no >= 0 && g_drop && v_get("Want") > 0)) ? g_it : -1;
+    ti = at >= 0 && at < CHEST && g_chest[at] == g_it && (which == 14 || (no >= 0 && g_drop && v_get("Want") > 0 && !is_bound(g_it))) ? g_it : -1;
     if (ti >= 0) {
       chest_out(at);
       if (which == 11) {
@@ -1719,12 +1914,52 @@ static int thing_word(const char **s) {
   } else if (which == 6) {
     thing_got(g_left, -1);               /* what waits is what the lines are about */
   } else {
-    int c = bag_count(), at = c ? (g_rnd ? (int)g_rnd((unsigned)c) : 0) : -1;
+    int free[BAG], c = 0;
+    for (int i = 0; i < BAG; i++) if (g_bag[i] >= 0 && !is_bound(g_bag[i])) free[c++] = i;
+    int at = c ? free[g_rnd ? (int)g_rnd((unsigned)c) : 0] : -1;
     ti = at >= 0 ? g_bag[at] : -1;
     if (at >= 0) bag_drop(at);
     thing_got(ti, -1);
   }
   return 1;
+}
+
+/* `renew A, B`: everything the character has and is goes: values, what is worn,
+ * the bag, the chest, a relic (back to the mountain), boons. Only the values
+ * named and the day stay, and what `# Player` gives a new character. */
+static void renew(const char *keep) {
+  static var kept[48];
+  int n = 0;
+  s_cpy(kept[n].name, "Day", sizeof kept[0].name);
+  kept[n++].v = v_get("Day");
+  while (*keep && n < 48) {
+    unsigned k = 0;
+    keep = skip(keep);
+    while (is_id(*keep) && k + 1 < sizeof kept[0].name) kept[n].name[k++] = *keep++;
+    kept[n].name[k] = 0;
+    if (k) { kept[n].v = v_get(kept[n].name); n++; }
+    while (*keep && *keep != ',') keep++;
+    if (*keep) keep++;
+  }
+  if (g_relic >= 0 && g_put) {
+    char k[60];
+    key2(k, sizeof k, "w.", g_bl[g_relic].id);
+    g_put(k, "");
+  }
+  g_relic = -1;
+  g_nboon = 0;
+  g_nvar = 0;
+  for (int k = 0; k < SLOTS; k++) g_slot[k] = -1;
+  for (int k = 0; k < BAG; k++) { g_bag[k] = -1; g_works[k] = 0; }
+  for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
+  g_left = -1;
+  thing_is(-1, -1);
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'P') continue;
+    int at = 0; char key[24]; long long v;
+    while (each_num(i, &at, key, sizeof key, &v)) v_set(key, v);
+  }
+  for (int i = 0; i < n; i++) v_set(kept[i].name, kept[i].v);
 }
 
 /* `Gold += 5; if Gold > 100: Gold = 100`: sets numbers, says a line, goes to a
@@ -1773,10 +2008,44 @@ static int exec(const char *s) {
       if (g_wait && !g_view && ms > 0) g_wait(ms, word(skip(s), "again"));
       return X_OK;
     }
+    /* `boon Attack 7 FORMULA`: stronger for seven days. `unboon`: all of them end now. */
+    if (word(s, "boon")) {
+      char name[24];
+      unsigned k = 0;
+      long long days = 0;
+      for (s = skip(s + 4); is_id(*s); s++) if (k + 1 < sizeof name) name[k++] = *s;
+      name[k] = 0;
+      for (s = skip(s); is_digit(*s); s++) days = days * 10 + (*s - '0');
+      ep = s; e_depth = 0;
+      long long amt = e_or();
+      boon_add(name, days, amt);
+      s = skip(ep);
+      if (*s != ';') return X_OK;
+      s++;
+      continue;
+    }
+    if (word(s, "unboon")) { while (g_nboon) boon_out(0); return X_OK; }
+    /* `meet`: the player a line is about was faced today (`T.Met`). */
+    if (word(s, "meet") && *skip(s + 4) != '=') {
+      meet(g_tc.name);
+      card_set(&g_tc, "Met", 1);
+      s = skip(s + 4);
+      if (*s != ';') return X_OK;
+      s++;
+      continue;
+    }
+    if (word(s, "note")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 4)); book_add(t); return X_OK; }
+    /* `renew Stars, Days`: a new character that keeps only the values named. */
+    if (word(s, "renew")) { renew(skip(s + 5)); return X_OK; }
     /* `write`: a line to the player this is about. */
     if (word(s, "write")) { if (g_mail && !g_view) s_cpy(g_to, g_tc.name, sizeof g_to); return X_OK; }
     if (word(s, "stop")) return X_STOP;
     if (word(s, "drop")) { drop_all(); return X_OK; }
+    /* `unarm`: the weapons and armour kept in the chest are gone. */
+    if (word(s, "unarm")) {
+      for (int k = CHEST - 1; k >= 0; k--) if (g_chest[k] >= 0 && g_bl[g_chest[k]].kind == 'I') chest_out(k);
+      return X_OK;
+    }
     if (word(s, "go")) { return target(s + 2, g_go) == 'S' ? X_GO : X_OK; }
     if (word(s, "end")) {
       s = skip(s + 3);
@@ -1879,11 +2148,26 @@ int story_load(const char *text) {
   g_ask = g_asked = 0;
   g_turns = 0;
   for (int i = 0; i < 12; i++) { g_seen[i].name[0] = 0; g_seen[i].at = -100; }
-  while (text[n] && n + 1 < SRC_MAX) { g_src[n] = text[n]; n++; }
+  unsigned lines = 1, parts = 0;
+  while (text[n] && n + 1 < SRC_MAX) {
+    if (text[n] == '\n') { lines++; if (text[n + 1] == '#' && text[n + 2] == ' ') parts++; }
+    n++;
+  }
+  if (text[0] == '#') parts++;
+  free(g_src); free(g_ln); free(g_bl); free(g_ix);
+  g_src = 0; g_ln = 0; g_bl = 0; g_ix = 0; g_nix = 0;
+  g_my = -1; g_star = g_harder = 0;
   if (text[n]) return fail(0, "the script is too long", "");
+  if (lines > LINES_MAX) return fail(LINES_MAX - 1, "the script has too many lines", "");
+  g_nix = parts * 2 + 1;
+  g_src = malloc(n + 1);
+  g_ln = malloc((lines + 1) * sizeof *g_ln);
+  g_bl = malloc((parts + 1) * sizeof *g_bl);
+  g_ix = calloc(g_nix, sizeof *g_ix);
+  if (!g_src || !g_ln || !g_bl || !g_ix) { g_nix = 0; return fail(0, "there is no room for a script this long", ""); }
+  for (unsigned i = 0; i < n; i++) g_src[i] = text[i];
   g_src[n] = 0;
   for (char *p = g_src; *p;) {
-    if (g_nl >= LINES_MAX) return fail(g_nl - 1, "the script has too many lines", "");
     char *e = p;
     while (*e && *e != '\n') e++;
     char *next = *e ? e + 1 : e;
@@ -1911,14 +2195,18 @@ int story_load(const char *text) {
     else if (s_eq(l, "Start")) g_start = id;
     else if (s_eq(l, "Home")) g_home = id;
     else if (s_eq(l, "Restart")) g_norestart = word(id, "no");
-    if (g_nb >= BLOCKS_MAX) return fail(i, "the script has too many parts", "");
     if (kind != '?' && kind != 'P' && kind != 'D' && b_find(kind, id) >= 0) return fail(i, "this name is used twice: ", id);
     g_bl[g_nb].kind = kind;
     g_bl[g_nb].id = id;
     g_bl[g_nb].a = i + 1;
     g_bl[g_nb].b = g_nl;
+    b_index(g_nb);
     g_nb++;
   }
+  g_my = -1;
+  for (int i = 0; i < g_nb && g_my < 0; i++) if (g_bl[i].kind == 'L') g_my = i;
+  g_star = g_my >= 0 ? prop(g_my, "Star") : 0;
+  g_harder = g_my >= 0 ? prop(g_my, "Harder") : 0;
   int first = -1;
   for (int i = 0; i < g_nb && first < 0; i++) if (g_bl[i].kind == 'S') first = i;
   if (first < 0) return fail(0, "the script has no scene", "");
@@ -2149,6 +2437,7 @@ static void scene(int si, int act) {
         else if (s_pre(l + 3, "Talk")) { ring_show("wall", "  ", ""); g_talk = 1; }
         else if (s_pre(l + 3, "Relics")) relics_show();
         else if (s_pre(l + 3, "Hall:")) hall_show(skip(l + 8));
+        else if (s_pre(l + 3, "Book")) book_show();
         else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view && g_tc.name[0]) g_mail(g_tc.name); }
         else if (mode == 5 || mode == 10 || mode == 14 || mode == 17) roster_load();
         continue;
@@ -2381,6 +2670,14 @@ static void fight_start(int oi, const choice *c) {
     s_cat(n, key, sizeof n);
     v_set(n, v);
   }
+  if (!g_pvp[0] && g_harder) {
+    /* `- Harder: Stars * 10` in `# Players`: so many percent more health and attack. */
+    long long pct = calc(g_harder);
+    if (pct > 0) {
+      v_set("B.Health", v_get("B.Health") + v_get("B.Health") * pct / 100);
+      v_set("B.Attack", v_get("B.Attack") + v_get("B.Attack") * pct / 100);
+    }
+  }
   if (g_pvp[0]) {
     /* Another player: the card is the opponent, at full health. */
     for (int i = 0; i < g_tc.n; i++) {
@@ -2579,6 +2876,9 @@ void story_begin(void) {
   for (int k = 0; k < CHEST; k++) g_chest[k] = -1;
   g_to[0] = 0;
   g_relic = -1;
+  g_nboon = 0;
+  g_metday = 0;
+  for (int k = 0; k < MET; k++) g_met[k][0] = 0;
   for (int k = 0; k < SALES; k++) g_sale[k][0] = 0;
   g_yard = 0;
   thing_is(-1, -1);
@@ -2596,6 +2896,17 @@ void story_day(long long day) {
   if (g_over || v_get("Day") == day) return;
   v_set("Day", day);
   g_ntmp = 0;
+  for (int i = 0; i < g_nboon;) {
+    char t[LINE_MAX], w[24];
+    if (g_boon[i].end > day) { i++; continue; }
+    s_cpy(w, g_boon[i].name, sizeof w);
+    if (s_eq(w, "MaxHealth")) s_cpy(w, "health", sizeof w);
+    else if (w[0] >= 'A' && w[0] <= 'Z') w[0] = (char)(w[0] + 32);
+    s_cpy(t, story_tr("story.boonend", "What made you stronger for a while has ended:"), sizeof t);
+    s_cat(t, " ", sizeof t); s_cat(t, w, sizeof t); s_cat(t, " -", sizeof t); s_num(t, g_boon[i].amt, sizeof t); s_cat(t, ".", sizeof t);
+    boon_out(i);
+    if (g_view) show("line", t); else say_in(t, GREY);
+  }
   for (int i = 0; i < g_nb; i++) {
     if (g_bl[i].kind != 'D') continue;
     for (int k = g_bl[i].a; k < g_bl[i].b; k++) {
@@ -2827,6 +3138,17 @@ void story_stats(void) {
     s_cat(t, b_name(g_slot[k]), sizeof t);
     say(t);
   }
+  for (int k = 0; k < g_nboon; k++) {
+    s_cpy(t, "  ", sizeof t);
+    s_cat(t, g_boon[k].name, sizeof t);
+    s_cat(t, g_boon[k].amt < 0 ? " " : " +", sizeof t);
+    s_num(t, g_boon[k].amt, sizeof t);
+    s_cat(t, ", ", sizeof t);
+    s_cat(t, story_tr("story.boonleft", "days left:"), sizeof t);
+    s_cat(t, " ", sizeof t);
+    s_num(t, g_boon[k].end - v_get("Day"), sizeof t);
+    say(t);
+  }
   for (int k = 0; k < BAG; k++) {
     char g[160];
     if (g_bag[k] < 0) continue;
@@ -2863,6 +3185,18 @@ int story_save(char *o, unsigned cap) {
   if (g_saleno) { n[0] = 0; s_num(n, g_saleno, sizeof n); put(o, cap, "saleno=", n); }
   if (g_yard) put(o, cap, "yard=", "1");
   if (g_relic >= 0) put(o, cap, "relic=", g_bl[g_relic].id);
+  for (int k = 0; k < g_nboon; k++) {
+    char b[80];
+    s_cpy(b, g_boon[k].name, sizeof b);
+    s_cat(b, " ", sizeof b); s_num(b, g_boon[k].amt, sizeof b);
+    s_cat(b, " ", sizeof b); s_num(b, g_boon[k].end, sizeof b);
+    s_cat(b, g_boon[k].on ? " 1" : " 0", sizeof b);
+    put(o, cap, "boon=", b);
+  }
+  if (g_metday == v_get("Day")) {
+    n[0] = 0; s_num(n, g_metday, sizeof n); put(o, cap, "metday=", n);
+    for (int k = 0; k < MET; k++) if (g_met[k][0]) put(o, cap, "met=", g_met[k]);
+  }
   if (g_left >= 0) put(o, cap, "left=", g_bl[g_left].id);
   if (g_it >= 0) { put(o, cap, "it=", g_bl[g_it].id); n[0] = 0; s_num(n, g_itat, sizeof n); put(o, cap, "itat=", n); }
   if (g_fight >= 0) {
@@ -2923,6 +3257,16 @@ int story_restore(const char *s) {
     else if (s_eq(line, "saleno")) { long long at = 0; if (numeric(v, &at)) g_saleno = (int)at; }
     else if (s_eq(line, "yard")) g_yard = 1;
     else if (s_eq(line, "relic")) g_relic = b_find('T', v);
+    else if (s_eq(line, "boon") && g_nboon < BOONS) {
+      const char *p = v;
+      word_at(&p, g_boon[g_nboon].name, sizeof g_boon[0].name);
+      g_boon[g_nboon].amt = num_at(&p);
+      g_boon[g_nboon].end = num_at(&p);
+      g_boon[g_nboon].on = (int)num_at(&p);
+      if (g_boon[g_nboon].name[0]) g_nboon++;
+    }
+    else if (s_eq(line, "metday")) { long long d = 0; if (numeric(v, &d)) g_metday = d; }
+    else if (s_eq(line, "met")) { for (int k = 0; k < MET; k++) if (!g_met[k][0]) { s_cpy(g_met[k], v, sizeof g_met[k]); break; } }
     else if (s_eq(line, "left")) g_left = b_find('T', v);
     else if (s_eq(line, "it")) g_it = b_find('T', v);
     else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < RELIC) g_itat = (int)at; }

@@ -22,8 +22,13 @@ const char *story_tr(const char *k, const char *en) { (void)k; return en; }
 static char *slurp(const char *p) {
   FILE *f = fopen(p, "rb");
   if (!f) { printf("cannot read %s\n", p); exit(2); }
-  static char b[200000];
-  size_t n = fread(b, 1, sizeof b - 1, f);
+  static char *b;
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  rewind(f);
+  free(b);
+  b = malloc((size_t)size + 1);
+  size_t n = fread(b, 1, (size_t)size, f);
   b[n] = 0;
   fclose(f);
   return b;
@@ -110,6 +115,18 @@ static void seat(int who) {
   story_io(out, rnd0, g_names[who]);
   if (g_seat[who][0]) story_restore(g_seat[who]); else story_begin();
   g_at = who;
+}
+
+/* The first line with stars behind a name, and its ink: two hex digits a character. */
+static char g_inkline[400], g_inkof[800];
+static int g_inkat = -1;
+static void inked(const char *line, const char *ink) {
+  const char *p = strstr(line, " *");
+  out(line);
+  if (!p || p[2] < '0' || p[2] > '9' || g_inkline[0]) return;
+  snprintf(g_inkline, sizeof g_inkline, "%s", line);
+  snprintf(g_inkof, sizeof g_inkof, "%s", ink);
+  g_inkat = (int)(p + 1 - line);
 }
 
 int main(int argc, char **argv) {
@@ -208,6 +225,123 @@ int main(int argc, char **argv) {
   CHECK(!said("robbed you"), "word left is heard once");
   story_shared(0, 0);
   g_at = -1;
+
+  /* stars behind a name, stronger monsters for them, things that are bound, boons that end
+   * by themselves, the book of a player, who was met today, a new character */
+  CHECK(story_load("# Player\n- Health: 20\n- MaxHealth: 20\n- Attack: 10\n- Level: 1\n- Gold: 5\n"
+                   "# Players\n- Card: Level, MaxHealth, Attack, Stars\n- Star: Stars\n- Harder: Stars * 10\n- Rank: T.Level\n- List: {T.Name} is here\n"
+                   "# Thing: medal\n- Name: Medal\n- Kind: prize\n- Bound: 1\n- Attack: +5\n"
+                   "# Thing: coin\n- Name: Coin\n- Kind: junk\n- Luck: +1\n"
+                   "# Item: sword\n- Name: Sword\n- Type: weapon\n- Price: 10\n- Attack: +3\n"
+                   "# Scene: a\n> I am {Name}. A {Attack} boons {boons(Attack)} days {boondays(Attack)} bound {I.Bound}.\n"
+                   "## Players:\n"
+                   "## Attack:\n- [Meet {T.Name}](#opponent-sleeper) if T.Met == 0 do meet -> win:#scene-met; lose:#scene-a; flee:#scene-a\n"
+                   "## Choice:\n- [boon](#scene-a) do boon Attack 7 Attack * 10 / 100\n- [star](#scene-a) do Stars += 1\n"
+                   "- [rat](#opponent-rat) -> win:#scene-a; lose:#scene-a; flee:#scene-a\n"
+                   "- [prize](#scene-a) do find prize\n- [junk](#scene-a) do find junk\n- [give](#scene-a) do hand\n"
+                   "- [note](#scene-a) do note I had {Attack}.\n- [book](#scene-b)\n"
+                   "- [renew](#scene-a) do renew Stars\n- [unboon](#scene-a) do unboon\n- [unarm](#scene-a) do unarm\n"
+                   "# Scene: b\n## Book:\n## Choice:\n- [back](#scene-a)\n"
+                   "# Scene: met\n## Do:\n- tell say {Name} met you.\n- tell note {Day}|{Name} met you.\n- hand\n> met {T.Name} gave {got}\n## Choice:\n- [back](#scene-a)\n"
+                   "# Opponent: sleeper\n- Health: 1\n- Attack: 1\n"
+                   "# Opponent: rat\n- Name: Rat\n- Health: 100\n- Attack: 10\n"
+                   "# Action: hit\n- Label: Hit\n## Do:\n- B.Health -= Attack\n"
+                   "# Action: bite\n- Who: opponent\n## Do:\n- Health -= 1\n") == 0, "a script with stars, boons and a book loads");
+  story_shared(all_get, all_put);
+  g_nall = 0;
+  g_seat[0][0] = g_seat[1][0] = 0;
+  story_clock(5000);
+  seat(0); story_day(1); look();
+  CHECK(said("I am X1AAAA. A 10 boons 0 days 0"), "no star, no boon at first");
+  pick(find("boon"));
+  CHECK(said("A 11 boons 1 days 7"), "a boon adds what its formula gives, for seven days");
+  story_day(2); look();
+  pick(find("boon"));
+  CHECK(said("A 12 boons 2 days 6"), "a second one counts beside the first, and the first ends first");
+  g_last[0] = 0; story_stats();
+  CHECK(said("Attack +1, days left: 6") && said("Attack +1, days left: 7"), "each is listed with the days it has left");
+  seat(1); story_day(2); look(); seat(0); look();
+  CHECK(said("A 12 boons 2 days 6"), "boons are kept with the character");
+  story_day(7); look();
+  CHECK(said("A 12 boons 2 days 1") && !said("has ended"), "nothing ends before its day");
+  g_last[0] = 0; story_day(8);
+  CHECK(said("has ended: attack -1."), "on the eighth day the first one ends by itself, and it is said");
+  look();
+  CHECK(said("A 11 boons 1 days 1"), "the second does not");
+  pick(find("boon"));
+  CHECK(said("A 12 boons 2 days 1"), "a new one does not make the older one last longer");
+  story_day(9); look();
+  CHECK(said("A 11 boons 1 days 6"), "the second ends on its own day");
+  pick(find("unboon"));
+  CHECK(said("A 10 boons 0 days 0"), "all of them can be ended");
+  pick(find("boon")); g_last[0] = 0; story_day(40);
+  CHECK(said("has ended"), "after a long time away it has ended");
+  look();
+  CHECK(said("A 10 boons 0"), "and is gone");
+
+  pick(find("prize")); pick(find("junk"));
+  CHECK(story_value("Attack") == 15 && story_value("Luck") == 1, "things work in the bag, bound or not");
+  { char b[200]; all_get("b.X1AAAA", b, sizeof b); CHECK(strstr(b, "coin") && !strstr(b, "medal"), "a bound thing is not shown to robbers"); }
+  pick(find("rat"));
+  CHECK(story_value("B.Health") == 100 && story_value("B.Attack") == 10, "without a star a monster is as written");
+  while (find("Hit")) pick(find("Hit"));
+  pick(find("star")); pick(find("star")); pick(find("star"));
+  CHECK(said("I am X1AAAA *3."), "the stars stand behind the name");
+  pick(find("rat"));
+  CHECK(story_value("B.Health") == 130 && story_value("B.Attack") == 13, "three stars: every monster has 30% more health and attack");
+  while (find("Hit")) pick(find("Hit"));
+  pick(find("note"));
+  pick(find("book"));
+  CHECK(said("Today: I had 15."), "a note is in the book with its day");
+  pick(1);
+
+  story_clock(5000 + 900);
+  seat(1); story_day(40); look();
+  CHECK(said("X1AAAA *3 is here") && find("Meet X1AAAA *3") > 0, "others see the stars in the list and in a choice");
+  g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
+  CHECK(strstr(g_inkline, "X1AAAA *3") && g_inkat >= 0 && !strncmp(g_inkof + 2 * g_inkat, "0f0f", 4) && strncmp(g_inkof + 2 * g_inkat - 4, "0f", 2), "up to nine stars are white, and only the stars");
+  pick(find("star"));
+  pick(find("Meet X1AAAA"));
+  CHECK(story_value("B.Health") == 20 && story_value("B.Attack") == 15, "another player is never made stronger by the stars of the one who attacks");
+  while (find("Hit")) pick(find("Hit"));
+  CHECK(said("met X1AAAA") && said("gave 0"), "nothing is handed over from an empty bag");
+  pick(1);
+  CHECK(!find("Meet X1AAAA"), "who was met today is not offered again today");
+  seat(0); look();
+  CHECK(said("News for you:") && said("X1BBBB *1 met you."), "what happened while away is told under a heading");
+  pick(find("book"));
+  CHECK(said("Today: I had 15.") && said("Today: X1BBBB *1 met you."), "and is written in the book, after the older line");
+  pick(1);
+  seat(1); look();
+  CHECK(!find("Meet X1AAAA"), "also after a new login");
+  story_day(41); look();
+  CHECK(find("Meet X1AAAA") > 0, "the next day they can be met again");
+  seat(0); story_day(41); look();
+  pick(find("book"));
+  CHECK(said("Yesterday: X1BBBB *1 met you."), "the book says how long ago");
+  pick(1);
+  /* a bound thing is never handed over, robbed or lost with the rest */
+  pick(find("give")); CHECK(story_value("Luck") == 0 && story_value("Attack") == 15, "what is handed over is the thing that is not bound");
+  pick(find("give")); CHECK(story_value("Attack") == 15, "the bound thing stays");
+  { static char sv[8000];
+    story_save(sv, sizeof sv);
+    strcat(sv, "chest=sword\nchest=medal\n");
+    CHECK(story_restore(sv), "a chest with a weapon and a bound thing");
+    look(); pick(find("unarm"));
+    story_save(sv, sizeof sv);
+    CHECK(!strstr(sv, "chest=sword") && strstr(sv, "chest=medal"), "unarm takes the weapons out of the chest, nothing else"); }
+  pick(find("boon")); pick(find("renew"));
+  CHECK(said("I am X1AAAA *3. A 10 boons 0 days 0") && story_value("Gold") == 5 && story_value("Day") == 41 && story_value("Luck") == 0, "a new character keeps the values named and the day, nothing else");
+  { static char sv[8000]; story_save(sv, sizeof sv); CHECK(!strstr(sv, "bag=") && !strstr(sv, "chest=") && !strstr(sv, "boon="), "no bag, no chest, no boon"); }
+  for (int i = 0; i < 12; i++) pick(find("star"));
+  g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
+  CHECK(strstr(g_inkline, "X1AAAA *15") && !strncmp(g_inkof + 2 * g_inkat, "0c0c0c", 6), "from ten stars on they are blue");
+  for (int i = 0; i < 10; i++) pick(find("star"));
+  g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
+  CHECK(strstr(g_inkline, "X1AAAA *25") && !strncmp(g_inkof + 2 * g_inkat, "0a0a0a", 6), "from twenty on green");
+  story_shared(0, 0);
+  g_at = -1;
+  g_seat[0][0] = g_seat[1][0] = 0;
   story_io(out, rnd, "X1TEST");
 
   CHECK(story_load(slurp(path)) == 0, "the game loads again");
@@ -310,7 +444,7 @@ int main(int argc, char **argv) {
   seat(0); look();
   if (robbed) CHECK(said("X1BBBB robbed you") && story_value("Gold") == 0 && story_value("Bank") == 40, "all that was carried is gone, the bank is untouched");
   else CHECK(story_value("Gold") == 20 + own && story_value("Bank") == 40, "the purse of the robber is yours");
-  /* One thing out of the bag goes with the gold, and comes to one of them only. */
+  /* Things stay in the bag of both, whoever wins. */
   for (int turn = 0; turn < 12; turn++) {
     g_nall = 0; g_at = -1; g_seat[0][0] = g_seat[1][0] = 0;
     g_seed = 300u + (unsigned)turn;
@@ -326,17 +460,14 @@ int main(int argc, char **argv) {
     pick(find("The camp")); pick(find("Rob "));
     for (int i = 0; i < 80 && find("Hit") == 1; i++) { pick(find("Guard")); if (find("Hit") == 1) pick(find("Power hit") ? find("Power hit") : 1); }
     if (said("You take all the gold of")) {
-      int bell = said("out of the bag of X1AAAA: Goat bell"), scarf = said("out of the bag of X1AAAA: Red scarf");
-      CHECK(bell + scarf == 1, "one thing, and it is named");
-      CHECK(story_value("Luck") == mine + 1 && story_value("Crit") == crit + (scarf ? 3 : 0), "it works for the robber");
+      CHECK(!said("out of the bag") && story_value("Luck") == mine && story_value("Crit") == crit, "a robber takes the gold, never a thing");
       seat(0); look();
-      CHECK(said(bell ? "took a thing out of your bag: Goat bell" : "took a thing out of your bag: Red scarf"), "the other one reads it");
-      CHECK(story_value("Luck") == luck - 1, "and has it no longer");
+      CHECK(!said("out of your bag") && story_value("Luck") == luck, "and the sleeper keeps what is in the bag");
       stolen++;
     } else if (said("You lose all the gold you carried")) {
-      CHECK(said("took this out of your bag: Copper ring") && story_value("Attack") == hits - 2, "a robber who loses leaves something");
+      CHECK(!said("out of your bag") && story_value("Attack") == hits, "a robber who loses keeps their things too");
       seat(0); long long a = story_value("Attack"); look();
-      CHECK(said("lost something when they ran: Copper ring") && story_value("Attack") == a + 2, "and it is the sleeper who has it");
+      CHECK(!said("lost something") && story_value("Attack") == a, "and the sleeper gets gold only");
       left++;
     }
   }
@@ -386,7 +517,7 @@ int main(int argc, char **argv) {
     /* A week later the one who has been away the longest may lose it. */
     for (int p = 1; p < 5; p++) { char k[16], v[200]; snprintf(k, sizeof k, "p.X1WIN%c", 'A' + p); all_get(k, v, sizeof v); all_put(k, "seen=1604000;Level=1"); }
     story_clock(1000000 + 7 * 86400 + 600); look();
-    CHECK(find("Take ") == 1 && find("Take ") + 1 == find("Go home"), "after a week one of them moves on");
+    CHECK(find("Take ") == 1 && find("Take ") + 1 == find("Go back to where"), "after a week one of them moves on");
     pick(1);
     CHECK(said("is yours"), "to the next one who killed the dragon");
     story_save(s1, sizeof s1);
@@ -568,6 +699,52 @@ int main(int argc, char **argv) {
       strcat(l, ",X1GAT7"); all_put("players", l); LOAD(0, "wood-won", "fresh=1\nv=Chain=0\n"); }
     LOAD(0, "board", ""); CHECK(said("The first lock of the old gate is open"), "the tenth opens it");
     story_clock(9000000 + 990 * 86400ll); LOAD(0, "gate", "fresh=1\n"); CHECK(said("of 20 players") && said("stays open"), "and it stays open");
+    /* The arena: the same level or above, each once a day, five a day; nothing is taken, both are paid. */
+    {
+      LOAD(1, "square", "v=Level=4\nv=Attack=50\nv=Defense=8\nv=MaxHealth=160\nv=Health=160\nv=Gold=700\nv=Days=3\n"); KEEP(1);
+      LOAD(0, "arena", "v=Level=3\nv=Attack=80\nv=Defense=10\nv=MaxHealth=240\nv=Health=77\nv=Gold=50\nv=Duels=5\nv=Days=3\n");
+      CHECK(find("Challenge X1HALB") && said("Level 4") && !find("Challenge X1GAT") && !find("Challenge X1OLDT"), "only players of the same level or above");
+      pick(find("Challenge X1HALB")); for (int i = 0; i < 200 && find("Hit"); i++) pick(find("Hit"));
+      CHECK(said("The arena pays you 1600 gold") && story_value("Gold") == 1650 && story_value("Wins") == 1 && story_value("Duels") == 4 && story_value("Health") == 77, "the winner is paid and has the health they came with");
+      CHECK(find("Strength: attack +2 for 7 days. You have 0 of 5") && find("Defense: defense +1") && find("Luck: luck +2"), "a blessing to choose");
+      pick(find("Strength")); CHECK(said("your attack is 82") && story_value("Attack") == 82, "three percent");
+      pick(find("Go back to the arena")); CHECK(!find("Challenge") && said("strength 1 of 5"), "each player once a day");
+      KEEP(0);
+      long long dy = story_value("Day");
+      story_day(dy + 6); CHECK(story_value("Attack") == 82 && story_value("Duels") == 5, "six days later it holds, and there are five fights again");
+      g_last[0] = 0; story_day(dy + 7); CHECK(said("has ended") && story_value("Attack") == 80, "after seven days it ends by itself");
+      LOAD(0, "arena", "fresh=1\nv=Duels=0\n"); CHECK(!find("Challenge") && said("You fought 5 times today"), "five a day");
+      LOAD(1, "square", ""); CHECK(said("News for you") && said("challenged you in the arena, and won. You lost nothing") && story_value("Gold") == 700, "who was challenged reads it, and keeps everything");
+      pick(find("The arena")); CHECK(!find("Challenge"), "nobody below is offered");
+      pick(find("Your fight book")); CHECK(said("Today: ") && said("challenged you, and won."), "it stands in the book"); KEEP(1);
+      LOAD(0, "square", "v=Level=6\nv=Attack=500\nv=Defense=80\nv=MaxHealth=900\n"); long long bank = story_value("Bank"); KEEP(0);
+      LOAD(1, "arena", "v=Attack=1\nv=Defense=0\nv=MaxHealth=10\nv=Health=10\nv=Gold=0\n");
+      pick(find("Challenge X1HALA")); for (int i = 0; i < 200 && find("Hit"); i++) pick(find("Hit"));
+      CHECK(said("the arena pays you 360 gold") && story_value("Gold") == 360 && story_value("Health") == 10 && story_value("Wins") == 0, "who loses gets a tenth, and loses nothing");
+      KEEP(1);
+      LOAD(0, "square", ""); CHECK(said("and lost. The arena puts 720 gold into your bank account") && story_value("Bank") == bank + 720, "who won while away is paid into the bank");
+      KEEP(0);
+    }
+    /* After the dragon nobody is sent back: three roads. */
+    {
+      LOAD(0, "victory", "fresh=1\nv=Level=12\nv=Path=1\nv=Renown=0\nv=Dragons=0\nv=Done=0\nv=M1=0\nv=M2=0\nv=M3=0\nv=Stars=0\nv=Gold=5000\nv=Bank=300\nv=Saga=20\nv=Heart=6\nv=Love=1\nv=Met=1\nv=Trust=50\n");
+      CHECK(story_value("Done") == 1 && story_value("M1") == 1 && story_value("Classes") == 1 && story_value("Level") == 12, "the dragon is dead, and nothing is taken");
+      pick(find("Go down to the town")); CHECK(find("Three roads begin") && !find("Fight the dragon") && story_value("Gold") == 5000, "the first road: stay as you are");
+      pick(find("Three roads begin")); CHECK(said("Classes mastered: 1 of 3") && find("Stay in Greenhill") && find("another kind of fighter") && find("The hard road"), "three roads");
+      KEEP(0);
+      pick(find("another kind of fighter")); pick(find("Yes. Begin again"));
+      CHECK(!find("Warrior") && find("Guardian") && find("Thief"), "a class not mastered yet");
+      CHECK(story_value("Level") == 1 && story_value("Gold") == 100 && story_value("Bank") == 0 && story_value("Saga") == 20 && story_value("Heart") == 6 && story_value("Stars") == 0, "level and gold go, the friends stay");
+      pick(find("Guardian")); CHECK(story_value("Path") == 2 && said("GREENHILL") && find("Fight the dragon") == 0, "a guardian now, at level 1");
+      LOAD(0, "reborn", "fresh=1\nv=M1=1\nv=M2=1\nv=M3=1\nv=Classes=3\n"); CHECK(find("Warrior") && find("Guardian") && find("Thief"), "who mastered all three chooses freely");
+      LOAD(0, "hard", "fresh=1\n"); CHECK(said("every monster is 10% stronger"), "ten percent a star");
+      pick(find("Take the hard road"));
+      CHECK(story_value("Stars") == 1 && story_value("Level") == 1 && story_value("Bank") == 0 && story_value("Gold") < 1000 && story_value("Saga") == 0 && story_value("Heart") == 0 && story_value("Met") == 0 && story_value("M1") == 1, "everything goes, the star and the mastered class stay");
+      pick(find("Warrior")); CHECK(said("You are on the hard road"), "the town says it");
+      pick(find("The Hall of Heroes")); pick(find("Star heroes")); CHECK(said("X1HALA *1") && said("You carry 1 star."), "the star stands behind the name in the hall");
+      KEEP(0); LOAD(0, "inn", "fresh=1\n"); pick(find("Talk to Lucia"));
+      CHECK(said("Have we met"), "and Lucia does not know them any more");
+    }
 #undef LOAD
 #undef KEEP
     g_friend = 0; story_letters(0, 0); story_poster(0); story_dropper(0); story_shared(0, 0); story_clock(0);
@@ -595,7 +772,7 @@ int main(int argc, char **argv) {
     for (; story_value("Married") == 0 && guard < 60; guard++) {
       static char s2[8192];
       story_day(++d);
-      if (story_save(s2, sizeof s2) > 0) { strcat(s2, "v=Gold=9000\nv=Path=1\nv=Attack=90\nv=Health=90\nv=MaxHealth=90\n"); char *sc = strstr(s2, "scene="); memmove(sc + 9, strchr(sc, '\n'), strlen(strchr(sc, '\n')) + 1); memcpy(sc, "scene=inn", 9); story_restore(s2); }
+      if (story_save(s2, sizeof s2) > 0) { strcat(s2, "v=Gold=9000\nv=Path=1\nv=Attack=900\nv=Defense=200\nv=Health=5000\nv=MaxHealth=5000\nv=Level=10\n"); char *sc = strstr(s2, "scene="); memmove(sc + 9, strchr(sc, '\n'), strlen(strchr(sc, '\n')) + 1); memcpy(sc, "scene=inn", 9); story_restore(s2); }
       look();
       pick(find(love == 1 ? "Talk to Lucia" : "Talk to Daniel"));
       CHECK(choices() == 5, "four things to say, or go");
@@ -614,18 +791,23 @@ int main(int argc, char **argv) {
     CHECK(story_value("Fights") == 18 && story_value("Help") == 1, "a home: three more fights, and somebody to call");
   }
 
-  /* At the bar: everything is tried, as lover and as friend, to the sea and back. */
-  for (int love = 1; love < 3; love++) for (int friends = 0; friends < 2; friends++) {
+  /* At the bar: everything is tried, as lover and as friend, to the sea and the night before the mountain.
+     Runs 0 to 3 play all of it at level 12. The others stay at one level, and the story waits for them there. */
+  for (int run = 0; run < 8; run++) {
+    static const int lvs[8] = {12, 12, 12, 12, 1, 2, 4, 7};
     static char s3[16384];
-    g_seed = 40 + love * 2 + friends;
+    int love = 1 + run % 2, friends = (run / 2) % 2, lv = lvs[run], whole = run < 4;
+    g_seed = 40 + (unsigned)run * 3;
     story_begin();
     long long d = 10;
-    int guard = 0, wrong = 0, big = 0;
-    for (; guard < 160 && !(story_value("Road") == 6 && story_value("Told") == 14 && (story_value("Married") || story_value("Home"))); guard++) {
+    int guard = 0, wrong = 0, big = 0, hinted = 0, held = 0, days = whole ? 220 : 50;
+    for (; guard < days && !(whole && story_value("Saga") == 33 && story_value("Told") == 14 && story_value("Deep") == 22 && (story_value("Married") || story_value("Home"))); guard++) {
       story_day(++d);
       if (story_save(s3, sizeof s3) > 0) {
+        char more[200];
         if ((int)strlen(s3) > big) big = (int)strlen(s3);
-        strcat(s3, "v=Gold=9000\nv=Path=1\nv=Attack=90\nv=Health=90\nv=MaxHealth=90\nv=Level=3\nv=Flowers=2\n");
+        snprintf(more, sizeof more, "v=Gold=9000\nv=Path=1\nv=Attack=900\nv=Defense=200\nv=Health=5000\nv=MaxHealth=5000\nv=Level=%d\nv=Flowers=2\n", lv);
+        strcat(s3, more);
         char *sc = strstr(s3, "scene="); memmove(sc + 9, strchr(sc, '\n'), strlen(strchr(sc, '\n')) + 1); memcpy(sc, "scene=inn", 9);
         story_restore(s3);
       }
@@ -633,31 +815,84 @@ int main(int argc, char **argv) {
       if (find(love == 1 ? "Talk to Lucia" : "Talk to Daniel")) {
         pick(find(love == 1 ? "Talk to Lucia" : "Talk to Daniel"));
         pick((int)story_value("Mood"));
+        if (said("To come closer to")) held = 1;
         if (find("Kiss")) pick(find(friends ? "best friend" : "Kiss"));
         if (find("Then this is my home")) pick(find("Then this is my home"));
         if (find("Will you marry me")) pick(find("Will you marry me"));
         for (int i = 0; i < 60 && !find("Sit at the bar"); i++) pick(find("Fight him") ? find("Fight him") : find("The tavern") ? find("The tavern") : 1);
       }
       pick(find("Sit at the bar"));
-      for (int i = 0; i < 60 && !said("You are in the town"); i++) {
+      for (int i = 0; i < 90 && !said("You are in the town"); i++) {
         if (strchr(g_last, '{') || strchr(g_last, '}') || strstr(g_last, love == 1 ? "Daniel" : "Lucia")) { if (!wrong++) printf("BAD TEXT: %s\n", g_last); }
+        if (said("Come back when Old Ben calls you a")) hinted = 1;
+        if (said("Become a ")) held = 1;
         int n = choices(), c = 0;
         if (n < 1) break;
-        if (find("has something for you")) c = find("has something for you");
+        if (find("Go with h")) c = find("Go with h");
+        else if (find("Read the paper")) c = find("Read the paper");
         else if (said("first letter")) c = 2;
-        else if (find("Play the game with three cups")) c = 1 + i % n;
-        else if (find("Go back to the others")) c = i > 40 ? find("Go back to the others") : 1 + i % n;
+        else if (find("Hit")) c = find("Hit");
+        else if (find("Stay at the bar")) c = i > 70 ? find("Stay at the bar") : 1 + (int)(rnd(100) % (unsigned)n);
+        else if (find("Go back to the others")) c = i > 60 ? find("Go back to the others") : 1 + i % n;
         else c = 1 + (int)(rnd(100) % (unsigned)n);
         pick(c);
-        if (story_value("Health") < 30) { story_save(s3, sizeof s3); strcat(s3, "v=Health=90\n"); story_restore(s3); look(); }
+        if (story_value("Health") < 30) { story_save(s3, sizeof s3); strcat(s3, "v=Health=5000\n"); story_restore(s3); look(); }
       }
     }
+    long long saga = story_value("Saga"), heart = story_value("Heart"), told = story_value("Told"), deep = story_value("Deep");
     CHECK(!wrong, "no open brackets, and it is about the right one");
-    CHECK(story_value("Road") == 6 && story_value("Told") == 14, "the whole story with them can be played");
-    CHECK(friends ? story_value("Home") && !story_value("Married") : story_value("Married") && !story_value("Home"), "friends for life, or married");
-    CHECK(story_value("Nick") >= 1 && story_value("Boat") >= 1 && story_value("Present") == 2, "a name, a boat and two presents");
-    CHECK(big < 5000, "the character still fits where it is kept");
-    printf("  %s, %s: all of it after %d days, friendship %lld, %d characters kept\n", love == 1 ? "Lucia" : "Daniel", friends ? "friends" : "lovers", guard, story_value("Trust"), big);
+    CHECK(big < 9000, "the character still fits where it is kept");
+    if (whole) {
+      CHECK(saga == 33 && story_value("Road") == 6 && told == 14 && deep == 22, "the whole story with them can be played, up to the night before the mountain");
+      CHECK(friends ? story_value("Home") && !story_value("Married") : story_value("Married") && !story_value("Home"), "friends for life, or married");
+      CHECK(story_value("Nick") >= 1 && story_value("Boat") >= 1 && story_value("Present") == 2, "a name, a boat and two presents");
+      printf("  %s, %s: all of it after %d days, friendship %lld, %d characters kept\n", love == 1 ? "Lucia" : "Daniel", friends ? "friends" : "lovers", guard, story_value("Trust"), big);
+    } else {
+      /* what a level opens: 3 chapters, a heart, some stories, two deep talks */
+      long long hcap = lv >= 10 ? 8 : lv >= 9 ? 7 : lv >= 7 ? 6 : lv >= 5 ? 5 : lv;
+      long long tcap = 1 + 2 * (lv >= 2) + (lv >= 3) + 2 * (lv >= 4) + (lv >= 5) + (lv >= 6) + (lv >= 7);
+      CHECK(saga == 3 * lv - 1, "the chapters of a level, and not one more");
+      CHECK(heart <= hcap && heart >= 1, "a heart needs a level");
+      CHECK(told <= tcap && deep <= 2 * (lv - 1) && told + deep >= 1, "so do the stories");
+      CHECK(story_value("Trained") <= (lv > 3 ? lv - 3 : 0), "and the training");
+      CHECK(story_value("Road") == (lv >= 7 ? 4 : 0), "the road waits for its level");
+      CHECK(hinted && held, "they say which level they wait for");
+      CHECK(!story_value("Married"), "nobody marries a beginner");
+      printf("  %s at level %d for %d days: chapter %lld, hearts %lld, stories %lld + %lld, friendship %lld\n", love == 1 ? "Lucia" : "Daniel", lv, guard, saga, heart, told, deep, story_value("Trust"));
+    }
+  }
+
+  /* Lucia between the chapters: a week away, a new level, a lost fight, the deep cave, and those who were further. */
+  {
+    static char s4[16384], t4[16384];
+#define AT4(sc, more) do { strcpy(t4, s4); { char *a = strstr(t4, "scene="), *b = strchr(a, '\n'); char rest[16384]; strcpy(rest, b); strcpy(a, "scene=" sc); strcat(a, rest); } strcat(t4, "fresh=1\n" more); CHECK(story_restore(t4), "loaded"); look(); } while (0)
+    g_seed = 5; story_begin(); story_day(50); look(); pick(1); story_save(s4, sizeof s4);
+    AT4("bar", "v=Met=1\nv=Love=1\nv=Heart=3\nv=Trust=30\nv=BarDay=41\nv=Present=1\n");
+    CHECK(said("9 days") && story_value("Cold") == 1, "a week away, and she is angry"); pick(1);
+    CHECK(story_value("Cold") == 0, "it is made up the same evening");
+    AT4("bar", "v=Met=1\nv=Love=1\nv=Heart=1\nv=BarDay=41\nv=Present=1\n"); CHECK(story_value("Cold") == 0 && !find("should have sent a word"), "nobody is angry with a stranger");
+    AT4("raised", "v=Met=1\nv=Love=1\nv=Level=1\nv=Trust=10\n");
+    CHECK(said("LEVEL 2") && said("A Walker") && said("Lucia is proud of you") && story_value("Trust") == 12, "she is there at every new level");
+    AT4("raised", "v=Level=1\n"); CHECK(!said("Lucia") && !said("Daniel"), "who never met them hears nothing of them");
+    AT4("humbled", "v=Met=1\nv=Love=2\n"); CHECK(said("Daniel puts something cold on your eye") && said("crit +10"), "after a lost test they help");
+    AT4("slain", "v=Met=1\nv=Love=1\n"); CHECK(story_value("Fell") == 50, "a lost fight is known at the bar");
+    AT4("bar", "v=Met=1\nv=Love=1\nv=Fell=50\nv=BarDay=50\nv=Health=3\nv=MaxHealth=40\nv=Present=1\n"); CHECK(said("A bowl of hot soup") && story_value("Health") == 20, "soup after a lost fight");
+    /* who was further before the levels counted keeps it, and skips the road already walked */
+    AT4("bar", "v=Met=1\nv=Love=1\nv=Level=3\nv=Heart=8\nv=Married=1\nv=Partner=1\nv=Road=6\nv=Told=14\nv=Trust=90\nv=Saga=11\nv=BarDay=50\nv=Present=2\n");
+    CHECK(story_value("Saga") == 12 && story_value("Heart") == 8 && story_value("Married") == 1 && story_value("Road") == 6, "what was reached stays");
+    CHECK(said("Come back when Old Ben calls you a Soldier") && !find("Go with h"), "the next new chapter waits for its level");
+    /* the deep cave, after the dragon */
+    AT4("after", "v=Met=1\nv=Love=1\nv=Level=12\nv=Done=1\nv=Path=1\nv=Saga=32\nv=Trust=90\nv=Heart=8\nv=Married=1\nv=Partner=1\nv=MaxHealth=500\nv=Luck=3\n");
+    CHECK(!find("deep cave"), "the cave is found from the bar first");
+    AT4("bar", "v=Met=1\nv=Love=1\nv=Level=12\nv=Done=1\nv=Path=1\nv=Saga=32\nv=Trust=90\nv=Heart=8\nv=Married=1\nv=Partner=1\nv=MaxHealth=500\nv=Luck=3\nv=BarDay=50\nv=Present=2\nv=Cheered=1\n");
+    CHECK(story_value("Saga") == 33 && find("Go with h"), "with the dragon dead the night before is passed over");
+    pick(find("Go with h")); int fish = said("Look for the fish"), open4 = strchr(g_last, '{') != NULL;
+    for (int i = 0; i < 12 && story_value("Saga") < 34; i++) { pick(1); fish |= said("Look for the fish"); open4 |= strchr(g_last, '{') != NULL; }
+    CHECK(story_value("Saga") == 34 && story_value("MaxHealth") == 520 && story_value("Luck") == 8, "the deep cave is the end of their story");
+    CHECK(fish && !open4, "and it is told whole");
+    /* the mountain: who fights side by side is called twice */
+    AT4("square", "v=Met=1\nv=Love=1\nv=Partner=1\nv=Saga=29\n"); story_day(51); CHECK(story_value("Help") == 2, "two calls a day from chapter ten");
+#undef AT4
   }
   story_begin();
 

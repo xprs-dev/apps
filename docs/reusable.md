@@ -605,6 +605,19 @@ shown side by side at the start of a fight, by the width the terminal reports
 `tools/play.sh story.md [save]` plays a script in a plain terminal on the
 writer's own computer (`tools/play.c`): reuse it to try any script before it
 is built into a wapp.
+Ready parts for a game with other players (2026-12-31), none of them tied to
+Dragon: a bonus that ends by itself (`boon Attack 7 3`, `boons(Attack)` for a
+cap), a thing nobody can take, sell or be handed (`- Bound: 1`), a count behind
+every name wherever it is printed (`- Star:` in `# Players`, the colour changes
+every ten) with stronger opponents for it (`- Harder:`), "each of them once a
+day" (`meet`, `T.Met`), a book of the last twenty things that happened to a
+player, also written by others while they were away (`note`, `tell note`,
+`## Book:`), and beginning again while a few values stay (`renew A, B`).
+A story that unlocks by level is a counter and a gate: one kept value for the
+step (`Saga`), the level it needs worked out from it, one scene that sends to
+the step (`# Scene: saga` in `stories/dragon.md`); a test plays fifty days at
+one level and checks the counter stopped where it should
+(`tests/native/test_story.c`, "what a level opens").
 
 ## A game or exchange with the people around (games/nearby.c, nearby_ui.c)
 

@@ -138,6 +138,17 @@ opponent of a group). `Day` is set by the engine.
 - `say` shows the rest of the line.
 - `go` leaves for another scene.
 - `drop` lays down every item.
+- `unarm` takes every weapon and armour out of the chest, for good.
+- `boon Attack 7 Attack * 3 / 100` makes a value higher for some days: the name of the
+  value, the days, then a formula for how much. The number is worked out once, added now,
+  and taken away by itself when the days are over, with a line that says so. Each boon has
+  its own end: a later one does not make an older one last longer. `boons(Attack)` is how
+  many work now and `boondays(Attack)` the days until the next one ends, so a story sets
+  its own limit (`if boons(Attack) < 5`). `unboon` ends all of them at once. A boon on
+  `MaxHealth` also gives and takes the health.
+- `renew Stars, Days` makes the character new: every value, what is worn, the bag, the
+  chest, a relic and every boon are gone, and `# Player` gives what a new character has.
+  Only the values named stay, and the day.
 - In an action: `end win`, `end lose`, `end flee` end the fight, and `stop`
   ends the action.
 
@@ -209,6 +220,10 @@ holds it no longer. When all are held, the one of the player who is away the lon
 at least) can be taken. `- Safe: +1` hides the bag from robbers. An action with
 `- Who: rescue` runs when the character would lose a fight, and the fight goes on
 when it gives health back.
+
+A thing with `- Bound: 1` belongs to whoever has it. It cannot be offered in the market,
+handed over or robbed, it is not in the list robbers see and not in a sale of a chest.
+`{I.Bound}` tells a choice so. It can still be thrown away.
 
 **A market.** `## Offers:` makes a choice for each thing other players sell, `## Mine:` for
 one's own offers, with `{O.Price}` and `{O.Seller}`. `buy` buys the one a choice was about,
@@ -306,8 +321,13 @@ soon tiring. A phone does not wait here; it has `- race` and its pictures.
 
 ## Limits
 
-About 220,000 characters, 8,000 lines, 700 parts, 160 values, 24 choices in a
-scene. A file with a choice that leads nowhere is refused, with the line.
+A million lines (64 million characters), as many parts as fit in them, 1,000
+values of a character, 24 choices in a scene. A script takes only the memory its
+own length needs. What a station keeps of one character is 16,000 characters:
+about 600 values with short names. A file with a choice that leads nowhere is refused, with the line.
+A line is 600 characters when its values are filled in, what stands between `{` and
+`}` is at most 480 characters, and the label of a choice 200. A long list of words
+goes into a `say` line, not into a label.
 
 ## Adding a game to the wapp
 
@@ -396,6 +416,27 @@ and `was` (that number before). `remember` writes down that the player a scene i
 brought this one here, `recall` makes the lines be about them again (`got`; `asked` is 1
 when the question was answered before), `forget` ends it. All three count once for each person,
 also after a new beginning.
+
+**Stars and harder monsters.** Two more lines of `# Players`:
+
+    - Star: Stars
+    - Harder: Stars * 10
+
+`Star` names the value that counts the stars of a character (it must be on the card). They
+stand behind the name wherever it is shown, also in news and letters: `Benny (X1ABCD) *3`.
+In a terminal the stars are white up to 9, blue from 10, green from 20, then yellow, orange,
+red, pink and cyan from 70, so the mark never grows longer. `Harder` is a formula in
+percent: every opponent that is not a player gets so much more health and attack for this
+character.
+
+**Once a day.** `meet` in the `do` of an `## Attack:` line marks the player the line is
+about. `T.Met` is then 1 until the next day, also after a new login.
+
+**The book.** `note You won against {T.Name}.` writes a line into the book of the character,
+with its day. `## Book:` shows the last twenty: `Today: ...`, `Yesterday: ...`,
+`3 days ago: ...`. For another player the day is named before a `|`:
+`tell note {Day}|{Name} challenged you, and won.` What was left for a player with `tell`
+is shown under the heading `News for you:`.
 
 **After the fight** the scenes it leads to still know the other player:
 

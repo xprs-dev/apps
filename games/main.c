@@ -186,7 +186,9 @@ static int all_drop(const char *key) {
 
 /* ---- keeping ---- */
 
-static char g_save[6000];
+/* A character with all its values. A station keeps 24 KB for one person and
+ * wapp, written as base64: 16,000 characters fit. */
+static char g_save[16000];
 
 static void key_of(char *k, unsigned cap, int i) {
   k[0] = 0;
@@ -230,7 +232,7 @@ static void was_called(int i) {
   k[0] = 0; cli__cat(k, sizeof k, "save."); cli__cat(k, sizeof k, old);
   n = hal_kv_get(k, cli__len(k), g_save, sizeof g_save - 1);
   if (n > 0 && n < sizeof g_save && !saved(i)) {
-    static char now[6000];
+    static char now[sizeof g_save];
     g_save[n] = 0;
     title[0] = 0;
     cli__cat(title, sizeof title, "story=");

@@ -77,7 +77,7 @@ static void sh_put(const char *key, const char *v) {
 }
 static long long clock_now(void) { const char *a = getenv("AHEAD"); return (long long)time(0) + (a ? atoll(a) : 0); }
 
-static char g_text[200000], g_save[16384];
+static char *g_text, g_save[16384];
 static const char *g_file;
 static long long g_day;
 
@@ -93,7 +93,12 @@ int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "play <story.md> [save file]\n"); return 2; }
   FILE *f = fopen(argv[1], "r");
   if (!f) { perror(argv[1]); return 2; }
-  size_t n = fread(g_text, 1, sizeof g_text - 1, f);
+  fseek(f, 0, SEEK_END);
+  long size = ftell(f);
+  rewind(f);
+  g_text = malloc((size_t)size + 1);
+  if (!g_text) { fprintf(stderr, "%s is too long for this computer\n", argv[1]); return 2; }
+  size_t n = fread(g_text, 1, (size_t)size, f);
   fclose(f);
   g_text[n] = 0;
   int bad = story_load(g_text);

@@ -31,18 +31,38 @@
 - Raids: 2
 - Lore: 0
 - Renown: 0
+- Stars: 0
+- Wins: 0
+- Duels: 5
 
 # Screen
 - meter Health|{Health}|{MaxHealth}
 - chips {Level} Level, {Gold} Gold, {Bank} Bank, {Fights} Fights left, {Potions} Potions
 
 # Players
-- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given, Quiet, Days
-- Rank: T.Renown * 1000000 + T.Level * 10000 + T.Kills
+- Card: Level, MaxHealth, Attack, Defense, Gold, Kills, Renown, Rested, Struck, Gift, Given, Quiet, Days, Stars, Classes, Wins
+- Star: Stars
+- Harder: Stars * 10
+- Rank: T.Stars * 100000000 + T.Renown * 1000000 + T.Level * 10000 + T.Kills
 - Score: Kills * 10 + (Level - 1) * Level * 100 + Renown * 20000
 - Total: Earned = Gold + Bank
-- Active: T.Days > 0 and (T.Kills >= 3 or T.Level > 1 or T.Renown > 0)
-- List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown > 0)}
+- Active: T.Days > 0 and (T.Kills >= 3 or T.Level > 1 or T.Renown > 0 or T.Stars > 0)
+- List: {place}. {T.Name}: level {T.Level}, {T.Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}{", dragon killed" * (T.Renown + T.Stars > 0)}{", master of all classes" * (T.Classes >= 3)}
+
+# Hall: stars
+- Name: Star heroes
+- Score: Stars
+- Letter: Dragon: I passed you among the star heroes. I have {mine} stars, you have {theirs}. The hard road is waiting for you!
+
+# Hall: classes
+- Name: Classes mastered
+- Score: M1 + M2 + M3
+- Letter: Dragon: I passed you in the Hall of Heroes. I killed the dragon with {mine} kinds of fighter, you with {theirs}.
+
+# Hall: arena
+- Name: Most wins in the arena
+- Score: Wins
+- Letter: Dragon: I passed you in the Hall of Heroes. I won {mine} fights in the arena, you won {theirs}. Come and take your place back!
 
 # Hall: points
 - Name: Most points
@@ -101,9 +121,11 @@
 - SatDay = Day; Words = 3; Cups = 3; Lies = 1; Ate = 0; Petal = 0
 - Arm = 0
 - Flirted = 0
-- Help = Partner
+- Help = Partner * (1 + (Saga >= 29))
+- Open = Met and Saga < 34 and Level >= max(1, Gate) and Trust >= 2 * Saga and (Saga != 33 or Done)
 - Mood = random(1, 4)
 - Raids = 2
+- Duels = 5
 - Tried = 0
 - Chain = 0
 - Job = 1 + Day % 3
@@ -157,6 +179,8 @@
 
 # Scene: square
 ## Do:
+- if V2 == 0: Past = Renown; Dragons = Renown; V2 = 1
+- Arena = 0
 - Chain = 0
 - Days = max(Days, 1)
 ## View:
@@ -168,6 +192,7 @@
 ## Do:
 - done = min(20, Experience * 20 / max(1, Need))
 - if Level < 12 and shared: say|green Next level [{"#" * done}{"-" * (20 - done)}]
+- if Stars > 0: say You are on the hard road, with {Stars} star{"s" * (Stars > 1)}. Every monster is {Stars * 10}% stronger for you.
 - if Experience >= Need and Level < 12 and Tried == 0: say+ You are ready for the next level! Go to Old Ben.
 - if Gold >= 150 * Level * Level: say- You carry a lot of gold. If you lose a fight or somebody robs you, it is gone. Take it to the bank!
 - if Fights == 0 and Rested == 0: say You are tired. Come back tomorrow for 15 new fights. Before you go: put your gold in the bank, and sleep in the tavern.
@@ -190,12 +215,14 @@
 - [The news board. News, best players and a job for today](#scene-board)
 - [The market. Buy and sell between players](#scene-market) if shared
 - [The post office. Private letters to other players](#scene-post) if shared
+- [The arena. Challenge other players ({Duels} left today)](#scene-arena) if shared
 - [The camp. Rob players who sleep outside](#scene-fields) if shared
 - [The old mine. Strong monsters, and gems](#scene-mine) if Level >= 4
 - [The wise man. He makes you stronger for gems](#scene-hermit) if Gems > 0 or Level >= 4
 - [The Hall of Heroes. The best of all players](#scene-hall) if shared
 - [The old gate. It opens when enough players come](#scene-gate) if shared
-- [The mountain. Fight the dragon](#scene-peak) if Level >= 12
+- [The mountain. Fight the dragon](#scene-peak) if Level >= 12 and Done == 0
+- [The mountain. Three roads begin where the dragon died](#scene-after) if Done
 
 # Scene: darkwood
 ## View:
@@ -278,6 +305,7 @@
 
 # Scene: slain
 ## Do:
+- Fell = Day
 - lost = Gold
 - Gold = 0
 - Health = 1
@@ -740,6 +768,20 @@
 - if Level == 3 and shared: recall
 - if Level == 3 and shared and got: forget; tell Invited += 1; Gems += 1; Bank += 100 * Level; say+ {Name} came to town because of you, and is level 3 now. You get a gem and gold for your bank account.
 - if Level == 3 and shared and got: letter Dragon: I am level 3 now! You brought me here, so you get a gem.
+- seen = Met and Love > 0
+- if seen: Trust += 2
+- if seen and Level == 2: say {Love: Lucia|Daniel} sits on the wall of the school, and has seen it all. "A Walker," {Love: she|he} says. "Now you can walk me home. And there is a door in my cellar that I can show to a Walker."
+- if seen and Level == 3: say "A Fighter!" {Love: Lucia|Daniel} shouts it over the whole square, and the baker drops a bread. "Come tonight. There is a place in my house that is nothing for people who fall down."
+- if seen and Level == 4: say {Love: Lucia|Daniel} looks at you from far, with the arms crossed, and nods once, slowly. A Hunter. {Love: She|He} needed one. You will soon know why.
+- if seen and Level == 5: say {Love: Lucia|Daniel} runs over the square and jumps at you, and you both fall into the dust in front of Old Ben. "A Soldier!" {Love: she|he} says. "I had a bet with Big Bob. I am rich!"
+- if seen and Level == 6: say "Captain," says {Love: Lucia|Daniel}, and stands straight like a soldier. Then {Love: she|he} is serious. "A Captain can hear things that a Soldier cannot. I think that I am ready to tell you something."
+- if seen and Level == 7: say "A Knight," says {Love: Lucia|Daniel}, and takes your arm in front of everybody. "Knights are for towers. Everybody knows that. I may have a tower for you."
+- if seen and Level == 8: say {Love: Lucia|Daniel} stands at the gate of the school. "Champion," {Love: she|he} says. "I have waited for that word. Champions get to see the sea."
+- if seen and Level == 9: say "Hero," says {Love: Lucia|Daniel} quietly. {Love: She|He} does not shout it. {Love: She|He} puts a hand flat on your chest, and leaves it there for a moment. "Old Ben says that a Hero does not fight alone. I have an idea about that."
+- if seen and Level == 10: say {Love: Lucia|Daniel} waits until Old Ben has gone. "Master," {Love: she|he} says. "There is a question that I only want to hear from a Master. You know which one. Do not ask it here. I have dust in my eye."
+- if seen and Level == 11: say "A Legend," says {Love: Lucia|Daniel}. "They will sing about you. I will have to listen to it every evening, with the wrong words." {Love: She|He} tries to laugh. "One more level. I can count. I wish that I could not."
+- if seen and Level == 12: say {Love: Lucia|Daniel} is not at the school. {Love: She|He} stands on the roof of the tavern, and looks at the mountain, and then down at you. {Love: She|He} lifts one hand. You lift yours. There is nothing to shout.
+- if seen: say+ {Love: Lucia|Daniel} is proud of you. There is something new for you at the bar.
 - if Level == 2: say New: things happen in the forest now. Look for the smoke.
 - if Level == 3: say New: the shops can make your weapon and your armour better.
 - if Level == 4: say+ New: the old mine is open. The monsters there have gems, and the wise man makes you stronger for them.
@@ -753,6 +795,11 @@
 ## Do:
 - Health = max(1, MaxHealth / 4)
 > You lie on the ground and look at the sky. "Not bad," says Old Ben. "Buy something better in the shops and try again tomorrow."
+## Do:
+- seen = Met and Love > 0 and boons(Crit) == 0
+- if seen: boon Crit 2 10
+- if seen: say In the evening {Love: Lucia|Daniel} puts something cold on your eye. "I watched from the roof," {Love: she|he} says. "I watch all of them. This teacher is slow on the left side, after the third hit. Wait for it tomorrow."
+- if seen: say+ For two days you hit the weak places more often: crit +10.
 
 ## Choice:
 -< [Go back to town](#scene-square)
@@ -880,7 +927,7 @@
 # Scene: bag
 ## View:
 - title Your bag
-> You have {things} of 8 things with you. Each of them works while it is in your bag, two of the same work only once. Who robs you in the camp takes one of them. Choose one to look at it.
+> You have {things} of 8 things with you. Each of them works while it is in your bag, two of the same work only once. Nobody can take them from you. Choose one to look at it.
 ## Do:
 - if things == 0: say There is nothing in it yet. Win fights in the forest and look on the ground.
 - if waiting: say- Something still waits for a place in your bag.
@@ -1188,6 +1235,7 @@
 ## Do:
 - if Met == 0 and Love == 1: say Lucia came to Greenhill in spring, with one bag and a fast horse. She never says why. Half of the town is in love with her, and she knows it.
 - if Met == 0 and Love == 2: say Daniel came to Greenhill in spring, with a guitar and a fast horse. He never says why. Half of the town is in love with him, and he knows it.
+- if Met == 0 and Stars > 0: say {Love: She|He} looks at you a moment too long. "Have we met?" {Love: she|he} asks. "No. I would remember." You remember everything. You say nothing.
 - Met = 1
 - if Mood == 1: say Tonight {Love: she|he} is moving to the music behind the bar.
 - if Mood == 2: say Tonight {Love: she|he} looks tired. There are glasses everywhere, and forty people want a drink.
@@ -1236,11 +1284,13 @@
 ## Do:
 - Charm += 1
 - Trust += 2
-- if not Married and not Home: Heart = min(8, Heart + 1)
+- cap = 1 + (Level >= 2) + (Level >= 3) + (Level >= 4) + (Level >= 5) + (Level >= 7) + (Level >= 9) + (Level >= 10)
+- up = not Married and not Home and Heart < cap
+- if up: Heart += 1
 - gain = 5 * Level * (1 + min(Heart, 5))
 - Experience += gain
 - say+ {"<3 " * min(Heart, 8)} Experience +{gain}.
-- if Married or Home: go #scene-evening
+- if not up: go #scene-evening
 - if Heart == 1: go #scene-love1
 - if Heart == 2: go #scene-love2
 - if Heart == 3: go #scene-love3
@@ -1486,29 +1536,50 @@
 ## Choice:
 -< [Dance](#scene-inn)
 
-# Scene: evening
-## Do:
-- Health = MaxHealth
-- Fights += 2
-- r = random(1, 5)
-- if r == 1: say You cook together. The soup is terrible. You eat all of it.
-- if r == 2: say {Love: Lucia|Daniel} teaches you a card trick. Now you know how you lost all those games.
-- if r == 3: say You dance in the kitchen, without music.
-- if r == 4: say You look at the sea on an old map, and choose a name for the boat.
-- if r == 5: say You both fall asleep by the fire. The best evening of the week.
-- say+ Full health, and you can fight 2 more times today.
-
-## Choice:
--< [Go back to the bar](#scene-inn)
-
 # Scene: bar
 ## View:
 - title {Love: Lucia|Daniel}
 ## Do:
 - if SatDay != Day: SatDay = Day; Words = 3; Cups = 3; Lies = 1; Ate = 0; Petal = 0
+- if Saga == 11 and Road >= 1: Saga = 12
+- if Saga == 13 and Road >= 2: Saga = 14
+- if Saga == 14 and Road >= 3: Saga = 15
+- if Saga == 17 and Road >= 4: Saga = 18
+- if Saga == 20 and Road >= 5: Saga = 21
+- if Saga == 21 and Road >= 6: Saga = 22
+- if Saga == 32 and Done: Saga = 33
+- away = (BarDay > 0) * (Day - BarDay)
+- if away >= 7 and Heart >= 2 and Cold == 0: Cold = 1; Angry = away
+- BarDay = Day
+- if Cold: go #scene-cold
 - if Trust >= 25 and Present == 0: go #scene-present1
 - if Trust >= 60 and Present == 1: go #scene-present2
-- r = random(1, 6)
+- fresh = ReactDay != Day
+- re = 0
+- if fresh and Fell == Day: re = 1
+- if fresh and re == 0 and Robbed: re = 2
+- if fresh and re == 0 and away >= 3: re = 3
+- if fresh and re == 0 and Done and Cheered == 0: re = 4
+- if fresh and re == 0 and Wins > WinsSeen: re = 5
+- if fresh and re == 0 and Dog and DogSeen == 0: re = 6
+- if fresh and re == 0 and Candle + Counts + Tear + Crown + Hand > 0 and WonderSeen == 0: re = 7
+- if fresh and re == 0 and Gold > 400 * Level * Level: re = 8
+- if fresh and re == 0 and Level >= 12 and Done == 0 and Heart >= 3: re = 9
+- if re: ReactDay = Day
+- if re == 1: Health = max(Health, MaxHealth / 2); Trust += 1; say {Love: Lucia|Daniel} sees you come in, and puts down what {Love: she|he} holds. "Sit. Do not talk." A bowl of hot soup stands in front of you before you sit. "I heard it from the healer. You were lying there like a wet coat." {Love: She|He} watches you eat every spoon.
+- if re == 1: say+ The soup helps. You have {Health} of {MaxHealth} health.
+- if re == 2: Robbed = 0; Gold += 20 * Level; say "Somebody robbed you in the camp," says {Love: Lucia|Daniel}. It is not a question. "I know that walk. I have caused it often enough." {Love: She|He} puts some coins on the bar, from the glass with the tips. "Take it. And tell me the name. I only want to talk to them."
+- if re == 2: say+ {Love: Lucia|Daniel} gives you {20 * Level} gold.
+- if re == 3: say "{away} days," says {Love: Lucia|Daniel}. "The Boss sat on your chair every evening and looked at the door. It was hard to watch. I mean her. Not me."
+- if re == 4 and Partner: Cheered = 1; Trust += 5; say {Love: Lucia|Daniel} puts two glasses on the bar, and fills them from the bottle that nobody may touch. "The second drink," {Love: she|he} says. "The house pays. You were not bad up there." {Love: Her|His} hands still shake a little. Yours too. You drink without a word, and it is the best glass of your life.
+- if re == 4 and not Partner: Cheered = 1; Trust += 5; say {Love: Lucia|Daniel} comes around the bar. {Love: She|He} never comes around the bar. {Love: She|He} takes your face in both hands and looks at it, as if to count if everything is there. "You went up," {Love: she|he} says. "And you came down." Then {Love: she|he} holds you, and the whole tavern is polite enough to look at the ceiling.
+- if re == 5: WinsSeen = Wins; Gold += 15 * Level; say "They say that you won in the arena," says {Love: Lucia|Daniel}. "I had money on you. Not much. I do not want you to get proud."
+- if re == 5: say+ {Love: Lucia|Daniel} gives you your half: {15 * Level} gold.
+- if re == 6: DogSeen = 1; say Your dog comes in behind you. The Boss stands up on the bar, and gets as big as a pillow. The dog sits down. For one minute nobody breathes. Then the Boss lies down again, slowly. "He can stay," says {Love: Lucia|Daniel}. "She has decided it. But he may never look at her."
+- if re == 7: WonderSeen = 1; say {Love: Lucia|Daniel} looks at the thing from the mountain that you carry. {Love: She|He} does not touch it. "I have stolen from kings," {Love: she|he} says quietly. "I would not steal that. It looks at me."
+- if re == 8: say "You make a noise like a money box," says {Love: Lucia|Daniel}. "{Gold} gold, in a pocket, in a town with a camp full of thieves. I was one of them. Go to the bank. I keep your chair free."
+- if re == 9: say "So," says {Love: Lucia|Daniel}. "A Dragon hunter. Old Ben has nothing more for you." {Love: She|He} cleans a glass that is clean. "When?" You do not know yet. "Then drink," {Love: she|he} says. "But not too much. I want you to see when its chest shines."
+- r = random(1, 6) * (re == 0)
 - if r == 1 and Nick == 0: say "Sit," says {Love: Lucia|Daniel}. "The chair next to you is taken. By the cat."
 - if r == 1 and Nick: say "{Nick: Boots|Captain|Trouble}! Sit," says {Love: Lucia|Daniel}. "Not there. That is the chair of the cat."
 - if r == 2: say {Love: Lucia|Daniel} puts a glass in front of you before you have said a word.
@@ -1516,25 +1587,29 @@
 - if r == 4 and Health < MaxHealth / 2: say {Love: Lucia|Daniel} looks at you. "What did you do today? Fall down the mountain?"
 - if r == 4 and Health >= MaxHealth / 2: say {Love: Lucia|Daniel} looks at you. "You look good today. Did somebody wash you?"
 - if r == 5: say {Love: Lucia|Daniel} is telling two farmers how {Love: she|he} once fought a shark. The shark gets bigger while you listen.
-- if r == 6 and Road < 6: say {Love: Lucia|Daniel} is looking at an old picture. When {Love: she|he} sees you, {Love: she|he} puts it away and smiles.
-- if r == 6 and Road >= 6: say Nico is showing the cat how to open a lock. The cat is better at it than Big Bob.
+- if r == 6 and Road < 4: say {Love: Lucia|Daniel} is looking at an old picture. When {Love: she|he} sees you, {Love: she|he} puts it away and smiles.
+- if r == 6 and Road >= 4: say Nico is showing the cat how to open a lock. The cat is better at it than Big Bob.
 >
 > Friendship [{"#" * min(10, Trust / 10)}{"-" * (10 - min(10, Trust / 10))}] {1 + min(4, Trust / 20): You hardly know each other|You like each other|Good friends|Very good friends|Nothing can come between you two}.
 ## Do:
-- if Road < 6 and Trust < 10 + 15 * Road: say Something is on the mind of {Love: Lucia|Daniel}. But {Love: she|he} does not know you well enough yet.
+- Gate = 1 + (Saga >= 2) + (Saga >= 5) + (Saga >= 8) + (Saga >= 11) + (Saga >= 14) + (Saga >= 17) + (Saga >= 20) + (Saga >= 23) + (Saga >= 26) + (Saga >= 29) + (Saga >= 32)
+- Open = Saga < 34 and Level >= Gate and Trust >= 2 * Saga and RoadDay != Day and (Saga != 33 or Done)
+- if Saga < 33 and Level < Gate: say {Love: Lucia|Daniel} wants to show you something. "But it is nothing for a {Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}," {Love: she|he} says. "Come back when Old Ben calls you a {Gate: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}."
+- if Saga < 34 and Level >= Gate and Trust < 2 * Saga: say Something is on the mind of {Love: Lucia|Daniel}. But {Love: she|he} does not know you well enough yet. Talk, play and eat together.
+- if Saga < 34 and Level >= Gate and Trust >= 2 * Saga and RoadDay == Day and (Saga != 33 or Done): say {Love: Lucia|Daniel} has more for you. Tomorrow.
+- if Saga == 33 and not Done: say {Love: Lucia|Daniel} is waiting for one thing only now. It lives on the mountain.
+- if Open and Saga < 9: say {Love: Lucia|Daniel} leans over the bar. "{Saga + 1: Big Bob is ill. I need two arms.|Stay until I close. Please.|Come down to the cellar. Bring a candle.|The black door is open. Come and look.|We should try one bottle. To see if it is still good.|Are you afraid of high places?|Come up to the roof tonight. Bring a coat.|The Boss did not come back for breakfast.|Tonight I teach you something sharp.}"
+- if Open and Saga >= 9 and Saga < 18: say {Love: Lucia|Daniel} leans over the bar. "{Saga - 8: He was here. I am going.|Tonight we follow him to his camp.|I got a strange letter today.|I cannot sleep. Sit with me.|The bridge. Tonight. Are you coming?|Do you own nice clothes?|I never told you why I came to this town.|Put your boots on. I want to show you something.|I know where Nico is.}"
+- if Open and Saga >= 18 and Saga < 26: say {Love: Lucia|Daniel} leans over the bar. "{Saga - 17: Nico remembers a line from a letter.|Come to the kitchen. Quick. We are shouting.|Close the door. Somebody wants to meet you.|Tomorrow we do not work. Tomorrow we go to the sea.|I want to go back to the sea for a day. There is a place.|Old Ben wants to see us both. With swords.|We are ready for something with teeth.|Do you hear the bell?}"
+- if Open and Saga >= 27: say {Love: Lucia|Daniel} leans over the bar. "{Saga - 26: The old man at the gate knows something.|Nico has read the letter four times. Come.|Come in. The whole town is here.|Come to the school. And do not laugh.|Nico wants to see you. Alone.|Tomorrow you go up. Tonight is ours.|The cave is open. Come with us.}"
+- if Open and Saga == 26: say Then {Love: she|he} goes into the kitchen, and does not come out again. A paper lies on the bar, under a glass.
 
 ## Choice:
-- [{Love: Lucia|Daniel} has something for you: "I got a strange letter today."](#scene-road) if Road == 0 and Trust >= 10 and RoadDay != Day
-- [{Love: Lucia|Daniel} has something for you: "The bridge. Tonight. Are you coming?"](#scene-road) if Road == 1 and Trust >= 25 and RoadDay != Day
-- [{Love: Lucia|Daniel} has something for you: "Do you own nice clothes?"](#scene-road) if Road == 2 and Trust >= 40 and RoadDay != Day
-- [{Love: Lucia|Daniel} has something for you: "I know where Nico is."](#scene-road) if Road == 3 and Trust >= 55 and RoadDay != Day
-- [{Love: Lucia|Daniel} has something for you: "Close the door. Somebody wants to meet you."](#scene-road) if Road == 4 and Trust >= 70 and RoadDay != Day
-- [{Love: Lucia|Daniel} has something for you: "Tomorrow we do not work. Tomorrow we go to the sea."](#scene-road) if Road == 5 and Trust >= 85 and RoadDay != Day
+- [Go with {Love: her|him}](#scene-saga) if Open and Saga != 26
+- [Read the paper](#scene-saga) if Open and Saga == 26
 - [Talk ({Words} left today)](#scene-talk) if Words > 0
 - ["Did you hear anything interesting?"](#scene-heard)
-- [Play the game with three cups for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1
-- [Two true things and a lie. Find the lie](#scene-lies) if Lies > 0 do Lies = 0
-- [Eat something together ({8 * Level} gold)](#scene-supper) if Ate == 0 and Gold >= 8 * Level do Gold -= 8 * Level; Ate = 1
+- [Do something together. Play, eat, walk, train](#scene-together)
 - [Give {Love: her|him} a flower ({Flowers} left)](#scene-petal) if Petal == 0 and Flowers > 0 do Flowers -= 1; Petal = 1; Trust += 2
 -< [Go back to the others](#scene-inn)
 
@@ -1596,8 +1671,20 @@
 # Scene: talk
 ## Do:
 - Words -= 1
-- tale = TalkDay != Day and Told < 14 and Trust >= 5 * Told
+- if Done and Deep == 9: Deep = 10
+- if Done and (Deep == 18 or Deep == 19): Deep = 20
+- cap = 1 + 2 * (Level >= 2) + (Level >= 3) + 2 * (Level >= 4) + (Level >= 5) + (Level >= 6) + (Level >= 7) + (Level >= 8) + 2 * (Level >= 9) + (Level >= 10) + (Level >= 11)
+- tale = TalkDay != Day and Told < 14 and Told < cap and Trust >= 5 * Told
+- ready = 1
+- if Deep == 8 or Deep == 9: ready = Saga >= 16
+- if Deep == 10: ready = Road >= 4
+- if Deep == 11: ready = Saga >= 19
+- if Deep == 13: ready = Road >= 6
+- if Deep == 17: ready = Told >= 13
+- deep = not tale and TalkDay != Day and Deep < 22 and Deep < 2 * (Level - 1) and Trust >= 3 * Deep and ready
+- Held = TalkDay != Day and not tale and not deep and Level < 12 and (Told >= cap or Told >= 14) and Deep >= 2 * (Level - 1) and Deep < 22
 - if tale: TalkDay = Day; Told += 1
+- if deep: TalkDay = Day
 - if tale and Told == 1: go #scene-talk1
 - if tale and Told == 2: go #scene-talk2
 - if tale and Told == 3: go #scene-talk3
@@ -1612,6 +1699,28 @@
 - if tale and Told == 12: go #scene-talk12
 - if tale and Told == 13: go #scene-talk13
 - if tale and Told == 14: go #scene-talk14
+- if deep and Deep == 0: go #scene-d1
+- if deep and Deep == 1: go #scene-d2
+- if deep and Deep == 2: go #scene-d3
+- if deep and Deep == 3: go #scene-d4
+- if deep and Deep == 4: go #scene-d5
+- if deep and Deep == 5: go #scene-d6
+- if deep and Deep == 6: go #scene-d7
+- if deep and Deep == 7: go #scene-d8
+- if deep and Deep == 8: go #scene-d9
+- if deep and Deep == 9: go #scene-d10
+- if deep and Deep == 10: go #scene-d11
+- if deep and Deep == 11: go #scene-d12
+- if deep and Deep == 12: go #scene-d13
+- if deep and Deep == 13: go #scene-d14
+- if deep and Deep == 14: go #scene-d15
+- if deep and Deep == 15: go #scene-d16
+- if deep and Deep == 16: go #scene-d17
+- if deep and Deep == 17: go #scene-d18
+- if deep and Deep == 18: go #scene-d19
+- if deep and Deep == 19: go #scene-d20
+- if deep and Deep == 20: go #scene-d21
+- if deep and Deep == 21: go #scene-d22
 - go #scene-chat
 
 # Scene: chat
@@ -1635,6 +1744,8 @@
 - if r == 13: say "What do dragons do all day?" asks {Love: Lucia|Daniel}. "It sleeps, it eats a sheep, it sleeps again. I know men who live like that, and nobody climbs a mountain for them."
 - if r == 14: say {Love: Lucia|Daniel} teaches you to say good evening in the language of the sea people. Later you learn from Nico what it means. It means: my nose is a boat.
 - if r <= 7: Trust += 1; say+ {Love: Lucia|Daniel} likes you a little more.
+- if Held: say "There is more that I want to tell you," says {Love: Lucia|Daniel}. "But some stories are not for a {Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}. Become a {Level + 1: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}, and ask me again."
+- Held = 0
 
 ## Choice:
 - [Go on talking ({Words} left today)](#scene-talk) if Words > 0
@@ -2131,7 +2242,7 @@
 
 # Scene: lies
 ## Do:
-- Set = Set % 7 + 1
+- Set = Set % 14 + 1
 > "Two true things and one lie," says {Love: Lucia|Daniel}. "Find the lie, and I pay. If you do not, you wash the glasses."
 ## Do:
 - if Set == 1: say First: "I stole a horse once, and gave it back, because it looked at me so sadly."
@@ -2155,6 +2266,27 @@
 - if Set == 7: say First: "I keep every flower that somebody gives me."
 - if Set == 7: say Second: "I once sold the same boat to three people."
 - if Set == 7: say Third: "I did not notice when you first came in."
+- if Set == 8: say First: "I have ridden on a pig, in front of a bishop."
+- if Set == 8: say Second: "I know the first name of the tax man."
+- if Set == 8: say Third: "I am afraid of nothing that has fewer than four legs."
+- if Set == 9: say First: "I can open the lock of the church before you have said amen."
+- if Set == 9: say Second: "I once ate eleven eggs for a bet."
+- if Set == 9: say Third: "I learned to read from the signs over shop doors."
+- if Set == 10: say First: "The Boss has more money than I have."
+- if Set == 10: say Second: "I have never been in prison."
+- if Set == 10: say Third: "I can whistle with four fingers."
+- if Set == 11: say First: "I was married once, for one afternoon."
+- if Set == 11: say Second: "I can tell the hour by the smell of the bakery."
+- if Set == 11: say Third: "My horse is called Horse."
+- if Set == 12: say First: "The healer got the idea for his red bottles from me."
+- if Set == 12: say Second: "I sleep with a knife under the pillow."
+- if Set == 12: say Third: "I have read the letter that Big Bob wrote to his mother."
+- if Set == 13: say First: "Old Ben once asked me to dance."
+- if Set == 13: say Second: "I cry at weddings of people that I do not know."
+- if Set == 13: say Third: "I can walk on my hands."
+- if Set == 14: say First: "I know how many steps it is from this bar to your chair."
+- if Set == 14: say Second: "I have a second name, and nobody here knows it."
+- if Set == 14: say Third: "I never think about you when you are in the forest."
 
 ## Choice:
 - [The first one is the lie](#scene-liesb) do Say = 1
@@ -2163,7 +2295,7 @@
 
 # Scene: liesb
 ## Do:
-- lie = 3 * (Set == 1) + (Set == 2) + 2 * (Set == 3) + 3 * (Set == 4) + 2 * (Set == 5) + (Set == 6) + 3 * (Set == 7)
+- lie = 3 * (Set == 1) + (Set == 2) + 2 * (Set == 3) + 3 * (Set == 4) + 2 * (Set == 5) + (Set == 6) + 3 * (Set == 7) + 3 * (Set == 8) + 2 * (Set == 9) + 2 * (Set == 10) + (Set == 11) + (Set == 12) + (Set == 13) + 3 * (Set == 14)
 - pause 1.5
 - if Set == 1: say It was the third one. "I break one every day," says {Love: Lucia|Daniel}. "I hide them in the garden. In a hundred years somebody will find them and write a book."
 - if Set == 2: say It was the first one. "They are from the prison," says {Love: Lucia|Daniel}. "That is why they are so hard. And Big Bob was asleep when I beat him. It still counts."
@@ -2172,6 +2304,13 @@
 - if Set == 5: say It was the second one. "Nobody knows," says {Love: Lucia|Daniel}. "I have asked the green drink itself. That was after the third glass."
 - if Set == 6: say It was the first one. "The healer always closes his eyes," says {Love: Lucia|Daniel}. "Think about that the next time."
 - if Set == 7: say It was the third one. "You fell over the cat, said sorry to her, and then to the door," says {Love: Lucia|Daniel}. "I noticed."
+- if Set == 8: say It was the third one. "Chickens," says {Love: Lucia|Daniel}. "Two legs. They look at you from the side. And the tax man is called Hubert. He cried when I said it."
+- if Set == 9: say It was the second one. "Nico ate them," says {Love: Lucia|Daniel}. "I only held the money. He was green for two days, and we were rich for one."
+- if Set == 10: say It was the second one. "Twice," says {Love: Lucia|Daniel}. "Both times the door was open before breakfast. They were very polite about it. And the Boss has a box under the stairs. Do not look for it."
+- if Set == 11: say It was the first one. "It was a whole day," says {Love: Lucia|Daniel}. "He was a very nice man. We needed his house until the evening."
+- if Set == 12: say It was the first one. "I do not give ideas away. I sell them," says {Love: Lucia|Daniel}. "And the letter of Big Bob is beautiful. I will never tell you what is in it."
+- if Set == 13: say It was the first one. "I asked him," says {Love: Lucia|Daniel}. "He said that his knees are older than my mother. Then he danced, a little. Do not tell him that I told you."
+- if Set == 14: say It was the third one. "Nine steps," says {Love: Lucia|Daniel}. "And the name is Esperanza. I told you a secret to make you forget the third one. Did it work?"
 - if Say == lie: Gold += 30 * Level; Trust += 2; say+ You found the lie! You win {30 * Level} gold, and {Love: Lucia|Daniel} likes you more.
 - if Say != lie: Trust += 1; say- You believed it. You wash the glasses, and {Love: Lucia|Daniel} tells you more lies while you do it.
 
@@ -2432,6 +2571,2013 @@
 ## Choice:
 -< [Go home](#scene-bar)
 
+# Scene: saga
+## Do:
+- if Saga == 0: go #scene-s1
+- if Saga == 1: go #scene-s2
+- if Saga == 2: go #scene-s3
+- if Saga == 3: go #scene-s4
+- if Saga == 4: go #scene-s5
+- if Saga == 5: go #scene-s6
+- if Saga == 6: go #scene-s7
+- if Saga == 7: go #scene-s8
+- if Saga == 8: go #scene-s9
+- if Saga == 9: go #scene-s10
+- if Saga == 10: go #scene-s11
+- if Saga == 12: go #scene-s13
+- if Saga == 15: go #scene-s16
+- if Saga == 16: go #scene-s17
+- if Saga == 18: go #scene-s19
+- if Saga == 19: go #scene-s20
+- if Saga == 22: go #scene-s23
+- if Saga == 23: go #scene-s24
+- if Saga == 24: go #scene-s25
+- if Saga == 25: go #scene-s26
+- if Saga == 26: go #scene-s27
+- if Saga == 27: go #scene-s28
+- if Saga == 28: go #scene-s29
+- if Saga == 29: go #scene-s30
+- if Saga == 30: go #scene-s31
+- if Saga == 31: go #scene-s32
+- if Saga == 32: go #scene-s33
+- if Saga == 33: go #scene-s34
+- go #scene-road
+
+# Scene: cold
+## View:
+- title {Love: Lucia|Daniel}
+> {Love: Lucia|Daniel} sees you come in. {Love: She|He} does not wave. {Love: She|He} takes a glass that is already clean, and cleans it.
+>
+> "{Angry} days," {Love: she|he} says to the glass. "I counted the people who came through that door. Do you know how many? I do. None of them was you."
+
+## Choice:
+- ["You are right. I should have sent a word."](#scene-cold-b) do Say = 1
+- [Put a flower on the bar and say nothing ({Flowers} left)](#scene-cold-b) if Flowers > 0 do Flowers -= 1; Say = 2
+- ["I was busy. There is a dragon, you know."](#scene-cold-b) do Say = 3
+- [Take a cloth and clean glasses beside {Love: her|him}, as long as it takes](#scene-cold-b) do Say = 4
+
+# Scene: cold-b
+## Do:
+- pause 1.5
+- if Say == 1: Cold = 0; Trust += 2; say "A word," says {Love: Lucia|Daniel}. "One word. A boy with a paper. A bird! People have sent me birds." {Love: She|He} breathes out. "Sit down. You look thin. You are not allowed to look thin when I am angry with you."
+- if Say == 2: Cold = 0; Trust += 3; say {Love: Lucia|Daniel} looks at the flower for a long time. "That is not fair," {Love: she|he} says. "I had a whole speech. It had three parts." {Love: She|He} puts the flower in a glass. "The second part was very good."
+- if Say == 4: Cold = 0; Trust += 4; say You clean forty glasses, side by side, and nobody speaks. At glass number forty one {Love: her|his} shoulder is against yours. "The Boss was worried," says {Love: Lucia|Daniel}. "Not me. The Boss."
+- if Say == 3: Trust = max(0, Trust - 2); say- "The dragon has been there for a hundred years," says {Love: Lucia|Daniel}. "It has time. I do not." {Love: She|He} goes to the other end of the bar, and stays there. Try again tomorrow, with other words.
+- if Cold == 0: say+ You have made up. {Love: Lucia|Daniel} is glad that you are back.
+
+## Choice:
+- [Sit down at the bar](#scene-bar) if Cold == 0
+-< [Go back to the others](#scene-inn)
+
+# Scene: s1
+> "You!" says {Love: Lucia|Daniel}. "You have two arms. I need both of them."
+>
+> Big Bob lies on a bench with a wet cloth on his face. He drank the green one again. The beer is finished, forty people are thirsty, and the full barrel stands down in the cellar.
+>
+> You go down the stairs with a candle. The barrel is as tall as your chest. Something sits on it and looks at you with red eyes.
+
+## Choice:
+- [Fight for the barrel](#fight-wood) -> win:#scene-s1-won; lose:#scene-s1-lost; flee:#scene-s1-lost
+- [Go back up and say that the cellar is full](#scene-s1-lost)
+
+# Scene: s1-lost
+## Do:
+- Health = max(Health, MaxHealth / 4)
+- RoadDay = Day
+> You come up the stairs faster than you went down. Forty people look at you. "No beer?" says somebody. It gets very quiet.
+>
+> {Love: Lucia|Daniel} gives everybody a glass of water and a smile, and nobody dares to say a word. "Tomorrow," {Love: she|he} says to you. "And tomorrow you take a bigger candle."
+
+## Choice:
+-< [Drink your water](#scene-bar)
+
+# Scene: s1-won
+> The cellar is yours. Now there is only the barrel, the stairs, and you.
+
+## Choice:
+- [Carry it on your back](#scene-s1b) do Say = 1
+- [Roll it up the stairs, one step after the other](#scene-s1b) do Say = 2
+- [Call {Love: Lucia|Daniel}. Two people, one barrel](#scene-s1b) do Say = 3
+
+# Scene: s1b
+## Do:
+- Saga = 1
+- RoadDay = Day
+- Trust += 3
+- Potions = min(5, Potions + 1)
+- pause 1.5
+- if Say == 1: say You carry it. Your legs say no at every step, and you do not listen. At the top the whole tavern claps, and you cannot stand up straight until the next morning.
+- if Say == 2: say It takes a long time. On step nine it rolls back down, with you behind it. On the second try you are both wiser, you and the barrel.
+- if Say == 3: say {Love: She|He} takes one side and you take the other. On the stairs your faces are very close. "Do not drop it on my foot," says {Love: Lucia|Daniel}. "I need it for dancing." You do not drop it.
+> {Love: Lucia|Daniel} opens the barrel with one hit, and the first glass is for you. Then {Love: she|he} puts a small bottle next to it. "And this is from me. Not from the house. Drink it when something bites you."
+>+ {Love: Lucia|Daniel} gives you a healing potion. You have {Potions} of 5.
+
+## Choice:
+-< [Drink to Big Bob](#scene-bar)
+
+# Scene: s2
+> "Stay until I close," says {Love: Lucia|Daniel}. "Please." It is the first time that you hear this word from {Love: her|him}.
+>
+> At midnight only one guest is left: a grey man with a burned coat, who drinks without tasting it. "He went up the mountain in spring," says {Love: Lucia|Daniel} quietly. "With five others. He came down alone. He comes here every night, and I have never asked him."
+>
+> {Love: She|He} takes a bottle and two glasses, and sits down at his table. You stand behind {Love: her|him}.
+
+## Choice:
+- [Sit down too, and listen](#scene-s2b) do Say = 1
+- [Ask him yourself: "What is it like up there?"](#scene-s2b) do Say = 2
+- [Stay where you are, with a hand on your weapon](#scene-s2b) do Say = 3
+
+# Scene: s2b
+## Do:
+- pause 1.5
+- if Say == 1: say The man talks for an hour. About the heat that comes out of the ground. About the smell. About a sound like a very big cat that is asleep. You both listen and say nothing.
+- if Say == 2: say "Like standing in an oven that hates you," says the man. Then he talks for an hour, and looks only at his glass.
+- if Say == 3: say The man looks at your hand, and laughs without joy. "Keep that," he says. "It is good against rats." Then he talks for an hour.
+> When he has finished, {Love: Lucia|Daniel} asks only one thing. "In the cave. On the walls. Did you see a sign? A small fish, cut into the stone?"
+>
+> The man thinks for a long time. "I did not look at the walls," he says. He puts a coin on the table and goes out into the dark.
+>
+> {Love: Lucia|Daniel} locks the door behind him. {Love: She|He} does not explain the fish. "Promise me one thing," {Love: she|he} says. "Whatever you do out there: you come back here for the second drink. Every time."
+
+## Choice:
+- ["I promise."](#scene-s2c) do Say = 1
+- ["I promise nothing. But I am thirsty very often."](#scene-s2c) do Say = 2
+- ["Only if you tell me about the fish one day."](#scene-s2c) do Say = 3
+
+# Scene: s2c
+## Do:
+- Saga = 2
+- RoadDay = Day
+- Trust += 3
+- MaxHealth += 3
+- Health += 3
+- pause 1.5
+- if Say == 1: say "People promise me things all the time," says {Love: Lucia|Daniel}. "Mostly money." {Love: She|He} looks at you. "This one I will remember."
+- if Say == 2: say {Love: Lucia|Daniel} tries not to laugh, and loses. "Good," {Love: she|he} says. "A thirsty hero. At last one that I can use."
+- if Say == 3: say "One day," says {Love: Lucia|Daniel}. "When you are more than a Beginner. I do not tell my secrets to people who may be dead on Friday."
+>+ Somebody is waiting for you now. That makes a person harder to kill. Health +3, for always.
+> "Now go home," says {Love: Lucia|Daniel}. "And become a Walker soon. There is a door in my cellar that I want to show you. But not to a Beginner."
+
+## Choice:
+-< [Say good night](#scene-bar)
+
+# Scene: s3
+> {Love: Lucia|Daniel} takes you down to the cellar, past the barrels, to the darkest corner. There is a door. It is black with age, and it has a lock as big as a hand.
+>
+> "Nobody in this house has the key," {Love: she|he} says. "The boss says that it was lost before his father was born. I have looked at this lock every day since spring." {Love: She|He} takes a pin out of {Love: her|his} hair. "Today I open it. No. Today you open it. I show you how."
+>
+> Inside the lock there are three small pins. You have to push them in the right order. {Love: Lucia|Daniel} puts {Love: her|his} ear against the door. "Push one. I listen."
+## Do:
+- Coin = random(1, 3)
+- Sign = 0
+
+## Choice:
+- [Push the pin on the left](#scene-s3b) do Say = 1
+- [Push the pin in the middle](#scene-s3b) do Say = 2
+- [Push the pin on the right](#scene-s3b) do Say = 3
+
+# Scene: s3b
+## Do:
+- Sign += 1
+- pause 1
+- if Say == Coin: go #scene-s3c
+- if Say < Coin: say- Nothing. "Too far to the left," says {Love: Lucia|Daniel}. "The one that sings is more to the right. A lock is like a guest: it tells you what it wants, if you are quiet."
+- if Say > Coin: say- Nothing. "Too far to the right," says {Love: Lucia|Daniel}. "The one that sings is more to the left. A lock is like a guest: it tells you what it wants, if you are quiet."
+
+## Choice:
+- [Push the pin on the left](#scene-s3b) if Say != 1 do Say = 1
+- [Push the pin in the middle](#scene-s3b) if Say != 2 do Say = 2
+- [Push the pin on the right](#scene-s3b) if Say != 3 do Say = 3
+
+# Scene: s3c
+## Do:
+- Saga = 3
+- RoadDay = Day
+- Trust += 3
+- Luck += 1
+- if Sign == 1: Luck += 1
+> Click. Then a second click, deep in the door, and a third one. The lock falls open in your hand.
+## Do:
+- if Sign == 1: say "The first time!" says {Love: Lucia|Daniel}. "That took me a year, when I was nine." {Love: She|He} looks at you in a new way. "I do not know if I like that."
+- if Sign > 1: say "The {Sign: first|second|third} time," says {Love: Lucia|Daniel}. "Not bad. My brother needed a week for his first lock. He was six, but still."
+- say+ You have learned how a lock thinks. Luck +{1 + (Sign == 1)}, for always.
+> The door moves. Behind it, it is dark, and it smells of dust and old wine. {Love: Lucia|Daniel} takes the candle out of your hand.
+>
+> "Tomorrow," {Love: she|he} says. "The candle is almost finished, and I do not go into a dark room with somebody I have known for such a short time." {Love: She|He} smiles. "Tomorrow I will have known you one day longer."
+
+## Choice:
+-< [Go back up](#scene-bar)
+
+# Scene: s4
+> Behind the black door there is a long, low room. There are bottles, grey with dust. But {Love: Lucia|Daniel} does not look at the bottles.
+>
+> The whole back wall is full of names, written with coal, one under the other. Hundreds of them. Almost all have a line through them.
+>
+> "I have heard of this wall," says {Love: Lucia|Daniel} very quietly. "Everybody who went up the mountain drank here first, and wrote a name. The barman made a line when they did not come back." {Love: She|He} goes along the wall with the candle and reads every name. {Love: She|He} is looking for one of them. You can see it.
+
+## Choice:
+- [Hold the candle for {Love: her|him}, and ask nothing](#scene-s4b) do Say = 1
+- ["Whose name are you looking for?"](#scene-s4b) do Say = 2
+- [Count the names without a line](#scene-s4b) do Say = 3
+
+# Scene: s4b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 2; say You hold the light. It takes a long time. Once {Love: her|his} finger stops at a name, and goes on. At the end of the wall {Love: she|he} stands still. "Not here," {Love: she|he} says. "Thank you for not asking."
+- if Say == 2: say "Somebody who had bad handwriting," says {Love: Lucia|Daniel}, and tries to smile. "Not now. Ask me when you are stronger." {Love: She|He} reads to the end of the wall. "Not here."
+- if Say == 3: say You count. There are four hundred and twelve names. Seven have no line. "Seven," you say. {Love: Lucia|Daniel} looks at you. "Seven came back and never killed it. So nobody has ever done it." {Love: She|He} reads to the end of the wall. "Not here."
+> Then {Love: she|he} finds a piece of coal on the floor and holds it out to you. "It is a custom. You do not have to."
+
+## Choice:
+- [Write your name on the wall](#scene-s4c) do Say = 1
+- ["I write it when I come back down."](#scene-s4c) do Say = 2
+- [Write {Love: her|his} name beside the place for yours](#scene-s4c) do Say = 3
+
+# Scene: s4c
+## Do:
+- Saga = 4
+- RoadDay = Day
+- Trust += 3
+- more = 40 * Level
+- Experience += more
+- pause 1.5
+- if Say == 1: say You write it, large, where there is still room. {Love: Lucia|Daniel} watches every letter. "If anybody ever makes a line through that," {Love: she|he} says, "I will break his fingers. I am only saying."
+- if Say == 2: say "That is against the custom," says {Love: Lucia|Daniel}. Then {Love: she|he} thinks about it. "No. That is the first clever thing that anybody has done in this room." {Love: She|He} puts the coal into your pocket. "Keep it for that day."
+- if Say == 3: Trust += 2; say {Love: Lucia|Daniel} reads it, and then reads it again. "I am not going up there," {Love: she|he} says. You say nothing. "I am not," {Love: she|he} says again, with less voice. {Love: She|He} does not wipe it away.
+>+ Four hundred people stood where you stand. You learn something from every name. Experience +{more}.
+> On the stairs {Love: Lucia|Daniel} stops. "The boss must never know that the door is open. There is wine down there that is older than the town." {Love: She|He} thinks. "We should try one bottle. To see if it is still good. Tomorrow."
+
+## Choice:
+-< [Close the black door](#scene-bar)
+
+# Scene: s5
+> The wine is still good. It is very good. You sit on the floor of the secret room with one candle and one bottle, and {Love: Lucia|Daniel} tells you how to steal a horse (you have to become its friend first).
+>
+> Then there are steps on the stairs. Heavy steps. The boss of the house!
+>
+> "The barrel!" says {Love: Lucia|Daniel} without a sound. In the corner stands a big empty barrel. One barrel.
+
+## Choice:
+- [Both into the barrel. Quick!](#scene-s5b) do Say = 1
+- [Push {Love: her|him} into the barrel, and stand in front of it](#scene-s5b) do Say = 2
+- [Blow out the candle and do not move](#scene-s5b) do Say = 3
+
+# Scene: s5b
+## Do:
+- Saga = 5
+- RoadDay = Day
+- Trust += 4
+- Defense += 1
+- pause 1.5
+- if Say == 1: say It is a barrel for one. You are two. Your knee is in {Love: her|his} back, and {Love: her|his} hair is in your mouth, and you both shake because you must not laugh. The boss walks around for a year. Then he takes a bottle, says "nobody will know", and goes.
+- if Say == 2: say The boss comes in with a lamp and sees you. Only you. "I was looking for the toilet," you say. He looks at the bottle. He looks at you. "It is good, is it not?" he says. "I come here every Tuesday. Do not tell {Love: Lucia|Daniel}." The barrel behind you makes a small noise.
+- if Say == 3: say It is black as a grave. The boss comes in, walks into the wall, says a bad word, takes a bottle in the dark and goes. He had no lamp. He does this in secret too! When the steps are gone, a hand finds your hand, and holds it a little longer than it has to.
+>+ You have learned to be very quiet when it counts. Defense +1, for always.
+> "You are a good partner in crime," says {Love: Lucia|Daniel}, and takes a spider out of {Love: her|his} hair. "For a Walker. Come back when Old Ben calls you a Fighter. Then I show you the best place in this house. It is not in the cellar."
+
+## Choice:
+-< [Go up, one after the other](#scene-bar)
+
+# Scene: s6
+> A storm has thrown half of the roof into the street. {Love: Lucia|Daniel} stands in the yard with a ladder, a box of tiles and a hammer.
+>
+> "The boss wants to wait for the roofer," {Love: she|he} says. "The roofer comes in three weeks. My bed is under the hole." {Love: She|He} gives you the box. "Are you afraid of high places? Say the truth. I can see it anyway."
+
+## Choice:
+- ["No." Go up first](#scene-s6b) do Say = 1
+- ["A little." Hold the ladder, then come after {Love: her|him}](#scene-s6b) do Say = 2
+- ["Yes." Tie a rope around both of you](#scene-s6b) do Say = 3
+
+# Scene: s6b
+## Do:
+- Saga = 6
+- RoadDay = Day
+- Trust += 3
+- Defense += 1
+- pause 1.5
+- if Say == 1: say You go up like a hero, and at the top you look down. That was a mistake. {Love: Lucia|Daniel} comes up behind you and puts a hand on your back. "Look at the tiles," {Love: she|he} says. "The street is not going away. It will be there when we are finished."
+- if Say == 2: say {Love: Lucia|Daniel} runs up the ladder as if it was a stair, and then walks along the top of the roof with both hands in the pockets. You come after {Love: her|him} on your knees. "Good," {Love: she|he} says. "Knees are fine. I began on my belly."
+- if Say == 3: say "A rope!" says {Love: Lucia|Daniel}. "The first honest person on this roof." {Love: She|He} ties it with a knot that you have never seen. "If you fall, I fall too. So do not fall. I have plans."
+> You work until the evening. {Love: She|He} shows you how to stand: the weight low, the feet wide, never against the wind. When the last tile is in its place, you can walk on a roof.
+>+ Who can stand on a wet roof can stand in a fight. Defense +1, for always.
+> "Do not go down yet," says {Love: Lucia|Daniel}. "Tomorrow, when it is dark, I show you why I wanted the room under the roof. Bring a coat."
+
+## Choice:
+-< [Climb down, slowly](#scene-bar)
+
+# Scene: s7
+## View:
+- photo dragon/roof
+> Night. You sit on the new tiles, and {Love: Lucia|Daniel} points to the north. There is the mountain, black against the stars. Near the top there is a small red light.
+>
+> "Smoke with fire under it," {Love: she|he} says. "It is at home tonight." {Love: She|He} takes a small book out of {Love: her|his} coat and makes a sign in it. The book is full of such signs, page after page.
+>
+> "Every night since spring. When it is at home. When it flies, and which way. When it comes back, and how slowly." {Love: She|He} closes the book. "After it has eaten, it sleeps for three days. Nobody in this town knows that. They only know how to run."
+
+## Choice:
+- ["Why do you do this?"](#scene-s7b) do Say = 1
+- ["This book is worth more than a sword."](#scene-s7b) do Say = 2
+- ["May I write the sign tonight?"](#scene-s7b) do Say = 3
+
+# Scene: s7b
+## Do:
+- Saga = 7
+- RoadDay = Day
+- Trust += 3
+- more = 60 * Level
+- Experience += more
+- pause 1.5
+- if Say == 1: say "Somebody has to," says {Love: Lucia|Daniel}. It is not the whole answer, and {Love: she|he} knows that you know. "Ask me again when you have fought something that can kill you. Then you will understand the answer."
+- if Say == 2: say "It is," says {Love: Lucia|Daniel}. "And I show it to you. Think about what that means, while I think about why I do it."
+- if Say == 3: Trust += 2; say {Love: She|He} gives you the book and the pencil. You make the sign: a small flame, for at home. Your hand shakes a little. "Now it is our book," says {Love: Lucia|Daniel}, and looks at the mountain, not at you.
+>+ You read the book until the candle is gone. Now you know when the dragon sleeps, and that it can be tired. Experience +{more}.
+> Under you the town goes to sleep, light after light. On the church tower something small and grey walks along the edge of the roof. "The Boss," says {Love: Lucia|Daniel}. "She goes up there to look down on us. She always comes back for breakfast."
+
+## Choice:
+-< [Stay until the red light goes out](#scene-bar)
+
+# Scene: s8
+> The Boss did not come back for breakfast.
+>
+> {Love: Lucia|Daniel} has not served a single beer today. {Love: She|He} stands in the square and looks up. High on the church tower, on a stone that is as wide as a hand, sits a grey cat with one eye. She does not cry. She only looks at the town as if it was all your fault.
+>
+> "She went up in the storm, and a stone broke away behind her," says {Love: Lucia|Daniel}. "The priest says that it is the will of God. I told the priest what I think of that. We have to go up."
+
+## Choice:
+- [Climb the tower with a sausage in your teeth](#scene-s8b) do Say = 1
+- [Climb up, sit down near her, and wait until she comes](#scene-s8b) do Say = 2
+- [Call from the window under her: "Boss! Please. The guests are waiting."](#scene-s8b) do Say = 3
+
+# Scene: s8b
+## Do:
+- ok = Say == 2 or random(1, 100) <= 55 + Luck * 2 + Miss * 25
+- say {Love: Lucia|Daniel} goes up the wall beside you, and shows you every stone before you take it. Half of the town stands in the square. Somebody sells nuts.
+- pause 2
+- if not ok: go #scene-s8-bad
+- if Say == 1: say She smells the sausage. She thinks. She walks over your arm, over your head and down your back, with the sausage, and waits for you at the bottom.
+- if Say == 2: say You sit on the cold stone and look at the town, like she does. It takes an hour. Then something warm climbs on your knees, turns around three times, and stays. You carry her down inside your coat.
+- if Say == 3: say She looks at you. Nobody has ever said please to her. She gets up, walks down a wall that no cat can walk down, and goes into the tavern without looking back.
+- Saga = 8
+- RoadDay = Day
+- Miss = 0
+- Trust += 4
+- gain cat-whisker
+- news {Name} brought the Boss down from the church tower. The priest says that it was the will of God.
+> In the evening the Boss sits on the bar and washes herself. Then she comes over, looks at you with her one eye, and leaves something on your hand. A long white whisker.
+>
+> "She has never done that," says {Love: Lucia|Daniel}. "Not for me. Not for anybody." {Love: She|He} is a little jealous, and very proud.
+>+ The Boss gives you one of her whiskers. It is in your bag.
+> "A Fighter who climbs for a cat," says {Love: Lucia|Daniel}. "Become a Hunter. I may need one. Somebody has been asking about me in the villages."
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Scratch the Boss behind the ear. Carefully](#scene-bar)
+
+# Scene: s8-bad
+## Do:
+- RoadDay = Day
+- Miss += 1
+- Health = max(1, Health - MaxHealth / 5)
+- if Say == 1: say- Near the top you have to breathe, and for that you open your mouth. The sausage falls for a long time. A dog in the square has the best day of its life. The Boss looks at you, and turns her back.
+- if Say == 3: say- The Boss looks down at you. Then she looks away. She has heard better speeches. You lean out a little more, and the window lets you go. A cart full of hay stands under it, thank God.
+> "Tomorrow," says {Love: Lucia|Daniel}, and pulls hay out of your collar. "She will not fall. She is too proud. But tomorrow we try it another way."
+
+## Choice:
+-< [Go and lie down](#scene-bar)
+
+# Scene: s9
+> After closing time {Love: Lucia|Daniel} hangs the lid of a barrel on the wall, and draws a face on it with coal. It has small eyes and a black hat.
+>
+> "Somebody is asking questions about me," {Love: she|he} says. "A man in black. I have run from him for a year. I am tired of running." {Love: She|He} puts six knives on the bar. "I can throw these. Tonight I teach you. And you teach me what Old Ben teaches you. That is the deal."
+>
+> You take the first knife. It is lighter than you thought.
+
+## Choice:
+- [Throw with all your strength](#scene-s9b) do Say = 1
+- [Breathe out first, then throw](#scene-s9b) do Say = 2
+- [Close one eye and aim for a long time](#scene-s9b) do Say = 3
+
+# Scene: s9b
+## Do:
+- pause 1.5
+- if Say == 1: say The knife goes through the lid, through the wall, and into the kitchen. Somebody screams. It is only the cook. "Strong," says {Love: Lucia|Daniel}. "And now once more, as if you wanted to hit something."
+- if Say == 2: say The knife stays in the lid, in the left eye. {Love: Lucia|Daniel} says nothing for a moment. "Who told you about the breath?" Nobody did. "Then you are dangerous," {Love: she|he} says, and gives you the next one.
+- if Say == 3: say You aim until your arm shakes. The knife hits the hat. "The hat is innocent," says {Love: Lucia|Daniel}. "Do not think. Your hand knows where the face is. Your head only gets in the way."
+> You throw until two in the morning. {Love: She|He} stands behind you and moves your arm, your shoulder, your feet. Then it is your turn, and you show {Love: her|him} how to stand when somebody hits back. {Love: She|He} learns faster than you did.
+## Do:
+- Saga = 9
+- RoadDay = Day
+- Trust += 3
+- Attack += 2
+- say+ You can throw a knife now, and you know where to aim. Attack +2, for always.
+- say+ New at the bar: you can train with {Love: Lucia|Daniel}, once for each level that you reach.
+
+## Choice:
+-< [Pull the knives out of the wall](#scene-bar)
+
+# Scene: s10
+> There is nobody behind the bar. On the wood lies a black glove, alone, like a letter.
+>
+> You find {Love: Lucia|Daniel} upstairs. {Love: Her|His} bag is on the bed, and {Love: she|he} throws things into it without looking. "He was here. He left that for me to find. That is how they do it. First the glove, then the man."
+>
+> {Love: She|He} closes the bag. "The horse is fast. By tomorrow I can be in another country. I am good at this. I have done it four times."
+
+## Choice:
+- ["Then go. I will carry the bag to the horse."](#scene-s10b) do Say = 1
+- ["Stay. This time you are not alone."](#scene-s10b) do Say = 2
+- [Take the bag, and sit down on it](#scene-s10b) do Say = 3
+
+# Scene: s10b
+## Do:
+- Saga = 10
+- RoadDay = Day
+- Trust += 5
+- pause 1.5
+- if Say == 1: say {Love: She|He} stops. "You would let me go?" You nod. It is the hardest nod of your life. {Love: Lucia|Daniel} sits down on the bed. "Nobody ever let me go. They always wanted to keep me, or to catch me." {Love: She|He} opens the bag again. "Then I can stay. That is strange. I do not understand it myself."
+- if Say == 2: say "Four times I was alone," says {Love: Lucia|Daniel}. {Love: She|He} looks at you for a long time, as one looks at a bridge before one walks on it. Then {Love: she|he} takes the first thing out of the bag again. It is a hair brush. Then the second.
+- if Say == 3: say "Get off my bag." You do not get off the bag. "I can lift you," says {Love: Lucia|Daniel}. {Love: She|He} tries. {Love: She|He} cannot. Then you both sit on the bag, and {Love: she|he} laughs, and it sounds a little like crying. "You are heavy, and you are stupid," {Love: she|he} says. "Fine. I stay."
+>+ {Love: Lucia|Daniel} trusts you a lot more now.
+> {Love: She|He} throws the black glove into the fire. "But if I stay, I want to know who sends him. Tomorrow night we follow him to his camp. Quietly. I do the quiet part."
+
+## Choice:
+-< [Help to unpack](#scene-bar)
+
+# Scene: s11
+> The man in black has his camp in the old stone pit, an hour from the town. A fire, a tent, a horse, and a dog as big as a calf, which sleeps with one ear up.
+>
+> He sits at the fire and writes. Then he puts the paper into his bag, and lies down.
+>
+> "I want that paper," says {Love: Lucia|Daniel} into your ear. "I go for the bag. You do something about the dog."
+
+## Choice:
+- [Fight the dog, far from the fire](#fight-wood) -> win:#scene-s11b; lose:#scene-s11-bad; flee:#scene-s11-bad
+- [Throw the dog your supper, and scratch its belly](#scene-s11-soft)
+
+# Scene: s11-soft
+## Do:
+- ok = random(1, 100) <= 45 + Luck * 2 + Charm + Miss * 25
+- say The dog opens one eye. You hold out your sausage and say something friendly, very quietly.
+- pause 2
+- if ok: say It eats the sausage. It turns on its back. You scratch a belly as big as a table, and it makes a sound of pure joy. It is not a bad dog. It only has a bad job.
+- if ok: go #scene-s11b
+- say- It eats the sausage. Then it remembers its job.
+
+## Choice:
+- [Now you have to fight](#fight-wood) -> win:#scene-s11b; lose:#scene-s11-bad; flee:#scene-s11-bad
+
+# Scene: s11-bad
+## Do:
+- RoadDay = Day
+- Miss += 1
+- Health = max(Health, MaxHealth / 4)
+> The dog barks, the man jumps up, and you run through the night with {Love: Lucia|Daniel} pulling you by the sleeve. Behind a rock you both fall down and breathe.
+>
+> "He did not see our faces," says {Love: Lucia|Daniel}. "And now I know where he keeps the bag. Tomorrow."
+
+## Choice:
+-< [Walk home in the dark](#scene-bar)
+
+# Scene: s11b
+## Do:
+- Saga = 11
+- RoadDay = Day
+- Miss = 0
+- Trust += 3
+- more = 80 * Level
+- Experience += more
+- Gold += 40 * Level
+> When you come back to the rock, {Love: Lucia|Daniel} is already there, with a paper in one hand and a purse in the other. "The purse was next to it," {Love: she|he} says. "It would have been rude to leave it."
+>
+> You read the paper by the light of the moon.
+>
+> "I have found the {Love: sister|older brother}. The {Love: brother|younger one} is not with {Love: her|him}. {Love: She|He} has friends here. One of them is training with the old teacher. I need more men, or more time."
+>
+> "The {Love: brother|younger one} is not with {Love: her|him}," says {Love: Lucia|Daniel} slowly. "So they do not have him either." {Love: She|He} folds the paper very small. "And one of {Love: her|his} friends is training with the old teacher. That is you. He is afraid of you! Of a Hunter!"
+>+ Your part of the purse: {40 * Level} gold. Experience +{more}.
+> "Become a Soldier," says {Love: Lucia|Daniel} on the way home. "Become something that he is right to be afraid of. I think that I will need you soon. I have a feeling in my nose."
+
+## Choice:
+-< [Walk home together](#scene-bar)
+
+# Scene: s13
+> You cannot sleep, and you go down to the kitchen of the tavern for some water. It is three in the morning. There is a candle on the table, and behind the candle sits {Love: Lucia|Daniel}, with a long rope around the arm.
+>
+> "I bought rope," {Love: she|he} says. "He wrote: bring rope. So I bought rope. Then I thought that it may be too short, and I bought more." There are four ropes on the table. "Tomorrow night is the bridge. I cannot sleep. Sit down. Talk to me, or I buy a fifth one."
+
+## Choice:
+- ["Tell me about him. What is the first thing that you remember?"](#scene-s13b) do Say = 1
+- ["Why does he always write about eggs?"](#scene-s13b) do Say = 2
+- [Make tea for two, and sit down beside {Love: her|him}](#scene-s13b) do Say = 3
+
+# Scene: s13b
+## Do:
+- pause 1.5
+- if Say == 1: say "He was three, and he had opened the door of the neighbour, and sat in her kitchen and ate her cake," says {Love: Lucia|Daniel}. "She was not angry. She said: this child will be rich or in prison. She was right, twice."
+- if Say == 2: say "Because he cannot make them," says {Love: Lucia|Daniel}. "He has tried all his life. Our mother made eggs that people talked about in three villages. He thinks that it is in the blood. It is not in the blood."
+- if Say == 3: say You make tea. It is too strong. {Love: She|He} drinks it and says that it is perfect. For a while you only sit there, with four ropes and one candle.
+> Then {Love: she|he} is quiet for a moment. "You asked me once about the spoon. No. You did not ask. You are too polite. I tell you anyway."
+>
+> "It was the spoon of our mother. She fed us with it. When there was not enough, she said that the spoon was magic, and that everything tastes like more with it." {Love: Lucia|Daniel} turns the candle a little. "She went north when I was twelve. One last job, she said. A big one. After that we would never have to steal again. She kissed us, and she took the horse."
+>
+> "She did not come back. Nico took the spoon the same night. He has it still. I think he will have it when he is a hundred."
+
+## Choice:
+- ["Where in the north?"](#scene-s13c) do Say = 1
+- [Say nothing. Put your hand on {Love: her|his} hand](#scene-s13c) do Say = 2
+- ["You were twelve. Who looked after you?"](#scene-s13c) do Say = 3
+
+# Scene: s13c
+## Do:
+- Saga = 13
+- RoadDay = Day
+- Trust += 4
+- MaxHealth += 5
+- Health += 5
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} looks at you, and something closes in {Love: her|his} face, like a door. But slowly. Not with a bang. "Not tonight," {Love: she|he} says. "First I want my brother back. One thing after the other. I am not strong enough for two."
+- if Say == 2: say {Love: She|He} looks at your hand. {Love: She|He} does not take {Love: hers|his} away. "It is fourteen years ago," {Love: she|he} says. "It should not be like yesterday." The candle burns down, and you both let it.
+- if Say == 3: say "I did," says {Love: Lucia|Daniel}. "I looked after both of us. I was good at talking, and he was good at doors. We did not go hungry. We only stopped being children, a little early."
+>+ Somebody has told you the thing that hurts the most. You will not let {Love: her|him} down. Health +5, for always.
+> Outside the first bird begins to sing. "Go to bed," says {Love: Lucia|Daniel}. "Tomorrow night I need you awake. And take one of the ropes. I have four."
+
+## Choice:
+-< [Take a rope](#scene-bar)
+
+# Scene: s16
+> The silver plate of the tax man is sold, and for once there is good wine on the table, and it is your wine. {Love: Lucia|Daniel} has had three glasses. {Love: She|He} is not drunk. {Love: She|He} is only a little more honest than on other days.
+>
+> "You never asked why I came to this town," {Love: she|he} says. "A town at the end of the road, under a mountain with a dragon on it. Nobody comes here to hide. It is a stupid place to hide."
+>
+> {Love: She|He} takes something out of {Love: her|his} shirt. It hangs on a string around {Love: her|his} neck: a small fish, made of iron.
+
+## Choice:
+- ["The fish. You asked the grey man about a fish."](#scene-s16b) do Say = 1
+- ["You did not come here to hide."](#scene-s16b) do Say = 2
+- [Wait. This is not the moment to speak](#scene-s16b) do Say = 3
+
+# Scene: s16b
+## Do:
+- pause 1.5
+- if Say == 1: say "You remember that," says {Love: Lucia|Daniel}. "Of course you remember that. You remember everything that I say. It is a terrible thing in a friend."
+- if Say == 2: say "No," says {Love: Lucia|Daniel}. "I came here to look."
+- if Say == 3: say {Love: She|He} waits for your question. It does not come. "Thank you," {Love: she|he} says. "Now I have to say it by myself. That is harder, and it is better."
+> "My mother was the best thief of the south. No door, no wall, no lock. On every job she left a small fish, cut into the wood or the stone. So that people knew that it was her, and that it was done well."
+>
+> "Her last job was the biggest one that anybody ever tried. Not a bank. Not a king." {Love: Lucia|Daniel} looks to the north, through the wall. "She went to steal from the dragon. One hand full of that gold, and her children are free for the rest of their lives. The last letter that we got came from here. From Greenhill."
+>
+> "So when I lost Nico, and I had nowhere to go, I went where she went. I work in the house where she drank her last beer. I look at the mountain every night. And everybody who comes down, I ask about a fish."
+
+## Choice:
+- ["When I go up there, I will look at every wall."](#scene-s16c) do Say = 1
+- ["Do you think that she is alive?"](#scene-s16c) do Say = 2
+- ["That is why you count the dragon hunters. And why you do not want to like them."](#scene-s16c) do Say = 3
+
+# Scene: s16c
+## Do:
+- Saga = 16
+- RoadDay = Day
+- Trust += 5
+- gain iron-fish
+- pause 1.5
+- if Say == 1: say "I know that you will," says {Love: Lucia|Daniel}. "That is the problem. Before, I only wanted somebody to kill it. Now I also want that somebody to come back down. It was easier before."
+- if Say == 2: say "No," says {Love: Lucia|Daniel}. Then: "I do not know." Then, after a long time: "She was very hard to kill. You should have seen her with a bread knife."
+- if Say == 3: say {Love: Lucia|Daniel} puts the glass down. "Four hundred and twelve names in the cellar," {Love: she|he} says. "I have served beer to nineteen of them myself. Yes. I try not to like them. With you I did not try hard enough."
+> {Love: She|He} takes the string from {Love: her|his} neck, and puts it around yours. The iron is still warm.
+>
+> "She made two of these. One for him and one for me. If you find her sign up there, you will know it. Same fish." {Love: She|He} pushes it under your shirt. "And now you have to come back. It is not yours. I only lend it."
+>+ {Love: Lucia|Daniel} gives you the iron fish. It is in your bag.
+>+ Now you know why {Love: she|he} wants the dragon dead. It is your fight, and it is {Love: hers|his} too.
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Drink the last glass together](#scene-bar)
+
+# Scene: s17
+> "Put your boots on," says {Love: Lucia|Daniel}. "I want to show you something that I found in my first week here. I have never shown it to anybody."
+>
+> You walk north for two hours, to the place where the road ends and the mountain begins. There is an old stone there, as tall as a man, with moss on it. {Love: Lucia|Daniel} pulls the moss away with both hands.
+>
+> In the stone, at the height of the knee, somebody has cut a small fish. It is old. Rain has made it soft. But it is the same fish that you wear around your neck.
+>
+> Then something moves between the rocks above you. It has heard you. It lives here.
+
+## Choice:
+- [Stand in front of {Love: Lucia|Daniel} and fight](#fight-wood) -> win:#scene-s17b; lose:#scene-s17-bad; flee:#scene-s17-bad
+
+# Scene: s17-bad
+## Do:
+- RoadDay = Day
+- Health = max(Health, MaxHealth / 4)
+> You wake up on the road, with your head on a coat. {Love: Lucia|Daniel} has carried you. You do not know how. "It did not follow us," {Love: she|he} says. "And the fish is still there. It has waited fourteen years. It can wait until tomorrow."
+
+## Choice:
+-< [Walk home, on two legs if you can](#scene-bar)
+
+# Scene: s17b
+## Do:
+- Saga = 17
+- RoadDay = Day
+- Trust += 3
+- more = 100 * Level
+- Experience += more
+- Luck += 1
+- Health = max(Health, MaxHealth / 2)
+> It lies still. {Love: Lucia|Daniel} is already back at the stone, on {Love: her|his} knees. {Love: She|He} puts a finger into the lines of the fish, very carefully, like somebody who touches a face.
+>
+> "The head points up the mountain," {Love: she|he} says. "She always made it look where she was going. So this is where she began to climb. From here I know nothing."
+>
+> {Love: She|He} stands up and cleans {Love: her|his} knees. "I come here sometimes and talk to it. I told it about you." {Love: She|He} goes a little red. "It did not say anything against you."
+>+ You have stood at the foot of the mountain, and you have won there. Experience +{more}. Luck +1, for always.
+> On the way home {Love: she|he} is quiet for a long time. Then: "A Captain could go a little way up that path. A Knight could go further. I am only saying. And tomorrow I get my brother back, or I become a Knight myself."
+
+## Choice:
+-< [Walk home together](#scene-bar)
+
+# Scene: s19
+> Nico sits at the bar and eats his fourth egg. (Somebody else made it.) "The last letter of Mother," he says with a full mouth. "I had it for years. It got wet, and I lost it in a river, together with my trousers. But I know one line by heart."
+>
+> He closes his eyes. "The old teacher of this town helps me. He does not want to. He says that I am the best that he ever had, and that this is exactly why."
+>
+> {Love: Lucia|Daniel} puts down the glass. "Old Ben," {Love: she|he} says. "Old Ben! I have brought that man his tea for a year!"
+>
+> Ten minutes later the three of you stand in the school. Old Ben looks at the iron fish around your neck, and sits down slowly, like a very old man.
+
+## Choice:
+- ["You knew her."](#scene-s19b) do Say = 1
+- [Let {Love: Lucia|Daniel} speak. It is {Love: her|his} question](#scene-s19b) do Say = 2
+- ["Why did you never tell {Love: her|him}?"](#scene-s19b) do Say = 3
+
+# Scene: s19b
+## Do:
+- pause 1.5
+- if Say == 1: say "I knew her for one summer," says Old Ben. "It was enough."
+- if Say == 2: say {Love: Lucia|Daniel} cannot find the first word. Old Ben waits. Then he begins by himself, and that is kind of him.
+- if Say == 3: say "Because {Love: she|he} has the eyes of {Love: her|his} mother," says Old Ben. "I saw it on the first day. And I was afraid that {Love: she|he} had the plans of {Love: her|his} mother too. I was right, was I not?"
+> "She came to me and said: teach me to climb, and to be quiet near something very big. I said no. She came every morning for two weeks, and made my tea, and it was terrible tea. Then I said yes."
+>
+> He points at the wall with the pictures of his pupils, all those black frames. One frame, in the corner, has no picture in it. "She never sat for one. She said that a thief with a picture is a fool. She went up on a night in autumn, when it had flown south. I waited at the gate for three days."
+>
+> "I have not gone near that mountain since. I teach others to go. It is easier." He looks at {Love: Lucia|Daniel}. "She talked about you both, every day. The {Love: girl|big one} who can talk a dog out of its bone. The {Love: boy|small one} who opens doors."
+
+## Choice:
+- ["Teach me what you taught her."](#scene-s19c) do Say = 1
+- ["She was not a fool. And you are not at fault."](#scene-s19c) do Say = 2
+- [Take the empty frame from the wall, and give it to {Love: Lucia|Daniel}](#scene-s19c) do Say = 3
+
+# Scene: s19c
+## Do:
+- Saga = 19
+- RoadDay = Day
+- Trust += 4
+- Defense += 2
+- pause 1.5
+- if Say == 1: say Old Ben stands up, and for a moment he is not old. "Her step," he says. "Low, and soft, and never twice in the same place. Come." He shows you until it is dark. {Love: Lucia|Daniel} watches from the wall, and moves {Love: her|his} feet without knowing it.
+- if Say == 2: say Old Ben says nothing for a while. "Fourteen years I have waited for somebody to say that," he says. "I thought that it would not help. It helps a little." Then he shows you her step, low and soft, until it is dark.
+- if Say == 3: say {Love: Lucia|Daniel} holds the empty frame with both hands. "I have no picture of her either," {Love: she|he} says. Old Ben nods. "Then keep it empty. That is how she wanted it." Later he shows you her step, low and soft, until it is dark.
+>+ Old Ben teaches you the step of the best pupil he ever had. Defense +2, for always.
+> At the door Old Ben holds you back by the arm. His hand is still like iron. "The {Love: daughter|older son} will want to go up," he says quietly. "Not today. But the day will come. Do not let {Love: her|him} go alone. And do not go alone yourself. That was the mistake. It was mine."
+
+## Choice:
+-< [Walk back to the tavern, all three](#scene-bar)
+
+# Scene: s20
+> There is shouting in the kitchen. You know both voices.
+>
+> "We have each other again!" shouts Nico. "We have a horse! We go home, we buy a boat, we forget the north! She is dead. Fourteen years. People do not hide for fourteen years!"
+>
+> "You did not see the fish at the stone!" shouts {Love: Lucia|Daniel}. "I am not going before I know. And I will know when that thing is dead!"
+>
+> The door flies open. They both see you. "Tell {Love: her|him}," they both say, at the same time, and point at each other.
+
+## Choice:
+- ["Nico, {Love: she|he} stays. And I think that you stay too. Who else makes the eggs?"](#scene-s20b) do Say = 1
+- ["Both of you are afraid of the same thing. Only in two ways."](#scene-s20b) do Say = 2
+- [Take two plates from the wall and give one to each. "Go on. I wait."](#scene-s20b) do Say = 3
+
+# Scene: s20b
+## Do:
+- Saga = 20
+- RoadDay = Day
+- Trust += 4
+- Charm += 2
+- pause 1.5
+- if Say == 1: say Nico opens his mouth. "My eggs are terrible," he says. "Everybody says so." "They are," says {Love: Lucia|Daniel}. "Stay and learn." It is quiet. Then Nico begins to laugh, and cannot stop, and sits down on the floor.
+- if Say == 2: say Nobody speaks. "I am afraid that she is dead," says Nico at last. "I am afraid that she is not," says {Love: Lucia|Daniel}, "and that she never came back to us." They look at each other. It is the first time that either of them has said it.
+- if Say == 3: say They look at the plates. They look at you. Nico throws his plate first, at the wall, with great feeling. {Love: Lucia|Daniel} throws the second one. Then they stand in the pieces and breathe, and nobody is angry any more. "The boss will take it from my pay," says {Love: Lucia|Daniel}.
+> In the end Nico stays. He gets the small room behind the kitchen, and a white hat, and the cook gets a helper that he did not ask for.
+>
+> "I stay until it is dead," Nico says to you later, alone. "Then I take {Love: her|him} home. If you are still alive then, you can come too. {Love: She|He} will not go without you anyway. I have eyes. And very big ears."
+>+ You have said the right thing at the right time. Charm +2, for always.
+>+ New at the bar: Nico cooks now. You can eat what he makes. It is an adventure.
+
+## Choice:
+-< [Help to sweep](#scene-bar)
+
+# Scene: s23
+> You ride south once more, the two of you, for one day at the sea. {Love: Lucia|Daniel} takes you along the beach, away from the boat, to a place where four black posts stand in the sand.
+>
+> "This was our house," {Love: she|he} says. "It was made of wood, and it was the colour of an egg. Here was the door. Here was the table." {Love: She|He} walks through rooms that are not there. "Here we waited for her. Two years. Then the rent man came."
+>
+> {Love: She|He} sits down where the table was. "She always said: one day we buy a boat, and nobody can tell us where to live. I thought that the boat was my idea. It was hers. I only found that out when I had bought it."
+
+## Choice:
+- ["Then the boat was waiting for you. For fourteen years."](#scene-s23b) do Say = 1
+- ["What do we do when the dragon is dead?"](#scene-s23b) do Say = 2
+- [Sit down at the table that is not there, and ask what there is for supper](#scene-s23b) do Say = 3
+
+# Scene: s23b
+## Do:
+- Saga = 23
+- RoadDay = Day
+- Trust += 4
+- Luck += 2
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} looks out at the water for a long time. "You say things like that," {Love: she|he} says, "as if they were nothing. And then I have to think about them for a week."
+- if Say == 2: say "We," says {Love: Lucia|Daniel}. "You said we again." {Love: She|He} draws a boat in the sand with one finger. "We sail. Or we keep the tavern, and sail on Sundays. Or we do something that I cannot think of yet. Ask me when it is dead. I do not make plans with a dragon in them."
+- if Say == 3: say {Love: Lucia|Daniel} looks at you, and then {Love: she|he} gets up and puts two plates on the table that is not there. "Fish," {Love: she|he} says. "And eggs. Do not put your arms on the table, Mother does not like that." You eat a supper of air, in a house of air, and it is the best one of the journey.
+> When the sun is gone, {Love: she|he} takes a knife and cuts something into one of the black posts. A small fish. Its head looks to the north.
+>
+> "So that somebody knows that we were here," {Love: she|he} says. "And where we went."
+>+ You have been in a house that is gone, with somebody who is not. Luck +2, for always.
+> "Tomorrow we ride home," says {Love: Lucia|Daniel}. "Home! I said home, and I meant the north. Did you hear that? Become a Hero quickly. I have had enough of waiting behind a bar."
+
+## Choice:
+-< [Walk back to the boat](#scene-bar)
+
+# Scene: s24
+> Old Ben has two wooden swords in his hands. He gives one to you. He gives the other one to {Love: Lucia|Daniel}.
+>
+> "I trained the mother," he says. "I will not watch the child go up there with knives and good luck. From today you are my pupil, like this one. And a pupil learns by losing." He sits down with his tea. "Fight. Do not be polite. The dragon is not polite."
+>
+> {Love: Lucia|Daniel} turns the wooden sword in the hand, and smiles at you in a way that you do not like at all.
+
+## Choice:
+- [Fight {Love: her|him}, and do not hold back](#fight-spar) -> win:#scene-s24-won; lose:#scene-s24-lost; flee:#scene-s24-lost
+
+# Scene: s24-won
+## Do:
+- Saga = 24
+- RoadDay = Day
+- Trust += 3
+- Attack += 3
+- Health = max(Health, MaxHealth / 2)
+> {Love: Lucia|Daniel} sits in the dust, and holds one arm. "Again," {Love: she|he} says. Old Ben shakes his head. "Tomorrow. You were good. This one was better, today." He looks at you. "And you saw every hit before it came. Why?"
+>
+> You think about it. You know how {Love: she|he} moves. You have watched nothing else for months.
+>
+> "That is how it is," says Old Ben. "You fight best beside somebody that you can read. Remember it."
+>+ You have fought a friend without holding back, and you are still friends. Attack +3, for always.
+
+## Choice:
+-< [Help {Love: her|him} up](#scene-bar)
+
+# Scene: s24-lost
+## Do:
+- Saga = 24
+- RoadDay = Day
+- Trust += 4
+- Attack += 3
+- Health = max(Health, MaxHealth / 2)
+> You lie in the dust and look at the sky. A face comes between you and the sky. "Did that hurt?" asks {Love: Lucia|Daniel}, very friendly. "I hope that it hurt a little. I have waited so long for that."
+>
+> Old Ben laughs into his tea. "You held back in the first minute," he says to you. "You do not have to. Look at {Love: her|him}. That one does not break."
+>
+> {Love: Lucia|Daniel} gives you a hand and pulls you up. {Love: She|He} does not let go at once. "Now you know," {Love: she|he} says. "I am not something that you have to stand in front of. I stand next to you."
+>+ You have learned not to hold back. Attack +3, for always.
+
+## Choice:
+-< [Hold your head](#scene-bar)
+
+# Scene: s25
+> "Old Ben says that we are ready for something with teeth," says {Love: Lucia|Daniel}. {Love: She|He} wears boots, a short coat, and four knives that you can see.
+>
+> You go into the forest together, deeper than the hunters go. {Love: She|He} walks without a sound. You do not. "Boots," {Love: she|he} says softly. "I said it on the first day."
+>
+> Then the birds are quiet, all at once. Something big comes through the trees, and it has smelled you.
+
+## Choice:
+- [Fight it together](#fight-wood) do Help = max(Help, 1) -> win:#scene-s25-won; lose:#scene-s25-lost; flee:#scene-s25-lost
+
+# Scene: s25-lost
+## Do:
+- RoadDay = Day
+- Health = max(Health, MaxHealth / 4)
+> {Love: Lucia|Daniel} pulls you into a hole under a fallen tree, and puts a hand over your mouth. The thing looks for you for a long time. Then it goes.
+>
+> "We were too loud, and we stood too close together," {Love: she|he} says. "It could hit us both at once. Tomorrow you go left and I go right." {Love: She|He} takes the hand away. "And you breathe like a horse."
+
+## Choice:
+-< [Crawl out](#scene-bar)
+
+# Scene: s25-won
+## Do:
+- Saga = 25
+- RoadDay = Day
+- Trust += 3
+- won = 120 * Level
+- Gold += won
+- more = 120 * Level
+- Experience += more
+> It falls, and the ground shakes. {Love: Lucia|Daniel} stands on the other side of it, with a knife in each hand and leaves in the hair, and breathes hard.
+>
+> "Did you see that?" {Love: she|he} says. "You went left, I went right, and it did not know where to look! We did not even talk!" {Love: She|He} jumps over the animal and holds you by both arms. "Again! Tomorrow! Every day!"
+>+ The skin and the teeth bring {won} gold. Experience +{more}.
+>+ New at the bar: you can go hunting together, once a day.
+
+## Choice:
+-< [Carry it home, one at each end](#scene-bar)
+
+# Scene: s26
+## View:
+- photo dragon/event
+> In the middle of the night the bell of the church begins to ring, and does not stop.
+>
+> You run into the street. The sky over the town is red. Something very big goes over the roofs, slowly, like a ship, and where it has been, the roofs burn. It has never come down to the town before. Not in a hundred years.
+>
+> Then it is gone, back to the north. The mill burns. The roof of the tavern burns. {Love: Lucia|Daniel} stands in the door with a bucket, and shouts something that you cannot hear.
+
+## Choice:
+- [Up to the roof with the buckets. You know that roof](#scene-s26b) do Say = 1
+- [Into the house. Get the people out, and the Boss](#scene-s26b) do Say = 2
+- [Down to the cellar. The wall with the names must not burn](#scene-s26b) do Say = 3
+
+# Scene: s26b
+## Do:
+- Saga = 26
+- RoadDay = Day
+- Trust += 5
+- MaxHealth += 10
+- Health = max(1, Health - MaxHealth / 5)
+- pause 2
+- if Say == 1: say You stand on the roof in the smoke, low, feet wide, like {Love: she|he} showed you. {Love: Lucia|Daniel} hands up bucket after bucket, and Big Bob brings them from the well, two in each hand, crying and running. When the sun comes up, half of the roof is black. The other half is there.
+- if Say == 2: say You carry out the old woman with the keys, who hits you because you did not bring her chests. You carry out the cook. You find the Boss under a bed, and she lets you take her, and that is how you know that it is serious. Behind you {Love: Lucia|Daniel} and Big Bob fight for the roof until morning.
+- if Say == 3: say The cellar is full of smoke. You hang wet cloths on the black door, and you throw water at it until your arms are dead. Above you {Love: Lucia|Daniel} and Big Bob fight for the roof. In the morning the door is hot, but behind it four hundred names are still on the wall. And yours.
+> In the grey morning the whole town sits in the square, black in the face, and nobody speaks. The baker goes from one to the other with a basket of bread. He does not throw any of it.
+>
+> {Love: Lucia|Daniel} sits down next to you. {Love: Her|His} hands are burned, and {Love: she|he} holds them in a bucket. "I wanted it dead for my mother," {Love: she|he} says. "That was an old reason. A reason from a letter." {Love: She|He} looks at the black roof. "Now it has burned my house. Now I am angry."
+## Do:
+- news The dragon flew over Greenhill in the night. The mill is gone. {Name} and {Love: Lucia|Daniel} saved the tavern.
+- say+ You have stood in the fire of the dragon, and you are still here. Health +10, for always.
+> Old Ben comes over the square, slowly, with his stick. "It has seen that people get strong down here," he says. "It will come again. Not this month. But it will." He looks at you. "Become a Master. There is not much time left for being a Hero."
+
+## Choice:
+-< [Put your hands in the bucket too](#scene-bar)
+
+# Scene: s27
+> There is a paper on the bar, under a glass.
+>
+> "Back tomorrow. Feed the Boss. Do not look for me. L."
+>
+> Nico reads it over your shoulder. "{Love: She|He} has taken the rope," he says. "All four."
+>
+> You know where {Love: she|he} is. You run the whole way north. At the old stone with the fish there is nobody. But higher up, where the path goes between two rocks, a small figure sits and looks at the top of the mountain.
+
+## Choice:
+- [Sit down next to {Love: her|him} and say nothing](#scene-s27b) do Say = 1
+- ["You wanted to go without me."](#scene-s27b) do Say = 2
+- ["The Boss sends me. She says that the breakfast was late."](#scene-s27b) do Say = 3
+
+# Scene: s27b
+## Do:
+- pause 1.5
+- if Say == 1: say You sit. The wind is cold up here. After a long time {Love: Lucia|Daniel} speaks first.
+- if Say == 2: say "Yes," says {Love: Lucia|Daniel}. {Love: She|He} does not look at you. "Do not shout. I have shouted at myself all night."
+- if Say == 3: say {Love: Lucia|Daniel} makes a sound that is half a laugh. "Tell her that I am sorry," {Love: she|he} says. Then the laugh is gone.
+> "I got this far. Then my legs stopped. I am not afraid of high places, and I am not afraid of the dark. But I sat here and thought: if I go up alone and do not come down, then you find a paper under a glass. Like we did. Back soon. Feed the children."
+>
+> {Love: She|He} turns to you at last. {Love: Her|His} eyes are red. "I will not do to you what she did to us. That is all. That is why I am still sitting here."
+
+## Choice:
+- ["Then we go up together, when I am ready. Not before. Promise."](#scene-s27c) do Say = 1
+- [Take the four ropes, and carry them down for {Love: her|him}](#scene-s27c) do Say = 2
+- ["She did not want to leave you. She wanted to come back rich. It is not the same."](#scene-s27c) do Say = 3
+
+# Scene: s27c
+## Do:
+- Saga = 27
+- RoadDay = Day
+- Trust += 5
+- pause 1.5
+- if Say == 1: say "I promise," says {Love: Lucia|Daniel}. "Together, or not at all." {Love: She|He} holds out a hand, like a trader, and you shake it. {Love: She|He} does not smile. It is the most serious thing that {Love: she|he} has ever said to you.
+- if Say == 2: say You take the ropes on your shoulder. {Love: She|He} lets you. On the way down {Love: she|he} holds on to the end of one of them, like a child that does not want to get lost. Neither of you says a word about it.
+- if Say == 3: say {Love: Lucia|Daniel} thinks about that for the whole way down. At the old stone {Love: she|he} stops, and puts a hand on the fish. "It is not the same," {Love: she|he} says to it. "Did you hear? Somebody had to tell me, after fourteen years."
+>+ {Love: Lucia|Daniel} will not go without you, and you will not go without {Love: her|him}.
+> At the last turn of the path an old man stands in front of a small house and looks at you both. The wise man of the gate. He looks at the iron fish for a long time, and goes inside without a word.
+
+## Choice:
+-< [Go home. The Boss is waiting](#scene-bar)
+
+# Scene: s28
+## View:
+- photo dragon/hermit
+> "The old man at the gate looked at the fish," says {Love: Lucia|Daniel}. "As if he had seen it before. I did not sleep. We go and ask him."
+>
+> The wise man sits in front of his house, as always. He has a small box of wood on his knees. It was not there yesterday.
+>
+> "Fourteen years ago a woman came up this path at night," he says. "She gave me a letter, and she said: one day somebody comes and asks with a fish. Give it to them if they are strong enough to use it. If they are weak, burn it, it will only kill them." He looks at you. "A Master is strong enough. I was not sure about a Hero."
+
+## Choice:
+- [Let {Love: Lucia|Daniel} take the letter](#scene-s28b) do Say = 1
+- ["Read it to us, old man. {Love: Her|His} hands are shaking."](#scene-s28b) do Say = 2
+- ["You had this for a year while {Love: she|he} lived down there?"](#scene-s28b) do Say = 3
+
+# Scene: s28b
+## Do:
+- Saga = 28
+- RoadDay = Day
+- Trust += 3
+- more = 150 * Level
+- Experience += more
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} opens it with two fingers, the way {Love: she|he} opens a lock. Then {Love: she|he} reads it to you. {Love: Her|His} voice holds.
+- if Say == 2: say The old man reads slowly, like somebody who does not read often. {Love: Lucia|Daniel} listens with closed eyes.
+- if Say == 3: say "I had my orders," says the wise man. "A woman who climbs to a dragon at night is not somebody whose orders you forget." {Love: Lucia|Daniel} almost laughs. Then {Love: she|he} takes the letter, and reads it to you.
+> "The cave has two doors. The front door is as wide as a church, and it lies in front of it. The back door is a crack in the rock, on the north side, as wide as a child. I am not a child. So I go in at the front, when it has flown."
+>
+> "If I do not come down, do not come after me. That is an order. You will not listen. You never did, either of you. Then at least bring somebody strong."
+>
+> {Love: Lucia|Daniel} reads the last line twice. Then {Love: she|he} looks at you, from your boots to your head, like at the horse on the first day.
+>
+> "Somebody strong," {Love: she|he} says. "Well. I did what I was told. For the first time in my life."
+>+ Now you know how the cave is built, and that there is a second way. Experience +{more}.
+
+## Choice:
+-< [Go down with the letter](#scene-bar)
+
+# Scene: s29
+> The tavern is closed. The letter lies on the kitchen table, between a candle and a pan of eggs that nobody eats. Nico has read it four times.
+>
+> "She knew that we would come," he says. "She knew it fourteen years ago. I did not even know it last month." He wipes his nose with the white hat. "As wide as a child. I was a child! I could have gone in at the back! I was seven, and I was very thin!"
+>
+> "You were seven, and you were afraid of chickens," says {Love: Lucia|Daniel}. Then {Love: she|he} turns to you. "So. How do we do it? You say. It is your fight too."
+
+## Choice:
+- ["I kill the dragon. Then we all three go into the cave, and we look."](#scene-s29b) do Say = 1
+- ["You come up with me, and you watch my back. Nico waits at the gate with the horse."](#scene-s29b) do Say = 2
+- ["First I must be a Legend. Old Ben says so. Then we talk about how."](#scene-s29b) do Say = 3
+
+# Scene: s29b
+## Do:
+- Saga = 29
+- RoadDay = Day
+- Trust += 4
+- if Partner: Help = max(Help, 2)
+- pause 1.5
+- if Say == 1: say "Simple," says Nico. "I like it. I do not like the part before the cave." "Nobody likes the part before the cave," says {Love: Lucia|Daniel}. "That is why it is still up there."
+- if Say == 2: say "With the horse," says Nico. "I am good with the horse. The horse likes me." {Love: Lucia|Daniel} looks at you. "Watch your back," {Love: she|he} says. "I have done nothing else for a year."
+- if Say == 3: say "A Legend," says {Love: Lucia|Daniel}. "A week ago I would have gone alone, with four ropes. Now I wait for a word from an old man with a stick. See what you have made of me."
+> {Love: She|He} takes two knives, new ones, and puts them next to the letter. "From today I train every morning, before the bar opens. Old Ben says that I throw better than anybody he has seen. He has not seen many. But still."
+## Do:
+- if Partner: say+ {Love: Lucia|Daniel} is faster now. You can call {Love: her|him} in a fight twice a day.
+- if not Partner: say+ When {Love: Lucia|Daniel} fights at your side one day, {Love: she|he} will be there twice a day.
+> Nico looks at the cold eggs. "Mother would say that we need a good supper before something like this," he says. "I will cook." Nobody can stop him.
+
+## Choice:
+-< [Eat the eggs. All of them. For the family](#scene-bar)
+
+# Scene: s30
+## Do:
+- if Done: go #scene-s30-late
+> The whole town knows. Nobody has said it, and everybody knows it: one of these days you go up.
+>
+> When you come into the tavern, it gets quiet. Then people stand up, one after the other, and come to your table. They do not make speeches. They put things down.
+>
+> The healer brings his best bottles. The baker brings a cake as hard as a stone ("it keeps for a month, it is for the way"). Big Bob brings his lucky sock. The old woman with the keys brings nothing, but she says that the rent for your chest can wait.
+>
+> {Love: Lucia|Daniel} stands at the bar and watches the table get full. "Take two things," {Love: she|he} says. "You cannot carry it all. I know you. You would try."
+
+## Choice:
+- [The bottles of the healer, and the cake](#scene-s30b) do Say = 1
+- [The bottles of the healer, and the lucky sock](#scene-s30b) do Say = 2
+- [The cake and the sock. Bottles you can buy](#scene-s30b) do Say = 3
+
+# Scene: s30b
+## Do:
+- Saga = 30
+- RoadDay = Day
+- Trust += 3
+- pause 1.5
+- if Say != 3: Potions = 5; say+ The healer fills your bag himself. You have 5 of 5 healing potions.
+- if Say != 2: MaxHealth += 8; Health = MaxHealth; say+ You eat a piece of the cake every morning. It takes an hour. Health +8, for always, and full health.
+- if Say != 1: Luck += 3; say+ You put on the sock of Big Bob. It is warm, and you do not ask why. Luck +3, for always.
+> Big Bob cries when you take the sock, and he cries when you do not. The baker asks if the cake is good enough. You tell him that it is the best one. He has to sit down.
+>
+> Late in the night, when they have all gone, {Love: Lucia|Daniel} cleans the table. "They never did that for one of the others," {Love: she|he} says. "Four hundred names, and nobody got a sock. Do you know why? Because the others came, drank, and went up. You stayed first."
+
+## Choice:
+-< [Help to clean the table](#scene-bar)
+
+# Scene: s30-late
+## Do:
+- Saga = 30
+- RoadDay = Day
+- Trust += 3
+- MaxHealth += 8
+- Health = MaxHealth
+- Luck += 3
+> When you come into the tavern, it gets quiet. Then people stand up, one after the other, and come to your table. The dragon is dead, and they have had time to think about what to bring.
+>
+> The baker brings a cake with your face on it. (It is a good cake. It is not a good face.) Big Bob brings his lucky sock: "I do not need it now. Nothing can happen any more." The old woman with the keys brings nothing, but she says that she is thinking about the rent.
+>
+> "Take it," says {Love: Lucia|Daniel} from the bar. "They want to give. Let them."
+>+ You eat the cake and you wear the sock. Health +8 and luck +3, for always.
+
+## Choice:
+-< [Thank everybody, one after the other](#scene-bar)
+
+# Scene: s31
+> In the yard of the school stands a dragon.
+>
+> It is made of a red blanket, two brooms and a hay fork. Under the blanket are {Love: Lucia|Daniel} (the head, and the fire) and Nico (the tail, and the complaints). Old Ben sits on his chair with his tea, and half of the children of the town sit on the wall.
+>
+> "Again!" shouts Old Ben. "It breathes in. Its chest shines. Then comes the fire. What do you do when the chest shines?" The blanket breathes in, loudly. Under it somebody holds up a lamp.
+
+## Choice:
+- [Guard](#scene-s31b) do Say = 1
+- [Hit it now, as hard as you can](#scene-s31b) do Say = 2
+- [Run around it and hit the tail](#scene-s31b) do Say = 3
+
+# Scene: s31b
+## Do:
+- pause 1.5
+- if Say == 1: say You lift your shield. A bucket of water flies out of the mouth of the dragon, and breaks on the shield. You are dry. The children clap. "Good," says Old Ben. "Again. Until you do it in your sleep."
+- if Say == 2: say You hit the blanket. A bucket of water hits you in the face. You stand there and drip. "Dead," says Old Ben. "Burned black. A hero made of coal." The children are very happy. "Again!"
+- if Say == 3: say You run around and hit the tail. "Ow!" says the tail. "That is my leg!" Then the head turns around, and a bucket of water hits you in the back. "Dead," says Old Ben. "And it does not have a brother in the tail. Again!"
+> You do it thirty times. In the end you do not think any more: lamp, shield. Lamp, shield. {Love: Lucia|Daniel} comes out from under the blanket, red and wet, and laughs. "I have wanted to throw water at you since the first day," {Love: she|he} says.
+## Do:
+- Saga = 31
+- RoadDay = Day
+- Trust += 3
+- Defense += 3
+- Lore = max(Lore, 2)
+- say+ Guard when its chest shines. You will never forget it now. Defense +3, for always.
+> "One thing," says Old Ben, when the children have gone. "The real one will hit harder than a bucket. But it does the same things in the same order. It is very old, and old things do not change." He looks into his cup. "I should know."
+
+## Choice:
+-< [Dry your clothes at the fire](#scene-bar)
+
+# Scene: s32
+> Nico waits for you in the kitchen, alone. He has taken off the white hat, and that makes it serious.
+>
+> "I have to give you something, and I do not want to," he says. He takes a spoon out of his pocket. It is an old wooden spoon, dark and thin from many years.
+>
+> "I took it on the night when she left. I have carried it for fourteen years. Through four prisons. Through a river, that time with the trousers." He holds it with both hands. "If she is up there, she should have it back. If she is not, then it should at least have been there. Do you understand? I do not. But it is right."
+
+## Choice:
+- ["I bring it back to you. With her, or with news of her."](#scene-s32b) do Say = 1
+- ["Keep it, Nico. You come with us into the cave, and you carry it yourself."](#scene-s32b) do Say = 2
+- [Take it with both hands, like he gives it](#scene-s32b) do Say = 3
+
+# Scene: s32b
+## Do:
+- Saga = 32
+- RoadDay = Day
+- Trust += 4
+- gain mother-spoon
+- pause 1.5
+- if Say == 1: say "With news," says Nico. "Bring it back with news. Good or bad. I am thirty years old and I cannot make an egg, because I am waiting for somebody to show me. I want to stop waiting."
+- if Say == 2: say Nico thinks about it. "Into the cave, yes. When it is dead," he says. "But the spoon goes up before. With you. It is braver than I am. It always was." He puts it into your hand, and closes your fingers.
+- if Say == 3: say Nico nods. He cannot speak. He puts the white hat back on, the wrong way around, and begins to break eggs into a pan, and you let him.
+> {Love: Lucia|Daniel} stands in the door. You do not know for how long. {Love: She|He} looks at the spoon in your hand, and at {Love: her|his} brother, and for once {Love: she|he} has no joke.
+>
+> "He has never given it to anybody," {Love: she|he} says quietly. "Not even to me. Not for one minute."
+>+ Nico gives you the spoon of their mother. It is in your bag.
+## Do:
+- if not Done: say Everything is ready. When Old Ben calls you a Dragon hunter, there is only one thing left to do.
+- if Done: say There is only one thing left to do. The cave is open now, and it is waiting.
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Stay for the eggs](#scene-bar)
+
+# Scene: s33
+## View:
+- photo dragon/roof
+> Tomorrow you go up. Nobody has said the word, but your things are packed, and your weapon is clean, and Old Ben has shaken your hand and has not let go for a long time.
+>
+> {Love: Lucia|Daniel} has closed the tavern. A paper hangs on the door: closed, go home, drink water. You sit on the roof, where it is not black, and the mountain is in front of you. There is a red light near the top.
+>
+> "It is at home," says {Love: Lucia|Daniel}. {Love: She|He} makes the sign in the book. "For the last time, I hope." {Love: She|He} closes the book, and gives it to you. "What do you want tonight? Say it. Tonight you get it."
+
+## Choice:
+- ["Tell me a story from the south. A long one. With a good end."](#scene-s33b) do Say = 1
+- ["Nothing. Sit here with me until it gets light."](#scene-s33b) do Say = 2
+- ["One dance. Up here. Without music."](#scene-s33b) do Say = 3
+
+# Scene: s33b
+## Do:
+- Saga = 33
+- RoadDay = Day
+- Trust += 5
+- Health = MaxHealth
+- Fights += 3
+- boon Crit 2 15
+- pause 2
+- if Say == 1: say {Love: She|He} tells you about a fisherman who caught the moon in his net, and did not know what to do with it, and took it home to his wife. It is a very long story. The end is good. Somewhere in the middle you fall asleep, with your head on {Love: her|his} shoulder, and {Love: she|he} tells it to the end anyway.
+- if Say == 2: say You sit. {Love: Her|His} hand is in yours. The stars go around above you, slowly, the way they do when nobody looks. Once {Love: she|he} says: "I am not afraid." A little later: "That was a lie." Then it gets light.
+- if Say == 3: say You dance on a roof, in the dark, without music, and you step on {Love: her|his} foot only once. "Like on the first day," says {Love: Lucia|Daniel}. "You have learned nothing." {Love: She|He} holds you very hard. "Do not learn anything. Stay like that."
+> In the grey of the morning {Love: she|he} ties something around your arm. It is a ribbon from {Love: her|his} hair.
+>
+> "I am coming with you as far as the cave," {Love: she|he} says. "Do not say no. I promised: together or not at all. And when it breathes in, you lift that shield, or I kill you myself."
+>+ You have full health, and you can fight 3 more times today.
+>+ You are as ready as a person can be. For two days you hit the weak places more often: crit +15.
+
+## Choice:
+-< [Go down. It is time](#scene-square)
+
+# Scene: s34
+## View:
+- photo dragon/cave
+> The dragon is dead. It lies in front of its cave like a hill, and nobody is afraid of the dark behind it any more.
+>
+> You go in with a lamp: you, {Love: Lucia|Daniel} and Nico, who holds on to your coat. The gold is there, more than a town can count. {Love: Lucia|Daniel} walks over it as if it was sand. {Love: She|He} looks only at the walls.
+>
+> At the very back, behind the gold, the cave gets small. Too small for a dragon. There is a place there, dry and hidden. A blanket, grey with age. A lamp without oil. A pot. And on the wall, from the floor to as high as an arm can reach, lines. Hundreds of lines, in groups of five.
+
+## Choice:
+- [Count the lines](#scene-s34b) do Say = 1
+- [Hold the lamp up, so that {Love: Lucia|Daniel} can read what is written beside them](#scene-s34b) do Say = 2
+- [Step back. This belongs to the two of them](#scene-s34b) do Say = 3
+
+# Scene: s34b
+## Do:
+- pause 2
+- if Say == 1: say You count. Three hundred and nine lines. "Three hundred and nine days," you say. Nobody answers. Beside the lines there are words, small, cut with a stone.
+- if Say == 2: say You hold the lamp as high as you can. Beside the lines there are words, small, cut with a stone. {Love: Lucia|Daniel} reads them aloud, with a finger on the wall.
+- if Say == 3: say You step back into the dark, and you give them the lamp. {Love: Lucia|Daniel} reaches behind {Love: her|him} without looking, finds your sleeve, and pulls you back to the wall. "Stay," {Love: she|he} says. "I cannot read this alone."
+> "Day 1. It came back early. I am behind the gold."
+> "Day 12. It sleeps on the gold. I sleep on the stone. We both snore, I think."
+> "Day 40. I eat what it leaves. It leaves a lot. Sheep, mostly. I miss salt."
+> "Day 100. I talk to it now. It does not answer. It is still better than their father."
+> "Day 200. My big one is thirteen today. I sang, very quietly."
+> "Day 300. I am thin now. Thin as a child. Tomorrow I try the back door."
+>
+> After that there are nine more lines. Then nothing.
+>
+> Nico has found the crack in the rock: a black line in the wall, as wide as two hands. He holds the lamp into it. It goes on and on. There are no bones in it. At the end of it there is a little grey light, and cold air.
+
+## Choice:
+- [Go around the mountain, to the north side](#scene-s34c)
+
+# Scene: s34c
+## Do:
+- Saga = 34
+- RoadDay = Day
+- Trust += 10
+- MaxHealth += 20
+- Health = MaxHealth
+- Luck += 5
+- news {Name}, {Love: Lucia|Daniel} and Nico went into the cave of the dragon. They did not come out with gold. They came out laughing.
+> It takes you half a day to find the place where the crack comes out, on the north side, high over a valley that nobody knows. You find it because of the stone beside it.
+>
+> There is a fish cut into the stone. A new kind of fish: thin, very thin, and it laughs. Its head looks away from the mountain, to the north, where there are no roads. Under it are words.
+>
+> "Got thin. Got out. It took nine days. I cannot go home: it knows my smell, and it would follow me to them. So I go where it will not look. When it is dead, come and find me. Look for the fish."
+>
+> For a moment nobody breathes. Then {Love: Lucia|Daniel} sits down on the ground, just like that, and laughs, and cries, and hits the stone with the flat hand, again and again.
+>
+> "She got thin!" {Love: she|he} shouts over the valley. "She got thin and she got out! Fourteen years! And she never wrote!"
+>
+> "She cannot spell," says Nico, and wipes his whole face with the white hat. "You know that. Look at the wall. She wrote sheep with one e."
+## Do:
+- pause 2
+- if Married: say {Love: Lucia|Daniel} takes your face in both hands. "It is dead, and she is alive, and I am married to the one who did it," {Love: she|he} says. "I do not know which of the three is the most strange." Then {Love: she|he} looks to the north. "We have a boat. Rivers go north too. One day. Not tomorrow. Tomorrow I sleep."
+- if Home and not Married: say {Love: Lucia|Daniel} puts an arm around you and an arm around Nico. "My brother, and my best friend, and a fish that laughs," {Love: she|he} says. "I came to this town with one bag." Then {Love: she|he} looks to the north. "We have a boat. Rivers go north too. One day. Not tomorrow. Tomorrow I sleep."
+- if not Married and not Home: say {Love: Lucia|Daniel} stands up and holds you so hard that the iron fish makes a mark on your chest. "You did that," {Love: she|he} says. "You. Do not say that it was nothing." Then {Love: she|he} looks to the north. "We have a boat. Rivers go north too. One day. Not tomorrow. Tomorrow I sleep."
+- say+ You have brought the truth down from the mountain. Health +20 and luck +5, for always.
+> Nico takes the spoon out of your bag, looks at it, and puts it back. "You keep it until we find her," he says. "It likes you. And I have to learn to cook without it. She will ask."
+
+## Choice:
+-< [Go home, all three, the long way](#scene-bar)
+
+# Scene: d1
+> "Do you want to learn something?" says {Love: Lucia|Daniel}. "Look at the man at the door. Do not look at his face. A face lies. Look at his shoes."
+>
+> The shoes are good, and very dirty. One is tied with a string.
+>
+> "Now tell me who he is."
+
+## Choice:
+- ["A rich man who had a bad week."](#scene-d1b) do Say = 1
+- ["A poor man who stole good shoes."](#scene-d1b) do Say = 2
+- ["A man who walked very far to get here."](#scene-d1b) do Say = 3
+
+# Scene: d1b
+## Do:
+- Deep = 1
+- Trust += 2
+- Charm += 1
+- pause 1.5
+- if Say == 1: say "Good shoes, and no money for a new string," says {Love: Lucia|Daniel}. "Yes. He will pay for the first beer and ask if he can owe me the second." The man does exactly that. {Love: Lucia|Daniel} does not even look up.
+- if Say == 2: say "Then they would not fit," says {Love: Lucia|Daniel}. "Look how he walks. They are his. But I like how you think. You think like somebody from my family."
+- if Say == 3: say "The dirt is from three roads," says {Love: Lucia|Daniel}. "Red from the south, grey from the hills, black from here. Very good! Now you must only learn not to move your lips when you think."
+- say+ You see more when you look at people now. Charm +1.
+
+## Choice:
+-< [Look at all the shoes in the room](#scene-bar)
+
+# Scene: d2
+> "In the south we have a word that you do not have here," says {Love: Lucia|Daniel}. "Sobremesa. It is the time after the meal, when the plates are empty and nobody stands up. You only sit, and talk, and the day waits."
+>
+> {Love: She|He} looks at the people in the room, who eat fast and go. "Here you eat like soldiers. I think that this is why you are all so sad."
+
+## Choice:
+- ["Then teach us. Start with me."](#scene-d2b) do Say = 1
+- [Try to say the word](#scene-d2b) do Say = 2
+- ["We are not sad. We are cold. It is not the same."](#scene-d2b) do Say = 3
+
+# Scene: d2b
+## Do:
+- Deep = 2
+- Trust += 2
+- pause 1.5
+- if Say == 1: Trust += 1; say {Love: She|He} takes your empty plate away and puts {Love: her|his} elbows on the bar. "Lesson one. You do not look at the door. Lesson two. You say something that is not important." You talk about clouds for an hour. It is wonderful.
+- if Say == 2: say You say it. {Love: Lucia|Daniel} puts a hand over {Love: her|his} mouth. "You have just said that your grandmother is a table," {Love: she|he} says. "Say it again. It is the best thing that I have heard all week."
+- if Say == 3: say "Cold," says {Love: Lucia|Daniel}. "Yes. I had forgotten that people can be cold all the time. In my first winter here I wore everything that I had, at once. Big Bob thought that I was a new, round person."
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Stay sitting. The day can wait](#scene-bar)
+
+# Scene: d3
+> It is late. {Love: Lucia|Daniel} stands at the small window behind the bar, the one that looks to the north. {Love: She|He} does that every evening at this time. You have noticed it.
+>
+> "You watch me," {Love: she|he} says, without turning around. "I can feel it between my shoulders. Ask, if you have to."
+
+## Choice:
+- ["What is out there?"](#scene-d3b) do Say = 1
+- ["I do not have to ask. I only like to watch you."](#scene-d3b) do Say = 2
+- [Stand beside {Love: her|him}, and look out too](#scene-d3b) do Say = 3
+
+# Scene: d3b
+## Do:
+- Deep = 3
+- Trust += 2
+- pause 1.5
+- if Say == 1: say "A mountain," says {Love: Lucia|Daniel}. "You may have heard of it. There is a dragon on it." {Love: She|He} turns around and smiles, and the smile is a closed door. "That is the short answer. For the long one you are not strong enough yet. And I am not either."
+- if Say == 2: Trust += 1; Charm += 1; say {Love: Lucia|Daniel} turns around slowly. "That was good," {Love: she|he} says. "Did you think of that just now? It was really good." {Love: She|He} is red, and angry about it. "I hate it when they are good."
+- if Say == 3: Trust += 2; say You stand there, shoulder to shoulder, and look at a black mountain with a small red light on it. "Everybody looks at it and is afraid," says {Love: Lucia|Daniel}. "I look at it, and I am waiting. It is not the same." {Love: She|He} does not say for what.
+- say+ {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Go back to your glass](#scene-bar)
+
+# Scene: d4
+> "Everybody here is afraid of the dragon," says {Love: Lucia|Daniel}. "That is easy. That does not count. What are you really afraid of? The small thing. The stupid one."
+>
+> {Love: She|He} holds up a hand. "I say mine first, so that it is fair. Chickens. They look at you from the side."
+
+## Choice:
+- ["That one day I am old, and I have done nothing."](#scene-d4b) do Say = 1
+- ["Deep water. I cannot swim."](#scene-d4b) do Say = 2
+- ["That you see what I am really like, and stop pouring."](#scene-d4b) do Say = 3
+
+# Scene: d4b
+## Do:
+- Deep = 4
+- Trust += 3
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} is quiet. "That is not small," {Love: she|he} says. "And it is not stupid." {Love: She|He} fills your glass. "You have carried a barrel, opened a door and saved a cat. In one month. Some people here have done less in fifty years, and they sleep very well."
+- if Say == 2: say "You cannot swim?" {Love: Lucia|Daniel} looks at you with real horror. "Nobody can go through life like that. One day I teach you. In warm water, where you can see your feet. That is a promise, and I do not make many."
+- if Say == 3: Charm += 1; say {Love: Lucia|Daniel} looks at you for a moment. "I saw what you are like on the second day," {Love: she|he} says. "You say sorry to doors. I have not stopped pouring." {Love: She|He} fills your glass until it runs over.
+- say+ It is good to say it aloud. {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Lift your glass to the chickens](#scene-bar)
+
+# Scene: d5
+> You have a new cut on your arm, and {Love: Lucia|Daniel} cleans it with the strongest thing in the house. It burns.
+>
+> "Do not cry. Look at this." {Love: She|He} pulls up a sleeve. A long white line goes from the hand to the elbow. "A window, at night, in a town with very good glass. I was eleven. I did not cry either." {Love: She|He} thinks. "That is not true. I cried like a baby."
+
+## Choice:
+- [Show {Love: her|him} your best one](#scene-d5b) do Say = 1
+- ["Who cleaned that one for you?"](#scene-d5b) do Say = 2
+- ["Eleven! What was behind the window?"](#scene-d5b) do Say = 3
+
+# Scene: d5b
+## Do:
+- Deep = 5
+- Trust += 2
+- pause 1.5
+- if Say == 1: say You show the one on your leg, from the boar. {Love: Lucia|Daniel} looks at it like a doctor. "Not bad. Mine is longer." You show the one on your back. "Fine. That one wins." You compare for an hour. The whole bar joins in. Big Bob wins, with something that he will not explain.
+- if Say == 2: Trust += 2; say "My mother," says {Love: Lucia|Daniel}. "With the strongest thing in the house, like this. She said: a cut that burns is a cut that heals." {Love: She|He} ties the cloth around your arm, and it is a very good knot. "I had forgotten that. Until just now."
+- if Say == 3: say "A cake," says {Love: Lucia|Daniel}. "It was the birthday of Nico, and we had no money. It was a very small cake." {Love: She|He} smiles at the white line. "It is the only thing that I ever stole and am still proud of."
+- Health = MaxHealth
+- say+ {Love: Lucia|Daniel} has cleaned all your cuts. You have full health.
+
+## Choice:
+-< [Pull your sleeve down again](#scene-bar)
+
+# Scene: d6
+> "Give me your hand," says {Love: Lucia|Daniel}. "No, the other one. The one that you fight with."
+>
+> {Love: She|He} turns it over and looks at the inside, like somebody who reads a letter. "People with soft hands tell me that they are heroes. People with hands like this say nothing, and pay." {Love: She|He} goes over a hard place with the thumb. "This is new. This was not there when you came."
+
+## Choice:
+- ["You know my hands?"](#scene-d6b) do Say = 1
+- [Turn {Love: her|his} hand over, and read it too](#scene-d6b) do Say = 2
+- ["It is from the sword. Old Ben says that I hold it like a broom."](#scene-d6b) do Say = 3
+
+# Scene: d6b
+## Do:
+- Deep = 6
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "I know the hands of everybody," says {Love: Lucia|Daniel}, a little too fast. "It is my job. I see them all day, on the bar." {Love: She|He} still has not let go of yours. You both look at that. Then {Love: she|he} lets go, and has to find a glass to clean.
+- if Say == 2: Charm += 1; say You look at {Love: her|his} hand. Long fingers. A burn from the kitchen. A hard place on the first finger, where a hair pin sits. "A thief who works," you say. "That is rare." {Love: Lucia|Daniel} pulls the hand away, and laughs. "Do not tell anybody. It is bad for both of my names."
+- if Say == 3: Attack += 1; say "Show me," says {Love: Lucia|Daniel}. You take the broom from the corner. {Love: She|He} walks around you. "He is right. But it is not the hand. It is the foot. You stand as if you wanted to say sorry." {Love: She|He} kicks your left foot back. "There. Now you look like somebody."
+- if Say == 3: say+ You stand better now. Attack +1, for always.
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Look at your hand for a while](#scene-bar)
+
+# Scene: d7
+> {Love: Lucia|Daniel} writes something on a bill, with the tongue between the teeth. When {Love: she|he} sees you, {Love: she|he} puts an arm over it.
+>
+> "It is nothing. It is a letter. I write one every week, and I do not send it. I do not know where to send it." {Love: She|He} takes the arm away. "It is to Nico. I tell him what happened. This week it says: the new one fell over the cat again."
+
+## Choice:
+- ["Read one to me."](#scene-d7b) do Say = 1
+- ["What do you write about me?"](#scene-d7b) do Say = 2
+- ["Keep them. One day you give him the whole box."](#scene-d7b) do Say = 3
+
+# Scene: d7b
+## Do:
+- Deep = 7
+- Trust += 3
+- pause 1.5
+- if Say == 1: say {Love: She|He} takes one out of a box under the bar. "Dear big ears. It rained. Big Bob sat on a chair and it is not a chair any more. I miss your singing, and I never thought that I would write that. The egg woman asked about you. I told her that you are a doctor now." {Love: She|He} folds it. "They are all like that. Small things. He likes small things."
+- if Say == 2: Charm += 1; say "Nothing," says {Love: Lucia|Daniel}. You wait. "A little," {Love: she|he} says. You wait. "There is one letter that is only about you, and I have burned it, so do not ask." You do not ask. It is the hardest thing that you have done all week.
+- if Say == 3: say "A whole box of rain, and Big Bob, and broken chairs," says {Love: Lucia|Daniel}. "He will read it for a week, and laugh in all the wrong places." {Love: She|He} closes the box, carefully. "Yes. I keep them."
+- say+ {Love: Lucia|Daniel} trusts you more now.
+
+## Choice:
+-< [Give {Love: her|him} a new pencil](#scene-bar)
+
+# Scene: d8
+> A storm takes the lamps out, and for a moment the tavern is black. When the first candle burns again, you see that {Love: Lucia|Daniel} has not moved. {Love: She|He} stands with one hand on the bar and the lips move.
+>
+> "Forty one. Forty two." {Love: She|He} sees you. "I count when it is dark. I told you: I like numbers."
+
+## Choice:
+- [Count with {Love: her|him}, aloud](#scene-d8b) do Say = 1
+- ["Who taught you that?"](#scene-d8b) do Say = 2
+- [Light all the candles in the house](#scene-d8b) do Say = 3
+
+# Scene: d8b
+## Do:
+- Deep = 8
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "Forty three," you say. "Forty four," says {Love: Lucia|Daniel}. You count to two hundred together, in the half dark, while the storm goes over the roof. At two hundred {Love: she|he} breathes out. "Nobody has ever counted with me. They always said: stop that."
+- if Say == 2: say "My mother," says {Love: Lucia|Daniel}. "When we had to wait in the dark somewhere, and be quiet. She said: fear cannot count. If you count, it goes and looks for somebody else." {Love: She|He} smiles a little. "It does not go. But it gets bored."
+- if Say == 3: say You go around with a burning stick, and you light everything: forty candles, the big lamp, the fire. The room is as bright as a church at Easter. "The boss will kill you," says {Love: Lucia|Daniel}. "That is a month of candles." {Love: She|He} looks around, at all the light. "Thank you."
+- MaxHealth += 3
+- Health += 3
+- say+ Now you know what to do when you are afraid: count. Health +3, for always.
+
+## Choice:
+-< [Wait until the storm is over](#scene-bar)
+
+# Scene: d9
+> {Love: Lucia|Daniel} sings while {Love: she|he} cleans the tables. It is a slow song, in the language of the south. You have heard it before, on other evenings. It is always the same one.
+>
+> When {Love: she|he} sees that you listen, {Love: she|he} stops.
+
+## Choice:
+- ["Do not stop. What is it about?"](#scene-d9b) do Say = 1
+- [Hum the first line. You know it by now](#scene-d9b) do Say = 2
+- ["Your mother sang that."](#scene-d9b) do Say = 3
+
+# Scene: d9b
+## Do:
+- Deep = 9
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "A fish who wants to see the land," says {Love: Lucia|Daniel}. "Everybody tells him: you will die up there. He goes anyway. In the last verse he comes back, and tells the others what a tree is." {Love: She|He} takes the cloth again. "When I was small I thought that it was a happy song. Then I thought that it was sad. Now I do not know again."
+- if Say == 2: Trust += 2; say You hum it. You have the second note wrong. {Love: Lucia|Daniel} stands very still. "Nobody in the north knows that song," {Love: she|he} says. "Only you. Because you sit here every evening, with your big ears." {Love: She|He} sings the second line, and you hum it after {Love: her|him}, until you have it.
+- if Say == 3: say "Every night," says {Love: Lucia|Daniel}. "And on the last night too. I was angry with her, because she was going away, and I did not sing with her." {Love: She|He} rubs at a place on the table that is already clean. "It is a small thing. I think about it once a day."
+- say+ {Love: Lucia|Daniel} trusts you with a song.
+
+## Choice:
+-< [Help with the tables](#scene-bar)
+
+# Scene: d10
+> "I want to ask you something, and you must not be kind," says {Love: Lucia|Daniel}. "You are always kind. Tonight I want the truth."
+>
+> {Love: She|He} puts both hands flat on the bar. "If you go up one day, and you find her. And she is bones. What do you tell me?"
+
+## Choice:
+- ["The truth. At once. Before I take my boots off."](#scene-d10b) do Say = 1
+- ["I bring her down. Whatever is left. You should not have to go up for that."](#scene-d10b) do Say = 2
+- ["I do not know. I only know that I would not lie to you."](#scene-d10b) do Say = 3
+
+# Scene: d10b
+## Do:
+- Deep = 10
+- Trust += 4
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} nods, slowly. "Good. I have lived for fourteen years with: maybe. I can live with: no. I cannot live with one more maybe from somebody that I like."
+- if Say == 2: say {Love: Lucia|Daniel} looks at {Love: her|his} hands. "You would carry bones down a mountain for me," {Love: she|he} says. It is not a question. "I asked for the truth, and I got something that is worse. Now I have to like you even more. I had not planned that."
+- if Say == 3: say "That is the first time that you say: I do not know," says {Love: Lucia|Daniel}. "Everybody always knows. The hunters all know exactly how they will kill it." {Love: She|He} breathes out. "I believe you more than all of them together."
+- Defense += 1
+- say+ You have looked at the worst that can happen, together. It is smaller now. Defense +1, for always.
+
+## Choice:
+-< [Stay a little longer](#scene-bar)
+
+# Scene: d11
+> Nico sits down next to you. He has a serious face, and egg on the chin.
+>
+> "My {Love: sister|brother} is in the kitchen," he says. "So I have two minutes. I am the man of the family. That is a joke, but I am." He looks at you with small, clever eyes. "What do you want from {Love: her|him}?"
+
+## Choice:
+- ["Nothing. I only want {Love: her|him} to be there when I come in."](#scene-d11b) do Say = 1
+- ["Everything. But I can wait."](#scene-d11b) do Say = 2
+- ["Ask {Love: her|him} what {Love: she|he} wants from me. I would like to know it too."](#scene-d11b) do Say = 3
+
+# Scene: d11b
+## Do:
+- Deep = 11
+- Trust += 3
+- pause 1.5
+- if Say == 1: say Nico looks at you for a long time. "That is the right answer," he says. "I do not know if it is true. But somebody who can say it like that is at least not stupid."
+- if Say == 2: Charm += 1; say "Everything," says Nico. "At least you are honest." He takes an egg out of his pocket and gives it to you. It is warm. You do not ask. "That is how we say welcome in my family."
+- if Say == 3: say Nico laughs so loudly that people turn around. "{Love: She|He} does not know it either!" he says. "I have asked. {Love: She|He} threw a pan at me. That is how I know that it is serious."
+> {Love: Lucia|Daniel} comes out of the kitchen. "What did he ask you?" "Nothing," you both say. {Love: She|He} looks from one to the other. "I do not like it when you two are friends," {Love: she|he} says. It is not true, and everybody knows it.
+>+ Nico likes you. That counts for something in this family.
+
+## Choice:
+-< [Eat the egg. It is polite](#scene-bar)
+
+# Scene: d12
+> "Old Ben wants something from me," says {Love: Lucia|Daniel}. "He comes every evening now, sits in the corner, drinks one tea, and looks at me. Then he goes."
+>
+> You look. The old man sits there with his cup. When he sees you both looking, he looks into the cup.
+
+## Choice:
+- ["He looks at you and sees somebody else."](#scene-d12b) do Say = 1
+- ["Bring him his tea yourself tonight. And sit down."](#scene-d12b) do Say = 2
+- ["He is checking if the pupil of his pupil eats enough."](#scene-d12b) do Say = 3
+
+# Scene: d12b
+## Do:
+- Deep = 12
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "I know," says {Love: Lucia|Daniel}. "Yesterday he looked at me and said her name. He did not notice it." {Love: She|He} looks over to the corner, and {Love: her|his} face gets softer. "I did not tell him. I answered."
+- if Say == 2: say {Love: She|He} does it. You watch from the bar. They sit there for an hour, the old man and {Love: Lucia|Daniel}, and you cannot hear a word. When {Love: she|he} comes back, {Love: she|he} has a small knife in the hand, with a handle of bone. "It was hers," {Love: she|he} says. "She forgot it at the school. He kept it sharp for fourteen years."
+- if Say == 3: say {Love: Lucia|Daniel} laughs. Then {Love: she|he} takes a plate, puts the biggest piece of cake on it, and carries it to the corner. Old Ben looks at the cake, and at {Love: her|him}, and eats it all, with tears in his eyes. He never eats cake. Everybody knows that.
+- Experience += 50 * Level
+- say+ You begin to understand the old man. Experience +{50 * Level}.
+
+## Choice:
+-< [Lift your glass to the corner](#scene-bar)
+
+# Scene: d13
+> {Love: Lucia|Daniel} has put two chairs behind each other on the floor of the tavern, and a broom between them. {Love: She|He} sits on the back chair and holds the broom.
+>
+> "This is the boat," {Love: she|he} says, very serious. "Sit in front. A boat has one captain, and we have to know who it is before we are on the water. On the water it is too late. People have drowned over this question."
+
+## Choice:
+- ["You are the captain. I pull the ropes."](#scene-d13b) do Say = 1
+- ["I am the captain. It is my name, after all."](#scene-d13b) do Say = 2
+- ["We take turns. Even days and odd days."](#scene-d13b) do Say = 3
+
+# Scene: d13b
+## Do:
+- Deep = 13
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "Correct," says {Love: Lucia|Daniel}. "That was a test. You have passed." Then {Love: she|he} shouts orders for half an hour, and you pull ropes that are not there. Big Bob comes in, looks at it, and sits down in the middle of the boat without a word. "Passenger," he says.
+- if Say == 2: say "Captain of what?" says {Love: Lucia|Daniel}. "Of a chair?" You say: turn left. {Love: She|He} turns right. You say: turn left! {Love: She|He} turns right, and smiles. "The first thing a captain learns," {Love: she|he} says, "is who really holds the broom."
+- if Say == 3: say {Love: Lucia|Daniel} thinks about it. "And on the day when there is a storm?" You think too. "Then the one who is less afraid," you say. {Love: She|He} is quiet. "That is a very good rule," {Love: she|he} says. "We write it on the boat. Under the name."
+- Luck += 1
+- say+ You know now how to share a boat. Luck +1, for always.
+
+## Choice:
+-< [Put the chairs back](#scene-bar)
+
+# Scene: d14
+> "At the sea you stood in the water up to the knees and did not go further," says {Love: Lucia|Daniel}. "I saw it. Today you learn to swim."
+>
+> There is a pond behind the mill, deep and green. {Love: Lucia|Daniel} stands in it up to the neck, and holds out both arms. "Come. I hold you. I have never dropped anybody. That is not true, but they were not friends."
+
+## Choice:
+- [Jump in. If you think, you will not do it](#scene-d14b) do Say = 1
+- [Go in slowly, one step after the other](#scene-d14b) do Say = 2
+- ["Tell me first how deep it is. The truth."](#scene-d14b) do Say = 3
+
+# Scene: d14b
+## Do:
+- Deep = 14
+- Trust += 4
+- MaxHealth += 6
+- Health += 6
+- pause 1.5
+- if Say == 1: say You jump. The water closes over your head, green and cold, and for a moment there is nothing under you. Then two arms take you and pull you up. "I have you," says {Love: Lucia|Daniel}. "Breathe. No, with the mouth over the water. There."
+- if Say == 2: say One step. Another one. The water is at your chest, at your neck. Then the ground is gone, and a hand is under your back. "Lie down on it," says {Love: Lucia|Daniel}. "Like on a bed. The water wants to carry you. You only have to let it."
+- if Say == 3: say "Three men deep," says {Love: Lucia|Daniel}. You go white. "You asked for the truth. And here is another one: I will not let go of you before you say so." You go in. {Love: She|He} does not let go.
+> It takes all afternoon. You drink half of the pond. But in the evening you swim across it, alone, like a dog, and {Love: Lucia|Daniel} swims beside you and does not say one funny thing the whole way.
+>+ You can swim! You are stronger, and one fear is gone. Health +6, for always.
+
+## Choice:
+-< [Lie in the grass until you are dry](#scene-bar)
+
+# Scene: d15
+> You come in after a hard fight, and your hands still shake. {Love: Lucia|Daniel} sees it. {Love: She|He} does not say anything. {Love: She|He} puts a piece of bread in front of you, and a knife, and an onion.
+>
+> "Cut," {Love: she|he} says. "Small pieces. Before a job my hands did that too, every time. Hands want work. If you give them none, they make their own."
+
+## Choice:
+- [Cut the onion, very small](#scene-d15b) do Say = 1
+- ["You? Your hands never shake."](#scene-d15b) do Say = 2
+- ["What do you do with the fear now, when I go out?"](#scene-d15b) do Say = 3
+
+# Scene: d15b
+## Do:
+- Deep = 15
+- Trust += 3
+- pause 1.5
+- if Say == 1: say You cut. It is hard at first. Then the pieces get smaller, and your breath gets longer, and when the onion is finished, your hands are your hands again. You cry a little. It is the onion. Nobody asks.
+- if Say == 2: say "They shake before," says {Love: Lucia|Daniel}. "Never during. During, I am as cold as a fish. And after, I eat for three." {Love: She|He} shows you a hand, flat in the air. It is as still as a table. "It is not a gift. It is practice. You are getting there."
+- if Say == 3: Trust += 2; say {Love: Lucia|Daniel} points behind {Love: her|him}. On the shelf stand forty glasses, and every one of them shines like a star. "I clean," {Love: she|he} says. "Since you go into the deep forest, this is the cleanest house in the north. The boss thinks that I have found God."
+- Defense += 1
+- say+ You know what to do with your hands now, before and after. Defense +1, for always.
+
+## Choice:
+-< [Eat the bread with the onion](#scene-bar)
+
+# Scene: d16
+> Big Bob sits at the bar in his good shirt. He has washed his hair. He has a paper in front of him, and it is empty.
+>
+> "He is in love with the daughter of the baker," says {Love: Lucia|Daniel} into your ear. "For three years. Today he writes to her. He has been sitting there since noon." {Love: She|He} pushes you forward. "Help him. I have tried. I am not good at slow things."
+
+## Choice:
+- ["Write what you see when she comes in."](#scene-d16b) do Say = 1
+- ["Do not write. Go there, and buy a bread."](#scene-d16b) do Say = 2
+- ["Write only one line: I can carry anything for you."](#scene-d16b) do Say = 3
+
+# Scene: d16b
+## Do:
+- Deep = 16
+- Trust += 2
+- Charm += 2
+- pause 1.5
+- if Say == 1: say Big Bob thinks for a very long time. Then he writes, with his tongue out: "When you come in, it is as if somebody opened a window." He looks up, afraid. {Love: Lucia|Daniel} has both hands on {Love: her|his} heart. "Robert," {Love: she|he} says. "Where did you have that?"
+- if Say == 2: say Big Bob gets up. He goes out. Through the window you see him cross the square like a man who goes to war. He comes back with eleven breads. "She asked how many," he says. "I did not know what to say." But he smiles like the sun.
+- if Say == 3: say Big Bob writes it. It takes four papers, because he presses too hard. {Love: Lucia|Daniel} carries the letter over the square. {Love: She|He} comes back with an answer. It has only one line too: "Then come on Sunday and carry the flour."
+- news Big Bob was seen in the bakery, in his good shirt. He carried flour, and sang.
+- say+ You have helped a friend with the hardest fight there is. Charm +2.
+
+## Choice:
+-< [Drink to Robert](#scene-bar)
+
+# Scene: d17
+> "What is home?" asks {Love: Lucia|Daniel}. {Love: She|He} is cutting bread and does not look at you. "I am asking for a reason. I have lived in eleven towns. In every one of them I had the bag under the bed."
+>
+> {Love: She|He} puts the knife down. "Last week I looked for the bag, and I did not find it. I had put it up under the roof. I do not remember when."
+
+## Choice:
+- ["Home is where nobody asks why you are there."](#scene-d17b) do Say = 1
+- ["Home is where somebody notices when you are late."](#scene-d17b) do Say = 2
+- ["Home is where your bag is under the roof."](#scene-d17b) do Say = 3
+
+# Scene: d17b
+## Do:
+- Deep = 17
+- Trust += 4
+- pause 1.5
+- if Say == 1: say "Then this is it," says {Love: Lucia|Daniel}. "Big Bob never asked. The boss never asked. Even the cat never asked, and she asks everybody." {Love: She|He} looks at you. "You asked. But you waited a year with it. That is allowed."
+- if Say == 2: say {Love: Lucia|Daniel} is quiet. "You are late very often," {Love: she|he} says. "I notice it every time. I look at the door, and I am angry, and then you come in and I am not." {Love: She|He} takes the knife again. "So it is my home, and it is your fault."
+- if Say == 3: say {Love: Lucia|Daniel} laughs. "You only say back what I say!" Then {Love: she|he} stops laughing. "No. You say it back so that I hear it." {Love: She|He} cuts the bread, very straight. "The bag stays up there. I have decided it just now."
+- MaxHealth += 5
+- Health += 5
+- say+ It is good to belong somewhere. Health +5, for always.
+
+## Choice:
+-< [Take a piece of bread](#scene-bar)
+
+# Scene: d18
+> {Love: Lucia|Daniel} unrolls a paper on the bar. You know it. It is the list of things that are wrong with you. It still reaches the floor.
+>
+> "I have worked on it," {Love: she|he} says. {Love: She|He} turns it around. On the back there was one line: always comes back. Now there are more. "I read, you listen. No talking."
+>
+> "Carries barrels. Says please to cats. Does not ask when I count. Cannot sing, and sings. Was afraid on the roof, and went up."
+
+## Choice:
+- [Listen to the end, and say nothing](#scene-d18b) do Say = 1
+- ["You forgot: good looking."](#scene-d18b) do Say = 2
+- [Take the pencil, and write one more line yourself](#scene-d18b) do Say = 3
+
+# Scene: d18b
+## Do:
+- Deep = 18
+- Trust += 4
+- pause 1.5
+- if Say == 1: say {Love: She|He} reads to the end. There are twenty two lines. The last one is very short, and {Love: she|he} does not read it aloud. {Love: She|He} only holds the paper so that you can see it. You read it. Then you have to look at the ceiling for a while.
+- if Say == 2: say "That is on the front side," says {Love: Lucia|Daniel}. "Number four. Is much too sure about that face." {Love: She|He} looks at you over the paper. "Number five. Has reason to be." {Love: She|He} rolls the paper up, very fast.
+- if Say == 3: say You write: is on a list. {Love: Lucia|Daniel} reads it, and has to sit down, because {Love: she|he} laughs so much. Then {Love: she|he} takes the pencil and writes under it: and knows it. "Now it is complete," {Love: she|he} says. "I hang it up in the kitchen."
+- Attack += 2
+- say+ You walk out of there ten feet tall again. Attack +2, for always.
+
+## Choice:
+-< [Ask for a copy](#scene-bar)
+
+# Scene: d19
+> "I have to say something, and you will not like it," you begin. "If I do not come back from the mountain..."
+>
+> A wet cloth hits you in the face. "No," says {Love: Lucia|Daniel}.
+>
+> "I only want to say where my gold..."
+>
+> "No. I do not hear it. Four hundred people have said that sentence in this house, and then they went up, and it was true." {Love: Her|His} eyes are very bright. "You say something else. Now. Something with after in it."
+
+## Choice:
+- ["After the dragon, I want to sleep for a week. In a bed. Without boots."](#scene-d19b) do Say = 1
+- ["After the dragon, you show me the south. All of it."](#scene-d19b) do Say = 2
+- ["After the dragon, I come in through that door, and you say: you are late."](#scene-d19b) do Say = 3
+
+# Scene: d19b
+## Do:
+- Deep = 19
+- Trust += 4
+- pause 1.5
+- if Say == 1: say "Without boots," says {Love: Lucia|Daniel}. "A dream. I have never seen you without boots. I am not sure that you have feet." {Love: She|He} breathes again. "A week. I bring you soup. You are not allowed to die in that week either."
+- if Say == 2: say "All of it takes a year," says {Love: Lucia|Daniel}. "The red towns, and the islands, and the market where they sell birds that can swear." {Love: She|He} counts on the fingers. "A year and a half, with the birds. Good. Then you cannot die before. I have you in my book."
+- if Say == 3: say {Love: Lucia|Daniel} turns around, and does something with the glasses for a moment. "You are late," {Love: she|he} says to the wall, to try it. {Love: Her|His} voice is not right. "I have to practise that. Come back, so that I can say it properly."
+- Luck += 2
+- say+ You have a plan for the day after. People with a plan are harder to kill. Luck +2, for always.
+
+## Choice:
+-< [Give the cloth back](#scene-bar)
+
+# Scene: d20
+> It is the quiet hour, before the evening guests come. {Love: Lucia|Daniel} sits on the bar with {Love: her|his} legs crossed, and the Boss sleeps between you.
+>
+> "A game," {Love: she|he} says. "The day after. The dragon is dead, and you wake up. What is the very first thing that you do? Not the big things. The first small thing."
+
+## Choice:
+- ["I count my arms and legs."](#scene-d20b) do Say = 1
+- ["I look if you are there."](#scene-d20b) do Say = 2
+- ["I go to Old Ben, and tell him that he can stop waiting at the gate."](#scene-d20b) do Say = 3
+
+# Scene: d20b
+## Do:
+- Deep = 20
+- Trust += 3
+- pause 1.5
+- if Say == 1: say "Four," says {Love: Lucia|Daniel}. "I want to hear four. With three I will still take you, but you get no more barrels to carry."
+- if Say == 2: Trust += 2; say {Love: Lucia|Daniel} looks down at the cat. "I will be there," {Love: she|he} says. "I will have been there all night, on a chair, and I will say that I only just came in. Do not believe me."
+- if Say == 3: say {Love: Lucia|Daniel} says nothing for a while. "He still goes there," {Love: she|he} says. "Every year, on the same night. He thinks that nobody knows." {Love: She|He} touches your arm. "Yes. Do that first. Before you come to me. I can wait one hour. He has waited longer."
+> "And you?" you ask. "What is your first small thing?"
+>
+> {Love: Lucia|Daniel} thinks. "I pour the green one into the river," {Love: she|he} says. "All of it. I have kept it only so that the days are not all the same. After that, they will not be."
+>+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Scratch the Boss](#scene-bar)
+
+# Scene: d21
+> "You know a lot about me," says {Love: Lucia|Daniel}. "My brother. My mother. The horse. But there are small things that nobody knows. I give you three tonight. You choose which kind."
+
+## Choice:
+- ["Three things that you are ashamed of."](#scene-d21b) do Say = 1
+- ["Three things that you are proud of."](#scene-d21b) do Say = 2
+- ["Three things about me that you never said."](#scene-d21b) do Say = 3
+
+# Scene: d21b
+## Do:
+- Deep = 21
+- Trust += 4
+- pause 1.5
+- if Say == 1: say "One. I cannot read fast. I move my lips, and I hide behind the bills. Two. I once stole the hat of a blind man, and I brought it back, and he had not noticed, and that made it worse. Three. On your first day I had a bet with Big Bob that you would be dead in a week." {Love: She|He} looks at the bar. "I lost four gold. I have never been so glad to lose."
+- if Say == 2: say "One. No lock has ever beaten me, only doors without one. Two. I have never taken from somebody who had less than me. Three." {Love: She|He} stops. "Three. I stayed. Here. For the first time. I am more proud of that than of all the doors."
+- if Say == 3 and not Done: say "One. When you come in, I see it in the faces of the others before I see you, because they look at me. Two. I keep your chair free also when you are not in town. I tell people that it is broken. Three." {Love: She|He} takes a breath. "Three is for after the dragon. I do not say it before. It is bad luck."
+- if Say == 3 and Done: say "One. When you come in, I see it in the faces of the others before I see you, because they look at me. Two. I keep your chair free also when you are not in town. I tell people that it is broken. Three." {Love: She|He} takes a breath. "Three I said on the night when you came down from the mountain. You were asleep. I say it again when I am brave enough."
+- Charm += 1
+- say+ {Love: Lucia|Daniel} has no more secrets from you. Almost none.
+
+## Choice:
+-< [Tell three of your own](#scene-bar)
+
+# Scene: d22
+> The tavern is empty. The chairs stand on the tables. {Love: Lucia|Daniel} turns the big key in the door, and then {Love: she|he} does not come back to the bar. {Love: She|He} stays at the door, with the back to you.
+>
+> "I am going to say something, and then we do not talk about it," {Love: she|he} says. "When I came here I had a bag, and a horse, and a plan to use the next strong fool who came through that door."
+>
+> "You came through that door. I am sorry for the plan. I am not sorry for the door."
+
+## Choice:
+- ["I knew about the plan. I liked the plan."](#scene-d22b) do Say = 1
+- ["Thank you for telling me."](#scene-d22b) do Say = 2
+- [Go to the door, and stand beside {Love: her|him}](#scene-d22b) do Say = 3
+
+# Scene: d22b
+## Do:
+- Deep = 22
+- Trust += 5
+- pause 1.5
+- if Say == 1: say {Love: Lucia|Daniel} turns around. "You knew?" You knew since the grey man, and the fish. "And you carried my barrels anyway," {Love: she|he} says. "Then I was not the one who used somebody. I was the one who was found." {Love: She|He} shakes {Love: her|his} head. "I have to think about that. I do not like it, and I like it very much."
+- if Say == 2: say "Do not thank me," says {Love: Lucia|Daniel}. "Thieves do not get thanked. It is new for me, and I do not know where to put my hands." {Love: She|He} puts them into the pockets. Then {Love: she|he} takes them out again, and one of them finds yours.
+- if Say == 3: say You stand there together, in front of a closed door, in an empty room. Neither of you says anything. It is the same door that you came through as a Beginner, with a wooden sword and big plans. {Love: She|He} leans against you, a little. That is all. That is everything.
+- MaxHealth += 10
+- Health = MaxHealth
+- Luck += 2
+- say+ There is nothing left unsaid between you. Health +10 and luck +2, for always.
+
+## Choice:
+-< [Take the chairs down for tomorrow](#scene-bar)
+
+# Scene: evening
+## Do:
+- settled = Married or Home
+- Eve = Eve % (30 + 30 * settled) + 1
+- if settled: Health = MaxHealth; Fights += 2
+- if Eve == 1: say After closing time {Love: Lucia|Daniel} puts two chairs in front of the fire. One is for {Love: her|his} feet. The other one is for yours.
+- if Eve == 2: say {Love: Lucia|Daniel} teaches you a card trick. Now you know how you lost all those games.
+- if Eve == 3: say You dry glasses together. {Love: She|He} washes, you dry. After an hour you see that {Love: she|he} gives you the same glass again and again.
+- if Eve == 4: say {Love: Lucia|Daniel} shows you how to walk through a room without a sound. You try it. The Boss opens one eye, and closes it again. That is her opinion.
+- if Eve == 5: say You play who can keep a straight face. {Love: Lucia|Daniel} says the word potato. You lose.
+- if Eve == 6: say It rains on the roof. You both listen to it, and nobody has to say anything. That is rare, with {Love: Lucia|Daniel}.
+- if Eve == 7: say {Love: Lucia|Daniel} tells you what every guest of this evening is hiding. {Love: She|He} is right about the baker. You did not want to know that.
+- if Eve == 8: say You count the money of the day together. It is three coins short. {Love: Lucia|Daniel} looks at the Boss. The Boss looks at the wall.
+- if Eve == 9: say {Love: Lucia|Daniel} cuts your hair with the big kitchen knife. "Do not move," {Love: she|he} says. You have never been so still in a fight.
+- if Eve == 10: say You teach {Love: Lucia|Daniel} a song from your village. {Love: She|He} changes the words. The new words are much worse, and much better.
+- if Eve == 11: say Big Bob has fallen asleep on the bar. You and {Love: Lucia|Daniel} build a tower of forty glasses on his back. He does not move until morning. Neither does the tower.
+- if Eve == 12: say {Love: Lucia|Daniel} reads your future from the foam in your glass. "I see a long life," {Love: she|he} says. "And a bill that is not paid."
+- if Eve == 13: say You show {Love: Lucia|Daniel} what Old Ben taught you today. {Love: She|He} does it better at the second try. You do not tell Old Ben.
+- if Eve == 14: say There is one piece of cake left. You cut it, and {Love: she|he} chooses. That is the law of the south. {Love: She|He} takes both halves. That is also the law of the south.
+- if Eve == 15: say {Love: Lucia|Daniel} makes shadow animals on the wall with the hands. The rabbit is very good. The dragon is so good that Big Bob goes home.
+- if Eve == 16: say You sit on the back stairs and watch the stars. {Love: Lucia|Daniel} knows other names for them than you do. In the south the Big Bear is a cooking pot.
+- if Eve == 17: say {Love: Lucia|Daniel} sews the hole in your coat. "A needle is only a very small sword," {Love: she|he} says. The seam is perfect. There is now also a secret pocket.
+- if Eve == 18: say You try to teach the Boss to give a paw. After an hour you give her a paw. She seems pleased with your progress.
+- if Eve == 19: say {Love: Lucia|Daniel} asks what you were like as a child. You tell it. {Love: She|He} laughs at the part with the goat for a very long time.
+- if Eve == 20: say A guest has left a book. You read it to each other, one page each. It is about cows. It is the fourth best evening of the month.
+- if Eve == 21: say {Love: Lucia|Daniel} shows you the knot that cannot be opened. Then {Love: she|he} opens it. "Everything can be opened," {Love: she|he} says. "That is the first rule."
+- if Eve == 22: say You both put your feet in one bucket of hot water. There is not enough room. Nobody takes the feet out.
+- if Eve == 23: say {Love: Lucia|Daniel} draws a moustache on the picture of the mayor that hangs over the door. You hold the chair. It is important to do things together.
+- if Eve == 24: say You play dice for who has to carry out the dirty water. {Love: Lucia|Daniel} wins nine times. On the tenth time you look at the dice. They have a six on every side.
+- if Eve == 25: say The fire burns down, and {Love: Lucia|Daniel} tells you about a town where the houses stand in the sea, on legs. You do not know if it is true. You want to see it.
+- if Eve == 26: say {Love: Lucia|Daniel} tries on your helmet. It is too big, and it comes down to the nose. "How do you see anything in this?" {Love: she|he} asks, and walks into the door.
+- if Eve == 27: say You write your names into the wet window with a finger, and watch them run down. Yours runs faster. "Of course," says {Love: Lucia|Daniel}. "Always in a hurry."
+- if Eve == 28: say {Love: Lucia|Daniel} is too tired to talk. {Love: She|He} puts the head on the bar, next to your hand, and sleeps for ten minutes. You do not move the hand.
+- if Eve == 29: say You play hide and seek in the empty tavern, like children. You find {Love: Lucia|Daniel} after one hour, in a barrel. {Love: She|He} is asleep.
+- if Eve == 30: say {Love: Lucia|Daniel} gives you the last glass of the evening. "This one is not on the bill," {Love: she|he} says. It never is. You have looked.
+- if Eve == 31: say You cook together. The soup is terrible. You eat all of it.
+- if Eve == 32: say You dance in the kitchen, without music.
+- if Eve == 33: say You look at the sea on an old map, and plan the first trip with the boat.
+- if Eve == 34: say You both fall asleep by the fire. The best evening of the week.
+- if Eve == 35: say {Love: Lucia|Daniel} has put your boots in front of the door. Again. You bring them in. Again. It is a kind of talking.
+- if Eve == 36: say You lie awake and listen to {Love: Lucia|Daniel} breathe. Old Ben was right: it is easier to be brave when there is something to come home to.
+- if Eve == 37: say The Boss sleeps in the middle of the bed. You each have the width of a hand at the side. Nobody dares to move her.
+- if Eve == 38: say You hang a shelf together. It is not straight. {Love: Lucia|Daniel} says that the house is not straight, and that the shelf is the only honest thing in it.
+- if Eve == 39: say {Love: Lucia|Daniel} finds a grey hair on your head, and is very happy about it. "Mine," {Love: she|he} says. "I made that."
+- if Eve == 40: say You eat bread and cheese at the window, with the legs out, and throw the hard ends to the dogs in the street.
+- if Eve == 41: say {Love: Lucia|Daniel} reads the letters of Nico aloud, in his voice. It is cruel, and it is exactly right.
+- if Eve == 42: say You wake up in the night, and {Love: Lucia|Daniel} is at the window, looking north. You stand next to {Love: her|him} for a while. Then you both go back to sleep.
+- if Eve == 43: say You wash the Boss. It takes two people, three towels and a lot of blood. She does not speak to you for the rest of the day.
+- if Eve == 44: say {Love: Lucia|Daniel} cleans your weapon, and you clean the bar. Then you look at each other, and change back. Nobody does it right.
+- if Eve == 45: say There is a mouse in the room. You are a dragon hunter. {Love: Lucia|Daniel} is the best thief of the south. You both stand on the bed until the Boss comes.
+- if Eve == 46: say You have the same dream in the same night: the boat, and a wind from the south. Or you say so, both of you, in the morning.
+- if Eve == 47: say {Love: Lucia|Daniel} teaches you to make coffee as in the south: black, sweet, and with something in it that is not coffee. You do not sleep. You talk until morning.
+- if Eve == 48: say You paint the door of your room blue. And your hands. And a part of the Boss, who walks through the house and leaves small blue feet everywhere.
+- if Eve == 49: say {Love: Lucia|Daniel} is ill, and a terrible patient. You bring tea, soup, a second blanket, and news from the bar. On the third day {Love: she|he} says thank you. You write the date on the wall.
+- if Eve == 50: say You are ill, and {Love: Lucia|Daniel} is a terrible nurse. {Love: She|He} brings you the green one. You are well again the next day, out of fear.
+- if Eve == 51: say You find the first present that you ever gave {Love: her|him}, in a box, dry and flat. {Love: She|He} takes the box out of your hand. "That is private," {Love: she|he} says.
+- if Eve == 52: say You argue about who snores. The Boss leaves the room. You both know what that means.
+- if Eve == 53: say {Love: Lucia|Daniel} tries to teach you the language of the south. Today: the words for I, you, and bread. Everything else, {Love: she|he} says, comes from those three.
+- if Eve == 54: say You sit on the stairs and listen to the tavern under you: the voices, the glasses, Big Bob who sings. "Our house," says {Love: Lucia|Daniel}. It still sounds new.
+- if Eve == 55: say {Love: Lucia|Daniel} counts your scars, and gives each one a name. The big one on the back is called Tuesday.
+- if Eve == 56: say You bake a bread. It is flat, and black on one side. You bring it to the baker, to make him laugh. He cries. He says that it is the first bread that anybody ever made for him.
+- if Eve == 57: say It snows. You stay in bed until noon, and the tavern opens late, and nobody in the whole town complains.
+- if Eve == 58: say {Love: Lucia|Daniel} writes something on a paper and hides it in your boot. You find it the next day, in the forest. It says: come back. Under it: and bring onions.
+- if Eve == 59: say You both sit at the fire, and for one hour nobody wants anything from you: no guest, no teacher, no dragon. {Love: Lucia|Daniel} says that this is what being rich means.
+- if Eve == 60: say You go to bed early. Outside the town is loud, and somewhere a mountain smokes. In here it is warm. That is enough for one day.
+- if settled: say+ Full health, and you can fight 2 more times today.
+- next = 2 * (Heart == 1) + 3 * (Heart == 2) + 4 * (Heart == 3) + 5 * (Heart == 4) + 7 * (Heart == 5) + 9 * (Heart == 6) + 10 * (Heart == 7)
+- wait = not settled and next > Level
+- if wait and Heart == 1: say "You are nice," says {Love: Lucia|Daniel}. "But I do not lose my heart to a Beginner. Beginners do not come back. Become a Walker first."
+- if wait and Heart == 2: say "I have told you where I come from," says {Love: Lucia|Daniel}. "The rest I tell to somebody who can stand on a roof. Become a Fighter."
+- if wait and Heart == 3: say "It was nice on the roof," says {Love: Lucia|Daniel}, and looks at the door. "But I am not free to think of such things. Not while somebody asks about me in the villages. I need a Hunter near me."
+- if wait and Heart == 4: say "You fought for me," says {Love: Lucia|Daniel}. "Nobody did that before. Give me time. And become a Soldier. I want to be sure that you are still alive when I have finished thinking."
+- if wait and Heart == 5: say {Love: Lucia|Daniel} holds your hand under the bar, where nobody sees it. "There is something that I want to ask you," {Love: she|he} says. "It is not for a Captain. It needs somebody who can run very fast. A Knight."
+- if wait and Heart == 6: say "I want to fight next to you," says {Love: Lucia|Daniel}. "But where you go now, I cannot follow yet. When you are a Hero, I will be ready. I train every morning."
+- if wait and Heart == 7: say "There is a question that you want to ask me," says {Love: Lucia|Daniel}. "I can see it. Do not ask it yet. Ask it as a Master. I want to say yes to somebody who will be there next year."
+- if wait: say To come closer to {Love: Lucia|Daniel}, reach level {next}.
+
+## Choice:
+-< [Go back to the bar](#scene-inn)
+
+# Scene: together
+## View:
+- title {Love: Lucia|Daniel}
+> "What do we do?" says {Love: Lucia|Daniel}, and hangs the cloth on its nail. "I have an hour. Maybe two, if Big Bob does not break anything."
+## Do:
+- if Level < 3: say From level 3: a walk by the river.
+- if Saga < 9: say From level 4, when {Love: Lucia|Daniel} has shown you the knives: training.
+- if Level < 6: say From level 6: cards for questions.
+- if Saga < 20: say From level 7, when Nico is in the kitchen: his cooking.
+- if Level < 8: say From level 8: dancing.
+- if Saga < 25 or not Partner: say From level 9, when you fight side by side: hunting together.
+- if Level < 11: say From level 11: the roof at night.
+
+## Choice:
+- [Play the game with three cups for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1
+- [Two true things and a lie. Find the lie](#scene-lies) if Lies > 0 do Lies = 0
+- [Eat something together ({8 * Level} gold)](#scene-supper) if Ate == 0 and Gold >= 8 * Level do Gold -= 8 * Level; Ate = 1
+- [Walk by the river](#scene-walk) if Level >= 3 and Walked != Day do Walked = Day
+- [Train with {Love: Lucia|Daniel}. It makes you stronger for always](#scene-train) if Saga >= 9 and Trained < Level - 3 and TrainDay != Day
+- [Play cards. The winner may ask a question](#scene-ask) if Level >= 6 and Asked != Day do Asked = Day
+- [Eat what Nico has cooked today. Be brave](#scene-nico) if Saga >= 20 and Nicoed != Day do Nicoed = Day
+- [Dance](#scene-dance) if Level >= 8 and Danced != Day do Danced = Day
+- [Go hunting together (1 fight)](#scene-hunt2) if Saga >= 25 and Partner and Hunted != Day and Fights > 0 do Hunted = Day; Fights -= 1
+- [Sit on the roof together](#scene-roofsit) if Level >= 11 and Roofed != Day do Roofed = Day
+-< [Stay at the bar](#scene-bar)
+
+# Scene: walk
+## Do:
+- Walk = Walk % 8 + 1
+- Trust += 1
+- if Walk == 1: say You throw flat stones over the water. Yours jumps three times. {Love: Lucia|Daniel} takes one without looking, and it jumps eleven times and hits a duck. "Sorry!" {Love: she|he} shouts. The duck does not forgive.
+- if Walk == 2: Health = MaxHealth; say {Love: Lucia|Daniel} climbs over a wall and comes back with a shirt full of apples. "They fell," {Love: she|he} says. "Into my shirt. While I was shaking the tree." You eat them under the bridge.
+- if Walk == 2: say+ You have full health.
+- if Walk == 3: Gold += 10 * Level; say {Love: Lucia|Daniel} shows you how to catch a fish with the hands. You stand in the river for an hour. You catch a boot. In the boot there is a purse.
+- if Walk == 3: say+ You find {10 * Level} gold in the boot.
+- if Walk == 4: say It begins to rain, and you stand under a tree, very close together, because it is a small tree. The rain takes an hour. Neither of you says that it is a pity when it stops.
+- if Walk == 5: Experience += 15 * Level; say "To the mill and back," says {Love: Lucia|Daniel}, and runs. You run too. {Love: She|He} wins, and waits for you at the door of the tavern with a drink in the hand. "Your legs are good," {Love: she|he} says. "Your start is terrible."
+- if Walk == 5: say+ Next time you start faster. Experience +{15 * Level}.
+- if Walk == 6: Flowers += 1; say {Love: Lucia|Daniel} picks a flower at the river, looks at it, and gives it to you. "So that you have one, when you want to give me one," {Love: she|he} says. "I think of everything."
+- if Walk == 6: say+ You have {Flowers} flowers.
+- if Walk == 7: say You sit on the old bridge, with the feet over the water. {Love: Lucia|Daniel} tells you the names of all the fish. You are almost sure that there is no fish called Robert.
+- if Walk == 8: Luck += 1; say A frog sits on the path and looks at you. "Kiss it," says {Love: Lucia|Daniel}. "Maybe it is a prince." You kiss it. It is a frog. But {Love: Lucia|Daniel} laughs for the whole way home.
+- if Walk == 8: say+ They say that it brings luck. Luck +1.
+- say+ {Love: Lucia|Daniel} likes these walks.
+
+## Choice:
+-< [Walk back](#scene-bar)
+
+# Scene: train
+> "Old Ben teaches you to hit," says {Love: Lucia|Daniel}. "I teach you the things that he thinks are not honest." {Love: She|He} pushes the tables to the wall. "What do you want to learn today? Choose well. I teach each thing only when you are ready for it, once for every level."
+
+## Choice:
+- [Knives: where to hit. Attack +{2 + Level / 3}, for always](#scene-train-b) do Say = 1; Attack += 2 + Level / 3
+- [Feet: how not to be there. Defense +{1 + Level / 4}, for always](#scene-train-b) do Say = 2; Defense += 1 + Level / 4
+- [Breath: how to go on. Health +{4 + 2 * Level}, for always](#scene-train-b) do Say = 3; MaxHealth += 4 + 2 * Level; Health += 4 + 2 * Level
+- [Cards: how to be lucky. Luck +{1 + Level / 6}, for always](#scene-train-b) do Say = 4; Luck += 1 + Level / 6
+-< [Not today](#scene-together)
+
+# Scene: train-b
+## Do:
+- Trained += 1
+- TrainDay = Day
+- Trust += 2
+- pause 1.5
+- if Say == 1: say {Love: She|He} draws a man on the wall, with coal, and puts six crosses on him. "Here, here and here he wears iron. Here he does not." You throw until your arm is dead. In the end you hit a cross with closed eyes.
+- if Say == 2: say {Love: She|He} throws nuts at you. Fast ones. You have to step away from each of them, and you must not step twice to the same side. After an hour you are blue all over. After two hours {Love: she|he} has no more nuts, and you have no new blue places.
+- if Say == 3: say You run up the stairs of the tavern with a barrel on your back. {Love: Lucia|Daniel} sits on the barrel and sings. "Breathe with the steps," {Love: she|he} says. "Two in, two out. And do not drop me, I am the best thing that you ever carried."
+- if Say == 4: say "Luck is to see what the others do not see," says {Love: Lucia|Daniel}, and puts down ten cards. "Which one did I touch last?" You guess wrong forty times. Then you begin to see how the corner of a card lies, and where the eyes go.
+- if Say == 1: say+ Attack +{2 + Level / 3}, for always.
+- if Say == 2: say+ Defense +{1 + Level / 4}, for always.
+- if Say == 3: say+ Health +{4 + 2 * Level}, for always.
+- if Say == 4: say+ Luck +{1 + Level / 6}, for always.
+- if Trained >= Level - 3 and Level < 12: say "That is all that I can teach a {Level: Beginner|Walker|Fighter|Hunter|Soldier|Captain|Knight|Champion|Hero|Master|Legend|Dragon hunter}," says {Love: Lucia|Daniel}. "Come back when Old Ben has given you a new name."
+- if Trained < Level - 3: say "Come back tomorrow," says {Love: Lucia|Daniel}. "There is more that I can teach you."
+
+## Choice:
+-< [Put the tables back](#scene-bar)
+
+# Scene: ask
+## Do:
+- Qn = Qn % 10 + 1
+- if Qn % 2 == 1: say You play one hand of cards. {Love: Lucia|Daniel} wins. {Love: She|He} always wins when {Love: she|he} wants to ask something.
+- if Qn % 2 == 0: say You play one hand of cards. You win. You are almost sure that {Love: she|he} let you.
+- if Qn == 2: Trust += 1; say You ask: what was your best day? "A market day, when I was nine," says {Love: Lucia|Daniel}. "Mother gave us each a coin and said: buy something that is of no use. Nico bought a bird that could not sing. I bought a bell without a tongue. We were so happy."
+- if Qn == 4: Trust += 1; say You ask: what do you want to be, when you are old? "Fat," says {Love: Lucia|Daniel} at once. "Fat and loud, in a chair in the sun, and children steal my glasses and I pretend not to see it."
+- if Qn == 6: Trust += 1; say You ask: have you ever been caught? "Once," says {Love: Lucia|Daniel}. "By a woman of ninety. She held me by the ear, gave me soup, and made me clean her whole house. I went back every week for a year. It was the best soup in the south."
+- if Qn == 8: Trust += 1; say You ask: what did you think when I first came in? {Love: Lucia|Daniel} looks into the cards. "I thought: this one will not last a week. And then I thought: that would be a pity. I do not think that often. It made me angry."
+- if Qn == 10: Trust += 1; say You ask: what are you most afraid to lose? {Love: Lucia|Daniel} puts the cards down. "A year ago I would have said: nothing, I have nothing," {Love: she|he} says. "Now I have a list. It is your fault. You are on it. Rather far up."
+- if Qn == 1: say "Tell me the truth," says {Love: Lucia|Daniel}. "Do you like my singing?"
+- if Qn == 3: say "Tell me the truth," says {Love: Lucia|Daniel}. "If I had not been behind this bar, would you have come back to this tavern?"
+- if Qn == 5: say "Tell me the truth," says {Love: Lucia|Daniel}. "Did you ever want to give up, and go home to your village?"
+- if Qn == 7: say "Tell me the truth," says {Love: Lucia|Daniel}. "What did you think when you learned that I was a thief?"
+- if Qn == 9: say "Tell me the truth," says {Love: Lucia|Daniel}. "Who is the better fighter? You or me?"
+
+## Choice:
+- [Say the truth](#scene-ask-b) if Qn % 2 == 1 do Say = 1
+- [Say something nice](#scene-ask-b) if Qn % 2 == 1 do Say = 2
+-< [Give the cards back](#scene-bar) if Qn % 2 == 0
+
+# Scene: ask-b
+## Do:
+- pause 1.5
+- if Say == 1: Trust += 2
+- if Say == 2: Trust += 1
+- if Qn == 1 and Say == 1: say "It is loud," you say. "And it is not always the same song as the music." {Love: Lucia|Daniel} nods. "Thank you. Everybody lies about that. Now I know that I can believe you about the other things."
+- if Qn == 1 and Say == 2: say "Like a bird," you say. "Which bird?" asks {Love: Lucia|Daniel}. You think too long. "I see," {Love: she|he} says, and laughs. "The kind that people throw shoes at."
+- if Qn == 3 and Say == 1: say "The beer is not good," you say. "The soup is worse. No." {Love: Lucia|Daniel} looks very pleased. "I will tell the boss," {Love: she|he} says. "I want more money."
+- if Qn == 3 and Say == 2: say "Of course. It is a fine house," you say. {Love: Lucia|Daniel} looks at the hole in the ceiling, and at Big Bob asleep on the floor. "You are a very bad liar," {Love: she|he} says. "I like that in a person."
+- if Qn == 5 and Say == 1: say "Every time that I woke up at the healer," you say. {Love: Lucia|Daniel} nods slowly. "And then?" "Then I was hungry, and I came here." {Love: She|He} fills your glass. "So I am the reason that the dragon will die. I always knew it."
+- if Qn == 5 and Say == 2: say "Never," you say. {Love: Lucia|Daniel} lifts one eyebrow. It stays up for a long time. "Almost never," you say. The eyebrow comes down. "Better."
+- if Qn == 7 and Say == 1: say "I thought: I should count my gold," you say. "Then I thought: no, I do not want to know." {Love: Lucia|Daniel} laughs. "I took two coins, in the first week," {Love: she|he} says. "I put them back. With one more. I do not know why. I think I was already in trouble."
+- if Qn == 7 and Say == 2: say "I thought: nobody is perfect," you say. "I am perfect," says {Love: Lucia|Daniel}. "I am a perfect thief. That was the problem."
+- if Qn == 9 and Say == 1: say "In the open, me," you say. "In the dark, in a small room, you. And I would never know that you were there." {Love: Lucia|Daniel} looks at you with respect. "That is exactly right," {Love: she|he} says. "Old Ben needed a month to see that."
+- if Qn == 9 and Say == 2: say "You, of course," you say. {Love: Lucia|Daniel} throws a card at you. It hits you on the nose, with the corner. "See?" {Love: she|he} says. "But do not say it only to be nice."
+- say+ {Love: Lucia|Daniel} likes you more now.
+
+## Choice:
+-< [Give the cards back](#scene-bar)
+
+# Scene: nico
+## Do:
+- Dish = Dish % 8 + 1
+- good = random(1, 100) <= 60 + Luck
+> Nico comes out of the kitchen with a plate, and holds it like a baby. "{Dish: Egg in its own shell|Soup of the day before yesterday|Fish with a surprise|Bread that I made flat on purpose|Egg, the second try|Something from the south|Cake with onions|An idea that I had in the night}," he says. {Love: Lucia|Daniel} takes one step back.
+## Do:
+- pause 1.5
+- if good and Dish % 2 == 1: boon MaxHealth 1 max(5, MaxHealth / 10); say+ You eat it. You wait. Nothing bad happens. Then something good happens: you feel as strong as a horse. Nico cries with joy. Until tomorrow your health is {max(5, MaxHealth / 10)} higher.
+- if good and Dish % 2 == 0: boon Crit 1 8; say+ It is so sharp that you can see through walls for a moment. When your eyes stop running, everything looks very clear. Until tomorrow you hit the weak places more often: crit +8.
+- if not good: Health = max(1, Health - MaxHealth / 10); say- You eat it. Your stomach makes a sound like a door in an old house. "Too much salt?" asks Nico. It was not the salt. You lose a little health, and all of your trust in eggs.
+- if not good: say {Love: Lucia|Daniel} gives you the bucket, and holds your hair. "You did it for him," {Love: she|he} says. "I saw it. He will be happy for a week."
+- Trust += 1
+
+## Choice:
+-< [Thank the cook](#scene-bar)
+
+# Scene: dance
+## Do:
+- Steps += 1
+- Trust += 1
+- if Steps <= 6: Charm += 1
+- if Steps == 1: say Lesson one. "A dance of the south has four steps," says {Love: Lucia|Daniel}. "You have two feet. Yes, it is a problem for everybody." You learn the first step. It goes to the left. You go to the right.
+- if Steps == 2: say Lesson two. "Do not look at your feet. They know where they are." You look up. You fall over a chair. "Good," says {Love: Lucia|Daniel}. "Now you know where the chair is too."
+- if Steps == 3: say Lesson three. You have to hold {Love: her|him} now. "Not like a barrel," says {Love: Lucia|Daniel}. "Not like a sword. Like something that could fly away, and that you would be sorry about."
+- if Steps == 4: say Lesson four: the turn. {Love: Lucia|Daniel} turns under your arm like water. Then you turn under {Love: hers|his}, like a cupboard. The Boss watches, and for once she looks sorry for somebody.
+- if Steps == 5: say Lesson five. Big Bob plays the drum on a pot. You do all four steps, and the turn, and you only think about it a little. "Now look at me, not at the wall," says {Love: Lucia|Daniel}. You look. You forget the steps. Your feet do not.
+- if Steps == 6: say Lesson six. There is real music tonight, and {Love: Lucia|Daniel} pulls you into the middle of the room. Forty people watch. You dance. Nobody laughs. At the end somebody claps, and then everybody, and {Love: Lucia|Daniel} bows as if {Love: she|he} had made you with {Love: her|his} own hands.
+- if Steps == 6: news {Name} danced in the tavern with {Love: Lucia|Daniel}. People say that it looked almost like dancing.
+- if Steps <= 6: say+ You move better, and people see it. Charm +1.
+- r = random(1, 4)
+- if Steps > 6 and r == 1: say You dance through the whole tavern, around the tables, and nobody has to move a chair. You are good now. {Love: Lucia|Daniel} says that it is all the teacher.
+- if Steps > 6 and r == 2: say A slow one. {Love: Lucia|Daniel} puts the head against your shoulder, and you move only a little, like a boat in a harbour.
+- if Steps > 6 and r == 3: say A fast one! At the end you are both without breath, and {Love: Lucia|Daniel} has lost a shoe. It is found the next day, in the soup.
+- if Steps > 6 and r == 4: say You dance, and Big Bob and the daughter of the baker dance too, for the first time. He counts aloud. She does not mind.
+- if Steps > 6: Fights += 1; say+ Your legs feel light. You can fight 1 more time today.
+
+## Choice:
+-< [Bow](#scene-bar)
+
+# Scene: hunt2
+> You take your weapon, and {Love: Lucia|Daniel} takes the knives. In the forest you do not talk. You go left, {Love: she|he} goes right, and what you find has two problems at once.
+
+## Choice:
+- [There is something](#fight-wood) do Help = max(Help, 1) -> win:#scene-hunt2-won; lose:#scene-hunt2-lost; flee:#scene-bar
+
+# Scene: hunt2-won
+## Do:
+- won = 60 * Level
+- Gold += won
+- Trust += 1
+- r = random(1, 3)
+- if r == 1: say {Love: Lucia|Daniel} pulls a knife out of the animal and cleans it on the grass. "Mine was first," {Love: she|he} says. It was not. You let it be.
+- if r == 2: say "Left, right, done," says {Love: Lucia|Daniel}. "We should take money for showing this to people."
+- if r == 3: say {Love: Lucia|Daniel} sits down on the dead animal and eats an apple. "I like our walks," {Love: she|he} says.
+- say+ What you bring home is worth {won} gold more, because you were two.
+
+## Choice:
+-< [Go home together](#scene-bar)
+- [Go to the town](#scene-square)
+
+# Scene: hunt2-lost
+## Do:
+- Health = max(1, MaxHealth / 4)
+> It is too strong today. Before it can finish you, something hits it from the side, again and again, and then two hands pull you through the bushes, fast.
+>
+> "I have you," says {Love: Lucia|Daniel}. "Do not talk. You are heavy enough when you are quiet."
+>+ {Love: Lucia|Daniel} got you out. You lose no gold, and you are not at the healer.
+
+## Choice:
+-< [Lean on {Love: her|him}, all the way home](#scene-bar)
+
+# Scene: roofsit
+## Do:
+- Sat = Sat % 6 + 1
+- Health = MaxHealth
+- Fights += 1
+- Trust += 1
+- if Sat == 1: say You sit on the roof and look at the red light on the mountain. "It does not know us," says {Love: Lucia|Daniel}. "We know everything about it, and it does not even know our names. That is how I like it."
+- if Sat == 2: say {Love: Lucia|Daniel} has brought a blanket, and bread, and the book. You make the sign for tonight together: at home. Your two hands on one pencil. It gets a very bad flame.
+- if Sat == 3: say A star falls. "Wish for something," says {Love: Lucia|Daniel}. You do. "What was it?" You do not say. "Good," {Love: she|he} says. "Mine was the same."
+- if Sat == 4: say The whole town sleeps under you. {Love: Lucia|Daniel} points: there the baker, there the healer, there Old Ben, who still has light. "All these people," {Love: she|he} says. "And they do not know that two fools on a roof look after them."
+- if Sat == 5: say It is cold, and {Love: Lucia|Daniel} sits very close, for the warmth. That is what {Love: she|he} says. You do not ask why {Love: she|he} does it in summer too.
+- if Sat == 6: say You fall asleep up there, both of you, and wake up with the sun in the face and the Boss on your legs. The whole street has seen it. Nobody says anything. Everybody smiles.
+- say+ You have full health, and you can fight 1 more time today.
+
+## Choice:
+-< [Climb down](#scene-bar)
+
 # Scene: ratpick
 ## View:
 - title Which rat is yours?
@@ -2604,10 +4750,10 @@
 -< [Go back to town](#scene-square)
 
 # Scene: market-sell
-> Only what is in your chest can be sold. You have {selling} of 5 offers in the market.
+> Only what is in your chest can be sold. You have {selling} of 5 offers in the market. What you won in the arena belongs to you alone and cannot be sold.
 
 ## Chest:
-- [{I.Name}. {I.Gives}. Worth {I.Price} gold](#scene-market-one)
+- [{I.Name}. {I.Gives}. Worth {I.Price} gold](#scene-market-one) if I.Bound == 0
 
 ## Choice:
 -< [Go back to the market](#scene-market)
@@ -2720,11 +4866,11 @@
 ## View:
 - photo dragon/fields
 >|orange THE CAMP
-> Players who did not pay for a room sleep here. If you win against one of them, you take all the gold they carry. If you lose, they take all of yours. The winner also takes one thing out of the bag of the other, by chance.
-> Whoever you rob gets a letter from you and can answer. You can do this {Raids} more times today. Gold in the bank and players in the tavern are safe, and so is anybody much weaker than you.
+> Players who did not pay for a room sleep here. If you win against one of them, you take all the gold they carry. If you lose, they take all of yours. Nobody takes things out of a bag.
+> Whoever you rob gets a letter from you and can answer. You can do this {Raids} more times today. Gold in the bank and players in the tavern are safe, and so is anybody below your level.
 
 ## Attack:
-- [Rob {T.Name}. Level {T.Level}, carries {T.Gold} gold](#opponent-sleeper) if Raids > 0 and Fights > 0 and T.Away >= 10 and T.Rested == 0 and T.Level >= Level - 1 and T.Struck != Day do Raids -= 1; Fights -= 1 -> win:#scene-raid-won; lose:#scene-raid-lost; flee:#scene-raid-fled
+- [Rob {T.Name}. Level {T.Level}, carries {T.Gold} gold](#opponent-sleeper) if Raids > 0 and Fights > 0 and T.Away >= 10 and T.Rested == 0 and T.Level >= Level and T.Struck != Day do Raids -= 1; Fights -= 1 -> win:#scene-raid-won; lose:#scene-raid-lost; flee:#scene-raid-fled
 
 ## Choice:
 - [Look again](#scene-fields) if shared
@@ -2739,22 +4885,15 @@
 - Experience += gain
 - T.Gold = 0
 - T.Struck = Day
-- steal
-- if got: tell lose {I.Id}; say- {Name} also took a thing out of your bag: {I.Name}.
+- tell Robbed = 1
 - tell Gold = max(0, Gold - {took}); Struck = {Day}; Health = max(1, Health / (1 + (Day == {Day}))); say- {Name} robbed you while you slept in the camp, and took {took} gold. The bank and a room in the tavern are safe.
 - news {Name} robbed {T.Name} in the camp and took {took} gold.
 >+ You win! You take all the gold of {T.Name}: {took} gold. Experience +{gain}.
 ## Do:
-- if got: say+ And you take a thing out of the bag of {T.Name}: {I.Name} ({I.Gives}).
-- if got: say {I.Story}
-- thing = got
-- if thing: letter Dragon: I robbed you in the camp. I have {took} of your gold and this: {I.Name}. What will you do about it?
-- if not thing: letter Dragon: I robbed you in the camp and took {took} gold. What will you do about it?
-- if got: news {Name} also took this from {T.Name}: {I.Name}.
+- letter Dragon: I robbed you in the camp and took {took} gold. What will you do about it?
 > Tomorrow {T.Name} will know that it was you. Put the gold in the bank before they come for you.
 
 ## Choice:
-- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
 - [Leave a letter for {T.Name}](#scene-post-one) if shared do write
 -< [Go back to town, quietly](#scene-square)
 
@@ -2765,13 +4904,10 @@
 - Health = 1
 - Fights = 0
 - T.Struck = Day
-- hand
-- if got: tell gain {I.Id}; say+ {Name} lost something when they ran: {I.Name} ({I.Gives}). It is yours now.
 - tell Gold += {lost}; Struck = {Day}; say+ {Name} tried to rob you while you slept in the camp. You woke up, won the fight, and took {lost} gold from them!
 - news {Name} tried to rob {T.Name} and lost the fight.
 >- {T.Name} was not asleep at all. You lose all the gold you carried: {lost} gold.
 ## Do:
-- if got: say- And {T.Name} took this out of your bag: {I.Name}.
 - letter Dragon: I tried to rob you in the camp and lost. {lost} of my gold is yours now. Well fought!
 > You cannot fight again today.
 
@@ -2800,7 +4936,7 @@
 - if r == 8: say "When a monster gets ready for a big hit, guard. It misses you, and you hit back."
 - if r == 9: say "Trolls get their health back all the time. Use your special move and finish it fast."
 - if r == 10: say "The wagons never came. Look in the forest. Follow the smoke."
-- if r == 12: say "Things in your bag make you stronger. But who robs you in the camp takes one of them, too. Sleep in the tavern!"
+- if r == 12: say "In the arena nobody loses anything, and the winner gets a blessing for seven days. Go there every day."
 - if r == 11: say "You want to talk to somebody at the bar? First look at what they are doing. Then say something."
 
 ## Choice:
@@ -2820,7 +4956,8 @@
 - if JobDone and BountyPaid == 0: say+ JOB OF TODAY: done! Take your {60 * Level * Level} gold.
 - if BountyPaid == 1: say JOB OF TODAY: done and paid. There is a new job tomorrow.
 - say You have won {Kills} fights, and you have been here {Streak} days in a row.
-- if Renown > 0: say+ You have killed the dragon {Renown} times.
+- if Dragons > 0: say+ You have killed the dragon {Dragons} time{"s" * (Dragons > 1)}.
+- if Stars > 0: say+ You carry {Stars} star{"s" * (Stars > 1)}.
 
 ## Choice:
 - [Take the money](#scene-board-paid) if JobDone and BountyPaid == 0 do BountyPaid = 1; Gold += 60 * Level * Level; Experience += 10 * Level * Level
@@ -2839,13 +4976,24 @@
 
 # Scene: hall
 >|yellow THE HALL OF HEROES
-> A long room with stone walls. Who has a name here keeps it until somebody does better. These are the first of each wall:
+> A long room with stone walls. Who has a name here keeps it until somebody does better.
+>
+>|cyan STAR HEROES
+> On the first wall, under glass: the players who killed the dragon, gave away everything they had, and began again against stronger monsters. One star for each time.
+
+## Hall: stars
+
+>
+> These are the first of each wall:
 
 ## Hall:
 
 > Whoever you pass gets a letter from you.
 
 ## Choice:
+- [Star heroes](#scene-hall-stars)
+- [Classes mastered](#scene-hall-classes)
+- [Most wins in the arena](#scene-hall-arena)
 - [Most points](#scene-hall-points)
 - [Most fights won](#scene-hall-fights)
 - [Most gold earned](#scene-hall-gold)
@@ -2853,6 +5001,40 @@
 - [Best thief](#scene-hall-thief)
 - [Most players brought to town](#scene-hall-friends)
 -< [Go back to town](#scene-square)
+
+# Scene: hall-stars
+>|cyan STAR HEROES
+> A star is not won. It is paid for: with the level, the gold, the things and the whole story of a player who had already killed the dragon. Every star makes every monster 10% stronger for the one who carries it. From ten stars on the star has another colour, and again from twenty.
+
+## Hall: stars
+
+## Do:
+- if Stars == 0 and Done == 0: say You have no star. First kill the dragon. Then the hard road begins on the mountain.
+- if Stars == 0 and Done: say You have no star yet. The hard road begins on the mountain.
+- if Stars > 0: say+ You carry {Stars} star{"s" * (Stars > 1)}.
+
+## Choice:
+-< [Go back](#scene-hall)
+
+# Scene: hall-classes
+>|yellow CLASSES MASTERED
+> A class is mastered by killing the dragon with it: as a warrior, as a guardian, as a thief. The number is how many of the three.
+
+## Hall: classes
+
+## Do:
+- say You: warrior {1 + M1: no|yes}, guardian {1 + M2: no|yes}, thief {1 + M3: no|yes}.
+
+## Choice:
+-< [Go back](#scene-hall)
+
+# Scene: hall-arena
+>|yellow MOST WINS IN THE ARENA
+
+## Hall: arena
+
+## Choice:
+-< [Go back](#scene-hall)
 
 # Scene: hall-points
 >|yellow MOST POINTS
@@ -2978,12 +5160,18 @@
 - go #scene-hermit
 
 # Scene: peak
+## Do:
+- if Done: go #scene-after
 ## View:
 - photo dragon/cave
 >|red THE MOUNTAIN
 > You stand in front of a cave. The ground is warm. Two eyes open in the dark, and each one is as big as you.
 
 ## Do:
+- if Partner and Saga >= 32 and Stood != Day: Stood = Day; Help += 1
+- if Partner and Saga >= 32: say {Love: Lucia|Daniel} stands beside you, with a knife in each hand and the hair tied back. "Together or not at all," {Love: she|he} says. "I watch your back. You watch its chest." You can call {Love: her|him} {Help} times in this fight.
+- if Partner and Saga < 32: say {Love: Lucia|Daniel} has come up with you as far as the last rock. "I am here," {Love: she|he} says. "Call, and I come."
+- if Met and Love > 0 and not Partner: say Far down in the town there is one window with a light. You know who sits there, and counts.
 - if Lore >= 2: say Remember: it breathes in, its chest shines, then comes the fire. Guard when its chest shines!
 - if Frost > 0: say You have the bottle of ice water. Throw it early.
 - if Lore < 2: say You do not know how the dragon fights. The forest may still have answers.
@@ -2997,6 +5185,12 @@
 # Scene: victory
 ## Do:
 - Renown += 1
+- Dragons += 1
+- Done = 1
+- if Path == 1: M1 = 1
+- if Path == 2: M2 = 1
+- if Path == 3: M3 = 1
+- Classes = M1 + M2 + M3
 - news {Name} KILLED THE DRAGON! The whole town is dancing.
 ## View:
 - photo dragon/victory
@@ -3005,12 +5199,15 @@
 >
 > The people come out of the cave: the father of Leo, the drivers of the wagons, all of them. In Greenhill everybody is in the street. They carry you on their shoulders. Old Ben says nothing. He only cries.
 ## Do:
-- if Heart >= 5: say {Love: Lucia|Daniel} runs through the crowd and does not let you go for a long time. "You came back for the second drink," {Love: she|he} says.
-> But dragons leave eggs. One day there will be smoke again, and the next dragon will be stronger.
+- if Heart >= 5 and not Partner: say {Love: Lucia|Daniel} runs through the crowd and does not let you go for a long time. "You came back for the second drink," {Love: she|he} says.
+- if Partner: say {Love: Lucia|Daniel} is carried beside you, black in the face, with one knife left. {Love: She|He} holds your hand over the heads of the people and does not let go. "The second drink," {Love: she|he} shouts over the noise. "You owe me one. I was there!"
+- if Met and Love > 0 and Saga >= 16: say Later, when the music plays, {Love: she|he} looks up at the mountain, and then at you. "The cave is open now," {Love: she|he} says. "Not tonight. But soon."
+> But dragons leave eggs. One day there will be smoke again.
+>+ You have mastered the {Path: warrior|guardian|thief}. It is written in the Hall of Heroes.
 
 ## Choice:
 - [Go into the cave of the dragon](#scene-hoard)
-- [Begin again, stronger than before](#scene-reborn)
+- [Go down to the town. They are waiting with the music](#scene-square)
 
 # Scene: hoard
 >|pink THE CAVE OF THE DRAGON
@@ -3024,7 +5221,7 @@
 - [Take {I.Name}. {I.Gives}](#scene-hoard-taken) if Candle + Counts + Tear + Crown + Hand == 0 do claim
 
 ## Choice:
-- [Go home and begin again, stronger than before](#scene-reborn)
+-< [Go back to where the three roads begin](#scene-after)
 
 # Scene: hoard-taken
 ## Do:
@@ -3038,18 +5235,55 @@
 
 ## Choice:
 - [Look around in the cave](#scene-hoard) if Candle + Counts + Tear + Crown + Hand == 0
-- [Go home and begin again, stronger than before](#scene-reborn)
+-< [Go back to where the three roads begin](#scene-after)
+
+# Scene: after
+## Do:
+- Done = 1
+- if M1 + M2 + M3 == 0 and Path == 1: M1 = 1
+- if M1 + M2 + M3 == 0 and Path == 2: M2 = 1
+- if M1 + M2 + M3 == 0 and Path == 3: M3 = 1
+- Classes = M1 + M2 + M3
+## View:
+- photo dragon/cave
+>|red THE MOUNTAIN
+> The cave is cold now. Where the dragon died, the rock is black, and three roads begin. Nobody makes you take one. You can stand here as often as you like.
+>
+> You killed the dragon as a {Path: warrior|guardian|thief}. Classes mastered: {Classes} of 3. Stars: {Stars}.
+
+## Choice:
+-< [Stay in Greenhill. You keep everything. Your level stays 12, and the town still needs you](#scene-square)
+- [Begin again as another kind of fighter. You keep your things, your friends and your points](#scene-newclass)
+- [The hard road. You give up everything, every monster gets stronger, and you get a star](#scene-hard)
+- [Look around in the cave of the dragon](#scene-hoard)
+- [Go into the deep cave, with {Love: Lucia|Daniel} and Nico](#scene-s34) if Saga == 33 and RoadDay != Day and Trust >= 66
+
+# Scene: newclass
+>|yellow A NEW CLASS
+> Old Ben once said that a fighter who knows only one way to fight knows half a way. You can go back to him as a beginner and learn another one.
+>
+>+ You keep: your bag, your chest, a wonder of the mountain, your friends in the tavern, your points, and your names in the Hall of Heroes.
+>- You lose: your level, your strength, your weapon and armour (also those in the chest), your gold and the gold in the bank. The forest has its stories again.
+## Do:
+- if Classes < 3: say You can choose a class that you have not mastered yet. When you kill the dragon with it, it is written in the hall.
+- if Classes >= 3: say+ You have mastered all three classes. You are free to choose any of them.
+- if Stars > 0: say Your {Stars} star{"s" * (Stars > 1)} stay, and the monsters stay as strong as they are for you now.
+
+## Choice:
+- [Yes. Begin again at level 1](#scene-reborn)
+-< [No. Go back](#scene-after)
 
 # Scene: reborn
 ## Do:
 - drop
+- unarm
 - Level = 1
 - Experience = 0
 - Need = 100
-- MaxHealth = 20 + 10 * Renown
+- MaxHealth = 20 + 10 * Past
 - Health = MaxHealth
-- Attack = 10 + 3 * Renown
-- Defense = 1 + Renown
+- Attack = 10 + 3 * Past
+- Defense = 1 + Past
 - Gold = 100
 - Bank = 0
 - Potions = 0
@@ -3061,31 +5295,185 @@
 - Honed = 0
 - Fitted = 0
 - Helped = 0
-- Heart = 0
-- Met = 0
-- Love = 0
-- Partner = 0
-- Married = 0
-- Home = 0
-- Friend = 0
-- Trust = 0
-- Told = 0
-- TalkDay = 0
-- Nick = 0
-- Boat = 0
-- Road = 0
-- RoadDay = 0
-- Miss = 0
-- Present = 0
-- SatDay = 0
-- Help = 0
-> Years go by. Then there is smoke over the mountain again. You take your old sword from the wall and go to Old Ben. He is very old now. He looks at you and says: "You again! Good."
->+ You start at level 1, but you are stronger than before. You have killed the dragon {Renown} times.
+- Trained = 0
+- Done = 0
+- news {Name} begins again at level 1, to master another class.
+> A winter goes by. Then there is smoke over the mountain again: an egg has opened up there. You hang your weapon on the wall, and go to Old Ben like a beginner. He looks at you for a long time and says: "You again! Good. This time we do it another way."
+>+ You start at level 1. What kind of fighter are you this time?
+
+## Choice:
+- [Warrior. You hit hard](#scene-square) if M1 == 0 or Classes >= 3 do Path = 1; Attack += 2
+- [Guardian. You have more health, and your shield stops enemies](#scene-square) if M2 == 0 or Classes >= 3 do Path = 2; MaxHealth += 6; Health += 6
+- [Thief. You are lucky, and you can steal gold and run](#scene-square) if M3 == 0 or Classes >= 3 do Path = 3; Luck += 5
+
+# Scene: hard
+>|cyan THE HARD ROAD
+> This road is for those who want to be remembered. You give up everything: your level, your gold and your bank account, weapon and armour, your bag and your chest, a wonder of the mountain, your points, and your whole story with the people of Greenhill. They will not know you any more.
+>
+> For that you get a star behind your name. Everybody sees it, wherever your name stands, and you get a place among the star heroes in the hall.
+>
+> Every star makes every monster 10% stronger: more health, and harder hits. You have {Stars} star{"s" * (Stars != 1)} now. With the next one, every monster is {(Stars + 1) * 10}% stronger than for a new player. This road has no end.
+
+## Choice:
+- [Take the hard road. Everything goes, and I get star number {Stars + 1}](#scene-hard-go)
+-< [No. Go back](#scene-after)
+
+# Scene: hard-go
+## Do:
+- Stars += 1
+- renew Stars, M1, M2, M3, Dragons, Days, Streak, Last, Invited, V2, Quiet, Fights, Duels, DefDay, Defs
+- Classes = M1 + M2 + M3
+- Skill = 1
+- Dice = 3
+- Races = 5
+- Words = 3
+- Cups = 3
+- Lies = 1
+- SatDay = Day
+- Mood = random(1, 4)
+- Job = 1 + Day % 3
+- Bounty = 3
+- news {Name} took the hard road. Every monster is {Stars * 10}% stronger for them now.
+>|cyan * * * STAR NUMBER {Stars} * * *
+>+ You have star number {Stars}.
+> You leave everything in the cave, and walk down the mountain with empty hands. In Greenhill nobody turns around. At the bar somebody who does not know your name pours you a beer, and at the school Old Ben looks up from his tea.
+>
+> "Do I know you?" he asks. "No. I would remember eyes like that. So. What kind of fighter are you?"
+>+ You start at level 1 with nothing. Every monster is {Stars * 10}% stronger than for a new player.
 
 ## Choice:
 - [Warrior. You hit hard](#scene-square) do Path = 1; Attack += 2
 - [Guardian. You have more health, and your shield stops enemies](#scene-square) do Path = 2; MaxHealth += 6; Health += 6
 - [Thief. You are lucky, and you can steal gold and run](#scene-square) do Path = 3; Luck += 5
+
+# Scene: arena
+>|red THE ARENA
+> A ring of sand behind the school of Old Ben. Here players fight each other for prizes. Nobody loses gold or things in the ring: the town pays.
+>
+> You can challenge every player of your level or above who was in town in the last 7 days, also when they are not here now. Each of them once a day. You begin every fight with full health, and after it you have the health you came with.
+## Do:
+- if Duels > 0: say You can challenge {Duels} more time{"s" * (Duels > 1)} today.
+- if Duels <= 0: say You fought 5 times today. Come back tomorrow.
+- if boons(Attack) + boons(Defense) + boons(Luck) > 0: say+ Your blessings: strength {boons(Attack)} of 5, defense {boons(Defense)} of 5, luck {boons(Luck)} of 5.
+
+## Attack:
+- [Challenge {T.Name}. Level {T.Level}, {T.Wins} win{"s" * (T.Wins != 1)}](#opponent-duelist) if Duels > 0 and T.Level >= Level and T.Away < 10080 and T.Met == 0 and T.Days > 0 do Duels -= 1; Arena = 1; Kept = Health; Health = MaxHealth; meet -> win:#scene-arena-won; lose:#scene-arena-lost; flee:#scene-arena-fled
+
+## Choice:
+- [Your fight book. Who challenged you, and who won](#scene-arena-book)
+- [How the arena works, and what you can win](#scene-arena-rules)
+- [Look again](#scene-arena) if shared
+-< [Go back to town](#scene-square)
+
+# Scene: arena-rules
+>|red THE RULES OF THE ARENA
+> 1. You challenge players of your level or above. Never below.
+> 2. Five challenges a day, and the same player once a day.
+> 3. Nobody loses anything. The prize comes from the town.
+>
+> The winner gets {100 * Level * Level} gold for a player of your level, and more for a higher one: 100 times the level, times the level. The winner also chooses a blessing: strength, defense or luck. A blessing ends by itself after 7 days, and at most 5 of each kind work at the same time.
+>
+> Sometimes the winner finds a healing potion in the sand, and sometimes a thing that exists only in the arena. Such a thing is yours alone: nobody can buy it, take it or get it as a present. A few of them are very rare.
+>
+> Who loses a challenge still gets a tenth of the gold. Who is challenged while away and wins gets a fifth of it into the bank account, for up to 5 fights a day.
+>
+> A fight against somebody much weaker than you pays only a quarter, and nothing is found in the sand.
+
+## Choice:
+-< [Go back to the arena](#scene-arena)
+
+# Scene: arena-book
+>|red YOUR FIGHT BOOK
+
+## Book:
+
+> You won {Wins} fight{"s" * (Wins != 1)} in the arena.
+
+## Choice:
+-< [Go back to the arena](#scene-arena)
+
+# Scene: arena-won
+## Do:
+- Arena = 0
+- Health = max(1, min(MaxHealth, Kept))
+- Wins += 1
+- mine = Attack + Defense * 2 + MaxHealth / 4
+- theirs = T.Attack + T.Defense * 2 + T.MaxHealth / 4
+- Worth = theirs * 100 / max(1, mine)
+- prize = 100 * T.Level * T.Level
+- if Worth < 50: prize = prize / 4
+- Gold += prize
+- Experience += 5 * T.Level * T.Level
+- tell say- {Name} (level {Level}) challenged you in the arena, and won. You lost nothing. Go and challenge somebody yourself!
+- tell note {Day}|{Name} (level {Level}) challenged you, and won.
+- note You challenged {T.Name} (level {T.Level}), and won {prize} gold.
+- if T.Level >= Level + 3: news {Name} (level {Level}) beat {T.Name} (level {T.Level}) in the arena!
+>+ The arena pays you {prize} gold. You carry {Gold} gold now.
+## Do:
+- if Worth < 50: say {T.Name} was much weaker than you. For that the arena pays only a quarter, and there is no blessing.
+- if Worth >= 50: say Now choose your blessing. It ends by itself after 7 days.
+
+## Choice:
+- [Strength: attack +{max(1, Attack * 3 / 100)} for 7 days. You have {boons(Attack)} of 5](#scene-arena-blessed) if Worth >= 50 and boons(Attack) < 5 do boon Attack 7 max(1, Attack * 3 / 100); Say = 1
+- [Defense: defense +{max(1, Defense * 3 / 100)} for 7 days. You have {boons(Defense)} of 5](#scene-arena-blessed) if Worth >= 50 and boons(Defense) < 5 do boon Defense 7 max(1, Defense * 3 / 100); Say = 2
+- [Luck: luck +2 for 7 days. You have {boons(Luck)} of 5](#scene-arena-blessed) if Worth >= 50 and boons(Luck) < 5 do boon Luck 7 2; Say = 3
+- [You have every blessing five times. Take {50 * Level} gold](#scene-arena-blessed) if Worth >= 50 and boons(Attack) >= 5 and boons(Defense) >= 5 and boons(Luck) >= 5 do Gold += 50 * Level; Say = 4
+- [Go back to the arena](#scene-arena) if Worth < 50
+
+# Scene: arena-blessed
+## Do:
+- if Say == 1: say+ An old woman at the gate puts her hand on your arm. You are blessed with strength: your attack is {Attack} for the next 7 days.
+- if Say == 2: say+ An old woman at the gate knocks on your chest. You are blessed with defense: your defense is {Defense} for the next 7 days.
+- if Say == 3: say+ An old woman at the gate spits over your shoulder, three times. You are blessed with luck: your luck is {Luck} for the next 7 days.
+- if Say == 4: say+ You take {50 * Level} gold.
+- roll = random(1, 1000)
+- got = 0
+- if roll <= 5 and Worth >= 100: find arenarare
+- if roll > 5 and roll <= 25: find arenagood
+- if roll > 25 and roll <= 110: find arenacommon
+- found = got
+- if not found and roll <= 360 and Potions < 5: Potions += 1; say+ Something shines in the sand: a healing potion. You have {Potions} of 5.
+- if found: say+ It is yours alone. Nobody can buy it or take it from you.
+- if found and I.Kind3: news {Name} found something very rare in the sand of the arena: {I.Name}!
+
+## Choice:
+- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+-< [Go back to the arena](#scene-arena)
+
+# Scene: arena-lost
+## Do:
+- Arena = 0
+- Health = max(1, min(MaxHealth, Kept))
+- prize = 100 * T.Level * T.Level
+- mine = Attack + Defense * 2 + MaxHealth / 4
+- theirs = T.Attack + T.Defense * 2 + T.MaxHealth / 4
+- if theirs * 2 < mine: prize = prize / 4
+- pay = max(1, prize / 10)
+- theirs = max(1, prize / 5)
+- Gold += pay
+- tell if DefDay != {Day}: DefDay = {Day}; Defs = 0
+- tell Defs += 1
+- tell if Defs <= 5: Bank += {theirs}
+- tell if Defs <= 5: say+ {Name} (level {Level}) challenged you in the arena, and lost. The arena puts {theirs} gold into your bank account.
+- tell if Defs > 5: say+ {Name} (level {Level}) challenged you in the arena, and lost. You were paid for 5 fights today already.
+- tell note {Day}|{Name} (level {Level}) challenged you, and lost.
+- note You challenged {T.Name} (level {T.Level}), and lost.
+>- {T.Name} was stronger today. Somebody helps you up, and you have the health you came with: {Health} of {MaxHealth}.
+>+ For your courage the arena pays you {pay} gold.
+
+## Choice:
+-< [Go back to the arena](#scene-arena)
+
+# Scene: arena-fled
+## Do:
+- Arena = 0
+- Health = max(1, min(MaxHealth, Kept))
+- tell note {Day}|{Name} (level {Level}) challenged you, and ran away.
+- note You challenged {T.Name} (level {T.Level}), and ran away.
+> You jump over the wall of the ring. The crowd laughs, and somebody throws a shoe after you.
+
+## Choice:
+-< [Go back to the arena](#scene-arena)
 
 # Thing: hair-pin
 - Name: Lucky hair pin
@@ -3407,6 +5795,143 @@
 - Gives: You take double gold from every enemy, and nobody ever finds your bag.
 - Story: It is a glove. You hope that it is a glove.
 
+# Thing: arena-sand
+- Name: Bottle of arena sand
+- Kind: arenacommon
+- Bound: 1
+- Level: 1
+- Defense: +2
+- Story: Sand from the ring, with a little blood in it. Some of it is yours.
+
+# Thing: arena-tooth
+- Name: Tooth of a friend
+- Kind: arenacommon
+- Bound: 1
+- Level: 1
+- Attack: +3
+- Story: You knocked it out, said sorry, and had a beer together. He wanted you to have it.
+
+# Thing: arena-bell
+- Name: Bell of the first round
+- Kind: arenacommon
+- Bound: 1
+- Level: 3
+- Luck: +2
+- Crit: +2
+- Story: It rings by itself when somebody near you is about to do something stupid.
+
+# Thing: arena-wraps
+- Name: Hand wraps of a champion
+- Kind: arenacommon
+- Bound: 1
+- Level: 5
+- Attack: +8
+- Story: Grey with age and stiff with sweat. Nobody has ever washed them. It would be bad luck.
+
+# Thing: arena-sponge
+- Name: Sponge of the corner man
+- Kind: arenacommon
+- Bound: 1
+- Level: 7
+- MaxHealth: +25
+- Story: He woke up four hundred fighters with it. Three of them thanked him.
+
+# Thing: arena-laurel
+- Name: Dry laurel crown
+- Kind: arenagood
+- Bound: 1
+- Level: 2
+- Attack: +6
+- Defense: +3
+- Story: The leaves fall off when you laugh. The winners of this ring never laughed much.
+
+# Thing: arena-belt
+- Name: Belt of the long count
+- Kind: arenagood
+- Bound: 1
+- Level: 5
+- MaxHealth: +30
+- Defense: +6
+- Story: Its first owner lay on the sand until the count of nine, forty times. He always got up at nine.
+
+# Thing: arena-glove
+- Name: Left glove of Old Ben
+- Kind: arenagood
+- Bound: 1
+- Level: 8
+- Attack: +16
+- Crit: +4
+- Story: He lost it in this ring when he was young, and never asked for it back. He says the right one was the good one.
+
+# Thing: arena-medal
+- Name: Medal of the first champion
+- Kind: arenarare
+- Kind3: 1
+- Bound: 1
+- Level: 1
+- Attack: +10
+- Defense: +5
+- Luck: +3
+- Story: Nobody knows the name any more. The face on the medal looks a little like whoever holds it.
+
+# Thing: arena-roar
+- Name: Roar of the crowd, in a shell
+- Kind: arenarare
+- Kind3: 1
+- Bound: 1
+- Level: 4
+- Attack: +12
+- Crit: +8
+- MaxHealth: +20
+- Story: Hold it to your ear before a fight. Two thousand people are shouting your name. They are all dead, and they still believe in you.
+
+# Thing: arena-trunks
+- Name: Trunks of the ghost who never lost
+- Kind: arenarare
+- Kind3: 1
+- Bound: 1
+- Level: 7
+- Defense: +14
+- MaxHealth: +40
+- Luck: +4
+- Story: He fought ninety times and was never hit. Then he walked out of the ring and through a wall. The trunks stayed.
+
+# Thing: arena-gong
+- Name: The golden gong
+- Kind: arenarare
+- Kind3: 1
+- Bound: 1
+- Level: 10
+- Attack: +30
+- Defense: +12
+- Crit: +6
+- Story: When it sounds, a fight is over. Whoever carries it decides when.
+
+# Thing: cat-whisker
+- Name: Whisker of the Boss
+- Bound: 1
+- Level: 1
+- Luck: +3
+- Crit: +2
+- Story: She gave it. Nobody takes a whisker from the Boss. With it you feel things before they happen, like she does.
+
+# Thing: iron-fish
+- Name: The iron fish
+- Bound: 1
+- Level: 1
+- Crit: +4
+- Luck: +3
+- Defense: +3
+- Story: A mother made two of them, one for each child. It is not yours. It is only lent, and you have to bring it back.
+
+# Thing: mother-spoon
+- Name: The spoon
+- Bound: 1
+- Level: 1
+- MaxHealth: +30
+- Luck: +4
+- Story: Everything tastes like more with it. It was in four prisons and one river. It has never been lost, only waited for.
+
 # Item: knife
 - Name: Knife
 - Type: weapon
@@ -3554,7 +6079,7 @@
 
 # Action: vanish
 - Label: Steal the gold and run ({Skill} left today)
-- If: Path == 3 and Skill > 0 and B.Gold > 0
+- If: Path == 3 and Skill > 0 and B.Gold > 0 and Arena == 0
 ## Do:
 - Skill -= 1
 - take = B.Gold
@@ -3563,7 +6088,7 @@
 - end flee
 
 # Action: partner
-- Label: Call {Love: Lucia|Daniel} (once a day)
+- Label: Call {Love: Lucia|Daniel} ({Help} left today)
 - If: Help > 0
 ## Do:
 - Help = 0
@@ -3703,8 +6228,6 @@
 # Action: firebreath
 - Who: opponent
 ## Do:
-- if B.Grown == 0 and Renown > 0: B.Attack += B.Attack * min(Renown, 10) / 15; B.Health += B.Health * min(Renown, 10) / 12; B.Full = max(B.Full, B.Health)
-- B.Grown = 1
 - shrug = stun and random(1, 2) == 1
 - if shrug: say {B.Name} shakes its head. It is too big to be stopped for long.
 - if shrug: stun = 0
@@ -3731,6 +6254,36 @@
 - Attack: 5
 - Defense: 1
 - Description: {B.Name} jumps up with a sword in the hand.
+
+# Opponent: duelist
+- Name: A player
+- Photo: dragon/fighter
+- Health: 20
+- Attack: 5
+- Defense: 1
+- Description: {B.Name} steps into the ring and lifts a hand to the crowd.
+
+# Opponent: spar9
+- Name: Your friend, with a wooden sword
+- Group: spar
+- Level: 1
+- Health: 420
+- Attack: 135
+- Defense: 28
+- Gold: 0
+- Experience: 900
+- Description: "Do not be polite," says Old Ben.
+
+# Opponent: spar12
+- Name: Your friend, with a wooden sword
+- Group: spar
+- Level: 12
+- Health: 620
+- Attack: 215
+- Defense: 45
+- Gold: 0
+- Experience: 2000
+- Description: "Do not be polite," says Old Ben.
 
 # Opponent: wyrm
 - Name: The dragon
