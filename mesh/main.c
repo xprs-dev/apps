@@ -133,6 +133,13 @@ static void build_filter(char *out, unsigned m) {
     str_cat(out, "}", m);
 }
 
+/* What the network moves is drawn again this often at most, and a graph that
+ * did not fit is not built again before a filter changes or a minute is over:
+ * the host makes all of it before it can say how large it is. */
+#define NET_EVERY 5
+#define GRAPH_AGAIN 60
+static unsigned long long g_graph_next;
+
 static void push_graph(void) {
     /* 256, not 160. Worst case is every escapable character in both strings:
      * 17 for the xprsOnly clause + 12 + 31x2 for service + 12 + 63x2 for
@@ -149,9 +156,11 @@ static void push_graph(void) {
     static const char head[] = "{\"type\":\"ui.graph.set\",\"payload\":";
     const unsigned h = sizeof(head) - 1;
     str_copy(g_msg, head, sizeof(g_msg));
+    g_graph_next = hal_time_epoch() + NET_EVERY;
     int n = hal_rns_nodes(filter, str_len(filter), g_msg + h, sizeof(g_msg) - h - 2);
     if (n < 0) {
         hal_log(3, "[mesh] graph too big for buffer — narrow the filter", 53);
+        g_graph_next = hal_time_epoch() + GRAPH_AGAIN;
         return;
     }
     if (n == 0) return;
@@ -241,6 +250,7 @@ static void handle_command(const char *cmd, const char *full) {
     /* Page interactions (posted via window.Host.postMessage). */
     if (str_eq(cmd, "ready")) {
         g_ready = 1;
+        g_graph_next = 0;
         push_all();
         return;
     }
@@ -292,6 +302,7 @@ static void handle_command(const char *cmd, const char *full) {
         return;
     }
     if (str_eq(cmd, "refresh")) {
+        g_graph_next = 0;
         push_all();
         return;
     }
@@ -367,9 +378,10 @@ void module_tick(void) {
     /* The list of a busy network changes at every tick: the graph has the
      * tick after it. */
     static int turn;
-    if (!(turn && (g_graph_dirty || g_hubs_dirty)) && browse_tick()) { turn = 1; return; }
+    int graph = g_graph_dirty && hal_time_epoch() >= g_graph_next;
+    if (!(turn && (graph || g_hubs_dirty)) && browse_tick()) { turn = 1; return; }
     turn = 0;
-    if (g_graph_dirty) { g_graph_dirty = 0; push_graph(); }
+    if (graph) { g_graph_dirty = 0; push_graph(); }
     else if (g_hubs_dirty) { g_hubs_dirty = 0; push_hubs(); }
 }
 

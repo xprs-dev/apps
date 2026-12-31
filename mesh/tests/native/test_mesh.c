@@ -35,7 +35,8 @@ void event_push(const char* topic);
 int  event_subscribed(const char* topic);
 
 /* A tick does one piece of work: enough of them for everything that waits. */
-static void settle(void) { for (int k = 0; k < 8; k++) module_tick(); }
+extern unsigned long long g_now;
+static void settle(void) { for (int k = 0; k < 8; k++) { g_now++; module_tick(); } }
 
 int main(void) {
     printf("mesh native test\n");
@@ -82,7 +83,7 @@ int main(void) {
           "an announce does not redraw the graph at once (two a second on a busy hub)");
     settle();
     settle();
-    check(cap_contains("\"type\":\"ui.graph.set\""), "an announce redraws within two ticks");
+    check(cap_contains("\"type\":\"ui.graph.set\""), "an announce redraws within seconds");
 
     cap_clear();
     event_push("core.monitor");
@@ -96,6 +97,22 @@ int main(void) {
     for (int k = 0; k < 4; k++) { event_push("core.monitor"); module_handle_event(); settle(); }
     check(cap_contains("\"type\":\"ui.graph.set\"") && cap_contains("\"field\":\"stations\""),
           "the list and the graph take turns, neither waits for ever");
+
+    /* A busy network moves in every second. The page worked a tenth of a second
+     * in each of them; what the network moves is drawn every five. */
+    {
+        int graphs = 0, lists = 0;
+        for (int k = 0; k < 60; k++) {
+            event_push("core.monitor"); module_handle_event();
+            cap_clear(); g_now++; module_tick();
+            graphs += cap_contains("\"type\":\"ui.graph.set\"");
+            lists += cap_contains("\"field\":\"stations\"");
+        }
+        printf("  a minute of a busy network: %d graphs, %d lists\n", graphs, lists);
+        check(graphs >= 6 && graphs <= 13 && lists >= 6 && lists <= 13,
+              "a busy network is drawn about every five seconds, not every second");
+        settle(); settle();
+    }
 
     cap_clear();
     module_handle_event();
@@ -290,7 +307,7 @@ int main(void) {
     check(!cap_contains("\"field\":\"stations\""), "a heard packet does not redraw the list at once");
     settle();
     settle();
-    check(cap_contains("\"field\":\"stations\""), "the list redraws within two ticks of something moving");
+    check(cap_contains("\"field\":\"stations\""), "the list redraws within seconds of something moving");
     settle();
     settle();
     cap_clear();

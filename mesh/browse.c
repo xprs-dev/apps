@@ -45,6 +45,11 @@ static char g_folder[16];   /* that room's folder opened     */
 static char g_folder_name[64];
 static int  g_folder_off;
 static int  g_list_dirty = 1;
+/* Dirty 1: somebody here did something, drawn on the next tick. 2: the network
+ * moved, drawn this often at most: a busy one moves all the time, and the page
+ * worked a tenth of a second in every second (performance.md 8.67). */
+#define NET_EVERY 5
+static unsigned long long g_list_next, g_map_next;
 
 
 static unsigned num(const char *json, const char *key)
@@ -181,7 +186,7 @@ static void heard_sync(int moved)
                 char pos[40];
                 if (al_json(g_obj, "pos", pos, sizeof pos) && pos[0]) {
                     int is = wst_placed(base, pos, (now > age ? now - age : now) / 60 * 60);
-                    if (is > 0) g_map_dirty = 1;
+                    if (is > 0 && !g_map_dirty) g_map_dirty = 2;
                     if (is < 0) unlisted = 1;
                 }
             }
@@ -203,7 +208,7 @@ static void heard_sync(int moved)
     /* Who said anything in the last 24 h and who is online now: the core's
      * answer, the launcher's numbers, read with the heard list. A change
      * moves markers; the pills follow either way. */
-    if (wst_active_sync()) g_map_dirty = 1;
+    if (wst_active_sync() && !g_map_dirty) g_map_dirty = 2;
     /* Listed only now: its place at the next look, soon. */
     if (unlisted) g_again_at = now + 2;
     if (g_page) wst_status();
@@ -1130,8 +1135,8 @@ void browse_changed(const char *topic)
         return;
     }
     /* The room moved (core.monitor, core.rns.graph). Each redraw is a few
-     * reads and one large message: at most one per tick, not one per packet. */
-    g_list_dirty = 2;
+     * reads and one large message: one every few seconds, not one per packet. */
+    if (!g_list_dirty) g_list_dirty = 2;
 }
 
 int browse_tick(void)
@@ -1140,7 +1145,8 @@ int browse_tick(void)
      * the map. All three in one held the page for 130 ms as it opened (stall
      * gate, 2026-12-29). */
     static int turn = 1, heard;              /* the map first */
-    if (g_again_at && hal_time_epoch() >= g_again_at) {
+    const unsigned long long now = hal_time_epoch();
+    if (g_again_at && now >= g_again_at) {
         g_again_at = g_heard_at = 0;
         g_list_dirty = 1;
         heard = 0;
@@ -1153,7 +1159,7 @@ int browse_tick(void)
             if (wst_busy()) { wst_step(); return 1; }
             wst_begin(0);
         } else if (turn == 1) {
-            if (!g_list_dirty) continue;
+            if (!g_list_dirty || (g_list_dirty == 2 && !heard && now < g_list_next)) continue;
             /* Who is heard now is read in one tick, the list drawn in the next. */
             if (!heard) {
                 unsigned long long at = g_heard_at;
@@ -1162,9 +1168,11 @@ int browse_tick(void)
                 if (g_heard_at != at) { turn = 0; return 1; }
             }
             heard = 0;
+            g_list_next = now + NET_EVERY;
             push_list();
             return 1;
-        } else if (g_map_dirty) {
+        } else if (g_map_dirty == 1 || (g_map_dirty && now >= g_map_next)) {
+            g_map_next = now + NET_EVERY;
             push_map();
             return 1;
         }
