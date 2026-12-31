@@ -287,8 +287,8 @@ static void push_chips(void)
 
 /* The list's sections: how a station is reached now (its bearers as the
  * core lists them), and those heard of but not heard now. */
-#define GROUPS 5
-static int g_folded[GROUPS] = { 0, 0, 0, 0, 1 };
+#define GROUPS 6
+static int g_folded[GROUPS] = { 0, 0, 0, 0, 0, 1 };
 
 /* Heard on a band this device only listens to (a radio on USB, or a station
  * that passes on what one heard): there is nothing to open there. */
@@ -301,7 +301,7 @@ static int listened_to(const char *how)
 
 static int group_of(int h)
 {
-    if (h < 0) return 4;
+    if (h < 0) return 5;
     const char *how = g_heard[h].how;
     for (const char *q = how; *q; q++) if (al_starts(q, "Bluetooth")) return 0;
     for (const char *q = how; *q; q++) if (al_starts(q, "LAN")) return 1;
@@ -316,6 +316,8 @@ static const char *group_title(int grp)
     case 1: return wtr("list.group.lan", "On the local network");
     case 2: return wtr("list.group.radio", "By radio");
     case 3: return wtr("list.group.hubs", "Through the internet hubs");
+    /* Somebody on another network: a gateway carries the words both ways. */
+    case 4: return wtr("list.group.gateway", "Through a gateway");
     default: return wtr("list.group.earlier", "Not heard now");
     }
 }
@@ -394,7 +396,7 @@ static void push_list(void)
                 if (al_json(g_obj, "last", v, sizeof v)) for (const char *q = v; *q >= '0' && *q <= '9'; q++) last = last * 10 + (unsigned)(*q - '0');
             }
             int h = heard_find(call);
-            if (group_of(h) != grp) continue;
+            if ((net[0] && h < 0 ? 4 : group_of(h)) != grp) continue;
             /* Its name, then what it is and how it is reached when heard here,
              * then what it serves and runs on. */
             if (nick[0]) al_cpy(sub, nick, sizeof sub);

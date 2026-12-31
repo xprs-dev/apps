@@ -441,7 +441,7 @@ typedef struct {
  * line, or more stations than lines, goes the old way. */
 #define WST_MEMO_MAX 5600
 typedef struct {
-    char call[12], reach[10], had, net;   /* net: on another network */
+    char call[16], reach[10], had, net;   /* net: on another network */
     unsigned at;                 /* its place, as one number; 0: not looked at yet */
     unsigned long long act, hts;
 } memo_t;
@@ -1249,7 +1249,7 @@ int wst_active_sync(void)
             if (!al_json(g_obj, "call", call, sizeof call) || !call[0]) continue;
             /* A callsign or a node of another network; an address longer
              * than those (an e-mail address) is nobody a map lists. */
-            if (al_len(call) > 11) continue;
+            if (al_len(call) > 15) continue;
             if (g_ansn < WST_ANS_MAX) al_cpy(g_ans[g_ansn++], call, sizeof g_ans[0]);
             /* The core decided who counts (any callsign, licensed ones
              * too, never a group or another network's node): taken as

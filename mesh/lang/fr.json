@@ -15,6 +15,7 @@
   "list.group.lan": "Sur le réseau local",
   "list.group.radio": "Par radio",
   "list.group.hubs": "Par les hubs internet",
+  "list.group.gateway": "Par une passerelle",
   "list.group.earlier": "Pas entendus maintenant",
   "ago.just_now": "à l'instant",
   "ago.min": "il y a {n} min",

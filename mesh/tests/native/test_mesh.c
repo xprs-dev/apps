@@ -532,7 +532,7 @@ int main(void) {
             check(cap_contains("\"title\":\"MT0C39F654\",\"subtitle\":\"Meshtastic\"") &&
                   cap_contains("\"title\":\"CT9APR\",\"subtitle\":\"APRS\""),
                   "a row of another network says which");
-            check(!cap_contains("\"title\":\"TG123456789\"") && !cap_contains("EXAMPLE.ORG"),
+            check(!cap_contains("\"title\":\"TG1234567890\"") && !cap_contains("EXAMPLE.ORG"),
                   "All lists nobody reached through an account");
             check(cap_contains("{\"id\":\"net:meshtastic\",\"label\":\"Meshtastic\",\"count\":2,\"on\":false}") &&
                   cap_contains("{\"id\":\"net:aprs\",\"label\":\"APRS\",\"count\":1,\"on\":false}") &&
@@ -543,6 +543,8 @@ int main(void) {
             cap_clear();
             inbox_set("{\"command\":\"map_filter\",\"id\":\"net:meshtastic\"}");
             module_handle_event();
+            check(cap_contains("Through a gateway") && !cap_contains("Not heard now\",\"collapsed\":true,\"items\":[{"),
+                  "people of another network are a section of their own, not under Not heard now");
             check(cap_contains("\"title\":\"2 of 12 in reach in the last 24 h\"") &&
                   cap_contains("\"title\":\"MT0C39F655\"") && !cap_contains("\"title\":\"X3ARCH\"") &&
                   cap_contains("\"id\":\"MT0C39F654\",\"call\":\"MT0C39F654\"") &&
@@ -551,7 +553,7 @@ int main(void) {
             cap_clear();
             inbox_set("{\"command\":\"map_filter\",\"id\":\"net:telegram\"}");
             module_handle_event();
-            check(cap_contains("\"title\":\"TG123456789\",\"subtitle\":\"Telegram\"") &&
+            check(cap_contains("\"title\":\"TG1234567890\",\"subtitle\":\"Telegram\"") &&
                   !cap_contains("\"actionLabel\":\"Message\""),
                   "Telegram: listed under its own pill, with nothing to press");
             cap_clear();

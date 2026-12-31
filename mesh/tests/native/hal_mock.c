@@ -410,7 +410,7 @@ static int32_t active_answer(const char *req, char *out, uint32_t cap) {
     if (nc < 400) { strcpy(calls[nc], "CT1LIC"); tss[nc++] = g_now - 600; }
     if (g_radio_row && nc < 400) { strcpy(calls[nc], "CT4WX"); tss[nc++] = g_now - 30; }
     if (g_bridged && nc + 6 < 400) {
-        static const char *const B[] = {"MT0C39F654", "MT0C39F655", "CT9APR", "TG123456789",
+        static const char *const B[] = {"MT0C39F654", "MT0C39F655", "CT9APR", "TG1234567890",
                                         "SOMEBODY@EXAMPLE.ORG", "X2BOTT"};
         for (int i = 0; i < 6; i++) { strcpy(calls[nc], B[i]); tss[nc++] = g_now - 900 - (unsigned)i * 60; }
     }

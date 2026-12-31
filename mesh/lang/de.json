@@ -15,6 +15,7 @@
   "list.group.lan": "Im lokalen Netz",
   "list.group.radio": "Über Funk",
   "list.group.hubs": "Über die Internet-Hubs",
+  "list.group.gateway": "Über ein Gateway",
   "list.group.earlier": "Gerade nicht gehört",
   "ago.just_now": "gerade eben",
   "ago.min": "vor {n} Min.",
