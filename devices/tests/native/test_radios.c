@@ -63,28 +63,27 @@ static void event(const char *t) { g_said[0] = 0; snprintf(g_topic, sizeof g_top
 
 static const char *RADIO =
     "{\"supported\":true,\"radios\":[{\"call\":\"X4HACK\",\"name\":\"HackRF One\",\"nick\":\"\",\"model\":\"HackRF One\","
-    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
+    "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"doppler\":\"hand\",\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
     "\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
     "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true},"
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":true}]}%s],"
-    "\"place\":\"50.11,8.68\",\"placed\":\"device\",\"sky\":[{\"id\":\"iss\",\"title\":\"Space station\",\"info\":\"Repeats\",\"at\":\"145.825\",\"choices\":[{\"freq\":\"145.825\",\"usual\":true,\"waits\":\"\"},{\"freq\":\"437.825\",\"usual\":false,\"waits\":\"144.800\"}],%s}],\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
+    "\"traffic\":[{\"n\":8,\"at\":1798624900,\"dir\":\"out\",\"from\":\"CT7ME-5\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"words\":\"yes\",\"raw\":\"r8\"},"
     "{\"n\":7,\"at\":1798624831,\"dir\":\"in\",\"freq\":\"144.800\",\"from\":\"CT1ABC-9\",\"kind\":\"APRS\",\"carrier\":\"AX.25, 1200 baud\",\"took\":\"said\",\"words\":\"@CT2XYZ on \\\"my\\\" way\","
     "\"through\":\"CT1DIG\",\"level\":-21,\"raw\":\"CT1ABC-9>APRS,CT1DIG*::CT2XYZ   :on my way{3\"}]}],"
     "\"places\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\"},{\"freq\":\"144.390\",\"name\":\"APRS in North America\"}]}";
 static const char *SECOND =
-    ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,"
+    ",{\"freq\":\"437.550\",\"name\":\"\",\"first\":false,\"turns\":true,\"level\":-120,\"floor\":-120,\"frames\":1,\"nearly\":0,\"hand\":\"-3.5\",\"shift\":\"+6.2\",\"passing\":true,\"passes\":3,\"lasts\":9,\"last\":2000,\"next\":9000,"
     "\"protocols\":[{\"id\":\"xprs\",\"name\":\"XPRS\",\"about\":\"This network\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false},"
     "{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"carrier\":\"AX.25, 1200 baud\",\"on\":false}]}";
 static const char *g_use = "nobody", *g_oper = "";
 static int g_two;
-static const char *g_skystate = "\"follow\":false,\"age\":-1,\"passes\":[]";
 static void radio(int on, const char *err, int frames)
 {
     snprintf(g_state, sizeof g_state, RADIO, on ? "true" : "false", on && !err[0] ? "true" : "false", err,
-             g_use, g_oper, frames, g_two ? "true" : "false", g_two ? SECOND : "", g_skystate);
+             g_use, g_oper, frames, g_two ? "true" : "false", g_two ? SECOND : "");
 }
 
 int main(void)
@@ -157,34 +156,16 @@ int main(void)
     ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_turns\"") && HAS("some messages are missed") && HAS("No protocol"), "back to the frequencies, now two in turn");
     cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"437.550\"}}");
     ok(HAS("437.550 MHz") && HAS("1 packet") && HAS("Sending"), "the other one");
+    ok(HAS("+6.2 kHz and falling: a satellite is passing") && HAS("3 heard, about 9 minutes long, the last 01:33") && HAS("About 03:30"), "what was learned there by listening");
+    ok(HAS("\"rd_shift\",\"value\":\"-3.5\"") && HAS("\"rd_shift__hidden\",\"value\":false"), "by hand: the shift of this frequency");
+    cmd("{\"command\":\"rd_shift_set\",\"fields\":{\"rd_shift\":\"4\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"437.550\",\"shift\":\"4\"}") && HAS("\"Saved\""), "saved");
     cmd("{\"command\":\"rd_first\"}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"first\":\"437.550\"}"), "made the main one");
     cmd("{\"command\":\"rd_drop\"}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"remove\":\"437.550\"}") && HAS("\"name\":\"RadioTune\""), "or left, and back to the list");
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800, 437.550 MHz") && HAS("Receive only"), "the page says all of it");
-
-    /* Satellites: off, then followed, then overhead. */
-    cmd("{\"command\":\"rd_open_sky\"}");
-    ok(HAS("\"name\":\"RadioSky\"") && HAS("\"title\":\"Space station\"") && HAS("\"Off\"") && HAS("\"rd_sky_at__hidden\",\"value\":true"), "satellites, none followed");
-    cmd("{\"command\":\"rd_sky_tap\",\"fields\":{\"rd_sky_id\":\"iss\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"145.825\"}"), "a tap follows it on its usual frequency");
-    g_skystate = "\"follow\":true,\"age\":0,\"up\":34,\"towards\":\"south-west\",\"until\":52980,\"got\":2,\"passes\":[{\"start\":52320,\"end\":52980,\"top\":62,\"from\":\"west\",\"to\":\"east\"},{\"start\":144000,\"end\":144600,\"top\":18,\"from\":\"north-west\",\"to\":\"south\"}]";
-    radio(1, "", 1);
-    event("core.radio");
-    ok(HAS("34 degrees up in the south-west, until 15:43") && HAS("\"Heard so far\",\"value\":\"2 packets\""), "overhead now");
-    ok(HAS("\"15:32\",\"value\":\"Until 15:43, 62 degrees at its highest, west to east\"") && HAS("\"Tomorrow 17:00\""), "and the next passes");
-    ok(HAS("\"title\":\"437.825 MHz\",\"subtitle\":\"Not heard while it passes: 144.800\""), "what another frequency costs");
-    ok(HAS("\"Space station\",\"value\":\"34 degrees up"), "the page of the radio says so too");
-    event("core.radio");
-    ok(!HAS("rd_passes"), "nothing moved, nothing drawn");
-    cmd("{\"command\":\"rd_sky_at_tap\",\"fields\":{\"rd_sky_at_id\":\"iss 437.825\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"437.825\"}"), "the other frequency");
-    cmd("{\"command\":\"rd_sky_tap\",\"fields\":{\"rd_sky_id\":\"iss\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"sky\":\"iss\",\"at\":\"\"}"), "a second tap leaves it");
-    cmd("{\"command\":\"rd_place_set\",\"fields\":{\"rd_place\":\"50.11, 8.68\"}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"place\":\"50.11, 8.68\"}") && HAS("\"Saved\""), "where the antenna is");
-    cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_use\"}");
     ok(HAS("\"name\":\"RadioUse\"") && HAS("Everybody with a licence") && HAS("\"title\":\"Receive only\",\"subtitle\":\"Nothing is sent\",\"tags\":[\"Set now\"]"), "who may use it");
@@ -208,10 +189,10 @@ int main(void)
     cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_setup\"}");
-    ok(HAS("\"rd_gain\",\"value\":\"60\"") && HAS("\"rd_sim\",\"value\":false") && HAS("\"rd_sim__hidden\",\"value\":false"), "its settings are filled in");
+    ok(HAS("\"rd_gain\",\"value\":\"60\"") && HAS("\"rd_doppler\",\"value\":\"hand\"") && HAS("\"rd_sim\",\"value\":false") && HAS("\"rd_sim__hidden\",\"value\":false"), "its settings are filled in");
 
-    cmd("{\"command\":\"rd_save\",\"fields\":{\"rd_name\":\"roof \\\"n\\\"\",\"rd_gain\":\"80\",\"rd_sim\":true}}");
-    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"nick\":\"roof \\\"n\\\"\",\"gain\":80,\"simulate\":true}"), "Save sends all of it");
+    cmd("{\"command\":\"rd_save\",\"fields\":{\"rd_name\":\"roof \\\"n\\\"\",\"rd_gain\":\"80\",\"rd_doppler\":\"auto\",\"rd_sim\":true}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"nick\":\"roof \\\"n\\\"\",\"gain\":80,\"doppler\":\"auto\",\"simulate\":true}"), "Save sends all of it");
     radio(1, "no permission", 1);
     event("core.radio");
     ok(HAS("This account may not open it") && HAS("\"rd_start__hidden\",\"value\":false"), "a radio it may not open");

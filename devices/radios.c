@@ -19,7 +19,7 @@ static char g_out[24576];
 static char g_list[2048], g_was[2048];
 static char g_sel[16];           /* the radio whose page is open */
 static char g_frames_was[24];
-static char g_view[12];          /* the panel over its page: Traffic, Packet, Tune, Channel, Sky, Use, Setup */
+static char g_view[12];          /* the panel over its page: Traffic, Packet, Tune, Channel, Use, Setup */
 static char g_under[12];         /* the panel a packet was opened from */
 static char g_freq[20];          /* the frequency whose panel is open */
 static long g_packet;            /* the number of the packet shown */
@@ -116,9 +116,7 @@ static void doing(char *out, unsigned cap)
 {
     char e[80] = "", f[80];
     dv_json(g_radio, "error", e, sizeof e);
-    f[0] = 0;
-    dv_json(g_radio, "hears", f, sizeof f);      /* fewer while a satellite passes */
-    if (!f[0]) freqs(f, sizeof f);
+    freqs(f, sizeof f);
     out[0] = 0;
     if (!yes(g_radio, "plugged")) dv_cpy(out, "Not plugged in", cap);
     else if (dv_eq(e, "no permission")) dv_cpy(out, "This account may not open it", cap);
@@ -440,6 +438,57 @@ static void draw_tune(void)
     say(g_out);
 }
 
+/* "14:32", with the day in front when it is not today. */
+static void when(long at, char *out, unsigned cap)
+{
+    static const char *const DAYS[] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
+    long off = (long)hal_time_utc_offset() * 60, t = at + off;
+    long today = ((long)hal_time_epoch() + off) / 86400, day = t / 86400;
+    out[0] = 0;
+    if (day != today) {
+        dv_cat(out, day == today + 1 ? "tomorrow" : day == today - 1 ? "yesterday" : DAYS[day % 7], cap);
+        dv_cat(out, " ", cap);
+    }
+    unsigned n = dv_len(out);
+    if (n + 6 > cap) return;
+    int h = (int)(t % 86400 / 3600), m = (int)(t % 3600 / 60);
+    out[n] = (char)('0' + h / 10);
+    out[n + 1] = (char)('0' + h % 10);
+    out[n + 2] = ':';
+    out[n + 3] = (char)('0' + m / 10);
+    out[n + 4] = (char)('0' + m % 10);
+    out[n + 5] = 0;
+}
+
+/* What was measured on the frequency in g_row: how far beside it the last one
+ * was heard, and the passes learned from that. */
+static void measured(void)
+{
+    char v[120], s[12] = "", t[24];
+    dv_json(g_row, "shift", s, sizeof s);
+    if (s[0]) {
+        dv_cpy(v, s, sizeof v);
+        dv_cat(v, yes(g_row, "passing") ? " kHz and falling: a satellite is passing" : " kHz, the last one heard", sizeof v);
+        info("Doppler shift", v);
+    }
+    long n = num(g_row, "passes");
+    if (!n) return;
+    v[0] = 0;
+    dv_cat_u(v, (unsigned long long)n, sizeof v);
+    dv_cat(v, n == 1 ? " heard, " : " heard, about ", sizeof v);
+    dv_cat_u(v, (unsigned long long)num(g_row, "lasts"), sizeof v);
+    dv_cat(v, num(g_row, "lasts") == 1 ? " minute long, the last " : " minutes long, the last ", sizeof v);
+    when(num(g_row, "last"), t, sizeof t);
+    dv_cat(v, t, sizeof v);
+    info("Satellite passes", v);
+    if (num(g_row, "next")) {
+        when(num(g_row, "next"), t, sizeof t);
+        dv_cpy(v, "About ", sizeof v);
+        dv_cat(v, t, sizeof v);
+        info("Next one expected", v);
+    }
+}
+
 /* One frequency: what is listened for there, each a switch. */
 static void draw_channel(void)
 {
@@ -457,11 +506,15 @@ static void draw_channel(void)
     v[0] = 0; dv_cat_u(v, (unsigned long long)num(g_row, "frames"), sizeof v);
     dv_cat(v, num(g_row, "frames") == 1 ? " packet" : " packets", sizeof v);
     info("Received", v);
+    measured();
     v[0] = 0; dv_json(g_radio, "silent", v, sizeof v);
     if (v[0]) { char no[100] = "Nothing: "; dv_cat(no, v, sizeof no); info("Sending", no); }
     else info("Sending", yes(g_row, "first") ? "What you say goes out here" : "Only answers to people heard here");
     details_end();
     set_flag("rd_first", "__hidden", yes(g_row, "first"));
+    v[0] = 0; dv_json(g_radio, "doppler", v, sizeof v);
+    set_flag("rd_shift", "__hidden", !dv_eq(v, "hand"));
+    set_flag("rd_shift_set", "__hidden", !dv_eq(v, "hand"));
     {
         char all[80];
         freqs(all, sizeof all);              /* reads into g_row */
@@ -488,183 +541,6 @@ static void draw_channel(void)
     }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
-}
-
-/* ── Satellites ───────────────────────────────────────────────────────── */
-static char g_sky[2400];         /* one satellite of the radio */
-
-/* "14:32", with the day in front when it is not today. */
-static void when(long at, char *out, unsigned cap)
-{
-    static const char *DAYS[] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
-    long off = (long)hal_time_utc_offset() * 60, t = at + off;
-    long today = ((long)hal_time_epoch() + off) / 86400, day = t / 86400;
-    unsigned n;
-    out[0] = 0;
-    if (day != today) {
-        dv_cat(out, day == today + 1 ? "Tomorrow" : day == today - 1 ? "Yesterday" : DAYS[((day % 7) + 7) % 7], cap);
-        dv_cat(out, " ", cap);
-    }
-    n = dv_len(out);
-    if (n + 6 > cap) return;
-    int h = (int)(t % 86400 / 3600), m = (int)(t % 3600 / 60);
-    out[n] = (char)('0' + h / 10);
-    out[n + 1] = (char)('0' + h % 10);
-    out[n + 2] = ':';
-    out[n + 3] = (char)('0' + m / 10);
-    out[n + 4] = (char)('0' + m % 10);
-    out[n + 5] = 0;
-}
-
-static void packets(char *out, long n, unsigned cap)
-{
-    dv_cat_u(out, (unsigned long long)n, cap);
-    dv_cat(out, n == 1 ? " packet" : " packets", cap);
-}
-
-/* "34 degrees up, in the south-west, until 14:43". Empty when it is not there. */
-static void overhead(char *out, unsigned cap)
-{
-    char w[16] = "", t[24];
-    out[0] = 0;
-    if (!num(g_sky, "until")) return;
-    dv_json(g_sky, "towards", w, sizeof w);
-    when(num(g_sky, "until"), t, sizeof t);
-    long up = num(g_sky, "up");
-    if (up > 0) {
-        dv_cat_u(out, (unsigned long long)up, cap);
-        dv_cat(out, " degrees up in the ", cap);
-    } else dv_cat(out, "Rising in the ", cap);
-    dv_cat(out, w, cap);
-    dv_cat(out, ", until ", cap);
-    dv_cat(out, t, cap);
-}
-
-static void draw_sky(void)
-{
-    int first = 1, any = 0;
-    char place[60] = "";
-    dv_json(g_radio, "place", place, sizeof place);
-    people("rd_sky", "Listen when it passes");
-    for (const char *p = dv_json_arr(g_radio, "sky"); p; ) {
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        char id[16] = "", name[40] = "", about[120] = "";
-        dv_json(g_sky, "id", id, sizeof id);
-        dv_json(g_sky, "title", name, sizeof name);
-        dv_json(g_sky, "info", about, sizeof about);
-        int on = yes(g_sky, "follow");
-        any |= on;
-        row(g_out, sizeof g_out, id, name, about, on ? "\"On\"" : "\"Off\"", on ? "check_circle" : "public", !on, &first);
-    }
-    dv_cat(g_out, "]}]}", sizeof g_out);
-    say(g_out);
-
-    details("rd_sky_now");
-    for (const char *p = any ? dv_json_arr(g_radio, "sky") : 0; p; ) {
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        if (!yes(g_sky, "follow")) continue;
-        char v[160] = "";
-        long age = num(g_sky, "age");
-        overhead(v, sizeof v);
-        if (v[0]) {
-            info("Overhead now", v);
-            v[0] = 0; packets(v, num(g_sky, "got"), sizeof v);
-            info("Heard so far", v);
-        }
-        if (!place[0]) info("Place", "Write below where the antenna is. Without it nobody can say when a satellite passes.");
-        else if (age < 0) info("Orbit", "Not known yet. It is read over the internet, and kept.");
-        else if (age > 7) {
-            v[0] = 0; dv_cat_u(v, (unsigned long long)age, sizeof v);
-            dv_cat(v, " days old. The times may be some minutes off until this device has internet again.", sizeof v);
-            info("Orbit", v);
-        }
-        if (num(g_sky, "last")) {
-            char t[24];
-            when(num(g_sky, "last"), t, sizeof t);
-            v[0] = 0; packets(v, num(g_sky, "brought"), sizeof v);
-            dv_cat(v, ", ended ", sizeof v); dv_cat(v, t, sizeof v);
-            info("Last pass", v);
-        }
-    }
-    details_end();
-
-    people("rd_sky_at", "Its frequency");
-    first = 1;
-    for (const char *p = dv_json_arr(g_radio, "sky"); p; ) {
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        if (!yes(g_sky, "follow")) continue;
-        char id[16] = "", at[20] = "";
-        dv_json(g_sky, "id", id, sizeof id);
-        dv_json(g_sky, "at", at, sizeof at);
-        for (const char *q = dv_json_arr(g_sky, "choices"); q; ) {
-            char f[20] = "", rid[40], title[32], tags[40] = "";
-            q = dv_json_next(q, g_item, sizeof g_item);
-            if (!q) break;
-            dv_json(g_item, "freq", f, sizeof f);
-            dv_cpy(rid, id, sizeof rid); dv_cat(rid, " ", sizeof rid); dv_cat(rid, f, sizeof rid);
-            dv_cpy(title, f, sizeof title); dv_cat(title, " MHz", sizeof title);
-            int is = dv_eq(f, at);
-            if (is) word_tag(tags, sizeof tags, "Set now");
-            if (yes(g_item, "usual")) word_tag(tags, sizeof tags, "Usual");
-            char waits[80] = "", about[120];
-            dv_json(g_item, "waits", waits, sizeof waits);
-            dv_cpy(about, waits[0] ? "Not heard while it passes: " : "Your other frequencies are heard at the same time", sizeof about);
-            dv_cat(about, waits, sizeof about);
-            row(g_out, sizeof g_out, rid, title, about, tags, is ? "check_circle" : "cell_tower", 0, &first);
-        }
-    }
-    dv_cat(g_out, "]}]}", sizeof g_out);
-    say(g_out);
-    set_flag("rd_sky_at", "__hidden", !any);
-
-    details("rd_passes");
-    int none = 1;
-    for (const char *p = any ? dv_json_arr(g_radio, "sky") : 0; p; ) {
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        for (const char *q = dv_json_arr(g_sky, "passes"); q; ) {
-            char a[24], b[24], v[140] = "Until ", f[16] = "", t[16] = "";
-            q = dv_json_next(q, g_item, sizeof g_item);
-            if (!q) break;
-            when(num(g_item, "start"), a, sizeof a);
-            when(num(g_item, "end"), b, sizeof b);
-            dv_cat(v, b + (dv_len(b) - 5), sizeof v); dv_cat(v, ", ", sizeof v);
-            dv_json(g_item, "from", f, sizeof f);
-            dv_json(g_item, "to", t, sizeof t);
-            dv_cat_u(v, (unsigned long long)num(g_item, "top"), sizeof v);
-            dv_cat(v, " degrees at its highest, ", sizeof v);
-            dv_cat(v, f, sizeof v); dv_cat(v, " to ", sizeof v); dv_cat(v, t, sizeof v);
-            info(a, v);
-            none = 0;
-        }
-    }
-    if (any && none && place[0]) info("Next passes", "None known yet");
-    details_end();
-}
-
-/* While something is overhead its height moves; the rest stands still. */
-static int sky_moved(void)
-{
-    static char was[160];
-    char is[160] = "";
-    for (const char *p = dv_json_arr(g_radio, "sky"); p; ) {
-        char v[24] = "";
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        static const char *const KEYS[] = { "up", "got", "until", "age", "last", "start" };
-        for (unsigned k = 0; k < sizeof KEYS / sizeof KEYS[0]; k++) {
-            v[0] = 0;
-            dv_json(g_sky, KEYS[k], v, sizeof v);
-            dv_cat(is, v, sizeof is);
-            dv_cat(is, " ", sizeof is);
-        }
-    }
-    int moved = !dv_eq(is, was);
-    dv_cpy(was, is, sizeof was);
-    return moved;
 }
 
 /* Who may use it, and for "Chosen callsigns" the list of them. */
@@ -730,14 +606,6 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     details("rd_now");
     info("Now", w);
-    for (const char *p = dv_json_arr(g_radio, "sky"); p; ) {
-        char v[120], t[60] = "";
-        p = dv_json_next(p, g_sky, sizeof g_sky);
-        if (!p) break;
-        overhead(v, sizeof v);
-        dv_json(g_sky, "title", t, sizeof t);
-        if (v[0]) info(t, v);
-    }
     info("Who may use it", use_name());
     if (yes(g_radio, "simulated")) info("Simulation", "Packets go to other simulated radios, not to the antenna");
     details_end();
@@ -775,7 +643,6 @@ static void draw(int all)
     }
     if (all && dv_eq(g_view, "Tune")) draw_tune();
     if (all && dv_eq(g_view, "Channel")) draw_channel();
-    if (dv_eq(g_view, "Sky") && (sky_moved() || all)) draw_sky();
     if (all && dv_eq(g_view, "Use")) draw_use();
     if (all && dv_eq(g_view, "Packet")) draw_packet();
 }
@@ -787,6 +654,8 @@ static void fill(void)
     dv_json(g_radio, "nick", v, sizeof v);
     set_text("rd_name", "", v);
     set_flag("rd_sim", "", yes(g_radio, "simulated"));
+    v[0] = 0; dv_json(g_radio, "doppler", v, sizeof v);
+    set_text("rd_doppler", "", v[0] ? v : "auto");
     set_flag("rd_sim", "__hidden", !yes(g_radio, "antenna"));
     long g = num(g_radio, "gain");
     set_text("rd_gain", "", g <= 30 ? "20" : g <= 50 ? "40" : g <= 70 ? "60" : g <= 90 ? "80" : "100");
@@ -825,14 +694,13 @@ static void open_panel(const char *view, const char *title)
     read_state();
     find(g_sel);
     if (dv_eq(view, "Setup")) fill();
-    if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); answer("rd_tuned", "", ""); }
-    if (dv_eq(view, "Sky")) {
-        char v[60] = "", from[12] = "";
-        dv_json(g_radio, "place", v, sizeof v);
-        dv_json(g_radio, "placed", from, sizeof from);
-        set_text("rd_place", "", dv_eq(from, "radio") ? v : "");
-        answer("rd_placed", dv_eq(from, "device") ? "Place of this device" : "", dv_eq(from, "device") ? v : "");
+    if (dv_eq(view, "Channel") && find_freq(g_freq)) {
+        char v[12] = "";
+        dv_json(g_row, "hand", v, sizeof v);
+        set_text("rd_shift", "", v);
+        answer("rd_shifted", "", "");
     }
+    if (dv_eq(view, "Tune")) { set_text("rd_freq", "", ""); answer("rd_tuned", "", ""); }
     if (dv_eq(view, "Use"))  { set_text("rd_allow", "", ""); answer("rd_allowed_why", "", ""); }
     draw(1);
 }
@@ -902,7 +770,6 @@ int rd_command(const char *cmd)
     if (dv_eq(cmd, "rd_stop"))  { send_set(",\"on\":false"); draw(1); return 1; }
     if (dv_eq(cmd, "rd_open_all"))   { open_panel("Traffic", "All traffic"); return 1; }
     if (dv_eq(cmd, "rd_open_tune"))  { open_panel("Tune", "Frequencies"); return 1; }
-    if (dv_eq(cmd, "rd_open_sky"))   { open_panel("Sky", "Satellites"); return 1; }
     if (dv_eq(cmd, "rd_open_use"))   { open_panel("Use", "Who may use it"); return 1; }
     if (dv_eq(cmd, "rd_use_tap")) {
         char id[16] = "", more[40] = ",\"use\":\"";
@@ -976,39 +843,15 @@ int rd_command(const char *cmd)
         }
         return 1;
     }
-    if (dv_eq(cmd, "rd_sky_tap") || dv_eq(cmd, "rd_sky_at_tap")) {
-        /* A satellite is switched, or one of its frequencies chosen: "iss 145.825". */
-        int choose = dv_eq(cmd, "rd_sky_at_tap");
-        char id[40] = "", at[20] = "", more[120] = ",\"sky\":\"";
-        dv_json(dv_buf, choose ? "rd_sky_at_id" : "rd_sky_id", id, sizeof id);
-        for (unsigned k = 0; choose && id[k]; k++)
-            if (id[k] == ' ') { id[k] = 0; dv_cpy(at, id + k + 1, sizeof at); break; }
-        read_state();
-        if (!find(g_sel)) return 1;
-        for (const char *p = dv_json_arr(g_radio, "sky"); p; ) {
-            char is[16] = "";
-            p = dv_json_next(p, g_sky, sizeof g_sky);
-            if (!p) break;
-            dv_json(g_sky, "id", is, sizeof is);
-            if (!dv_eq(is, id)) continue;
-            if (!choose && !yes(g_sky, "follow")) dv_json(g_sky, "at", at, sizeof at);
-            dv_jesc(more, id, sizeof more);
-            dv_cat(more, "\",\"at\":\"", sizeof more);
-            dv_jesc(more, at, sizeof more);
-            dv_cat(more, "\"", sizeof more);
-            send_set(more);
-            draw(1);
-            break;
-        }
-        return 1;
-    }
-    if (dv_eq(cmd, "rd_place_set")) {
-        char v[60] = "", more[120] = ",\"place\":\"";
-        dv_json(dv_buf, "rd_place", v, sizeof v);
+    if (dv_eq(cmd, "rd_shift_set")) {
+        char v[16] = "", more[90] = ",\"freq\":\"";
+        dv_json(dv_buf, "rd_shift", v, sizeof v);
+        dv_jesc(more, g_freq, sizeof more);
+        dv_cat(more, "\",\"shift\":\"", sizeof more);
         dv_jesc(more, v, sizeof more);
         dv_cat(more, "\"", sizeof more);
         send_set(more);
-        answer("rd_placed", g_why[0] ? "Not saved" : "Saved", g_why[0] ? g_why : v[0] ? v : "The place of this device is used");
+        answer("rd_shifted", g_why[0] ? "Not saved" : "Saved", g_why[0] ? g_why : v);
         draw(1);
         return 1;
     }
@@ -1060,6 +903,8 @@ int rd_command(const char *cmd)
         dv_cat(more, "\",\"gain\":", sizeof more);
         v[0] = 0; dv_json(dv_buf, "rd_gain", v, sizeof v);
         dv_cat(more, v[0] >= '1' && v[0] <= '9' ? v : "60", sizeof more);
+        v[0] = 0; dv_json(dv_buf, "rd_doppler", v, sizeof v);
+        if (v[0]) dv_cat(more, dv_eq(v, "hand") ? ",\"doppler\":\"hand\"" : ",\"doppler\":\"auto\"", sizeof more);
         read_state();
         if (find(g_sel) && yes(g_radio, "antenna"))
             dv_cat(more, yes(dv_buf, "rd_sim") ? ",\"simulate\":true" : ",\"simulate\":false", sizeof more);
