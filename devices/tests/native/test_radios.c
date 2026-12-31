@@ -125,8 +125,8 @@ int main(void)
     cmd("{\"command\":\"screen_closed\"}");
 
     cmd("{\"command\":\"rd_open_tune\"}");
-    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"id\":\"144.800\",\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe · XPRS, APRS\""), "the frequency it listens on");
-    ok(HAS("\"tags\":[\"Main\"]") && !HAS("One after the other"), "the main one, heard all the time");
+    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"id\":\"144.800\",\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe\",\"tags\":[\"Main\",\"XPRS\",\"APRS\"]"), "the frequency it listens on");
+    ok(!HAS("One after the other"), "heard all the time");
     ok(HAS("144.390 MHz") && HAS("\"title\":\"144.800 MHz\",\"subtitle\":\"APRS in Europe\",\"tags\":[\"On\"]"), "the usual frequencies");
     ok(HAS("\"id\":\"messages\",\"title\":\"Into the chat\"") && HAS("\"Off\",\"APRS\""), "what it lets in, as the core lists it");
     cmd("{\"command\":\"rd_switches_tap\",\"fields\":{\"rd_switches_id\":\"positions\"}}");
@@ -152,9 +152,7 @@ int main(void)
     cmd("{\"command\":\"rd_protocols_tap\",\"fields\":{\"rd_protocols_id\":\"aprs\"}}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"freq\":\"144.800\",\"protocol\":\"aprs\",\"listen\":false}"), "a tap switches a protocol there");
     cmd("{\"command\":\"screen_closed\"}");
-    ok(HAS("\"name\":\"RadioTune\"") && HAS("One after the other") && HAS("No protocol"), "back to the frequencies, now two in turn");
-    cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"turns\"}}");
-    ok(!HAS("ui.screen.open"), "an explanation opens nothing");
+    ok(HAS("\"name\":\"RadioTune\"") && HAS("\"rd_turns\"") && HAS("some messages are missed") && HAS("No protocol"), "back to the frequencies, now two in turn");
     cmd("{\"command\":\"rd_channels_tap\",\"fields\":{\"rd_channels_id\":\"437.550\"}}");
     ok(HAS("437.550 MHz") && HAS("1 packet") && HAS("Sending"), "the other one");
     cmd("{\"command\":\"rd_first\"}");

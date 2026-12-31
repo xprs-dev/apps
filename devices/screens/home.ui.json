@@ -2125,6 +2125,12 @@
    },
    {
     "$": "field",
+    "name": "rd_turns",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
     "name": "rd_freq",
     "$type": "string",
     "label": "Another frequency in MHz",

@@ -196,8 +196,8 @@ static void details_end(void) { dv_cat(g_out, "]}]}", sizeof g_out); say(g_out);
 static const struct { const char *id, *name, *about, *icon; } USES[] = {
     { "nobody",   "Receive only",             "Nothing is sent", "radar" },
     { "owner",    "Only me",                  "The people of this device", "person" },
-    { "chosen",   "Chosen callsigns",         "You, and the people you write down below", "people" },
-    { "licensed", "Everybody with a licence", "Any person with a licensed callsign", "public" },
+    { "chosen",   "Chosen callsigns",         "You and the list below", "people" },
+    { "licensed", "Everybody with a licence", "Any licensed person", "public" },
 };
 #define USES_N 4
 static const char *use_name(void)
@@ -287,8 +287,8 @@ static void draw_traffic(const char *field, int most)
         row(g_out, sizeof g_out, id, title, sub, tags, out ? "arrow_upward" : "arrow_downward", 0, &first);
     }
     if (first) row(g_out, sizeof g_out, "none", "Nothing yet",
-                   yes(g_radio, "listening") ? "What is heard on this frequency shows up here."
-                   : yes(g_radio, "plugged") ? "Start listening to see what is on this frequency."
+                   yes(g_radio, "listening") ? "What is heard shows up here."
+                   : yes(g_radio, "plugged") ? "Start listening first."
                                              : "Plug it in to listen with it.",
                    "", "radar", 1, &first);
     dv_cat(g_out, "]}]}", sizeof g_out);
@@ -361,19 +361,19 @@ static void people(const char *field, const char *title)
     dv_cat(g_out, "\",\"items\":[", sizeof g_out);
 }
 
-/* The protocols of the frequency in g_row that are on: "XPRS, APRS". */
-static void protocols_on(char *out, unsigned cap)
+/* The protocols of the frequency in g_row that are on, a label each. */
+static void protocol_tags(char *tags, unsigned cap)
 {
-    out[0] = 0;
+    int any = 0;
     for (const char *p = dv_json_arr(g_row, "protocols"); p; ) {
         char name[24] = "";
         p = dv_json_next(p, g_item, sizeof g_item);
         if (!p || !yes(g_item, "on")) continue;
         dv_json(g_item, "name", name, sizeof name);
-        if (out[0]) dv_cat(out, ", ", cap);
-        dv_cat(out, name, cap);
+        word_tag(tags, cap, name);
+        any = 1;
     }
-    if (!out[0]) dv_cpy(out, "No protocol", cap);
+    if (!any) word_tag(tags, cap, "No protocol");
 }
 
 /* The frequencies, what is let in, and where people are usually heard. The
@@ -385,23 +385,22 @@ static void draw_tune(void)
     for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!p) break;
-        char f[20] = "", name[80] = "", on[60], sub[160] = "", title[32], tags[60] = "";
+        char f[20] = "", name[80] = "", title[32], tags[160] = "";
         dv_json(g_row, "freq", f, sizeof f);
         dv_json(g_row, "name", name, sizeof name);
-        protocols_on(on, sizeof on);
-        if (name[0]) { dv_cat(sub, name, sizeof sub); dv_cat(sub, " · ", sizeof sub); }
-        dv_cat(sub, on, sizeof sub);
         dv_cpy(title, f, sizeof title);
         dv_cat(title, " MHz", sizeof title);
         if (yes(g_row, "first")) word_tag(tags, sizeof tags, "Main");
+        protocol_tags(tags, sizeof tags);
         if (yes(g_row, "turns")) turns = 1;
-        row(g_out, sizeof g_out, f, title, sub, tags, "cell_tower", 0, &first);
+        row(g_out, sizeof g_out, f, title, name, tags, "cell_tower", 0, &first);
     }
-    if (turns) row(g_out, sizeof g_out, "turns", "One after the other",
-                   "These are too far apart to be heard together. The radio changes every five seconds, so some messages are missed.",
-                   "", "info", 1, &first);
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
+    details("rd_turns");
+    if (turns) info("One after the other",
+                    "These are too far apart to be heard together. The radio changes every five seconds, so some messages are missed.");
+    details_end();
 
     people("rd_switches", "What it lets in");
     first = 1;
