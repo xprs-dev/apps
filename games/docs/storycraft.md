@@ -423,7 +423,7 @@ also after a new beginning.
     - Harder: Stars * 10
 
 `Star` names the value that counts the stars of a character (it must be on the card). They
-stand behind the name wherever it is shown, also in news and letters: `Benny (X1ABCD) *3`.
+stand behind the name wherever it is shown, also in news and letters: `Benny (X1ABCD) (3*)`.
 In a terminal the stars are white up to 9, blue from 10, green from 20, then yellow, orange,
 red, pink and cyan from 70, so the mark never grows longer. `Harder` is a formula in
 percent: every opponent that is not a player gets so much more health and attack for this

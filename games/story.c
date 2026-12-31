@@ -167,7 +167,7 @@ static void hue(int color) {
 }
 /* One more byte of a character is not one more character. */
 static int more_of(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
-/* The stars behind a name, `*12`: white up to nine, another colour for every
+/* The stars behind a name, `(12*)`: white up to nine, another colour for every
  * ten more. [have]: g_hue holds the ink of the line already. 1 when there are any. */
 static int star_color(long long n) {
   static const int c[] = {15, 12, 10, 11, 208, 9, 13, 14};
@@ -177,11 +177,12 @@ static int stars_paint(const char *line, int have) {
   int any = 0, ci = 0;
   for (const char *p = line; *p; p++) {
     if (more_of(*p)) continue;
-    if (*p == '*' && is_digit(p[1]) && (p == line || p[-1] == ' ')) {
+    if (*p == '(' && is_digit(p[1]) && (p == line || p[-1] == ' ')) {
       const char *e = p + 1;
       long long n = 0;
       while (is_digit(*e) && e - p < 6) n = n * 10 + (*e++ - '0');
-      if (!is_alpha(*e) && !is_digit(*e) && n > 0) {
+      if (e[0] == '*' && e[1] == ')' && n > 0) {
+        e += 2;
         if (!any && !have) { g_hl = 0; for (const char *q = line; *q; q++) if (!more_of(*q)) hue(0); }
         any = 1;
         for (int k = 0; k < (int)(e - p); k++) {
@@ -618,7 +619,7 @@ static char target(const char *t, char *id) {
 static story_known g_known;
 void story_namer(story_known known) { g_known = known; }
 /* `- Star: Stars` in `# Players`: the value that counts the stars of a player.
- * They stand behind the name wherever it is shown, as `*12`. */
+ * They stand behind the name wherever it is shown, as `(12*)`. */
 static int g_my = -1;             /* the `# Players` block */
 static const char *g_star, *g_harder;
 static long long stars_of(const char *name);
@@ -631,8 +632,9 @@ static const char *named(const char *name) {
   if (st <= 0) return n;
   char *b = buf[at = (at + 1) & 3];
   s_cpy(b, n, 64);
-  s_cat(b, " *", sizeof buf[0]);
+  s_cat(b, " (", sizeof buf[0]);
   s_num(b, st, sizeof buf[0]);
+  s_cat(b, "*)", sizeof buf[0]);
   return b;
 }
 

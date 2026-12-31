@@ -121,9 +121,10 @@ static void seat(int who) {
 static char g_inkline[400], g_inkof[800];
 static int g_inkat = -1;
 static void inked(const char *line, const char *ink) {
-  const char *p = strstr(line, " *");
+  const char *p = strstr(line, " (");
   out(line);
-  if (!p || p[2] < '0' || p[2] > '9' || g_inkline[0]) return;
+  while (p && (p[2] < '0' || p[2] > '9')) p = strstr(p + 1, " (");
+  if (!p || g_inkline[0]) return;
   snprintf(g_inkline, sizeof g_inkline, "%s", line);
   snprintf(g_inkof, sizeof g_inkof, "%s", ink);
   g_inkat = (int)(p + 1 - line);
@@ -286,7 +287,7 @@ int main(int argc, char **argv) {
   CHECK(story_value("B.Health") == 100 && story_value("B.Attack") == 10, "without a star a monster is as written");
   while (find("Hit")) pick(find("Hit"));
   pick(find("star")); pick(find("star")); pick(find("star"));
-  CHECK(said("I am X1AAAA *3."), "the stars stand behind the name");
+  CHECK(said("I am X1AAAA (3*)."), "the stars stand behind the name");
   pick(find("rat"));
   CHECK(story_value("B.Health") == 130 && story_value("B.Attack") == 13, "three stars: every monster has 30% more health and attack");
   while (find("Hit")) pick(find("Hit"));
@@ -297,9 +298,9 @@ int main(int argc, char **argv) {
 
   story_clock(5000 + 900);
   seat(1); story_day(40); look();
-  CHECK(said("X1AAAA *3 is here") && find("Meet X1AAAA *3") > 0, "others see the stars in the list and in a choice");
+  CHECK(said("X1AAAA (3*) is here") && find("Meet X1AAAA (3*)") > 0, "others see the stars in the list and in a choice");
   g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
-  CHECK(strstr(g_inkline, "X1AAAA *3") && g_inkat >= 0 && !strncmp(g_inkof + 2 * g_inkat, "0f0f", 4) && strncmp(g_inkof + 2 * g_inkat - 4, "0f", 2), "up to nine stars are white, and only the stars");
+  CHECK(strstr(g_inkline, "X1AAAA (3*)") && g_inkat >= 0 && !strncmp(g_inkof + 2 * g_inkat, "0f0f0f0f", 8) && strncmp(g_inkof + 2 * g_inkat - 4, "0f", 2) && strncmp(g_inkof + 2 * g_inkat + 8, "0f", 2), "up to nine stars are white, and only the mark");
   pick(find("star"));
   pick(find("Meet X1AAAA"));
   CHECK(story_value("B.Health") == 20 && story_value("B.Attack") == 15, "another player is never made stronger by the stars of the one who attacks");
@@ -308,9 +309,9 @@ int main(int argc, char **argv) {
   pick(1);
   CHECK(!find("Meet X1AAAA"), "who was met today is not offered again today");
   seat(0); look();
-  CHECK(said("News for you:") && said("X1BBBB *1 met you."), "what happened while away is told under a heading");
+  CHECK(said("News for you:") && said("X1BBBB (1*) met you."), "what happened while away is told under a heading");
   pick(find("book"));
-  CHECK(said("Today: I had 15.") && said("Today: X1BBBB *1 met you."), "and is written in the book, after the older line");
+  CHECK(said("Today: I had 15.") && said("Today: X1BBBB (1*) met you."), "and is written in the book, after the older line");
   pick(1);
   seat(1); look();
   CHECK(!find("Meet X1AAAA"), "also after a new login");
@@ -318,7 +319,7 @@ int main(int argc, char **argv) {
   CHECK(find("Meet X1AAAA") > 0, "the next day they can be met again");
   seat(0); story_day(41); look();
   pick(find("book"));
-  CHECK(said("Yesterday: X1BBBB *1 met you."), "the book says how long ago");
+  CHECK(said("Yesterday: X1BBBB (1*) met you."), "the book says how long ago");
   pick(1);
   /* a bound thing is never handed over, robbed or lost with the rest */
   pick(find("give")); CHECK(story_value("Luck") == 0 && story_value("Attack") == 15, "what is handed over is the thing that is not bound");
@@ -331,14 +332,14 @@ int main(int argc, char **argv) {
     story_save(sv, sizeof sv);
     CHECK(!strstr(sv, "chest=sword") && strstr(sv, "chest=medal"), "unarm takes the weapons out of the chest, nothing else"); }
   pick(find("boon")); pick(find("renew"));
-  CHECK(said("I am X1AAAA *3. A 10 boons 0 days 0") && story_value("Gold") == 5 && story_value("Day") == 41 && story_value("Luck") == 0, "a new character keeps the values named and the day, nothing else");
+  CHECK(said("I am X1AAAA (3*). A 10 boons 0 days 0") && story_value("Gold") == 5 && story_value("Day") == 41 && story_value("Luck") == 0, "a new character keeps the values named and the day, nothing else");
   { static char sv[8000]; story_save(sv, sizeof sv); CHECK(!strstr(sv, "bag=") && !strstr(sv, "chest=") && !strstr(sv, "boon="), "no bag, no chest, no boon"); }
   for (int i = 0; i < 12; i++) pick(find("star"));
   g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
-  CHECK(strstr(g_inkline, "X1AAAA *15") && !strncmp(g_inkof + 2 * g_inkat, "0c0c0c", 6), "from ten stars on they are blue");
+  CHECK(strstr(g_inkline, "X1AAAA (15*)") && !strncmp(g_inkof + 2 * g_inkat, "0c0c0c0c0c", 10), "from ten stars on they are blue");
   for (int i = 0; i < 10; i++) pick(find("star"));
   g_inkline[0] = 0; g_inkat = -1; story_painter(inked); look(); story_painter(0);
-  CHECK(strstr(g_inkline, "X1AAAA *25") && !strncmp(g_inkof + 2 * g_inkat, "0a0a0a", 6), "from twenty on green");
+  CHECK(strstr(g_inkline, "X1AAAA (25*)") && !strncmp(g_inkof + 2 * g_inkat, "0a0a0a0a0a", 10), "from twenty on green");
   story_shared(0, 0);
   g_at = -1;
   g_seat[0][0] = g_seat[1][0] = 0;
@@ -741,7 +742,7 @@ int main(int argc, char **argv) {
       pick(find("Take the hard road"));
       CHECK(story_value("Stars") == 1 && story_value("Level") == 1 && story_value("Bank") == 0 && story_value("Gold") < 1000 && story_value("Saga") == 0 && story_value("Heart") == 0 && story_value("Met") == 0 && story_value("M1") == 1, "everything goes, the star and the mastered class stay");
       pick(find("Warrior")); CHECK(said("You are on the hard road"), "the town says it");
-      pick(find("The Hall of Heroes")); pick(find("Star heroes")); CHECK(said("X1HALA *1") && said("You carry 1 star."), "the star stands behind the name in the hall");
+      pick(find("The Hall of Heroes")); pick(find("Star heroes")); CHECK(said("X1HALA (1*)") && said("You carry 1 star."), "the star stands behind the name in the hall");
       KEEP(0); LOAD(0, "inn", "fresh=1\n"); pick(find("Talk to Lucia"));
       CHECK(said("Have we met"), "and Lucia does not know them any more");
     }
