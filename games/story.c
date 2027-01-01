@@ -94,6 +94,7 @@ static story_get g_get;
 static long long prop_num(int bi, const char *key);
 static int is_type(int bi, const char *type);
 static int owned(const char *type);
+static int worn_at(const char *what);
 static int numeric(const char *s, long long *out);
 static void ring_add(const char *key, const char *line, int keep);
 static void key2(char *k, unsigned cap, const char *a, const char *b);
@@ -356,14 +357,14 @@ static long long e_prim(void) {
     while (is_id(*ep)) ep++;
     unsigned len = (unsigned)(ep - n);
     const char *after = skip(ep);
-    if (*after == '(' && len == 5 && s_pre(n, "owned")) {
-      char k[24];                  /* `owned(weapon)`: worn or in the chest */
+    if (*after == '(' && ((len == 5 && s_pre(n, "owned")) || (len == 4 && s_pre(n, "worn")))) {
+      char k[24];                  /* `owned(weapon)`: worn or in the chest; `worn(weapon)`, `worn(knife)`: 1 when on */
       unsigned i = 0;
-      for (ep = skip(after + 1); is_id(*ep); ep++) if (i + 1 < sizeof k) k[i++] = *ep;
+      for (ep = skip(after + 1); is_id(*ep) || *ep == '-'; ep++) if (i + 1 < sizeof k) k[i++] = *ep;
       k[i] = 0;
       ep = skip(ep);
       if (*ep == ')') ep++;
-      v = owned(k);
+      v = len == 5 ? owned(k) : worn_at(k) >= 0;
     } else if (*after == '(' && ((len == 5 && s_pre(n, "boons")) || (len == 8 && s_pre(n, "boondays")))) {
       char k[24];                  /* `boons(Attack)`: how many work now; `boondays(Attack)`: until the next one ends */
       unsigned i = 0;
@@ -577,6 +578,12 @@ static int owned(const char *type) {
   return n;
 }
 static const char *b_name(int bi) { const char *n = prop(bi, "Name"); return n ? n : g_bl[bi].id; }
+/* The worn item of a type, or the worn item with this id: -1 when none is. */
+static int worn_at(const char *what) {
+  for (int k = 0; k < SLOTS; k++)
+    if (g_slot[k] >= 0 && (is_type(g_slot[k], what) || s_eq(g_bl[g_slot[k]].id, what))) return g_slot[k];
+  return -1;
+}
 
 /* Each `- Key: number` of a block, in order: 1 while there is one more. */
 static int each_num(int bi, int *at, char *key, unsigned cap, long long *v) {
@@ -773,6 +780,18 @@ static void fmt(char *d, unsigned cap, const char *s) {
       else if (s_eq(t, "I.Story")) s_cat(d, st ? st : "", cap);
       else if (s_eq(t, "I.Gives") && prop(g_it, "Gives")) s_cat(d, prop(g_it, "Gives"), cap);
       else if (s_eq(t, "I.Gives")) { gives(g, sizeof g, g_it); s_cat(d, g, cap); }
+    }
+    else if (s_pre(t, "Worn.")) {
+      /* `{Worn.weapon}`: the name of the weapon that is worn; `{Worn.weapon.Gives}`: what it gives. */
+      char k[24], g[160];
+      unsigned i = 0;
+      for (t += 5; *t && *t != '.' && *t != ' '; t++) if (i + 1 < sizeof k) k[i++] = *t;
+      k[i] = 0;
+      int wi = worn_at(k);
+      if (wi < 0) {}
+      else if (!*t) s_cat(d, b_name(wi), cap);
+      else if (s_eq(t, ".Gives") && prop(wi, "Gives")) s_cat(d, prop(wi, "Gives"), cap);
+      else if (s_eq(t, ".Gives")) { gives(g, sizeof g, wi); s_cat(d, g, cap); }
     }
     else if (*t == '"') {
       /* `{"-" * Gold}`: a text as many times as the number says. */

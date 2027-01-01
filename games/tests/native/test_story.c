@@ -1166,6 +1166,32 @@ int main(int argc, char **argv) {
     CHECK(find("Worn Club") && !find("Kept"), "it is sold only once");
   }
 
+  /* A shop says what is worn now, and marks it in its list. */
+  {
+    static const char shop[] = "# Title: Shop\n# Scene: a\n> Shop.\n"
+      ">+ {worn(weapon): In your hand: }{Worn.weapon}{worn(weapon): , }{Worn.weapon.Gives}{1 - worn(weapon): Bare hands}.\n"
+      "> Coat: [{Worn.armour}] [{Worn.armour.Gives}]\n"
+      "## Choice:\n- [Axe ({1 + worn(axe): 100 gold|yours})](#item-axe)\n- [Club ({1 + worn(club): 40 gold|yours})](#item-club)\n"
+      "- [Ring ({1 + worn(ring-mail): 60 gold|yours})](#item-ring-mail)\n-< [out](#scene-a)\n"
+      "# Item: axe\n- Name: Axe\n- Type: weapon\n- Price: 100\n- Attack: +5\n- Luck: +1\n"
+      "# Item: club\n- Name: Club\n- Type: weapon\n- Price: 40\n- Attack: +2\n"
+      "# Item: ring-mail\n- Name: Ring armour\n- Type: armour\n- Price: 60\n- Defense: +3\n"
+      "# Player\n- Gold: 1000\n- Attack: 1\n- Defense: 1\n- Luck: 0\n- Chest: 1\n- Owe: 0\n";
+    CHECK(story_load(shop) == 0, "the shop with what is worn loads");
+    story_begin(); look();
+    CHECK(said("Bare hands.") && !said("In your hand") && said("Coat: [] []"), "nothing is worn: the shop says so");
+    CHECK(find("Axe (100 gold)") && find("Club (40 gold)") && find("Ring (60 gold)"), "every price is shown");
+    pick(find("Club")); look();
+    CHECK(said("In your hand: Club, attack +2.") && !said("Bare hands"), "the weapon in the hand, with what it gives");
+    CHECK(find("Club (yours)") && find("Axe (100 gold)") && said("Coat: [] []"), "it is marked in the list, the others are not");
+    pick(find("Axe")); look();
+    CHECK(said("In your hand: Axe, attack +5, luck +1.") && find("Axe (yours)") && find("Club (40 gold)"),
+          "a new weapon takes its place: the old one in the chest is not worn");
+    pick(find("Ring")); look();
+    CHECK(said("Coat: [Ring armour] [defense +3]") && find("Ring (yours)") && find("Axe (yours)"), "one of each type, an id with a hyphen too");
+    CHECK(story_value("Gold") == 1000 - 40 - 100 - 60, "asking what is worn costs nothing");
+  }
+
   /* One key for each choice, however many there are. */
   {
     static const char many[] = "# Title: Many\n# Scene: a\n> Pick.\n## Choice:\n"

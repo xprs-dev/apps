@@ -212,6 +212,14 @@ in the chest, so a shop buys only what it sells:
 
 `scrap` in the scene it leads to takes the item off, with what it gave.
 
+A shop can say what the character wears now. `worn(weapon)` is 1 when an item of that type
+is worn, and `worn(knife)` is 1 when the item `knife` is. `{Worn.weapon}` is the name of the
+worn item of that type and `{Worn.weapon.Gives}` what it gives; both are empty when there is
+none:
+
+    >+ {worn(weapon): You fight with this now: }{Worn.weapon}{worn(weapon): , }{Worn.weapon.Gives}.
+    - [Knife: attack +4 ({1 + worn(knife): 80 gold|you have it})](#item-knife)
+
 A thing of `- Kind: relic` exists once for all players of a station, and nobody holds
 two. `## Take:` makes a choice for each that can be had, `claim` takes the one a choice was
 about, `## Relics:` shows all of them and who holds them. Its numbers work wherever the

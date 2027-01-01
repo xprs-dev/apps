@@ -624,6 +624,10 @@ step (`Saga`), the level it needs worked out from it, one scene that sends to
 the step (`# Scene: saga` in `stories/dragon.md`); a test plays fifty days at
 one level and checks the counter stopped where it should
 (`tests/native/test_story.c`, "what a level opens").
+A shop that says what is worn: `worn(weapon)` / `worn(knife)` in a formula,
+`{Worn.weapon}` and `{Worn.weapon.Gives}` in a text (`worn_at` in `story.c`);
+the list marks the worn item with `{1 + worn(knife): 80 gold|you have it}`.
+Any story with a shop uses these, none works it out from its own values.
 
 ## A game or exchange with the people around (games/nearby.c, nearby_ui.c)
 

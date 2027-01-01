@@ -809,17 +809,19 @@
 - photo dragon/weapons
 >|cyan THE WEAPON SHOP
 > You carry {Gold} gold, and there is {Bank} in the bank. The shop pays half of the price for an old weapon.
+>
+>+ {worn(weapon): You fight with this now: }{Worn.weapon}{worn(weapon): , }{Worn.weapon.Gives}{1 - worn(weapon): You have only your old sword. It adds nothing to your attack}.
 
 ## Choice:
 - [Sell my weapon](#scene-weapons-sell) if owned(weapon) > 0
-- [Knife: attack +4 (80 gold)](#item-knife) if Level < 3
-- [Small axe: attack +10 (300 gold)](#item-hatchet)
-- [Short sword: attack +20 (900 gold)](#item-shortsword)
-- [Hammer: attack +34 (2400 gold)](#item-mace)
-- [Long sword: attack +52 (6000 gold)](#item-longsword)
-- [War axe: attack +74 (14000 gold)](#item-waraxe)
-- [Big spear: attack +100 (30000 gold)](#item-halberd)
-- [Fire sword: attack +130 (60000 gold)](#item-flamberge)
+- [Knife: attack +4 ({1 + worn(knife): 80 gold|you have it})](#item-knife) if Level < 3
+- [Small axe: attack +10 ({1 + worn(hatchet): 300 gold|you have it})](#item-hatchet)
+- [Short sword: attack +20 ({1 + worn(shortsword): 900 gold|you have it})](#item-shortsword)
+- [Hammer: attack +34 ({1 + worn(mace): 2400 gold|you have it})](#item-mace)
+- [Long sword: attack +52 ({1 + worn(longsword): 6000 gold|you have it})](#item-longsword)
+- [War axe: attack +74 ({1 + worn(waraxe): 14000 gold|you have it})](#item-waraxe)
+- [Big spear: attack +100 ({1 + worn(halberd): 30000 gold|you have it})](#item-halberd)
+- [Fire sword: attack +130 ({1 + worn(flamberge): 60000 gold|you have it})](#item-flamberge)
 - [Make my weapon sharper: attack +3, for always ({400 * Level * (Honed + 1)} gold)](#scene-weapons-honed) if Level >= 3 and Honed < Level and Gold >= 400 * Level * (Honed + 1) do Gold -= 400 * Level * (Honed + 1); Honed += 1; Attack += 3
 -< [Go back to town](#scene-square)
 
@@ -848,7 +850,7 @@
 -< [Go back to the shop](#scene-weapons)
 
 # Scene: weapons-worn
-> You fight with this now: {I.Name}. It gives you {I.Gives}. Without it you fight with your bare hands until you buy another weapon.
+> You fight with this now: {I.Name}. It gives you {I.Gives}. Without it you fight with your old sword again, until you buy another weapon.
 
 ## Choice:
 - [Sell it: {I.Name} ({I.Price / 2} gold)](#scene-weapons-sold)
@@ -869,17 +871,19 @@
 - photo dragon/armour
 >|cyan THE ARMOUR SHOP
 > You carry {Gold} gold, and there is {Bank} in the bank. The shop pays half of the price for old armour.
+>
+>+ {worn(armour): You wear this now: }{Worn.armour}{worn(armour): , }{Worn.armour.Gives}{1 - worn(armour): You wear no armour}.
 
 ## Choice:
 - [Sell my armour](#scene-armour-sell) if owned(armour) > 0
-- [Thick coat: defense +2 (80 gold)](#item-padded) if Level < 3
-- [Leather armour: defense +5 (300 gold)](#item-leather)
-- [Ring armour: defense +9 (900 gold)](#item-ringmail)
-- [Iron armour: defense +14 (2400 gold)](#item-scale)
-- [Steel armour: defense +20 (6000 gold)](#item-chain)
-- [Knight armour: defense +27 (14000 gold)](#item-plate)
-- [Dragon armour: defense +35 (30000 gold)](#item-wyrmscale)
-- [Magic armour: defense +44 (60000 gold)](#item-runeplate)
+- [Thick coat: defense +2 ({1 + worn(padded): 80 gold|you have it})](#item-padded) if Level < 3
+- [Leather armour: defense +5 ({1 + worn(leather): 300 gold|you have it})](#item-leather)
+- [Ring armour: defense +9 ({1 + worn(ringmail): 900 gold|you have it})](#item-ringmail)
+- [Iron armour: defense +14 ({1 + worn(scale): 2400 gold|you have it})](#item-scale)
+- [Steel armour: defense +20 ({1 + worn(chain): 6000 gold|you have it})](#item-chain)
+- [Knight armour: defense +27 ({1 + worn(plate): 14000 gold|you have it})](#item-plate)
+- [Dragon armour: defense +35 ({1 + worn(wyrmscale): 30000 gold|you have it})](#item-wyrmscale)
+- [Magic armour: defense +44 ({1 + worn(runeplate): 60000 gold|you have it})](#item-runeplate)
 - [Make my armour fit better: defense +2, for always ({400 * Level * (Fitted + 1)} gold)](#scene-armour-fitted) if Level >= 3 and Fitted < Level and Gold >= 400 * Level * (Fitted + 1) do Gold -= 400 * Level * (Fitted + 1); Fitted += 1; Defense += 2
 -< [Go back to town](#scene-square)
 
