@@ -1775,7 +1775,7 @@
 - [Read the paper](#scene-saga) if Open and Saga == 26
 - [Talk ({Words} left today)](#scene-talk) if Words > 0
 - ["Did you hear anything interesting?"](#scene-heard)
-- [Do something together. Play, eat, walk, train](#scene-together)
+- [Do something together](#scene-together)
 - [Give {Love: her|him} a flower ({Flowers} left)](#scene-petal) if Petal == 0 and Flowers > 0 do Flowers -= 1; Petal = 1; Trust += 2
 -< [Go back to the others](#scene-inn)
 
@@ -4541,14 +4541,6 @@
 ## View:
 - title {Love: Lucia|Daniel}
 > "What do we do?" says {Love: Lucia|Daniel}, and hangs the cloth on its nail. "I have an hour. Maybe two, if Big Bob does not break anything."
-## Do:
-- if Level < 3: say From level 3: a walk by the river.
-- if Saga < 9: say From level 4, when {Love: Lucia|Daniel} has shown you the knives: training.
-- if Level < 6: say From level 6: cards for questions.
-- if Saga < 20: say From level 7, when Nico is in the kitchen: his cooking.
-- if Level < 8: say From level 8: dancing.
-- if Saga < 25 or not Partner: say From level 9, when you fight side by side: hunting together.
-- if Level < 11: say From level 11: the roof at night.
 
 ## Choice:
 - [Play the game with three cups for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1

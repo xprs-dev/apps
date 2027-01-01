@@ -868,6 +868,11 @@ int main(int argc, char **argv) {
     static char s4[16384], t4[16384];
 #define AT4(sc, more) do { strcpy(t4, s4); { char *a = strstr(t4, "scene="), *b = strchr(a, '\n'); char rest[16384]; strcpy(rest, b); strcpy(a, "scene=" sc); strcat(a, rest); } strcat(t4, "fresh=1\n" more); CHECK(story_restore(t4), "loaded"); look(); } while (0)
     g_seed = 5; story_begin(); story_day(50); look(); pick(1); story_save(s4, sizeof s4);
+    /* What comes at later levels is found out, never listed. */
+    AT4("together", "v=Met=1\nv=Love=1\nv=Level=1\nv=Saga=0\n");
+    CHECK(find("Stay at the bar") && !said("From level") && !said("ancing") && !said("Dance") && !said("river") && !said("roof") && !said("hunting") && !said("Nico"), "nothing of later levels is told");
+    AT4("together", "v=Met=1\nv=Love=1\nv=Level=8\nv=Saga=0\n");
+    CHECK(find("Dance") && find("Walk by the river") && !said("roof") && !said("From level"), "what is possible now is offered, and no more");
     AT4("bar", "v=Met=1\nv=Love=1\nv=Heart=3\nv=Trust=30\nv=BarDay=41\nv=Present=1\n");
     CHECK(said("9 days") && story_value("Cold") == 1, "a week away, and she is angry"); pick(1);
     CHECK(story_value("Cold") == 0, "it is made up the same evening");
