@@ -5221,6 +5221,20 @@ static void follow_migrate(void)
     kv_put_bool("follow_v1", 1);
 }
 
+/* What no first picture needs: places for stations of the log that have none,
+ * the kinds of place. On a page after its first picture (the host gives one
+ * event then); with no page, at once. */
+static int g_later;
+static void later(void)
+{
+    if (!g_later) return;
+    g_later = 0;
+    spots_backfill();
+    follow_migrate();
+    spots_types();
+    push_all();
+}
+
 /* ── entry points ─────────────────────────────────────────────────────── */
 int32_t module_init(void)
 {
@@ -5234,11 +5248,10 @@ int32_t module_init(void)
     pend_load();
     listen_update();
     migrate_point();
-    spots_backfill();
-    follow_migrate();
-    spots_types();
     visits_sample();
-    push_all();
+    g_later = 1;
+    if (hal_ui_attached()) push_all();
+    else later();
     return 0;
 }
 
@@ -5255,6 +5268,7 @@ int32_t module_tick(void)
 
 int32_t module_handle_event(void)
 {
+    later();
     drain_events();
     uint32_t n = hal_msg_recv(g_buf, sizeof g_buf - 1);
     if (n == 0) return 0;

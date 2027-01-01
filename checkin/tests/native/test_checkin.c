@@ -370,6 +370,18 @@ static void test_migration(void)
     mock_clear();
     module_init();
     CHECK(g_aired_n == 0, "once");
+    /* On a page the housekeeping waits until the first picture is there. */
+    extern int32_t g_mock_ui;
+    hal_kv_set("follow_v1", 9, "0", 1);
+    g_mock_ui = 1;
+    module_init();
+    CHECK(!kv_bool("follow_v1", 0), "not before the first picture");
+    module_handle_event();
+    CHECK(kv_bool("follow_v1", 0), "with the event after it");
+    g_mock_ui = 0;
+    hal_kv_set("follow_v1", 9, "0", 1);
+    module_init();
+    CHECK(kv_bool("follow_v1", 0), "with no page, at once");
     hal_kv_set("bot", 3, "0", 1);
     snprintf(g_mock_dev, sizeof g_mock_dev, "X3STN1");
 }

@@ -365,3 +365,7 @@ int32_t hal_station_read(const char *req, uint32_t len, char *out, uint32_t cap)
 /* No lang files in the native tests: every wtr() says its English. */
 uint32_t hal_i18n_get(const char *key, uint32_t key_len, char *out, uint32_t out_cap)
 { (void)key; (void)key_len; (void)out; (void)out_cap; return 0; }
+
+/* A page shows this copy of the wapp (1), or it runs with nobody looking. */
+int32_t g_mock_ui;
+int32_t hal_ui_attached(void) { return g_mock_ui; }
