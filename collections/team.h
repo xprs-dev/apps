@@ -15,7 +15,8 @@ static char t_reqs[65536], t_past[32768];
 static char g_team[8192], g_me[16];        /* who works on the open torrent; what this person is in it */
 static int g_open_to_all;                  /* everybody may send files to it */
 static unsigned g_n_reqs;                  /* requests waiting in it */
-static char g_wait_olds[16], g_wait_team[16], g_wait_reqs[16], g_wait_past[16], g_wait_change[16], g_wait_say[16];
+static const char *coll_title_top(void);
+static char g_wait_leave[16], g_wait_olds[16], g_wait_team[16], g_wait_reqs[16], g_wait_past[16], g_wait_change[16], g_wait_say[16];
 static char g_say_done[120];               /* said when what was asked for is done */
 static char g_req[24], g_req_from[24];     /* the request that is open, who sent it */
 static char g_req_off[201];                /* its files that are not wanted: '1' */
@@ -450,6 +451,33 @@ static int team_ready(const char *tag)
             if (g_screen == SC_REQS) draw_reqs();
             else if (g_screen == SC_COLL && was != g_n_reqs) draw_items();
         }
+        return 1;
+    }
+    if (g_wait_leave[0] && b_eq(tag, g_wait_leave)) {
+        char r[2048], n[12] = "", bytes[24] = "", sz[24] = "", files[40] = "";
+        g_wait_leave[0] = 0;
+        if (!take(tag, r, sizeof r) || failed(r)) return 1;
+        int only = o_get(r, "only", n, sizeof n) && b_atoi(n) > 0, own = b_eq(g_role, "own");
+        b_cpy(g_io, only ? "{\"type\":\"ui.prompt\",\"id\":\"zx_rm\",\"title\":\"Remove " :
+                           "{\"type\":\"ui.prompt\",\"id\":\"zx_rmd\",\"title\":\"Remove ", sizeof g_io);
+        b_jesc(g_io, coll_title_top(), sizeof g_io);
+        b_cat(g_io, "?\",\"body\":\"", sizeof g_io);
+        if (own) b_cat(g_io, "The torrent will no longer be shared from this device. ", sizeof g_io);
+        if (only) {
+            o_get(r, "only_bytes", bytes, sizeof bytes);
+            b_size(sz, b_atoll(bytes), sizeof sz);
+            b_files(files, n, sizeof files);
+            b_cat(g_io, files, sizeof g_io);
+            b_cat(g_io, " (", sizeof g_io);
+            b_cat(g_io, sz, sizeof g_io);
+            b_cat(g_io, b_eq(n, "1") ? ") is stored only in the ZX archives of this torrent. Extract writes it to the torrent folder first. Delete removes it permanently.\","
+                                     : ") are stored only in the ZX archives of this torrent. Extract writes them to the torrent folder first. Delete removes them permanently.\",", sizeof g_io);
+            b_cat(g_io, "\"chips\":[{\"label\":\"Extract and remove\",\"value\":\"extract\"},"
+                        "{\"label\":\"Delete\",\"value\":\"delete\"}]}", sizeof g_io);
+        } else {
+            b_cat(g_io, "The ZX archives of the torrent will be deleted. The original files are not deleted.\",\"confirm\":\"Remove\"}", sizeof g_io);
+        }
+        say(g_io);
         return 1;
     }
     if (g_wait_olds[0] && b_eq(tag, g_wait_olds)) {

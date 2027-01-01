@@ -1726,6 +1726,15 @@ static void draw_people(void);
 static const char *folder_chosen(void);
 static void folder_toggle(void);
 
+/* The open torrent is not here any more: back to the list. */
+static void left_torrent(void)
+{
+    say("{\"type\":\"ui.screen.close\"}");
+    g_screen = SC_LIST;
+    load_list();
+    draw_list();
+}
+
 /* The answer of the name prompt. */
 static void on_prompt(void)
 {
@@ -1735,10 +1744,17 @@ static void on_prompt(void)
         char v[8] = "";
         m_get(g_msg, "prompt_value", v, sizeof v);
         act("forget", 0, 0);
-        say("{\"type\":\"ui.screen.close\"}");
-        g_screen = SC_LIST;
-        load_list();
-        draw_list();
+        left_torrent();
+        return;
+    }
+    if (b_eq(id, "zx_rm") || b_eq(id, "zx_rmd")) {
+        char v[12] = "";
+        m_get(g_msg, "prompt_value", v, sizeof v);
+        if (b_eq(id, "zx_rmd")) b_cpy(v, "delete", sizeof v);
+        if (!v[0]) return;
+        act(b_eq(g_role, "own") ? "forget" : "unfollow", "files", v);
+        if (b_eq(v, "extract")) snack("Extracting files. The torrent is removed afterwards");
+        left_torrent();
         return;
     }
     if (b_eq(id, "l_share")) {
@@ -3350,6 +3366,11 @@ static void on_command(void)
             int on = b_eq(cmd, "c_alone");
             act("alone", "on", on ? "true" : "false");
             snack(on ? "Followed privately. Sharing is off" : "Followed publicly. Sharing is on");
+            return;
+        }
+        if ((b_eq(cmd, "c_forget") || b_eq(cmd, "c_unfollow")) && g_zx) {
+            /* What is only in the archives is said before they go. */
+            ask(g_wait_leave, "kept_how", "id", g_id, 0, 0, 0, 0);
             return;
         }
         if (b_eq(cmd, "c_forget")) {

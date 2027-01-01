@@ -834,12 +834,14 @@ static void do_remove(const char *args)
     if (files || list) { drop(files); return; }
     static char m[700];
     o_get(row_of(t_target), "role", role, sizeof role);
-    int own = b_eq(role, "own");
+    int own = b_eq(role, "own"), zx = o_yes(row_of(t_target), "zx");
     b_cpy(m, "{\"type\":\"ui.prompt\",\"id\":\"t_drop\",\"title\":\"", sizeof m);
     b_jesc(m, own ? "Stop sharing " : "Remove ", sizeof m);
     b_jesc(m, t_target_name, sizeof m);
     b_cat(m, "?\"", sizeof m);
-    b_cat(m, own ? ",\"body\":\"The folder and its files are not modified.\",\"confirm\":\"Stop sharing\"}"
+    b_cat(m, zx ? ",\"body\":\"The files are stored in ZX archives. Extract writes files without another copy to the torrent folder first.\","
+                  "\"chips\":[{\"value\":\"list\",\"label\":\"Extract and remove\"},{\"value\":\"files\",\"label\":\"Remove and delete the archives\"}]}"
+             : own ? ",\"body\":\"The folder and its files are not modified.\",\"confirm\":\"Stop sharing\"}"
                  : ",\"chips\":[{\"value\":\"list\",\"label\":\"Remove from the list, keep the files\"},"
                    "{\"value\":\"files\",\"label\":\"Remove and delete the files\"}]}", sizeof m);
     say(m);
@@ -2076,7 +2078,7 @@ static int t_ready(const char *tag)
         said("Full copy enabled for ", ". It is updated automatically and shared."); break;
     case T_WHOLE_OFF: said("Full copy disabled for ", ". Downloaded files are kept."); break;
     case T_DROP:
-        if (o_yes(t_ans, "own")) said("", " is no longer shared. The folder was not modified.");
+        if (o_yes(t_ans, "own")) said("", " is no longer shared.");
         else said("", " was removed from the list.");
         break;
     case T_GIVE: {
