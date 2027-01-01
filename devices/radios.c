@@ -194,6 +194,11 @@ static const char *sections(void)
         if (yes(g_radio, "simulated")) word_tag(tags, sizeof tags, "Simulation");
         row(g_list, sizeof g_list, call, name, sub, tags, "cell_tower", !yes(g_radio, "plugged"), &first);
     }
+    /* Somebody without one has to learn from here that there is such a thing. */
+    if (first && yes(g_state, "supported")) {
+        dv_cpy(g_list, "{\"title\":\"Radios on this device\",\"items\":[", sizeof g_list);
+        row(g_list, sizeof g_list, "_radio", "Connect a radio by USB", "An RTL-SDR stick or a HackRF. It shows up here.", "", "cell_tower", 1, &first);
+    }
     if (!first) dv_cat(g_list, "]}", sizeof g_list);
     return g_list;
 }

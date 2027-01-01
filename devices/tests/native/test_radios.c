@@ -239,7 +239,7 @@ int main(void)
 
     strcpy(g_state, "{\"supported\":true,\"radios\":[]}");
     event("core.radio");
-    ok(HAS("ui.people.set") && !HAS("Radios on this device"), "no radio, no section");
+    ok(HAS("Connect a radio by USB") && !HAS("X4HACK"), "no radio: how to get one here");
 
     printf("radios: %d checks, %d failed\n", checks, bad);
     return bad != 0;

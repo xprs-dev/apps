@@ -2104,8 +2104,7 @@
     "$": "field",
     "name": "rd_all",
     "$type": "people",
-    "empty": "Nothing yet.",
-    "layout": "headers"
+    "empty": "Nothing yet."
    }
   ]
  },
