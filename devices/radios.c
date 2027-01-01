@@ -131,19 +131,39 @@ static void freqs(char *out, unsigned cap)
     }
 }
 
+/* Where it hears now: "Listening on 144.800 MHz", and what it goes to look at when its
+ * frequencies are too far apart to be heard together. */
+static void hearing(char *out, unsigned cap)
+{
+    char now[90] = "", others[90] = "";
+    for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
+        char f[20] = "";
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        dv_json(g_row, "freq", f, sizeof f);
+        char *to = yes(g_row, "turns") && !yes(g_row, "now") ? others : now;
+        if (to[0]) dv_cat(to, ", ", sizeof now);
+        dv_cat(to, f, sizeof now);
+    }
+    if (!now[0]) { dv_cpy(now, others, sizeof now); others[0] = 0; }
+    dv_cpy(out, "Listening on ", cap);
+    dv_cat(out, now, cap);
+    dv_cat(out, " MHz", cap);
+    if (others[0]) { dv_cat(out, " now. Changes with ", cap); dv_cat(out, others, cap); dv_cat(out, " MHz", cap); }
+}
+
 /* What it is doing, in one line. */
 static void doing(char *out, unsigned cap)
 {
-    char e[80] = "", f[80];
+    char e[80] = "";
     dv_json(g_radio, "error", e, sizeof e);
-    freqs(f, sizeof f);
     out[0] = 0;
     if (!yes(g_radio, "plugged")) dv_cpy(out, "Not plugged in", cap);
     else if (yes(g_radio, "opening")) dv_cpy(out, "Waiting for your permission to use it", cap);
     else if (dv_eq(e, "not allowed")) dv_cpy(out, "You did not allow it. Press Start listening to be asked again", cap);
     else if (dv_eq(e, "no permission")) dv_cpy(out, "This account may not open it", cap);
     else if (e[0]) { dv_cpy(out, "Stopped: ", cap); dv_cat(out, e, cap); }
-    else if (yes(g_radio, "listening")) { dv_cpy(out, "Listening on ", cap); dv_cat(out, f, cap); dv_cat(out, " MHz", cap); }
+    else if (yes(g_radio, "listening")) hearing(out, cap);
     else if (yes(g_radio, "on")) dv_cpy(out, "Starting", cap);
     else dv_cpy(out, "Not listening", cap);
 }
@@ -222,14 +242,6 @@ static const struct { const char *id, *name, *about, *icon; } USES[] = {
     { "licensed", "Everybody with a licence", "Any licensed person", "public" },
 };
 #define USES_N 4
-static const char *use_name(void)
-{
-    char u[12] = "";
-    dv_json(g_radio, "use", u, sizeof u);
-    for (int k = 0; k < USES_N; k++) if (dv_eq(u, USES[k].id)) return USES[k].name;
-    return USES[0].name;
-}
-
 static void tile(const char *id, const char *label, long value, const char *unit, const char *hint)
 {
     char v[24] = "";
@@ -781,8 +793,7 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     details("rd_now");
     info("Now", w);
-    info("Who may use it", use_name());
-    if (yes(g_radio, "simulated")) info("Simulation", "Packets go to other simulated radios, not to the antenna");
+    if (yes(g_radio, "simulated")) info("Simulation", "It hears other simulated radios, and no antenna");
     details_end();
     int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
     int here = yes(g_radio, "plugged");

@@ -188,7 +188,7 @@ int main(void)
     cmd("{\"command\":\"rd_drop\"}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"remove\":\"437.550\"}") && HAS("\"name\":\"RadioTune\""), "or left, and back to the list");
     cmd("{\"command\":\"screen_closed\"}");
-    ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800, 437.550 MHz") && HAS("Receive only"), "the page says all of it");
+    ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800 MHz now. Changes with 437.550 MHz"), "the page says where it hears now");
 
     ok(HAS("\"title\":\"Listen for\"") && HAS("144.800 MHz · 2 received, last at ") && HAS("\"title\":\"Pagers\",\"subtitle\":\"Messages to pagers · 439.9875 MHz\",\"switch\":false"), "what it listens for stands on its page");
     cmd("{\"command\":\"rd_listen_tap\",\"fields\":{\"rd_listen_id\":\"pagers\"}}");
