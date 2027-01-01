@@ -83,6 +83,31 @@
   },
   {
     "$": "command",
+    "name": "send",
+    "tip": "send ~/talk.mp4 offers a file of this computer to the torrent of somebody else you are in. In the list: send 2 ~/talk.mp4."
+  },
+  {
+    "$": "command",
+    "name": "sent",
+    "tip": "sent shows what you offered to others, and what became of it."
+  },
+  {
+    "$": "command",
+    "name": "requests",
+    "tip": "requests shows what people sent to a torrent of yours."
+  },
+  {
+    "$": "command",
+    "name": "accept",
+    "tip": "accept 1 puts the first of the requests into your torrent."
+  },
+  {
+    "$": "command",
+    "name": "refuse",
+    "tip": "refuse 1 says no to it."
+  },
+  {
+    "$": "command",
     "name": "private",
     "tip": "private on closes a torrent of yours to all but the people you let in, private off opens it."
   },

@@ -1363,6 +1363,20 @@ static void draw_items(void)
             b_cat(g_io, "\",\"subtitle\":\"from ", sizeof g_io);
             b_jesc(g_io, from, sizeof g_io);
             if (m[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_jesc(g_io, m, sizeof g_io); }
+            /* Accepted: its file is on its way, and it leaves the list when it
+             * is in the torrent. */
+            char taking[8] = "", pc[8] = "";
+            o_get(p, "taking", taking, sizeof taking);
+            o_get(p, "percent", pc, sizeof pc);
+            if (b_eq(taking, "true")) {
+                if (!pc[0]) b_cpy(pc, "0", sizeof pc);
+                b_cat(g_io, "  \u00b7  accepted, downloading ", sizeof g_io);
+                b_cat(g_io, pc, sizeof g_io);
+                b_cat(g_io, "%\",\"progress\":", sizeof g_io);
+                b_cat(g_io, pc, sizeof g_io);
+                b_cat(g_io, ",\"buttons\":[{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Cancel\"}]}", sizeof g_io);
+                continue;
+            }
             b_cat(g_io, "\",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Accept\"},"
                         "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Refuse\"}]}", sizeof g_io);
         }
@@ -2507,9 +2521,9 @@ static void on_ready(const char *tag)
         g_wait_accept[0] = 0;
         if (take(tag, r, sizeof r) && !failed(r)) {
             o_get(r, "path", at, sizeof at);
-            char sent[8] = "";
-            o_get(r, "sent", sent, sizeof sent);
-            b_cpy(g_io, b_eq(sent, "true") ? "Accepted: " : "Added: ", sizeof g_io);
+            char already[8] = "";
+            o_get(r, "already", already, sizeof already);
+            b_cpy(g_io, b_eq(already, "true") ? "In the torrent already: " : "Accepted: ", sizeof g_io);
             b_cat(g_io, at, sizeof g_io);
             snack(g_io);
             if (g_screen == SC_COLL) browse();
@@ -3390,7 +3404,6 @@ static void on_command(void)
             if (!m_get(g_msg, "c_items_id", id, sizeof id) || !b_starts(id, "s:")) return;
             if (b_eq(cmd, "s_accept")) {
                 ask(g_wait_accept, "accept", "id", g_id, "sub", id + 2, 0, 0);
-                snack("Downloading");
             } else {
                 act("refuse", "sub", id + 2);
                 snack("Refused");

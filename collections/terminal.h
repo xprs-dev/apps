@@ -41,7 +41,7 @@ static char t_looked[12], t_looked_name[96];  /* one that is not in the list, by
 
 enum { T_NONE, T_WALK, T_RERUN, T_FIND, T_LOOK_GET, T_FETCH, T_PLACE_GET, T_PLACE, T_MOVE, T_WHOLE_ON,
        T_WHOLE_OFF, T_DROP, T_GIVE, T_ADDRESS, T_GIVEN, T_COPIES, T_ADD, T_PRIVACY, T_INVITE, T_OPEN,
-       T_PLAY, T_ELSE_ON, T_ELSE_OFF };
+       T_PLAY, T_ELSE_ON, T_ELSE_OFF, T_SEND, T_TAKE };
 
 /* ── lines ─────────────────────────────────────────────────────────────── */
 
@@ -948,6 +948,114 @@ static void added_text(void)
     said(m, " now. It is read from where it is, so leave it there.");
 }
 
+/* ── what people send to a torrent ─────────────────────────────────────── */
+
+/* send ~/talk.mp4, into the folder they are in; in the list: send 2 ~/talk.mp4 */
+static void do_send(const char *args)
+{
+    static char what[200], rest[1100], from[1024], role[12];
+    what[0] = 0;
+    if (!t_id[0]) {
+        word(&args, what, sizeof what);
+        while (*args == ' ') args++;
+        if (!what[0]) { cli_bad("To which torrent? Type its number first, or go into it with cd."); return; }
+    }
+    b_cpy(rest, args, sizeof rest);
+    if (!target(what)) return;
+    role[0] = 0;
+    o_get(row_of(t_target), "role", role, sizeof role);
+    if (b_eq(role, "own")) { cli_bad("This torrent is your own. add puts a file into it."); return; }
+    rest_of(rest, from, sizeof from);
+    if (!from[0]) { cli_bad("Which file of this computer? Example: send ~/talk.mp4"); return; }
+    const char *kv[6] = {"id", t_target, "from", from, "at", t_id[0] ? t_path : ""};
+    t_ask(T_SEND, "send", kv, 3, "Reading it");
+}
+/* sent: what they sent, and what became of it */
+static void do_sent(const char *args)
+{
+    char nm[200], tn[96], st[20], size[24];
+    (void)args;
+    const char *kv[2] = {"id", t_id[0] ? t_id : ""};
+    t_now("sent", kv, 1, t_ans, sizeof t_ans);
+    const char *p = a_first(t_ans);
+    if (!p) { cli_print("You have sent nothing. send FILE offers a file to a torrent of somebody else."); return; }
+    for (; p; p = a_next(p)) {
+        o_get(p, "name", nm, sizeof nm);
+        o_get(p, "torrent", tn, sizeof tn);
+        o_get(p, "state", st, sizeof st);
+        size[0] = 0;
+        b_size(size, o_num(p, "size"), sizeof size);
+        l_begin();
+        l_put(nm, 24, 0, "f8");
+        l_put(size, 9, 1, "08");
+        l_put("  ", 0, 0, "08");
+        l_put(b_eq(st, "waiting") ? "waits" : st, 9, 0, b_eq(st, "accepted") ? "0a" : b_eq(st, "refused") ? "09" : "0e");
+        if (!t_id[0]) { l_put(" ", 0, 0, "08"); l_put(tn, 0, 0, "08"); }
+        l_end();
+    }
+}
+/* requests: what waits for a decision in a torrent of their own */
+static int requests(const char *args)
+{
+    if (!own_target(args)) return 0;
+    const char *kv[2] = {"id", t_target};
+    t_now("submissions", kv, 1, t_ans, sizeof t_ans);
+    return 1;
+}
+static void do_requests(const char *args)
+{
+    char nm[200], from[24], size[24], m[300], no[8];
+    int n = 0;
+    if (!requests(args)) return;
+    for (const char *p = a_first(t_ans); p; p = a_next(p)) {
+        o_get(p, "name", nm, sizeof nm);
+        for (char *c = nm; *c; c++) if (*c == '_') *c = ' ';
+        o_get(p, "from", from, sizeof from);
+        o_get(p, "m", m, sizeof m);
+        size[0] = 0;
+        b_size(size, o_num(p, "size"), sizeof size);
+        no[0] = 0;
+        b_num(no, (unsigned long long)++n, sizeof no);
+        l_begin();
+        l_put(no, 3, 1, "08");
+        l_put("  ", 0, 0, "08");
+        l_put(nm, 24, 0, "f8");
+        l_put(size, 9, 1, "08");
+        l_put("  ", 0, 0, "08");
+        l_put(from, 8, 0, "0b");
+        if (o_yes(p, "taking")) {
+            char pc[8] = "0";
+            o_get(p, "percent", pc, sizeof pc);
+            b_cat(pc, "%", sizeof pc);
+            char why[200];
+            if (o_get(p, "error", why, sizeof why) && why[0]) l_put(why, 0, 0, "09");
+            else { l_put("loading ", 0, 0, "0e"); l_put(pc, 0, 0, "0e"); }
+        } else {
+            l_put(m, 0, 0, "08");
+        }
+        l_end();
+    }
+    if (!n) said("Nobody has sent anything to ", ".");
+    else cli_print("accept 1 puts it into the torrent, refuse 1 says no.");
+}
+/* accept 1, refuse 1; in the list accept 2 1 */
+static void do_decide(const char *args, int yes)
+{
+    static char rest[100], sub[24];
+    if (!own_and_rest(args, rest, sizeof rest)) return;
+    unsigned want = 0;
+    for (const char *c = rest; *c >= '0' && *c <= '9'; c++) want = want * 10 + (unsigned)(*c - '0');
+    const char *kv[4] = {"id", t_target, "sub", sub};
+    t_now("submissions", kv, 1, t_ans, sizeof t_ans);
+    const char *p = a_first(t_ans);
+    for (unsigned i = 1; p && i < want; i++) p = a_next(p);
+    if (!want || !p) { cli_bad("Which one? requests shows their numbers."); return; }
+    o_get(p, "sub", sub, sizeof sub);
+    if (yes) { t_ask(T_TAKE, "accept", kv, 2, ""); return; }
+    t_now("refuse", kv, 2, t_ans, sizeof t_ans);
+    cli_print("Refused.");
+}
+
 /* ── who may see it ────────────────────────────────────────────────────── */
 
 static int is_private(void) { return o_yes(row_of(t_target), "private"); }
@@ -1278,7 +1386,7 @@ static void t_run(void)
 {
     const char *c = t_cmd.name, *a = t_cmd.args;
     while (*a == ' ') a++;
-    static const char *home[] = {"add", "private", "people", "invite", "uninvite", "host", "allow", "open", "play"};
+    static const char *home[] = {"add", "private", "people", "invite", "uninvite", "host", "allow", "open", "play", "send", "sent", "requests", "accept", "refuse"};
     for (unsigned i = 0; i < sizeof home / sizeof *home; i++)
         if (b_eq(c, home[i]) && t_only_looks()) { cli_bad("This works on your own computer. Type xprs torrents there."); return; }
     if (b_eq(c, "go")) do_go(a);
@@ -1296,6 +1404,11 @@ static void t_run(void)
     else if (b_eq(c, "copies")) do_copies(a);
     else if (b_eq(c, "add")) do_add(a);
     else if (b_eq(c, "private")) do_private(a);
+    else if (b_eq(c, "send")) do_send(a);
+    else if (b_eq(c, "sent")) do_sent(a);
+    else if (b_eq(c, "requests")) do_requests(a);
+    else if (b_eq(c, "accept")) do_decide(a, 1);
+    else if (b_eq(c, "refuse")) do_decide(a, 0);
     else if (b_eq(c, "people")) do_people(a);
     else if (b_eq(c, "invite")) do_invite(a);
     else if (b_eq(c, "uninvite")) do_uninvite(a);
@@ -1577,6 +1690,22 @@ static int t_ready(const char *tag)
         t_level_id[0] = 0;
         if (b_eq(st, "reading")) { b_cpy(t_job, t_target, sizeof t_job); return 1; } /* its end is told */
         added_text();
+        break;
+    }
+    case T_SEND: {
+        static char m[300];
+        o_get(t_ans, "name", m, sizeof m);
+        b_cat(m, " was offered to ", sizeof m);
+        said(m, ". Leave it where it is: it is read from there. sent shows what becomes of it.");
+        break;
+    }
+    case T_TAKE: {
+        static char m[600];
+        char at[512];
+        o_get(t_ans, "path", at, sizeof at);
+        b_cpy(m, at, sizeof m);
+        b_cat(m, o_yes(t_ans, "already") ? " is in the torrent already." : " is loaded now and then put into the torrent.", sizeof m);
+        cli_print(m);
         break;
     }
     case T_PRIVACY:
