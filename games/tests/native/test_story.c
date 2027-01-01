@@ -590,7 +590,7 @@ int main(int argc, char **argv) {
     CHECK(said("in your chest") && story_value("Gold") == 1400, "a sword goes into the chest");
     long long hit = story_value("Attack");
     story_save(sv[1], sizeof sv[0]); AT(1, "chest"); at = -1; SEAT(1);
-    pick(find("Take out: Long sword")); CHECK(story_value("Attack") == hit + 52, "and is worn from there");
+    pick(find("Take something out")); pick(find("Take out: Long sword")); CHECK(story_value("Attack") == hit + 52 && said("You fight with it now: Long sword"), "and is worn from there");
     SEAT(0);
     CHECK(said("X1BUYB bought this from you in the market: Spur of a knight") && story_value("Bank") == bank + 1800 + 1440, "nine tenths for each, in the bank");
     CHECK(find("My offers (1 of 5)"), "one is left");
@@ -1094,14 +1094,18 @@ int main(int argc, char **argv) {
     CHECK(said("one very old woman") && find("The first day costs 10 gold"), "a chest is offered");
     pick(find("Take the chest"));
     CHECK(story_value("Chest") == 1 && story_value("Gold") == 50 && said("0 of 30 things"), "and rented");
-    pick(find("Put in: Copper ring"));
-    CHECK(story_value("Attack") == at && said("1 of 30 things in your chest, and 1 of 8") && find("Take out: Copper ring"), "what lies there does nothing");
+    CHECK(said("The chest is yours") && said("Your bag and your chest") && find("Put something into the chest") == 1, "and says at once how it is used");
+    pick(find("Put something into the chest")); pick(find("Put in: Copper ring"));
+    CHECK(said("It is in the chest now: Copper ring. 1 of 30") && find("Put in: Goat bell"), "one key for each thing, and the list again");
+    pick(find("That is all"));
+    CHECK(story_value("Attack") == at && said("1 of 30 things in your chest, and 1 of 8"), "what lies there does nothing");
+    pick(find("Take something out")); CHECK(find("Take out: Copper ring") > 0, "and it can be taken out");
     CHECK(story_save(kept, sizeof kept) > 0 && strstr(kept, "chest=copper-ring") && story_restore(kept), "and is kept");
     look();
     CHECK(find("Take out: Copper ring") > 0, "it still lies there");
     pick(find("Take out: Copper ring"));
-    CHECK(story_value("Attack") == at + 2 && !find("Take out"), "back in the bag it works");
-    pick(find("Put in: Copper ring"));
+    CHECK(story_value("Attack") == at + 2 && said("It is in your bag now: Copper ring") && !find("Take something out"), "back in the bag it works");
+    pick(find("Put something into the chest")); pick(find("Put in: Copper ring")); pick(find("That is all"));
     CHECK(!find("Give the chest back"), "a chest with something in it is not given back");
     g_last[0] = 0; story_day(3); look();
     CHECK(story_value("Owe") == 0 && story_value("Gold") == 30 + 15 * 0, "two days cost twenty");
@@ -1111,18 +1115,54 @@ int main(int argc, char **argv) {
     story_day(12); look();
     CHECK(story_value("Bank") == 0 && story_value("Owe") == 6, "until there is no more");
     pick(find("Go back to town")); pick(find("The tavern")); pick(find("Your chest upstairs"));
-    CHECK(said("It is locked") && !find("Take out"), "then it is locked");
+    CHECK(said("It is locked") && !find("Take something out") && !find("Put something in"), "then it is locked");
     CHECK(story_save(kept, sizeof kept) > 0, "kept");
     { static char rich[16384]; strcpy(rich, kept); strcat(rich, "v=Gold=500\n"); CHECK(story_restore(rich), "with gold again"); look();
       pick(find("Pay what I owe"));
-      CHECK(story_value("Owe") == 0 && story_value("Gold") == 440 && find("Take out: Copper ring"), "paid, it opens");
+      CHECK(story_value("Owe") == 0 && story_value("Gold") == 440 && find("Take something out"), "paid, it opens");
       pick(find("Pay one week ahead"));
       CHECK(story_value("Ahead") == 7 && story_value("Gold") == 370, "a week ahead");
       story_day(17); look();
       CHECK(story_value("Ahead") == 2 && story_value("Gold") >= 370, "and nothing more to pay in it"); }
     story_restore(kept); g_last[0] = 0; story_day(21); look();
-    CHECK(story_value("Chest") == 0 && !find("Take out"), "after two weeks without rent all is gone");
+    CHECK(story_value("Chest") == 0 && !find("Take something out"), "after two weeks without rent all is gone");
+    /* A full bag: the new thing, or an old one, goes to the chest from where one stands. */
+    story_begin(); story_day(1); look(); pick(1);
+    story_save(kept, sizeof kept);
+    { static char full[16384]; strcpy(full, kept);
+      strcat(full, "scene=bagfull\nv=Chest=1\nv=Chain=2\nv=Fights=9\nbag=copper-ring\nidle=copper-ring\nbag=goat-bell\nbag=toll-coin\nbag=tin-medal\nbag=spur\nidle=spur\nidle=spur\nleft=hair-pin\n");
+      strcat(full, "fresh=1\n");        /* the scene is entered, not only looked at */
+      CHECK(story_restore(full), "a full bag, and one more found"); look();
+      CHECK(said("Your chest in the tavern has room: 0 of 30") && find("Send the new one to your chest: Lucky hair pin") == 1, "the chest is offered first");
+      pick(1);
+      CHECK(said("It is in your chest now: Lucky hair pin. 1 of 30") && said("8 of 8 in your bag") && find("Go on in the forest"), "sent, and on in the forest");
+      CHECK(story_restore(full), "again"); look();
+      pick(find("Take it, and send something else")); CHECK(find("Send this to your chest: Copper ring. attack +2 (does nothing now)") == 2, "what does nothing is marked");
+      pick(2);
+      CHECK(said("It is in your chest now: Copper ring") && said("8 of 8 in your bag"), "the new one took its place");
+      pick(find("Look into your bag")); CHECK(find("Lucky hair pin") && find("Your chest. Put things in or take them out (1 of 30)"), "in the bag, and the way to the chest stands there");
+      strcpy(kept, full); strcat(kept, "v=Chest=0\n"); CHECK(story_restore(kept), "without a chest"); look();
+      CHECK(said("With a chest in the tavern you could keep") && find("Leave this behind: Goat bell") && !find("Send the new one"), "it says what would help"); }
 #undef GIVE
+    /* One's own numbers: every fight, every day, and the year as a picture. */
+    story_begin(); story_day(20800); look(); pick(1);
+    CHECK(find("Your statistics. 1 day in a row"), "the statistics stand in the town");
+    pick(find("Your statistics"));
+    CHECK(said("This is the first day of your first run") && said("You fought 0 times") && said("Mon ") && said("Sun "), "a first day");
+    story_day(20801); story_day(20802); story_day(20803); look();
+    CHECK(said("in a row: ") || said("Your longest run: 4 days, from 13 December 2026 to 16 December 2026"), "four days, with their dates");
+    CHECK(said("That is the one you are in now"), "and it is the one now");
+    story_day(20806); look();
+    CHECK(said("You have been here 1 day in a row") && said("Your longest run: 4 days, from 13 December") && said("4 more days in a row"), "a missed day begins a new one, the longest stays");
+    CHECK(story_save(kept, sizeof kept) > 0 && strstr(kept, "year=20806:1111001\n"), "one sign for each day");
+    { static char old[16384]; strcpy(old, kept);
+      CHECK(story_restore(kept), "kept"); g_last[0] = 0; story_look(); CHECK(said("Your longest run: 4 days"), "and read again");
+      /* Somebody who played before the counting began. */
+      *strstr(old, "year=") = 'X';
+      strcat(old, "scene=square\nfresh=1\nv=V3=0\nv=Best=0\nv=Kills=40\nv=Wins=3\nv=Streak=12\nv=Days=30\n");
+      CHECK(story_restore(old), "an old character"); look(); pick(find("Your statistics"));
+      CHECK(said("Your longest run: 12 days") && said("before 19 December 2026: won 40") && said("is written down since 19 December 2026"), "their days in a row and their fights count");
+      CHECK(story_save(kept, sizeof kept) > 0 && strstr(kept, "year=20806:111111111111\n"), "and stand in the year"); }
   }
 
   /* A story that takes its time: told in order, and never on a screen. */

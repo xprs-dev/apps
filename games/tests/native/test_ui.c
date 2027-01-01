@@ -170,6 +170,9 @@ int main(int argc, char **argv) {
   keep("dragon-start");
   play("c1", 0);
   keep("dragon-square");
+  play("c9", 0);
+  ok(on("Days in a row") && on("Mon  ") && on("You fought 0 times"), "one's own numbers, with the year as a drawing");
+  keep("dragon-stats"); play("c1", 0);
   play("c1", 0);
   keep("dragon-wood");
   for (int k = 0; k < 300 && !on("\"label\":\"You\""); k++) {
@@ -186,7 +189,7 @@ int main(int argc, char **argv) {
   play("c2", 0); keep("dragon-bank"); play("c2", 0); ok(on("\"id\":\"n\"") || on("The bank"), "a sum is picked"); keep("dragon-sum"); play("zero", 0);
   tap("restart", "", 0); play("again", 0); play("c1", 0); play("c7", 0); keep("dragon-tavern");
   play("c1", 0); keep("dragon-lucia"); play("c2", 0); keep("dragon-answer"); play("c1", 0);
-  play("c2", 0); keep("dragon-rats"); play("c2", 0); keep("dragon-bet"); play("n", 10); ok(on("\"race\""), "the same race as on the track"); keep("dragon-race");
+  play("c3", 0); keep("dragon-rats"); play("c2", 0); keep("dragon-bet"); play("n", 10); ok(on("\"race\""), "the same race as on the track"); keep("dragon-race");
   tap("restart", "", 0);
   ok(on("will be lost"), "beginning again is asked twice");
   play("stay", 0);

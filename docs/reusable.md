@@ -628,6 +628,12 @@ A shop that says what is worn: `worn(weapon)` / `worn(knife)` in a formula,
 `{Worn.weapon}` and `{Worn.weapon.Gives}` in a text (`worn_at` in `story.c`);
 the list marks the worn item with `{1 + worn(knife): 80 gold|you have it}`.
 Any story with a shop uses these, none works it out from its own values.
+A year of days as a picture (2027-01-01): `mark 1` in a story and `## Year:`
+(`year_mark`, `year_show` in `story.c`) keep one character for each of 371 days and
+draw weeks as columns in the width of the terminal, two places for a week until the
+marks go back further. `day_date` is days since 1970 as day, month and year, without a
+library, and `{date Day}` is the same in a text. Reuse both for any habit or presence:
+a check-in, a bot, a station.
 
 ## A game or exchange with the people around (games/nearby.c, nearby_ui.c)
 

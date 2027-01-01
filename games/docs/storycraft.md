@@ -66,7 +66,10 @@ pressed twice.
   where the screen ends; an empty `>` begins the next one.
   `{Gold}` and `{Gold * 2}` show a value. `{Name}` is the
   callsign of the player and `{B.Name}` the opponent in a fight.
-- `## Do:` holds statements, one per line.
+- `## Do:` holds statements, one per line. They run when the character comes in.
+- `## Show:` holds statements that run each time the page is shown, also when somebody
+  only looks again or comes back to the game: for what must always stand there (`say`),
+  never for what changes a value.
 - `## Random:` rolls once from 1 to 100. The lines add up: with 20% and 10% the
   first happens on 1 to 20 and the second on 21 to 30. When one happens its
   text is shown and the character goes to that scene. A line may end with
@@ -201,7 +204,15 @@ one line like a choice makes one choice for each thing:
 
 A chest holds 30 more, which do nothing there: `store` and `fetch` move the one a
 choice was about, `empty` clears it, `stored` is how many it has, and `## Chest:` is to
-the chest what `## Bag:` is to the bag.
+the chest what `## Bag:` is to the bag. After `hold`, `store` puts the one that found the bag
+full into the chest, so a full bag need not cost a thing. `I.Works` is 0 for a thing in the
+bag that does nothing now (the second of two, or one for a higher level): say so in the list,
+because those are the ones people want to put away:
+
+    ## Bag:
+    - [Put in: {I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-stored)
+
+Offer the chest wherever a bag is looked at, not only where the chest stands.
 
 `## Worn:` makes a choice for each item the character wears. `I.weapon` is 1 when a thing
 is an item of `- Type: weapon`, and `owned(weapon)` is how many of that type are worn or lie
@@ -445,6 +456,18 @@ with its day. `## Book:` shows the last twenty: `Today: ...`, `Yesterday: ...`,
 `3 days ago: ...`. For another player the day is named before a `|`:
 `tell note {Day}|{Name} challenged you, and won.` What was left for a player with `tell`
 is shown under the heading `News for you:`.
+
+**The year of a character.** `mark 1` writes down that something was done today, and
+`mark 1, 5` does it on each of the last five days. `## Year:` draws the last weeks as a
+picture: a row for each day of the week, a column for each week, the newest on the right,
+and the more marks a day has the brighter its sign (`.` none, `-` one, `+` two to six, `*`
+seven to fourteen, `#` more), with a line under it that says so. So one mark for coming and one for each fight shows both.
+`marked(30)` is on how many of the last 30 days there is a mark. 53 weeks are kept, one
+character for each day, and `renew` leaves them. `{date BestDay}` writes a day as a date:
+`3 December 2026`. How long a run is, the story counts itself: see `# Daily` of Dragon.
+
+**The character sheet** (the key `x`) shows the values of `# Player`, what is worn and the bag.
+The lines of a `# Sheet` block run after them, to say where more can be read.
 
 **After the fight** the scenes it leads to still know the other player:
 
