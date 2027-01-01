@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.devices",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "background": true,
   "kind": "app",
   "title": "Devices",

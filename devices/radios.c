@@ -772,7 +772,7 @@ static void draw_listen(void)
                 at[0] = 0;
                 if (dv_len(t) >= 16) { t[16] = 0; dv_cpy(at, t + 11, sizeof at); }
                 dv_cat(sub, at, sizeof sub);
-            } else dv_cat(sub, "nothing received yet", sizeof sub);
+            } else dv_cat(sub, "nothing yet", sizeof sub);
         } else {
             dv_json(g_item, "about", sub, sizeof sub);
             dv_json(g_item, "usual", f, sizeof f);
