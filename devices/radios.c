@@ -131,11 +131,12 @@ static void freqs(char *out, unsigned cap)
     }
 }
 
-/* Where it hears now: "Listening on 144.800 MHz", and what it goes to look at when its
- * frequencies are too far apart to be heard together. */
+static char g_others[90];        /* what it looks at in turn, being too far away to be heard at once */
+
+/* Where it hears now: "Listening on 144.800 MHz"; the rest goes into g_others. */
 static void hearing(char *out, unsigned cap)
 {
-    char now[90] = "", others[90] = "";
+    char now[90] = "", *others = g_others;
     for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
         char f[20] = "";
         p = dv_json_next(p, g_row, sizeof g_row);
@@ -146,10 +147,10 @@ static void hearing(char *out, unsigned cap)
         dv_cat(to, f, sizeof now);
     }
     if (!now[0]) { dv_cpy(now, others, sizeof now); others[0] = 0; }
+    if (others[0]) dv_cat(others, " MHz", sizeof g_others);
     dv_cpy(out, "Listening on ", cap);
     dv_cat(out, now, cap);
     dv_cat(out, " MHz", cap);
-    if (others[0]) { dv_cat(out, " now. Changes with ", cap); dv_cat(out, others, cap); dv_cat(out, " MHz", cap); }
 }
 
 /* What it is doing, in one line. */
@@ -157,7 +158,7 @@ static void doing(char *out, unsigned cap)
 {
     char e[80] = "";
     dv_json(g_radio, "error", e, sizeof e);
-    out[0] = 0;
+    out[0] = g_others[0] = 0;
     if (!yes(g_radio, "plugged")) dv_cpy(out, "Not plugged in", cap);
     else if (yes(g_radio, "opening")) dv_cpy(out, "Waiting for your permission to use it", cap);
     else if (dv_eq(e, "not allowed")) dv_cpy(out, "You did not allow it. Press Start listening to be asked again", cap);
@@ -197,7 +198,7 @@ static const char *sections(void)
     /* Somebody without one has to learn from here that there is such a thing. */
     if (first && yes(g_state, "supported")) {
         dv_cpy(g_list, "{\"title\":\"Radios on this device\",\"items\":[", sizeof g_list);
-        row(g_list, sizeof g_list, "_radio", "Connect a radio by USB", "An RTL-SDR stick or a HackRF. It shows up here.", "", "cell_tower", 1, &first);
+        row(g_list, sizeof g_list, "_radio", "Connect a radio by USB", "An RTL-SDR stick or a HackRF", "", "cell_tower", 1, &first);
     }
     if (!first) dv_cat(g_list, "]}", sizeof g_list);
     return g_list;
@@ -319,17 +320,17 @@ static int lines(const char *only, int most)
         dv_json(g_row, "dir", dir, sizeof dir);
         int out = dv_eq(dir, "out");
         clock_of(g_row, at, sizeof at);
-        char fr[24] = "";
-        dv_json(g_row, "freq", fr, sizeof fr);
-        dv_cpy(sub, at, sizeof sub);
-        dv_cat(sub, " · ", sizeof sub);
-        if (fr[0]) { dv_cat(sub, fr, sizeof sub); dv_cat(sub, " MHz · ", sizeof sub); }
-        dv_cat(sub, words, sizeof sub);
-        word_tag(tags, sizeof tags, out ? "Sent" : "Received");
+        /* The words have the line for themselves: on a phone whatever stood before
+         * them was all that could be read. The frequency is on the page of the packet. */
+        dv_cpy(sub, words, sizeof sub);
+        if (out) word_tag(tags, sizeof tags, "Sent");
         word_tag(tags, sizeof tags, kind);
         if (!out) word_tag(tags, sizeof tags, went(took));
         if (thr[0]) { char t[40] = "through "; dv_cat(t, thr, sizeof t); word_tag(tags, sizeof tags, t); }
         dv_cpy(title, from[0] ? from : "Not understood", sizeof title);
+        at[5] = 0;                       /* hours and minutes */
+        dv_cat(title, " · ", sizeof title);
+        dv_cat(title, at, sizeof title);
         row(g_out, sizeof g_out, id, title, sub, tags, out ? "arrow_upward" : "arrow_downward", 0, &first);
     }
     return n;
@@ -755,7 +756,7 @@ static void draw_listen(void)
     for (const char *p = dv_json_arr(g_radio, "protocols"); p; ) {
         p = dv_json_next(p, g_item, sizeof g_item);
         if (!p) break;
-        char id[16] = "", name[24] = "", sub[200] = "", f[60] = "", at[24];
+        char id[16] = "", name[24] = "", sub[100] = "", f[60] = "";
         dv_json(g_item, "id", id, sizeof id);
         dv_json(g_item, "name", name, sizeof name);
         int on = yes(g_item, "on");
@@ -764,19 +765,15 @@ static void draw_listen(void)
             dv_json(g_item, "freqs", f, sizeof f);
             dv_cpy(sub, f, sizeof sub);
             dv_cat(sub, " MHz · ", sizeof sub);
+            /* One line, whatever it says: a row that grows moves the switches under
+             * the finger of whoever is about to tap one. */
             if (heard) {
                 dv_cat_u(sub, (unsigned long long)heard, sizeof sub);
-                dv_cat(sub, " received, last at ", sizeof sub);
-                char t[24];
-                dv_stamp(t, sizeof t, (unsigned long long)(num(g_item, "last") + (long)hal_time_utc_offset() * 60));
-                at[0] = 0;
-                if (dv_len(t) >= 16) { t[16] = 0; dv_cpy(at, t + 11, sizeof at); }
-                dv_cat(sub, at, sizeof sub);
+                dv_cat(sub, " received", sizeof sub);
             } else dv_cat(sub, "nothing yet", sizeof sub);
         } else {
-            dv_json(g_item, "about", sub, sizeof sub);
             dv_json(g_item, "usual", f, sizeof f);
-            dv_cat(sub, " · ", sizeof sub);
+            dv_cpy(sub, "Off · ", sizeof sub);
             dv_cat(sub, f, sizeof sub);
             dv_cat(sub, " MHz", sizeof sub);
         }
@@ -798,7 +795,8 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     details("rd_now");
     info("Now", w);
-    if (yes(g_radio, "simulated")) info("Simulation", "It hears other simulated radios, and no antenna");
+    info("Checked in turn", g_others);
+    if (yes(g_radio, "simulated")) info("Simulation", "No antenna is used");
     details_end();
     int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
     int here = yes(g_radio, "plugged");

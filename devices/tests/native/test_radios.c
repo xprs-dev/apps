@@ -111,8 +111,8 @@ int main(void)
     ok(HAS("Listening on 144.800 MHz"), "the page says so");
     ok(HAS("\"value\":\"21\",\"unit\":\"dB\""), "the signal above the noise");
     ok(HAS("\"label\":\"Sent\",\"value\":\"1\"") && HAS("set to receive only"), "what it sent, and why no more");
-    ok(HAS("CT1ABC-9") && HAS("@CT2XYZ on \\\"my\\\" way") && HAS("\"Received\",\"APRS\",\"Regional chat\",\"through CT1DIG\""), "what came in and where it went");
-    ok(HAS("\"title\":\"CT7ME-5\"") && HAS("\"Sent\",\"APRS\"]"), "what went out, told apart");
+    ok(HAS("CT1ABC-9") && HAS("\"subtitle\":\"@CT2XYZ on \\\"my\\\" way\"") && HAS("[\"APRS\",\"Regional chat\",\"through CT1DIG\""), "what came in and where it went");
+    ok(HAS("\"title\":\"CT7ME-5 · ") && HAS("\"Sent\",\"APRS\"]"), "what went out, told apart");
     event("core.radio");
     ok(!HAS("rd_traffic"), "the traffic is not drawn again for a level");
 
@@ -188,9 +188,9 @@ int main(void)
     cmd("{\"command\":\"rd_drop\"}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"remove\":\"437.550\"}") && HAS("\"name\":\"RadioTune\""), "or left, and back to the list");
     cmd("{\"command\":\"screen_closed\"}");
-    ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800 MHz now. Changes with 437.550 MHz"), "the page says where it hears now");
+    ok(HAS("\"name\":\"Radio\"") && HAS("\"value\":\"Listening on 144.800 MHz\"") && HAS("\"Checked in turn\",\"value\":\"437.550 MHz\""), "the page says where it hears now");
 
-    ok(HAS("\"title\":\"Listen for\"") && HAS("144.800 MHz · 2 received, last at ") && HAS("\"title\":\"Pagers\",\"subtitle\":\"Messages to pagers · 439.9875 MHz\",\"switch\":false"), "what it listens for stands on its page");
+    ok(HAS("\"title\":\"Listen for\"") && HAS("144.800 MHz · 2 received") && HAS("\"title\":\"Pagers\",\"subtitle\":\"Off · 439.9875 MHz\",\"switch\":false"), "what it listens for stands on its page");
     cmd("{\"command\":\"rd_listen_tap\",\"fields\":{\"rd_listen_id\":\"pagers\"}}");
     ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"protocol\":\"pagers\",\"listen\":true}"), "a switch there is enough");
     cmd("{\"command\":\"rd_open_use\"}");
