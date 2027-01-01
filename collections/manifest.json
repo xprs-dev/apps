@@ -3,7 +3,7 @@
   "version": "0.13.0",
   "kind": "app",
   "title": "Torrents",
-  "description": "Torrents: folders of files that change over time, shared from here, followed or kept from other stations.",
+  "description": "Create, share and follow torrents over Reticulum.",
   "summary": "A torrent is a tree of files kept in one sealed archive that grows version by version. Share a folder and anybody can follow it, or open its link in a web browser: they see what is new, how big each folder is, and fetch what they want. Keep a whole copy and you serve it too. Every version is signed by its owner, so a copy cannot be changed on the way. A private torrent is seen only by the people you share it with.",
   "icon": "media/icons/torrents.svg",
   "color": "#00796B",

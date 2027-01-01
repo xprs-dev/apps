@@ -8,207 +8,207 @@
   {
     "$": "command",
     "name": "go",
-    "tip": "2 alone opens number 2 of the list.",
+    "tip": "Open an entry by its number.",
     "bare": "^\\d+$"
   },
   {
     "$": "command",
     "name": "find",
-    "tip": "find field day looks for torrents and files. find photo.jpg looks for who has this picture of yours, and for pictures like it."
+    "tip": "Search torrents and files. Specify an image file to find similar images."
   },
   {
     "$": "command",
     "name": "get",
-    "tip": "get 2 downloads number 2 of the list, get alone the folder you are in, get X6... an address. get 2 --to DIR puts it somewhere else."
+    "tip": "Download an entry, the current folder or an address (X6...). Option: --to FOLDER."
   },
   {
     "$": "command",
     "name": "pause",
-    "tip": "pause 2 stops a download, pause all stops every one."
+    "tip": "Pause a download. Use pause all for all downloads."
   },
   {
     "$": "command",
     "name": "resume",
-    "tip": "resume 2 goes on where it was, resume all with every one."
+    "tip": "Resume a download. Use resume all for all downloads."
   },
   {
     "$": "command",
     "name": "open",
-    "tip": "open 3 shows a file that is here with another program of this computer."
+    "tip": "Open a downloaded file in an external program."
   },
   {
     "$": "command",
     "name": "play",
-    "tip": "play 3 plays a film or a song, also while it loads."
+    "tip": "Play an audio or video file, also during the download."
   },
   {
     "$": "command",
     "name": "keep",
-    "tip": "keep 2 on keeps all of it here, with every change, and gives it to others. keep 2 off ends that."
+    "tip": "Enable or disable a full copy that is updated automatically. Example: keep 2 on"
   },
   {
     "$": "command",
     "name": "updates",
-    "tip": "updates 2 on downloads new files of a torrent by itself, updates 2 notify only tells you."
+    "tip": "Set new files to download automatically (on) or notify only (notify)."
   },
   {
     "$": "command",
     "name": "remove",
-    "tip": "remove 2 takes it off the list. You are asked whether its files go too."
+    "tip": "Remove a torrent from the list, optionally with its files."
   },
   {
     "$": "command",
     "name": "share",
-    "tip": "share FOLDER gives a folder of this computer to others. share --private FOLDER only to people you let in."
+    "tip": "Create a torrent from a folder. Option: --private."
   },
   {
     "$": "command",
     "name": "add",
-    "tip": "add ~/film.mp4 puts a file or folder into a torrent of yours, or one you work on."
+    "tip": "Add a file or folder to a torrent."
   },
   {
     "$": "command",
     "name": "refresh",
-    "tip": "refresh 2 reads the folder of a torrent of yours again."
+    "tip": "Update your torrent from its source folder."
   },
   {
     "$": "command",
     "name": "address",
-    "tip": "address 2 shows what others need to get it."
+    "tip": "Display the address of a torrent."
   },
   {
     "$": "command",
     "name": "copies",
-    "tip": "copies 2 shows who has it, and how much of it."
+    "tip": "List the devices that store a torrent."
   },
   {
     "$": "command",
     "name": "send",
-    "tip": "send ~/talk.mp4 offers a file or folder to a torrent of somebody else."
+    "tip": "Submit a file or folder to a torrent for approval."
   },
   {
     "$": "command",
     "name": "sent",
-    "tip": "sent shows what you offered to others, and what became of it."
+    "tip": "List your submissions and their status."
   },
   {
     "$": "command",
     "name": "requests",
-    "tip": "requests shows what people sent and nobody has decided on."
+    "tip": "List submissions pending review."
   },
   {
     "$": "command",
     "name": "accept",
-    "tip": "accept 1 takes the first of the requests, accept 1 files 2,3 only those files, accept 1 to Videos into that folder."
+    "tip": "Accept a request. Options: files 2,3 and to FOLDER."
   },
   {
     "$": "command",
-    "name": "refuse",
-    "tip": "refuse 1 says no to the first of the requests. What you write behind it is told to who sent it."
+    "name": "reject",
+    "tip": "Reject a request, with an optional reason."
   },
   {
     "$": "command",
     "name": "delete",
-    "tip": "delete 3 takes a file or folder out of the torrent you are in."
+    "tip": "Remove a file or folder from the torrent."
   },
   {
     "$": "command",
     "name": "move",
-    "tip": "move 3 to Videos/ puts it into that folder, move 3 to talk.mp4 gives it another name."
+    "tip": "Move or rename a file or folder. Example: move 3 to Videos/"
   },
   {
     "$": "command",
     "name": "changes",
-    "tip": "changes shows who changed a torrent, and how."
+    "tip": "Display the change history of a torrent."
   },
   {
     "$": "command",
     "name": "undo",
-    "tip": "undo takes back the last change, undo 2 the one with that number in changes."
+    "tip": "Revert a change by its number."
   },
   {
     "$": "command",
     "name": "moderator",
-    "tip": "moderator X1ABCD lets somebody change a torrent of yours and decide on requests."
+    "tip": "Add a moderator. Moderators can edit the torrent and review requests."
   },
   {
     "$": "command",
     "name": "contributor",
-    "tip": "contributor X1ABCD lets somebody add files, and change what they added."
+    "tip": "Add a contributor. Contributors can add files and edit their own."
   },
   {
     "$": "command",
     "name": "dismiss",
-    "tip": "dismiss X1ABCD ends that."
+    "tip": "Remove a moderator or contributor."
   },
   {
     "$": "command",
     "name": "sending",
-    "tip": "sending on lets everybody send files to a torrent of yours. You decide what gets in."
+    "tip": "Enable (on) or disable (off) submissions from other users."
   },
   {
     "$": "command",
     "name": "stop",
-    "tip": "stop X1ABCD takes nothing more from somebody who sends files."
+    "tip": "Block submissions from a user."
   },
   {
     "$": "command",
     "name": "pack",
-    "tip": "pack 1 keeps the files of a torrent in ZX archives. Your own files stay where they are."
+    "tip": "Store the files of a torrent in ZX archives."
   },
   {
     "$": "command",
     "name": "unpack",
-    "tip": "unpack 1 takes them out again and deletes the archives."
+    "tip": "Extract the files from ZX archives."
   },
   {
     "$": "command",
     "name": "cleanup",
-    "tip": "cleanup 1 gives back the room of files that left the torrent."
+    "tip": "Release space used by removed files in the ZX archives."
   },
   {
     "$": "command",
     "name": "export",
-    "tip": "export 1 ~/Stick saves a whole torrent as one file, to hand over without a network."
+    "tip": "Export a complete torrent to a single file."
   },
   {
     "$": "command",
     "name": "import",
-    "tip": "import ~/Stick/talks.zx opens a torrent that was saved as one file."
+    "tip": "Import a torrent from an exported file."
   },
   {
     "$": "command",
     "name": "private",
-    "tip": "private on closes a torrent of yours to all but the people you let in, private off opens it."
+    "tip": "Set a torrent to private (on) or public (off)."
   },
   {
     "$": "command",
     "name": "people",
-    "tip": "people shows who works on a torrent, and who may see a private one."
+    "tip": "List the team and the users with access."
   },
   {
     "$": "command",
     "name": "invite",
-    "tip": "invite X1ABCD lets somebody into it. In a folder of it, into that folder only."
+    "tip": "Grant a user access to a private torrent or to the current folder."
   },
   {
     "$": "command",
     "name": "uninvite",
-    "tip": "uninvite X1ABCD takes them out again."
+    "tip": "Revoke access."
   },
   {
     "$": "command",
     "name": "host",
-    "tip": "host 10 GB gives room on this computer to files that others look for, host off ends that."
+    "tip": "Set the storage provided to other users. Example: host 10 GB"
   },
   {
     "$": "command",
     "name": "allow",
-    "tip": "allow X1ABCD 5 GB lets somebody have torrents of theirs kept whole on this computer."
+    "tip": "Authorize a user to store torrents on this computer. Example: allow X1ABCD 5 GB"
   },
   {
     "$": "command",
     "name": "folder",
-    "tip": "folder shows where your torrents are kept. folder DIR keeps them there."
+    "tip": "Display or set the download folder."
   }
 ]

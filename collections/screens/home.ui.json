@@ -4,7 +4,7 @@
   "terminal": false,
   "name": "Torrents",
   "icon": "hub",
-  "tip": "Share folders as torrents, and follow torrents from other stations.",
+  "tip": "Create, share and follow torrents.",
   "children": [
    {
     "$": "group",
@@ -38,7 +38,7 @@
        {
         "$": "action",
         "name": "one_open",
-        "label": "Open a saved torrent",
+        "label": "Import torrent",
         "icon": "folder"
        },
        {
@@ -61,8 +61,8 @@
     "$": "field",
     "name": "colls",
     "$type": "people",
-    "empty_title": "No torrents yet",
-    "empty": "Tap + to share a folder as a torrent. To follow one somebody shared with you, tap the link button and paste the address they sent.",
+    "empty_title": "No torrents",
+    "empty": "Select + to create a torrent from a folder, or the link button to follow a torrent by its address.",
     "layout": "headers"
    }
   ]
@@ -100,7 +100,7 @@
      {
       "$": "action",
       "name": "c_submit",
-      "label": "Send files",
+      "label": "Submit files",
       "icon": "upload"
      },
      {
@@ -148,7 +148,7 @@
        {
         "$": "action",
         "name": "c_look",
-        "label": "Icon and colour",
+        "label": "Appearance",
         "icon": "palette"
        },
        {
@@ -178,7 +178,7 @@
        {
         "$": "action",
         "name": "c_sent",
-        "label": "Sent by me",
+        "label": "My submissions",
         "icon": "upload"
        },
        {
@@ -237,8 +237,8 @@
     "$": "field",
     "name": "c_items",
     "$type": "people",
-    "empty_title": "Nothing here yet",
-    "empty": "A followed torrent fills as its holder answers. Check for news to ask now.",
+    "empty_title": "No files",
+    "empty": "Files are listed once the source responds. Select Check for updates to retry.",
     "layout": "headers"
    }
   ]
@@ -299,8 +299,8 @@
     "$": "field",
     "name": "f_comp",
     "$type": "people",
-    "empty_title": "No companions",
-    "empty": "Subtitles, a cover or stills beside this file show here.",
+    "empty_title": "No related files",
+    "empty": "Subtitles and images related to this file are listed here.",
     "layout": "headers"
    }
   ]
@@ -316,7 +316,7 @@
     "$": "field",
     "name": "ff_q",
     "$type": "string",
-    "label": "Words",
+    "label": "Search terms",
     "hint": "Name of a torrent or a file",
     "submit": "ff_go"
    },
@@ -324,8 +324,8 @@
     "$": "field",
     "name": "ff_list",
     "$type": "people",
-    "empty_title": "Find shared files",
-    "empty": "Searches the public torrents known to the archives.",
+    "empty_title": "Search torrents",
+    "empty": "Search the public torrents indexed by the archives.",
     "layout": "headers"
    }
   ]
@@ -348,7 +348,7 @@
     "$": "field",
     "name": "fo_holder",
     "$type": "string",
-    "label": "Holding station (optional)",
+    "label": "Source station (optional)",
     "hint": "Optional"
    },
    {
@@ -381,7 +381,7 @@
     "$type": "bool",
     "label": "Follow privately",
     "default": false,
-    "tip": "Nothing of it is shared from this device, and nobody sees that you follow it."
+    "tip": "This device does not share the torrent and does not announce that it is followed."
    },
    {
     "$": "action",
@@ -403,7 +403,7 @@
     "$": "field",
     "name": "c_q",
     "$type": "string",
-    "label": "Words",
+    "label": "Search terms",
     "hint": "Name, title, description or tags"
    },
    {
@@ -430,13 +430,13 @@
      {
       "$": "action",
       "name": "m_add",
-      "label": "Add a moderator",
+      "label": "Add moderator",
       "icon": "person_add"
      },
      {
       "$": "action",
       "name": "m_addc",
-      "label": "Add a contributor",
+      "label": "Add contributor",
       "icon": "group_add"
      }
     ]
@@ -446,8 +446,8 @@
     "name": "m_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Nobody else yet",
-    "empty": "Moderators and contributors build this torrent with its owner."
+    "empty_title": "No team members",
+    "empty": "Add moderators or contributors to manage this torrent together."
    }
   ]
  },
@@ -463,8 +463,8 @@
     "name": "rq_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Nothing waits",
-    "empty": "What people send to this torrent shows here until somebody accepts or refuses it."
+    "empty_title": "No pending requests",
+    "empty": "Files submitted to this torrent are listed here for review."
    }
   ]
  },
@@ -489,7 +489,7 @@
      {
       "$": "action",
       "name": "rs_no",
-      "label": "Refuse",
+      "label": "Reject",
       "icon": "close"
      },
      {
@@ -501,13 +501,13 @@
        {
         "$": "action",
         "name": "rs_into",
-        "label": "Accept into a folder",
+        "label": "Accept into folder",
         "icon": "folder"
        },
        {
         "$": "action",
         "name": "rs_block",
-        "label": "Stop this sender",
+        "label": "Block user",
         "icon": "block"
        }
       ]
@@ -519,8 +519,8 @@
     "name": "rs_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Nothing here",
-    "empty": "It was decided already."
+    "empty_title": "Request closed",
+    "empty": "This request has already been processed."
    }
   ]
  },
@@ -536,8 +536,8 @@
     "name": "ch_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "No changes yet",
-    "empty": "What moderators, contributors and the owner change shows here, and can be undone. Files the owner shares from a folder are not listed."
+    "empty_title": "No changes",
+    "empty": "Changes made by the team are listed here and can be undone. Files synchronized from the source folder of the owner are not included."
    }
   ]
  },
@@ -553,8 +553,8 @@
     "name": "sn_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Nothing sent",
-    "empty": "Files you send or add to this torrent show here, with what became of them."
+    "empty_title": "No submissions",
+    "empty": "Files you submitted to this torrent are listed here with their status."
    }
   ]
  },
@@ -583,8 +583,8 @@
     "name": "p_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Only you see it",
-    "empty": "Add people by their callsign. Nobody else can see it, or that it exists."
+    "empty_title": "No access granted",
+    "empty": "Only you can access this torrent. Add people by callsign to grant access."
    }
   ]
  },
@@ -603,7 +603,7 @@
      {
       "$": "action",
       "name": "k_add",
-      "label": "Keep on another device",
+      "label": "Add copy",
       "icon": "add"
      }
     ]
@@ -613,8 +613,8 @@
     "name": "k_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Looking for copies",
-    "empty": "The devices that have this torrent are being asked."
+    "empty_title": "Searching for copies",
+    "empty": "Querying devices that store this torrent."
    }
   ]
  },
@@ -633,7 +633,7 @@
      {
       "$": "action",
       "name": "h_add",
-      "label": "Allow a person",
+      "label": "Authorize user",
       "icon": "person_add"
      }
     ]

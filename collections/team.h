@@ -109,10 +109,10 @@ static void draw_mods(void)
     hidden("m_add", !own);
     hidden("m_addc", !may_decide());
     s_begin("m_list");
-    s_title("Files from others");
+    s_title("Submissions");
     s_row("open", g_open_to_all ? "groups" : "lock", g_open_to_all ? "teal" : "grey",
-          g_open_to_all ? "Everybody may send files" : "Nobody else may send files",
-          g_open_to_all ? "Nothing is added before you or a moderator accepts it" : own ? "Tap to allow it" : "Its owner can allow it",
+          g_open_to_all ? "Open to everyone" : "Disabled",
+          g_open_to_all ? "Files require approval by the owner or a moderator" : own ? "Only the team can add files" : "Only the team can add files",
           own ? ",\"chevron\":true" : "");
     for (int r = 0; r < 2; r++) {
         int any = 0;
@@ -135,8 +135,8 @@ static void draw_mods(void)
     for (const char *t = a_first(o_arr(g_team, "stopped")); t; t = a_next(t)) {
         char call[24];
         if (*t != '"' || !wapp_ai__str(t, t + b_len(t), call, sizeof call) || !s_room()) continue;
-        if (!any++) s_title("Nothing is taken from");
-        s_row("", "block", "orange", call, "Stopped by the owner or a moderator", "");
+        if (!any++) s_title("Blocked users");
+        s_row("", "block", "orange", call, "Submissions are rejected", "");
     }
     s_end();
 }
@@ -177,7 +177,7 @@ static void draw_reqs(void)
             s_more(line, from, sizeof line);
             if (w[0]) { char sz[24] = ""; b_size(sz, b_atoll(w), sizeof sz); s_more(line, sz, sizeof line); }
             s_more(line, words, sizeof line);
-            s_row(id, n[0] ? "folder" : "hourglass_empty", "amber", n[0] ? title : "Still on its way here", line,
+            s_row(id, n[0] ? "folder" : "hourglass_empty", "amber", n[0] ? title : "Receiving", line,
                   n[0] ? ",\"chevron\":true" : "");
             continue;
         }
@@ -198,7 +198,7 @@ static void draw_reqs(void)
         } else {
             s_row(id, k.icon, k.tint, title, line,
                   ",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Accept\"},"
-                  "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Refuse\"}]");
+                  "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Reject\"}]");
         }
     }
     s_end();
@@ -237,14 +237,14 @@ static void draw_req(void)
             s_more(sub, sz, sizeof sub);
             if (last != path) {
                 static char in[300];
-                b_cpy(in, "in ", sizeof in);
+                b_cpy(in, "Folder: ", sizeof in);
                 b_cat(in, path, sizeof in);
                 unsigned at = b_len(in) - b_len(last);
                 if (at) in[at - 1] = 0;
                 s_more(sub, in, sizeof sub);
             }
-            if (o_get(f, "here", here, sizeof here)) s_more(sub, "in the torrent already", sizeof sub);
-            if (off) s_more(sub, "not taken", sizeof sub);
+            if (o_get(f, "here", here, sizeof here)) s_more(sub, "already in the torrent", sizeof sub);
+            if (off) s_more(sub, "excluded", sizeof sub);
             struct kind k = kind_of(path);
             char thumb[600] = "", more[700] = "";
             if (off) b_cpy(more, ",\"dim\":true", sizeof more);
@@ -255,7 +255,7 @@ static void draw_req(void)
             }
             s_row(id, off ? "close" : k.icon, off ? "grey" : k.tint, last, sub, more);
         }
-        if (b_atoi(n) > i) { s_title(""); s_row("", "info", "grey", "More files than can be shown", "Accept takes all of them", ""); }
+        if (b_atoi(n) > i) { s_title(""); s_row("", "info", "grey", "List truncated", "Accept applies to all files", ""); }
     }
     s_end();
 }
@@ -292,7 +292,7 @@ static void req_accept(const char *at)
         if (only[0]) b_cat(only, ",", sizeof only);
         b_num(only, i, sizeof only);
     }
-    if (off == i && i) { snack("Choose at least one file"); return; }
+    if (off == i && i) { snack("Select at least one file"); return; }
     const char *kv[8] = {"id", g_id, "sub", g_req, "only", off ? only : "", "at", at};
     b_cpy(g_say_done, "Added to the torrent", sizeof g_say_done);
     ask_kv(g_wait_change, "accept", kv, 4);
@@ -312,7 +312,7 @@ static void past_line(const char *p, char *out, unsigned cap)
         b_cat(out, what[i][1], cap);
         b_files(out, n, cap);
     }
-    if (!out[0]) b_cat(out, "nothing could be changed", cap);
+    if (!out[0]) b_cat(out, "no changes applied", cap);
 }
 static void draw_past(void)
 {
@@ -328,11 +328,11 @@ static void draw_past(void)
         b_cat(title, " ", sizeof title);
         b_cat(title, did, sizeof title);
         s_more(line, when, sizeof line);
-        if (o_get(p, "undoes", undoes, sizeof undoes) && undoes[0]) s_more(line, "took a change back", sizeof line);
+        if (o_get(p, "undoes", undoes, sizeof undoes) && undoes[0]) s_more(line, "reverted a change", sizeof line);
         if (o_get(p, "by", by, sizeof by) && by[0]) { char t[50] = "accepted by "; b_cat(t, by, sizeof t); s_more(line, t, sizeof line); }
-        if (o_get(p, "skipped", skipped, sizeof skipped)) { b_cat(skipped, " not done", sizeof skipped); s_more(line, skipped, sizeof line); }
+        if (o_get(p, "skipped", skipped, sizeof skipped)) { b_cat(skipped, " not applied", sizeof skipped); s_more(line, skipped, sizeof line); }
         if (o_get(p, "why", why, sizeof why)) s_more(line, why, sizeof line);
-        if (o_yes(p, "waits")) s_more(line, "not signed by the owner yet", sizeof line);
+        if (o_yes(p, "waits")) s_more(line, "pending owner signature", sizeof line);
         s_row(id, "history", "grey", title, line,
               may_add() && o_yes(p, "undo") ? ",\"buttons\":[{\"icon\":\"undo\",\"action\":\"ch_undo\",\"tip\":\"Undo\"}]" : "");
     }
@@ -358,11 +358,11 @@ static void draw_sent(void)
         o_get(p, "state", st, sizeof st);
         o_get(p, "size", size, sizeof size);
         int yes = b_eq(st, "accepted") || b_eq(st, "part"), no = b_eq(st, "refused");
-        s_more(line, b_eq(st, "part") ? "accepted in part" : yes ? "in the torrent" : no ? "refused" : "waiting for a decision", sizeof line);
+        s_more(line, b_eq(st, "part") ? "partially accepted" : yes ? "accepted" : no ? "rejected" : "pending review", sizeof line);
         if (o_get(p, "files", files, sizeof files)) { char t[40] = ""; b_files(t, files, sizeof t); s_more(line, t, sizeof line); }
         { char t[24] = ""; b_size(t, b_atoll(size), sizeof t); s_more(line, t, sizeof line); }
         if (o_get(p, "why", why, sizeof why)) s_more(line, why, sizeof line);
-        if (yes) s_more(line, o_get(p, "safe", safe, sizeof safe) && b_eq(safe, "true") ? "others have it too" : "only on this device so far, keep it", sizeof line);
+        if (yes) s_more(line, o_get(p, "safe", safe, sizeof safe) && b_eq(safe, "true") ? "available from other devices" : "only source, do not delete", sizeof line);
         s_row("", yes ? "check" : no ? "close" : "hourglass_empty", yes ? "green" : no ? "orange" : "amber", name, line, "");
     }
     s_end();
@@ -377,7 +377,7 @@ static void ask_move(const char *path)
     unsigned n = b_len(g_what);
     if (n && g_what[n - 1] == '/') g_what[n - 1] = 0;
     b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"mv_to\",\"title\":\"Rename or move\","
-                "\"body\":\"The name with the folders it is in. Everybody who follows the torrent sees it under this name.\","
+                "\"body\":\"Enter the path and name within the torrent. The change applies to all followers.\","
                 "\"input\":{\"hint\":\"Folder/Name\",\"max\":400,\"value\":\"", sizeof g_io);
     b_jesc(g_io, g_what, sizeof g_io);
     b_cat(g_io, "\"},\"confirm\":\"Save\"}", sizeof g_io);
@@ -387,28 +387,37 @@ static void ask_remove(const char *path, int folder)
 {
     b_cpy(g_what, path, sizeof g_what);
     b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"rm_ok\",\"title\":\"Remove from the torrent?\",\"body\":\"", sizeof g_io);
-    b_cat(g_io, folder ? "The folder and everything in it leave the torrent. " : "The file leaves the torrent. ", sizeof g_io);
-    b_cat(g_io, "Nobody's files are deleted, and the change can be undone.\",\"confirm\":\"Remove\"}", sizeof g_io);
+    b_cat(g_io, folder ? "The folder and its contents will be removed from the torrent. " : "The file will be removed from the torrent. ", sizeof g_io);
+    b_cat(g_io, "Local files are not deleted. This change can be undone.\",\"confirm\":\"Remove\"}", sizeof g_io);
     say(g_io);
 }
 
 static void ask_keep(void)
 {
-    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"kp_do\",\"title\":\"Files of this torrent\",\"body\":\"", sizeof g_io);
-    b_cat(g_io, g_zx ? "They are kept in ZX archives on this device. Taking them out needs the room once more while it runs; then the archives are deleted."
-                     : "They are kept in folders on this device. Packing them into ZX archives needs the room once more; your own files are never deleted.", sizeof g_io);
-    b_cat(g_io, " One file holds the whole torrent and opens on another device without a network.\",\"chips\":[", sizeof g_io);
-    b_cat(g_io, g_zx ? "{\"label\":\"Move to folders\",\"value\":\"folder\"},{\"label\":\"Free unused room\",\"value\":\"room\"},"
-                     : "{\"label\":\"Pack into ZX archives\",\"value\":\"zx\"},", sizeof g_io);
-    b_cat(g_io, "{\"label\":\"Save as one file\",\"value\":\"save\"}]}", sizeof g_io);
+    b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"kp_do\",\"title\":\"Storage\",\"body\":\"", sizeof g_io);
+    b_cat(g_io, g_zx ? "Current format: ZX archives. Extraction temporarily requires additional disk space equal to the size of the torrent. The archives are deleted afterwards."
+                     : "Current format: folders. Conversion to ZX archives requires additional disk space equal to the size of the torrent. Your original files are not deleted.", sizeof g_io);
+    b_cat(g_io, " Export writes the complete torrent to a single file that can be imported on another device without a network connection.\",\"chips\":[", sizeof g_io);
+    b_cat(g_io, g_zx ? "{\"label\":\"Extract to folders\",\"value\":\"folder\"},{\"label\":\"Free unused space\",\"value\":\"room\"},"
+                     : "{\"label\":\"Convert to ZX archives\",\"value\":\"zx\"},", sizeof g_io);
+    b_cat(g_io, "{\"label\":\"Export\",\"value\":\"save\"}]}", sizeof g_io);
     say(g_io);
 }
 static void pick(int why, const char *mode, const char *title);
 
 /* ── Answers, events, commands ─────────────────────────────────────────── */
 
+/* The list on the page of the torrent is older than what was changed since. */
+static int g_stale;
+static void reopen_coll(void);
+static void back_to_coll(void)
+{
+    reopen_coll();
+    if (g_stale) { g_stale = 0; browse(); }
+}
 static void team_reload(void)
 {
+    if (g_screen != SC_COLL) g_stale = 1;
     if (g_screen == SC_COLL && !g_wait_browse[0]) browse();
     else if (g_screen == SC_REQS && !g_wait_reqs[0]) reqs_ask();
     else if (g_screen == SC_CHANGES && !g_wait_past[0]) past_ask();
@@ -448,9 +457,9 @@ static int team_ready(const char *tag)
         g_wait_olds[0] = 0;
         if (!take(tag, r, sizeof r) || failed(r)) return 1;
         const char *p = a_first(o_arr(r, "rows"));
-        if (!p) { snack("No earlier version is kept here"); return 1; }
-        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"old_back\",\"title\":\"Earlier versions\","
-                    "\"body\":\"Tap one to put it into the torrent again in place of the present one. The change can be undone.\",\"chips\":[", sizeof g_io);
+        if (!p) { snack("No previous versions available"); return 1; }
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"old_back\",\"title\":\"Version history\","
+                    "\"body\":\"Select the version to restore. This change can be undone.\",\"chips\":[", sizeof g_io);
         for (int n = 0; p && n < 8; p = a_next(p), n++) {
             char sha[72], size[24], when[24], sz[24] = "";
             o_get(p, "sha", sha, sizeof sha);
@@ -492,10 +501,11 @@ static int team_ready(const char *tag)
             if (o_get(r, "skipped", n, sizeof n)) {
                 const char *t = a_first(o_arr(r, "some"));
                 if (t && *t == '"') wapp_ai__str(t, t + b_len(t), one, sizeof one);
-                show_text("Not all of it was changed", one, one);
+                show_text("Some changes were not applied", one, one);
             } else {
                 snack(g_say_done);
             }
+            if (g_screen == SC_FILE && !g_wait_desc[0]) ask(g_wait_desc, "describe", "id", g_id, "path", g_fpath, 0, 0);
         }
         load_list();
         team_reload();
@@ -516,7 +526,7 @@ static int team_event(void)
     if (o_get(g_ev, "added", id, sizeof id) && o_get(g_ev, "name", name, sizeof name)) {
         o_get(g_ev, "files", n, sizeof n);
         t[0] = 0;
-        b_cat(t, o_yes(g_ev, "waiting") ? "Sent for approval: " : "Added: ", sizeof t);
+        b_cat(t, o_yes(g_ev, "waiting") ? "Submitted for approval: " : "Added: ", sizeof t);
         b_cat(t, name, sizeof t);
         b_cat(t, ", ", sizeof t);
         b_files(t, n, sizeof t);
@@ -549,19 +559,19 @@ static int team_prompt(const char *id)
         char sha[72] = "";
         m_get(g_msg, "prompt_value", sha, sizeof sha);
         if (!sha[0]) return 1;
-        b_cpy(g_say_done, "The earlier version is back", sizeof g_say_done);
+        b_cpy(g_say_done, "Version restored", sizeof g_say_done);
         ask(g_wait_change, "bring_back", "id", g_id, "path", g_fpath, "sha", sha);
         return 1;
     }
     if (b_eq(id, "kp_do")) {
         char v[12] = "";
         m_get(g_msg, "prompt_value", v, sizeof v);
-        if (b_eq(v, "save")) { pick(PICK_SAVE, "folder", "Save it in which folder?"); return 1; }
+        if (b_eq(v, "save")) { pick(PICK_SAVE, "folder", "Select the destination folder"); return 1; }
         if (b_eq(v, "room")) {
-            b_cpy(g_say_done, "Unused room is free", sizeof g_say_done);
+            b_cpy(g_say_done, "Unused space released", sizeof g_say_done);
             ask(g_wait_say, "free_room", "id", g_id, 0, 0, 0, 0);
         } else if (v[0]) {
-            b_cpy(g_say_done, b_eq(v, "zx") ? "Packing in the background" : "Taking the files out", sizeof g_say_done);
+            b_cpy(g_say_done, b_eq(v, "zx") ? "Creating ZX archives" : "Extracting files", sizeof g_say_done);
             ask(g_wait_say, "keep_files", "id", g_id, "zx", b_eq(v, "zx") ? "true" : "false", 0, 0);
         }
         return 1;
@@ -570,25 +580,25 @@ static int team_prompt(const char *id)
         char v[12] = "";
         m_get(g_msg, "prompt_value", v, sizeof v);
         if (!v[0]) return 1;
-        b_cpy(g_say_done, b_eq(v, "all") ? "Everybody may send files" : "Nobody else may send files", sizeof g_say_done);
+        b_cpy(g_say_done, b_eq(v, "all") ? "Open to everyone" : "Disabled", sizeof g_say_done);
         ask(g_wait_say, "sending", "id", g_id, "on", b_eq(v, "all") ? "true" : "false", 0, 0);
         return 1;
     }
     if (b_eq(id, "rf_why")) {
-        b_cpy(g_say_done, "Refused", sizeof g_say_done);
+        b_cpy(g_say_done, "Rejected", sizeof g_say_done);
         ask(g_wait_say, "refuse", "id", g_id, "sub", g_req, "note", in);
         open_reqs();
         return 1;
     }
     if (b_eq(id, "rs_at")) { req_accept(in); return 1; }
     if (b_eq(id, "rs_stop")) {
-        b_cpy(g_say_done, "Nothing more is taken from them", sizeof g_say_done);
+        b_cpy(g_say_done, "User blocked", sizeof g_say_done);
         ask(g_wait_say, "stop_sender", "id", g_id, "who", g_req_from, 0, 0);
         open_reqs();
         return 1;
     }
     if (b_eq(id, "un_ok")) {
-        b_cpy(g_say_done, "Undone", sizeof g_say_done);
+        b_cpy(g_say_done, "Change reverted", sizeof g_say_done);
         ask(g_wait_change, "undo", "id", g_id, "change", g_undo, 0, 0);
         return 1;
     }
@@ -619,7 +629,7 @@ static int team_command(const char *cmd)
         team_ask();
         return 1;
     }
-    if (b_eq(cmd, "one_open")) { pick(PICK_OPEN, "file", "Choose a saved torrent"); return 1; }
+    if (b_eq(cmd, "one_open")) { pick(PICK_OPEN, "file", "Select an exported torrent"); return 1; }
     if (b_eq(cmd, "c_changes")) {
         g_screen = SC_CHANGES;
         open_screen("Changes", "Changes");
@@ -631,8 +641,8 @@ static int team_command(const char *cmd)
     }
     if (b_eq(cmd, "c_sent")) {
         g_screen = SC_SENT;
-        open_screen("Sent", "Sent by me");
-        nav("Sent by me");
+        open_screen("Sent", "My submissions");
+        nav("My submissions");
         draw_sent();
         return 1;
     }
@@ -642,20 +652,20 @@ static int team_command(const char *cmd)
     if (b_eq(cmd, "f_remove")) { ask_remove(g_fpath, 0); return 1; }
     if (g_screen == SC_MODS) {
         if (b_eq(cmd, "m_list_tap") && m_get(g_msg, "m_list_id", id, sizeof id) && b_eq(id, "open") && b_eq(g_me, "owner")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"sd_all\",\"title\":\"Who may send files?\","
-                "\"body\":\"What people send waits under Requests until you or a moderator accepts it. Contributors add files without asking.\","
-                "\"chips\":[{\"label\":\"Nobody else\",\"value\":\"none\"},{\"label\":\"Everybody\",\"value\":\"all\"}]}");
+            say("{\"type\":\"ui.prompt\",\"id\":\"sd_all\",\"title\":\"Submissions\","
+                "\"body\":\"Submitted files are listed under Requests and require approval by the owner or a moderator. Contributors can add files without approval.\","
+                "\"chips\":[{\"label\":\"Disabled\",\"value\":\"none\"},{\"label\":\"Everyone\",\"value\":\"all\"}]}");
             return 1;
         }
         if (b_eq(cmd, "m_add")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"m_who\",\"title\":\"Add a moderator\","
-                "\"body\":\"Moderators change the torrent, decide on requests and name contributors. Enter their callsign.\","
+            say("{\"type\":\"ui.prompt\",\"id\":\"m_who\",\"title\":\"Add moderator\","
+                "\"body\":\"Moderators can edit the torrent, review requests and add contributors. Enter the callsign.\","
                 "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Add\"}");
             return 1;
         }
         if (b_eq(cmd, "m_addc")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"m_whoc\",\"title\":\"Add a contributor\","
-                "\"body\":\"Contributors add files and folders, and change what they added. Enter their callsign.\","
+            say("{\"type\":\"ui.prompt\",\"id\":\"m_whoc\",\"title\":\"Add contributor\","
+                "\"body\":\"Contributors can add files and edit the files they added. Enter the callsign.\","
                 "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Add\"}");
             return 1;
         }
@@ -669,7 +679,7 @@ static int team_command(const char *cmd)
     if (g_screen == SC_REQS && m_get(g_msg, "rq_list_id", id, sizeof id) && b_starts(id, "s:")) {
         if (b_eq(cmd, "rq_list_tap")) { open_req(id + 2); return 1; }
         if (b_eq(cmd, "s_accept")) { ask(g_wait_accept, "accept", "id", g_id, "sub", id + 2, 0, 0); return 1; }
-        if (b_eq(cmd, "s_refuse")) { act("refuse", "sub", id + 2); snack("Refused"); reqs_ask(); return 1; }
+        if (b_eq(cmd, "s_refuse")) { act("refuse", "sub", id + 2); snack("Rejected"); reqs_ask(); return 1; }
     }
     if (g_screen == SC_REQ) {
         if (b_eq(cmd, "rs_list_tap") && m_get(g_msg, "rs_list_id", id, sizeof id) && b_starts(id, "r:")) {
@@ -680,26 +690,26 @@ static int team_command(const char *cmd)
         }
         if (b_eq(cmd, "rs_yes")) { req_accept(""); return 1; }
         if (b_eq(cmd, "rs_into")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"rs_at\",\"title\":\"Accept into a folder\","
-                "\"body\":\"All of the chosen files go into this folder of the torrent.\","
+            say("{\"type\":\"ui.prompt\",\"id\":\"rs_at\",\"title\":\"Accept into folder\","
+                "\"body\":\"Enter the destination folder for the selected files.\","
                 "\"input\":{\"hint\":\"Folder\",\"max\":300},\"confirm\":\"Accept\"}");
             return 1;
         }
         if (b_eq(cmd, "rs_no")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"rf_why\",\"title\":\"Refuse\","
-                "\"body\":\"The sender is told, with your words.\","
-                "\"input\":{\"hint\":\"Reason (optional)\",\"max\":60,\"optional\":true},\"confirm\":\"Refuse\"}");
+            say("{\"type\":\"ui.prompt\",\"id\":\"rf_why\",\"title\":\"Reject request\","
+                "\"body\":\"The sender is notified.\","
+                "\"input\":{\"hint\":\"Reason (optional)\",\"max\":60,\"optional\":true},\"confirm\":\"Reject\"}");
             return 1;
         }
         if (b_eq(cmd, "rs_block")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"rs_stop\",\"title\":\"Stop this sender?\","
-                "\"body\":\"What waits of theirs is refused, and nothing more is taken from them.\",\"confirm\":\"Stop\"}");
+            say("{\"type\":\"ui.prompt\",\"id\":\"rs_stop\",\"title\":\"Block user?\","
+                "\"body\":\"Pending requests from this user are rejected and further submissions are ignored.\",\"confirm\":\"Block\"}");
             return 1;
         }
     }
     if (g_screen == SC_CHANGES && b_eq(cmd, "ch_undo") && m_get(g_msg, "ch_list_id", g_undo, sizeof g_undo) && g_undo[0]) {
         say("{\"type\":\"ui.prompt\",\"id\":\"un_ok\",\"title\":\"Undo this change?\","
-            "\"body\":\"The torrent gets back what it changed, as far as nobody changed it since.\",\"confirm\":\"Undo\"}");
+            "\"body\":\"The previous state is restored, except for files that were modified later.\",\"confirm\":\"Undo\"}");
         return 1;
     }
     return 0;
