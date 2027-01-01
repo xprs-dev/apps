@@ -795,8 +795,11 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     details("rd_now");
     info("Now", w);
-    info("Checked in turn", g_others);
     if (yes(g_radio, "simulated")) info("Simulation", "No antenna is used");
+    details_end();
+    /* Under the switches: it comes and goes with them, and must not move them. */
+    details("rd_others");
+    info("Checked in turn", g_others);
     details_end();
     int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
     int here = yes(g_radio, "plugged");
