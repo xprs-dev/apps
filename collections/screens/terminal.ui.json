@@ -64,7 +64,7 @@
   {
     "$": "command",
     "name": "add",
-    "tip": "add ~/film.mp4 puts a file or a folder into the torrent of yours you are in. In the list: add 2 ~/film.mp4."
+    "tip": "add ~/film.mp4 puts a file or folder into a torrent of yours, or one you work on."
   },
   {
     "$": "command",
@@ -84,7 +84,7 @@
   {
     "$": "command",
     "name": "send",
-    "tip": "send ~/talk.mp4 offers a file of this computer to the torrent of somebody else you are in. In the list: send 2 ~/talk.mp4."
+    "tip": "send ~/talk.mp4 offers a file or folder to a torrent of somebody else."
   },
   {
     "$": "command",
@@ -94,17 +94,87 @@
   {
     "$": "command",
     "name": "requests",
-    "tip": "requests shows what people sent to a torrent of yours."
+    "tip": "requests shows what people sent and nobody has decided on."
   },
   {
     "$": "command",
     "name": "accept",
-    "tip": "accept 1 puts the first of the requests into your torrent."
+    "tip": "accept 1 takes the first of the requests, accept 1 files 2,3 only those files, accept 1 to Videos into that folder."
   },
   {
     "$": "command",
     "name": "refuse",
-    "tip": "refuse 1 says no to it."
+    "tip": "refuse 1 says no to the first of the requests. What you write behind it is told to who sent it."
+  },
+  {
+    "$": "command",
+    "name": "delete",
+    "tip": "delete 3 takes a file or folder out of the torrent you are in."
+  },
+  {
+    "$": "command",
+    "name": "move",
+    "tip": "move 3 to Videos/ puts it into that folder, move 3 to talk.mp4 gives it another name."
+  },
+  {
+    "$": "command",
+    "name": "changes",
+    "tip": "changes shows who changed a torrent, and how."
+  },
+  {
+    "$": "command",
+    "name": "undo",
+    "tip": "undo takes back the last change, undo 2 the one with that number in changes."
+  },
+  {
+    "$": "command",
+    "name": "moderator",
+    "tip": "moderator X1ABCD lets somebody change a torrent of yours and decide on requests."
+  },
+  {
+    "$": "command",
+    "name": "contributor",
+    "tip": "contributor X1ABCD lets somebody add files, and change what they added."
+  },
+  {
+    "$": "command",
+    "name": "dismiss",
+    "tip": "dismiss X1ABCD ends that."
+  },
+  {
+    "$": "command",
+    "name": "sending",
+    "tip": "sending on lets everybody send files to a torrent of yours. You decide what gets in."
+  },
+  {
+    "$": "command",
+    "name": "stop",
+    "tip": "stop X1ABCD takes nothing more from somebody who sends files."
+  },
+  {
+    "$": "command",
+    "name": "pack",
+    "tip": "pack 1 keeps the files of a torrent in ZX archives. Your own files stay where they are."
+  },
+  {
+    "$": "command",
+    "name": "unpack",
+    "tip": "unpack 1 takes them out again and deletes the archives."
+  },
+  {
+    "$": "command",
+    "name": "cleanup",
+    "tip": "cleanup 1 gives back the room of files that left the torrent."
+  },
+  {
+    "$": "command",
+    "name": "export",
+    "tip": "export 1 ~/Stick saves a whole torrent as one file, to hand over without a network."
+  },
+  {
+    "$": "command",
+    "name": "import",
+    "tip": "import ~/Stick/talks.zx opens a torrent that was saved as one file."
   },
   {
     "$": "command",
@@ -114,7 +184,7 @@
   {
     "$": "command",
     "name": "people",
-    "tip": "people shows who may see a private torrent of yours, and who asks to."
+    "tip": "people shows who works on a torrent, and who may see a private one."
   },
   {
     "$": "command",

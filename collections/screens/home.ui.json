@@ -1,6 +1,7 @@
 [
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Torrents",
   "icon": "hub",
   "tip": "Share folders as torrents, and follow torrents from other stations.",
@@ -36,6 +37,12 @@
      },
      {
       "$": "action",
+      "name": "one_open",
+      "label": "Open a saved torrent",
+      "icon": "folder"
+     },
+     {
+      "$": "action",
       "name": "new_coll",
       "label": "New torrent",
       "icon": "add"
@@ -53,7 +60,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Torrent",
   "icon": "hub",
   "hidden": true,
@@ -84,7 +92,7 @@
      {
       "$": "action",
       "name": "c_submit",
-      "label": "Send a file",
+      "label": "Send files",
       "icon": "upload"
      },
      {
@@ -98,6 +106,18 @@
         "name": "c_link",
         "label": "Share address",
         "icon": "link"
+       },
+       {
+        "$": "action",
+        "name": "c_fmove",
+        "label": "Rename or move folder",
+        "icon": "edit"
+       },
+       {
+        "$": "action",
+        "name": "c_fremove",
+        "label": "Remove folder",
+        "icon": "delete"
        },
        {
         "$": "action",
@@ -138,8 +158,20 @@
        {
         "$": "action",
         "name": "c_mods",
-        "label": "Moderators",
+        "label": "Team",
         "icon": "groups"
+       },
+       {
+        "$": "action",
+        "name": "c_changes",
+        "label": "Changes",
+        "icon": "history"
+       },
+       {
+        "$": "action",
+        "name": "c_sent",
+        "label": "Sent by me",
+        "icon": "upload"
        },
        {
         "$": "action",
@@ -204,7 +236,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "File",
   "icon": "description",
   "hidden": true,
@@ -231,6 +264,26 @@
       "name": "f_edit",
       "label": "Edit details",
       "icon": "edit"
+     },
+     {
+      "$": "group",
+      "$type": "menu",
+      "icon": "more_vert",
+      "tip": "More",
+      "children": [
+       {
+        "$": "action",
+        "name": "f_move",
+        "label": "Rename or move",
+        "icon": "edit"
+       },
+       {
+        "$": "action",
+        "name": "f_remove",
+        "label": "Remove from the torrent",
+        "icon": "delete"
+       }
+      ]
      }
     ]
    },
@@ -245,7 +298,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Find torrents",
   "icon": "search",
   "hidden": true,
@@ -269,7 +323,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Follow",
   "icon": "add",
   "hidden": true,
@@ -330,7 +385,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Search",
   "icon": "search",
   "hidden": true,
@@ -352,8 +408,9 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
-  "name": "Moderators",
+  "$": "screen",
+  "terminal": false,
+  "name": "Team",
   "icon": "groups",
   "hidden": true,
   "children": [
@@ -367,6 +424,12 @@
       "name": "m_add",
       "label": "Add a moderator",
       "icon": "person_add"
+     },
+     {
+      "$": "action",
+      "name": "m_addc",
+      "label": "Add a contributor",
+      "icon": "group_add"
      }
     ]
    },
@@ -375,13 +438,121 @@
     "name": "m_list",
     "$type": "people",
     "layout": "headers",
-    "empty_title": "Only you decide",
-    "empty": "Add moderators: they see what people send to this torrent, and add it or refuse it."
+    "empty_title": "Nobody else yet",
+    "empty": "Moderators and contributors build this torrent with its owner."
    }
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
+  "name": "Requests",
+  "icon": "inbox",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "rq_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Nothing waits",
+    "empty": "What people send to this torrent shows here until somebody accepts or refuses it."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "terminal": false,
+  "name": "Request",
+  "icon": "inbox",
+  "hidden": true,
+  "children": [
+   {
+    "$": "group",
+    "$type": "header-actions",
+    "appbar": true,
+    "children": [
+     {
+      "$": "action",
+      "name": "rs_yes",
+      "label": "Accept",
+      "icon": "check"
+     },
+     {
+      "$": "action",
+      "name": "rs_no",
+      "label": "Refuse",
+      "icon": "close"
+     },
+     {
+      "$": "group",
+      "$type": "menu",
+      "icon": "more_vert",
+      "tip": "More",
+      "children": [
+       {
+        "$": "action",
+        "name": "rs_into",
+        "label": "Accept into a folder",
+        "icon": "folder"
+       },
+       {
+        "$": "action",
+        "name": "rs_block",
+        "label": "Stop this sender",
+        "icon": "block"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "$": "field",
+    "name": "rs_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Nothing here",
+    "empty": "It was decided already."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "terminal": false,
+  "name": "Changes",
+  "icon": "history",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "ch_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "No changes yet",
+    "empty": "What moderators, contributors and the owner change shows here, and can be undone. Files the owner shares from a folder are not listed."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "terminal": false,
+  "name": "Sent",
+  "icon": "upload",
+  "hidden": true,
+  "children": [
+   {
+    "$": "field",
+    "name": "sn_list",
+    "$type": "people",
+    "layout": "headers",
+    "empty_title": "Nothing sent",
+    "empty": "Files you send or add to this torrent show here, with what became of them."
+   }
+  ]
+ },
+ {
+  "$": "screen",
+  "terminal": false,
   "name": "People",
   "icon": "lock",
   "hidden": true,
@@ -410,7 +581,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Copies",
   "icon": "devices",
   "hidden": true,
@@ -439,7 +611,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Sharing",
   "icon": "tune",
   "hidden": true,
@@ -468,7 +641,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Details",
   "icon": "info",
   "hidden": true,
@@ -484,7 +658,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Look",
   "icon": "palette",
   "hidden": true,
@@ -499,7 +674,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Edit",
   "icon": "edit",
   "hidden": true,
@@ -540,7 +716,8 @@
   ]
  },
  {
-  "$": "screen", "terminal": false, 
+  "$": "screen",
+  "terminal": false,
   "name": "Statistics",
   "icon": "bar_chart",
   "hidden": true,

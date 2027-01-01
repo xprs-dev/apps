@@ -294,18 +294,17 @@ static char g_ev[1024];          /* one event's data */
 static char g_topic[48];
 static char g_list[32768];       /* hal_collections list */
 static char g_res[65536];        /* the last browse or search answer */
-static char g_subs[16384];       /* what waits in an own collection */
 static char g_file[8192];        /* the last describe answer */
 
 enum { SC_LIST, SC_FIND, SC_COLL, SC_FILE, SC_FOLLOW, SC_SEARCH, SC_MODS, SC_PEOPLE, SC_DETAILS, SC_LOOK,
-       SC_EDIT, SC_STATS, SC_COPIES, SC_SHARING };
+       SC_EDIT, SC_STATS, SC_COPIES, SC_SHARING, SC_REQS, SC_REQ, SC_CHANGES, SC_SENT };
 static int g_screen = SC_LIST;
 static int g_write;              /* caps.write: this host makes collections */
 
 static char g_id[80], g_role[12], g_holder[16], g_name[96], g_prefix[512];
 static char g_fpath[512], g_fref[96];
 static char g_dir[1024];         /* the folder a new collection is made from */
-enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND };
+enum { PICK_NONE, PICK_NEW, PICK_ADD, PICK_SEND, PICK_SAVE, PICK_OPEN };
 static int g_pick;               /* what the host's picker was opened for */
 static unsigned g_seq;
 static char g_wait_copies[16], g_wait_keep[16], g_drop_dev[16];
@@ -313,7 +312,7 @@ static int g_alone;              /* the open torrent is followed privately */
 static char g_wait_browse[16], g_wait_desc[16], g_wait_create[16], g_wait_add[16], g_wait_open[16];
 /* The name of the collection asked for and not made yet (its row shows). */
 static char g_making[96];
-static char g_wait_accept[16], g_wait_appoint[16], g_wait_invite[16], g_wait_priv[16];
+static char g_wait_accept[16], g_wait_invite[16], g_wait_priv[16];
 static char g_invite_who[80];     /* who the last Share with somebody named */
 /* The folder People was opened in ("Photos/Saturday/"), "" at the top: what
  * an invitation can be limited to. */
@@ -321,7 +320,7 @@ static char g_share_under[512];
 static int g_private;              /* the open collection is private (plan-collections 2e) */
 static int g_moderating;          /* this profile moderates the open collection */
 static int g_asked;               /* its X6 asked this profile to moderate it */
-static char g_send_ref[96], g_send_name[160], g_send_size[24]; /* a file being sent */
+static char g_send_path[1024];   /* what is being sent, where it lies here */
 static char g_wait_dl[16];       /* downloads being added */
 static char g_wait_level[16];    /* the open folder, read again under it */
 static char g_link[800];          /* the link being shared */
@@ -699,6 +698,15 @@ static int job_of(const char *p, char *sub, unsigned sn, char *bar, unsigned bn)
         b_cpy(bar, "-1", bn);
         return 1;
     }
+    if (b_eq(phase, "packing") || b_eq(phase, "unpacking") || b_eq(phase, "saving")) {
+        b_cpy(sub, pct, sn);
+        b_cat(sub, b_eq(phase, "packing") ? "%  \u00b7  packing into ZX archives"
+                   : b_eq(phase, "saving") ? "%  \u00b7  saving as one file" : "%  \u00b7  taking files out of ZX", sn);
+        unsigned v = b_atoi(pct);
+        b_cpy(bar, v >= 100 ? "1" : v < 10 ? "0.0" : "0.", bn);
+        if (v < 100) b_num(bar, v, bn);
+        return 1;
+    }
     if (b_eq(phase, "previews")) {
         char th[16] = "";
         o_get(j, "thumbs", th, sizeof th);
@@ -829,6 +837,9 @@ static const char *open_row(void)
 
 static const char *coll_title(void);
 static int g_closed;               /* the holder has not let this person in */
+static int g_found;              /* g_res is a search's answer */
+#include "team.h"
+
 static void coll_info(void)
 {
     const char *p = open_row();
@@ -846,6 +857,7 @@ static void coll_info(void)
         o_get(p, "members", members, sizeof members);
         o_get(p, "askedToSee", asked_n, sizeof asked_n);
         o_get(p, "keeping", keeping, sizeof keeping);
+    g_zx = o_yes(p, "zx");
         o_get(p, "changed", v, sizeof v);
         o_get(p, "files", files, sizeof files);
         o_get(p, "bytes", bytes, sizeof bytes);
@@ -945,11 +957,16 @@ static void coll_info(void)
         b_cat(g_about, b_atoi(left) == 1 ? " file skipped" : " files skipped", sizeof g_about);
         b_cat(g_about, "\",\"subtitle\":\"Unsupported names. Tap for the list\",\"chevron\":true}", sizeof g_about);
     }
-    hidden("c_add", !own);
     hidden("c_rescan", !own);
     hidden("c_who", !own);
-    hidden("c_submit", own);
-    hidden("c_mods", !own || g_private);
+    /* Where its files are, when they are on this device. */
+    {
+        if (g_about_n++) b_cat(g_about, ",", sizeof g_about);
+        b_cat(g_about, "{\"icon\":\"folder\",\"tint\":\"amber\",\"id\":\"keep\",\"chevron\":true,\"title\":\"", sizeof g_about);
+        b_cat(g_about, g_zx ? "Files kept in ZX archives" : "Files kept in folders", sizeof g_about);
+        b_cat(g_about, "\",\"subtitle\":\"Tap to change it or to save the torrent as one file\"}", sizeof g_about);
+    }
+    team_actions();
     hidden("c_people", !own || !g_private);
     hidden("c_keep", !b_eq(g_role, "followed") || b_eq(keeping, "true"));
     hidden("c_ask", own);
@@ -1242,7 +1259,6 @@ static void set_look(const char *icon, const char *tint)
 static const char *coll_title(void);
 
 /* Draws the last browse or search answer: folders, then files. */
-static int g_found;              /* g_res is a search's answer */
 /* How far the download [dl] of a file is ({"state","percent","speed",
  * "from"}), as people read it into [sub] and as a bar into [bar] ("" when
  * nothing moves); 0 when it is not being downloaded and was not. */
@@ -1302,15 +1318,6 @@ static void draw_items(void)
     if (!hal_ui_attached()) return;
     b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"c_items\",\"sections\":[", sizeof g_io);
     int sec = 0;
-    /* Files people sent to an own collection, at its top (§2b.3). */
-    g_subs[0] = 0;
-    if ((b_eq(g_role, "own") || g_moderating) && !g_prefix[0] && !g_found) {
-        char req[160] = "{\"op\":\"submissions\",\"id\":\"";
-        b_cat(req, g_id, sizeof req);
-        b_cat(req, "\"}", sizeof req);
-        int n = hal_collections(req, b_len(req), g_subs, sizeof g_subs - 1);
-        g_subs[n > 0 ? n : 0] = 0;
-    }
     {
         const char *me = 0;
         for (const char *q = a_first(g_list); q; q = a_next(q)) {
@@ -1337,50 +1344,13 @@ static void draw_items(void)
                     "{\"icon\":\"close\",\"action\":\"o_no\",\"tip\":\"Decline\"}]}]}", sizeof g_io);
         sec++;
     }
-    if (a_first(g_subs)) {
+    /* What people sent waits for this person: one row, a screen of its own. */
+    if (may_decide() && g_n_reqs && !g_prefix[0] && !g_found) {
         if (sec) b_cat(g_io, ",", sizeof g_io);
-        b_cat(g_io, "{\"title\":\"Submissions\",\"items\":[", sizeof g_io);
-        int first = 1;
-        for (const char *p = a_first(g_subs); p; p = a_next(p)) {
-            char sub[24], from[24], nm[160], m[300];
-            o_get(p, "sub", sub, sizeof sub);
-            o_get(p, "from", from, sizeof from);
-            o_get(p, "name", nm, sizeof nm);
-            o_get(p, "m", m, sizeof m);
-            for (char *c = nm; *c; c++) if (*c == '_') *c = ' ';
-            if (b_len(g_io) + 900 > sizeof g_io) break;
-            if (!first) b_cat(g_io, ",", sizeof g_io);
-            first = 0;
-            struct kind k = kind_of(nm);
-            b_cat(g_io, "{\"icon\":\"", sizeof g_io);
-            b_cat(g_io, k.icon, sizeof g_io);
-            b_cat(g_io, "\",\"tint\":\"", sizeof g_io);
-            b_cat(g_io, k.tint, sizeof g_io);
-            b_cat(g_io, "\",\"id\":\"s:", sizeof g_io);
-            b_jesc(g_io, sub, sizeof g_io);
-            b_cat(g_io, "\",\"title\":\"", sizeof g_io);
-            b_jesc(g_io, nm, sizeof g_io);
-            b_cat(g_io, "\",\"subtitle\":\"from ", sizeof g_io);
-            b_jesc(g_io, from, sizeof g_io);
-            if (m[0]) { b_cat(g_io, "  \u00b7  ", sizeof g_io); b_jesc(g_io, m, sizeof g_io); }
-            /* Accepted: its file is on its way, and it leaves the list when it
-             * is in the torrent. */
-            char taking[8] = "", pc[8] = "";
-            o_get(p, "taking", taking, sizeof taking);
-            o_get(p, "percent", pc, sizeof pc);
-            if (b_eq(taking, "true")) {
-                if (!pc[0]) b_cpy(pc, "0", sizeof pc);
-                b_cat(g_io, "  \u00b7  accepted, downloading ", sizeof g_io);
-                b_cat(g_io, pc, sizeof g_io);
-                b_cat(g_io, "%\",\"progress\":", sizeof g_io);
-                b_cat(g_io, pc, sizeof g_io);
-                b_cat(g_io, ",\"buttons\":[{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Cancel\"}]}", sizeof g_io);
-                continue;
-            }
-            b_cat(g_io, "\",\"buttons\":[{\"icon\":\"check\",\"action\":\"s_accept\",\"tip\":\"Accept\"},"
-                        "{\"icon\":\"close\",\"action\":\"s_refuse\",\"tip\":\"Refuse\"}]}", sizeof g_io);
-        }
-        b_cat(g_io, "]}", sizeof g_io);
+        b_cat(g_io, "{\"title\":\"\",\"items\":[{\"id\":\"reqs\",\"icon\":\"inbox\",\"tint\":\"amber\",\"chevron\":true,\"title\":\"", sizeof g_io);
+        b_num(g_io, g_n_reqs, sizeof g_io);
+        b_cat(g_io, g_n_reqs == 1 ? " request" : " requests", sizeof g_io);
+        b_cat(g_io, "\",\"subtitle\":\"Files people sent, waiting for a decision\"}]}", sizeof g_io);
         sec++;
     }
     /* The level opened: what it holds and weighs, with its link (and, at
@@ -1714,21 +1684,28 @@ static void on_picked(void)
         if (!m_get(g_msg, "name", name, sizeof name)) name[0] = 0;
         ask_name(name);
     } else if (why == PICK_SEND && g_screen == SC_COLL) {
-        uint32_t n = hal_media_put_file(path, b_len(path), g_send_ref, sizeof g_send_ref - 1);
-        if (!n) { snack("Cannot read the file"); return; }
-        g_send_ref[n] = 0;
-        char meta[600];
-        uint32_t mn = hal_media_meta(g_send_ref, b_len(g_send_ref), meta, sizeof meta - 1);
-        meta[mn < sizeof meta ? mn : 0] = 0;
-        if (!o_get(meta, "size", g_send_size, sizeof g_send_size)) b_cpy(g_send_size, "0", sizeof g_send_size);
-        if (!m_get(g_msg, "name", g_send_name, sizeof g_send_name)) b_cpy(g_send_name, "file", sizeof g_send_name);
+        if (wpath_whole_storage(path)) {
+            snack("Choose a folder, not the whole storage");
+            return;
+        }
+        b_cpy(g_send_path, path, sizeof g_send_path);
+        const char *last = path;
+        for (const char *c = path; *c; c++) if (*c == '/' && c[1]) last = c + 1;
         b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"s_note\",\"title\":\"Send to ", sizeof g_io);
         b_jesc(g_io, g_name[0] ? g_name : "this torrent", sizeof g_io);
         b_cat(g_io, "\",\"body\":\"", sizeof g_io);
-        b_jesc(g_io, g_send_name, sizeof g_io);
-        b_cat(g_io, " is sent to the moderators for approval.\","
+        b_jesc(g_io, last, sizeof g_io);
+        b_cat(g_io, " is sent for approval. It stays where it is and is read from there, so keep it until others have it.\","
                     "\"input\":{\"hint\":\"Note (optional)\",\"max\":150},\"confirm\":\"Send\"}", sizeof g_io);
         say(g_io);
+    } else if (why == PICK_SAVE) {
+        b_cpy(g_say_done, "Saved as one file", sizeof g_say_done);
+        ask(g_wait_say, "save_as_one", "id", g_id, "to", path, 0, 0);
+        snack("Saving as one file");
+    } else if (why == PICK_OPEN) {
+        b_cpy(g_say_done, "Torrent opened. Its files are read from this file, keep it", sizeof g_say_done);
+        ask(g_wait_say, "open_one", "from", path, 0, 0, 0, 0);
+        snack("Reading and checking the file");
     } else if (why == PICK_ADD && g_screen == SC_COLL) {
         if (wpath_whole_storage(path)) {
             snack("Choose a folder, not the whole storage");
@@ -1743,7 +1720,8 @@ static void on_picked(void)
     }
 }
 
-static void make_it(const char *who);
+static void make_it(const char *who, int zx);
+static char g_make_who[16];
 static void draw_people(void);
 static const char *folder_chosen(void);
 static void folder_toggle(void);
@@ -1819,7 +1797,19 @@ static void on_prompt(void)
     if (b_eq(id, "n_who")) {
         char who[16] = "";
         m_get(g_msg, "prompt_value", who, sizeof who);
-        if (who[0]) make_it(who);
+        if (!who[0]) { g_making[0] = 0; return; }
+        b_cpy(g_make_who, who, sizeof g_make_who);
+        say("{\"type\":\"ui.prompt\",\"id\":\"n_keep\",\"title\":\"Keep the files\","
+            "\"body\":\"In ZX archives: one thing to copy and back up, earlier versions stay, nothing is there twice. "
+            "It needs the room once more, until you delete the originals; XPRS never deletes them. "
+            "In the folder: no extra room, and other apps open the files directly. You can change this later.\","
+            "\"chips\":[{\"label\":\"In ZX archives\",\"value\":\"zx\"},{\"label\":\"In the folder\",\"value\":\"folder\"}]}");
+        return;
+    }
+    if (b_eq(id, "n_keep")) {
+        char how[16] = "";
+        m_get(g_msg, "prompt_value", how, sizeof how);
+        if (how[0]) make_it(g_make_who, b_eq(how, "zx"));
         else g_making[0] = 0;
         return;
     }
@@ -1841,32 +1831,14 @@ static void on_prompt(void)
         ask(g_wait_priv, "privacy", "id", g_id, "private", b_eq(v, "private") ? "true" : "false", 0, 0);
         return;
     }
-    if (b_eq(id, "m_who")) {
-        char who[40];
-        if (!m_get(g_msg, "prompt_input", who, sizeof who) || !who[0]) return;
-        for (char *c = who; *c; c++) if (*c >= 'a' && *c <= 'z') *c -= 32;
-        ask(g_wait_appoint, "appoint", "id", g_id, "who", who, 0, 0);
-        return;
-    }
+    if (team_prompt(id)) return;
     if (b_eq(id, "s_note")) {
         char note[200], at[512];
         if (!m_get(g_msg, "prompt_input", note, sizeof note)) note[0] = 0;
         b_cpy(at, g_prefix, sizeof at);
-        b_cpy(g_io, "{\"op\":\"submit\",\"id\":\"", sizeof g_io);
-        b_jesc(g_io, g_id, sizeof g_io);
-        b_cat(g_io, "\",\"ref\":\"", sizeof g_io);
-        b_jesc(g_io, g_send_ref, sizeof g_io);
-        b_cat(g_io, "\",\"size\":\"", sizeof g_io);
-        b_jesc(g_io, g_send_size, sizeof g_io);
-        b_cat(g_io, "\",\"name\":\"", sizeof g_io);
-        b_jesc(g_io, g_send_name, sizeof g_io);
-        b_cat(g_io, "\",\"at\":\"", sizeof g_io);
-        b_jesc(g_io, at, sizeof g_io);
-        b_cat(g_io, "\",\"note\":\"", sizeof g_io);
-        b_jesc(g_io, note, sizeof g_io);
-        b_cat(g_io, "\"}", sizeof g_io);
-        snack(hal_collections(g_io, b_len(g_io), 0, 0) == 0 ? "Submitted for approval"
-                                                            : "Send failed");
+        const char *kv[8] = {"id", g_id, "from", g_send_path, "at", at, "note", note};
+        b_cpy(g_say_done, "Reading it", sizeof g_say_done);
+        ask_kv(g_wait_say, "send", kv, 4);
         return;
     }
     if (!b_eq(id, "n_name")) return;
@@ -1889,45 +1861,15 @@ static void on_prompt(void)
 }
 
 /* The answer of "who sees it": the collection is made now. */
-static void make_it(const char *who)
+static void make_it(const char *who, int zx)
 {
     if (!g_dir[0] || !g_making[0]) return;
-    ask(g_wait_create, "create", "name", g_making, "folder", g_dir, "private",
-        b_eq(who, "private") ? "true" : "false");
+    const char *kv[8] = {"name", g_making, "folder", g_dir, "private", b_eq(who, "private") ? "true" : "false",
+                         "zx", zx ? "true" : "false"};
+    ask_kv(g_wait_create, "create", kv, 4);
     snack(b_eq(who, "private") ? "Creating private torrent"
                                : "Creating torrent");
     if (g_screen == SC_LIST) draw_list();
-}
-
-static void draw_mods(void)
-{
-    char req[160] = "{\"op\":\"moderators\",\"id\":\"";
-    b_cat(req, g_id, sizeof req);
-    b_cat(req, "\"}", sizeof req);
-    char list[2048];
-    int n = hal_collections(req, b_len(req), list, sizeof list - 1);
-    list[n > 0 ? n : 0] = 0;
-    b_cpy(g_io, "{\"type\":\"ui.people.set\",\"field\":\"m_list\",\"sections\":[{\"title\":\"Moderators\",\"items\":[", sizeof g_io);
-    int first = 1;
-    for (const char *p = a_first(list); p; p = a_next(p)) {
-        char call[24], asked[8] = "";
-        o_get(p, "call", call, sizeof call);
-        o_get(p, "asked", asked, sizeof asked);
-        if (!call[0]) continue;
-        if (!first) b_cat(g_io, ",", sizeof g_io);
-        first = 0;
-        b_cat(g_io, "{\"id\":\"", sizeof g_io);
-        b_cat(g_io, call, sizeof g_io);
-        b_cat(g_io, "\",\"call\":\"", sizeof g_io);
-        b_cat(g_io, call, sizeof g_io);
-        b_cat(g_io, "\",\"title\":\"", sizeof g_io);
-        b_cat(g_io, call, sizeof g_io);
-        b_cat(g_io, b_eq(asked, "true") ? "\",\"subtitle\":\"Invitation pending\",\"dim\":true,"
-                                         : "\",\"subtitle\":\"Moderator\",", sizeof g_io);
-        b_cat(g_io, "\"buttons\":[{\"icon\":\"close\",\"action\":\"m_remove\",\"tip\":\"Remove\"}]}", sizeof g_io);
-    }
-    b_cat(g_io, "]}]}", sizeof g_io);
-    say(g_io);
 }
 
 /* Who an own private collection is shared with, and who asked to see it. */
@@ -2048,6 +1990,7 @@ static void open_coll(unsigned i)
     open_screen("Torrent", coll_title());
     nav(coll_title());
     field_str("c_q", "");
+    team_begin();
     coll_info();
     browse();
     /* Looking at a followed collection is a reason to ask its holder; at an
@@ -2104,7 +2047,9 @@ static void draw_file(void)
         b_cpy(name, sl, sizeof name);
     }
     int own = b_eq(g_role, "own");
-    hidden("f_edit", !own);
+    hidden("f_edit", !own && !may_add());
+    hidden("f_move", g_private || !may_add());
+    hidden("f_remove", g_private || !may_add());
     struct kind k = kind_of(name);
     hidden("f_similar", !b_eq(k.icon, "image"));
     /* The file itself, with what opens it. */
@@ -2476,6 +2421,7 @@ static void enter_folder(const char *name);
 /* ── Answers ──────────────────────────────────────────────────────────── */
 static void on_ready(const char *tag)
 {
+    if (team_ready(tag)) return;
     if (g_wait_browse[0] && b_eq(tag, g_wait_browse)) {
         g_wait_browse[0] = 0;
         if (take(tag, g_res, sizeof g_res) && !failed(g_res) && g_screen == SC_COLL) {
@@ -2527,13 +2473,6 @@ static void on_ready(const char *tag)
             b_cat(g_io, at, sizeof g_io);
             snack(g_io);
             if (g_screen == SC_COLL) browse();
-        }
-    } else if (g_wait_appoint[0] && b_eq(tag, g_wait_appoint)) {
-        char r[400];
-        g_wait_appoint[0] = 0;
-        if (take(tag, r, sizeof r) && !failed(r)) {
-            snack("Invitation sent");
-            if (g_screen == SC_MODS) draw_mods();
         }
     } else if (g_wait_invite[0] && b_eq(tag, g_wait_invite)) {
         char r[400];
@@ -2675,7 +2614,9 @@ static void drain_events(void)
         if (b_starts(g_topic, "core.collections")) {
             char tag[16];
             char pid[80], state[16] = "";
-            if (o_get(g_ev, "found", tag, sizeof tag)) {
+            if (team_event()) {
+                /* said */
+            } else if (o_get(g_ev, "found", tag, sizeof tag)) {
                 /* The first archives answered: shown while others are asked. */
                 if (g_screen == SC_FIND && b_eq(tag, g_wait_find) && take(tag, g_res, sizeof g_res)) draw_found();
             } else if (o_get(g_ev, "ready", tag, sizeof tag)) {
@@ -2991,23 +2932,7 @@ static void on_command(void)
         if (g_screen == SC_LIST) draw_list();
         return;
     }
-    if (g_screen == SC_MODS) {
-        if (b_eq(cmd, "m_add")) {
-            say("{\"type\":\"ui.prompt\",\"id\":\"m_who\",\"title\":\"Add a moderator\","
-                "\"body\":\"Moderators review and approve submitted files. Enter their callsign.\","
-                "\"input\":{\"hint\":\"X1...\",\"max\":20},\"confirm\":\"Add\"}");
-            return;
-        }
-        if (b_eq(cmd, "m_remove")) {
-            char who[40];
-            if (m_get(g_msg, "m_list_id", who, sizeof who) && who[0]) {
-                act("dismiss", "who", who);
-                snack("Moderator removed");
-                draw_mods();
-            }
-            return;
-        }
-    }
+    if (team_command(cmd)) return;
     if (g_screen == SC_PEOPLE) {
         if (b_eq(cmd, "p_add")) {
             b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"p_who\",\"title\":\"Add people\","
@@ -3081,7 +3006,8 @@ static void on_command(void)
         return;
     }
     if (b_eq(cmd, "nav_back")) {
-        if (g_screen == SC_COPIES) { reopen_coll(); return; }
+        if (g_screen == SC_REQ) { open_reqs(); return; }
+        if (g_screen == SC_COPIES || is_team_screen(g_screen)) { reopen_coll(); return; }
         if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS || g_screen == SC_PEOPLE ||
             g_screen == SC_DETAILS) {
             reopen_coll();
@@ -3107,7 +3033,7 @@ static void on_command(void)
     }
     if (b_eq(cmd, "screen_closed") || b_eq(cmd, "back")) {
         int was = g_screen;
-        if (was == SC_FILE || was == SC_SEARCH || was == SC_DETAILS) { reopen_coll(); return; }
+        if (was == SC_FILE || was == SC_SEARCH || was == SC_DETAILS || was == SC_REQ || is_team_screen(was)) { reopen_coll(); return; }
         if (was == SC_LOOK) { open_details(); return; }
         if (was == SC_EDIT) { reopen_file(); return; }
         if (b_eq(cmd, "back")) say("{\"type\":\"ui.screen.close\"}");
@@ -3281,6 +3207,7 @@ static void on_command(void)
                     show_text("A folder on this device",
                               g_src[n], g_src[n]);
             }
+            else if (b_eq(id, "keep")) ask_keep();
             else if (b_eq(id, "left")) {
                 char body[3400] = "Names may contain letters, digits and spaces; files also . - _ ( ), folders also - and _. "
                                   "Rename these items and refresh to include them.\n\n";
@@ -3325,7 +3252,7 @@ static void on_command(void)
             draw_look();
             return;
         }
-        if (b_eq(cmd, "f_edit")) { if (b_eq(g_role, "own")) open_edit(); return; }
+        if (b_eq(cmd, "f_edit")) { if (b_eq(g_role, "own") || may_add()) open_edit(); return; }
         if (b_eq(cmd, "e_save")) {
             char title[200] = "", desc[600] = "", tags[300] = "";
             m_get(g_msg, "e_title", title, sizeof title);
@@ -3339,6 +3266,7 @@ static void on_command(void)
         if (b_eq(cmd, "c_items_tap")) {
             char id[220];
             if (!m_get(g_msg, "c_items_id", id, sizeof id)) return;
+            if (b_eq(id, "reqs")) { open_reqs(); return; }
             if (b_starts(id, "d:")) {
                 g_go_active = 0;
                 enter_folder(id + 2);
@@ -3391,26 +3319,7 @@ static void on_command(void)
             draw_people();
             return;
         }
-        if (b_eq(cmd, "c_mods")) {
-            g_screen = SC_MODS;
-            open_screen("Moderators", g_name[0] ? g_name : "Moderators");
-            nav("Moderators");
-            draw_mods();
-            return;
-        }
-        if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "file", "Choose a file"); return; }
-        if (b_eq(cmd, "s_accept") || b_eq(cmd, "s_refuse")) {
-            char id[40];
-            if (!m_get(g_msg, "c_items_id", id, sizeof id) || !b_starts(id, "s:")) return;
-            if (b_eq(cmd, "s_accept")) {
-                ask(g_wait_accept, "accept", "id", g_id, "sub", id + 2, 0, 0);
-            } else {
-                act("refuse", "sub", id + 2);
-                snack("Refused");
-                browse();
-            }
-            return;
-        }
+        if (b_eq(cmd, "c_submit")) { pick(PICK_SEND, "both", "Choose a file or a folder"); return; }
         if (b_eq(cmd, "c_get")) {
             ask(g_wait_dl, "download", "id", g_id, "path", g_prefix, 0, 0);
             return;
@@ -3455,7 +3364,7 @@ static void on_command(void)
         if (b_eq(cmd, "f_comp_tap")) {
             char id[16];
             if (!m_get(g_msg, "f_comp_id", id, sizeof id)) return;
-            if (b_eq(id, "edit")) { if (b_eq(g_role, "own")) open_edit(); return; }
+            if (b_eq(id, "edit")) { if (b_eq(g_role, "own") || may_add()) open_edit(); return; }
             if (b_eq(id, "title") || b_eq(id, "desc") || b_eq(id, "tags")) {
                 const char *f = wapp_ai__get(g_file, g_file + b_len(g_file), "file");
                 char v[600] = "";
