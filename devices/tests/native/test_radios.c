@@ -65,6 +65,8 @@ static const char *RADIO =
     "{\"supported\":true,\"radios\":[{\"call\":\"X4HACK\",\"name\":\"HackRF One\",\"nick\":\"\",\"model\":\"HackRF One\","
     "\"plugged\":true,\"on\":%s,\"listening\":%s,\"error\":\"%s\",\"freq\":\"144.800\",\"gain\":60,\"silent\":\"set to receive only\",\"use\":\"%s\",\"allowed\":[\"CT3AAA\",\"X1QZ3N\"],\"pagers\":[{\"number\":\"1234567\",\"whose\":\"X1QZ3N\"}],\"operator\":\"%s\",\"simulated\":false,\"antenna\":true,\"sent\":1,"
     "\"offset\":120,\"frames\":%d,\"said\":1,\"reported\":2,\"xprs\":0,"
+    "\"protocols\":[{\"id\":\"aprs\",\"name\":\"APRS\",\"about\":\"Radio amateurs\",\"on\":true,\"freqs\":\"144.800\",\"usual\":\"144.800\",\"heard\":2,\"last\":1798624831},"
+    "{\"id\":\"pagers\",\"name\":\"Pagers\",\"about\":\"Messages to pagers\",\"on\":false,\"freqs\":\"\",\"usual\":\"439.9875\",\"heard\":0,\"last\":0}],"
     "\"switches\":[{\"id\":\"messages\",\"protocol\":\"APRS\",\"name\":\"Into the chat\",\"about\":\"a\",\"on\":true},"
     "{\"id\":\"positions\",\"protocol\":\"APRS\",\"name\":\"To the map\",\"about\":\"b\",\"on\":false}],"
     "\"tuned\":[{\"freq\":\"144.800\",\"name\":\"APRS in Europe\",\"first\":true,\"turns\":%s,\"now\":true,\"busy\":true,\"hourly\":12,\"share\":90,\"level\":-20,\"floor\":-41,\"frames\":3,\"nearly\":0,"
@@ -121,6 +123,7 @@ int main(void)
     ok(HAS("\"name\":\"Radio\",\"title\":\"HackRF One"), "back to the page of the radio");
     cmd("{\"command\":\"rd_open_all\"}");
     ok(HAS("\"name\":\"RadioTraffic\"") && HAS("\"field\":\"rd_all\""), "all traffic");
+    ok(HAS("{\"title\":\"All\",\"items\":[{") && HAS("{\"title\":\"APRS\",\"items\":[{") && !HAS("{\"title\":\"Pagers\""), "and each protocol by itself, once it was heard");
     cmd("{\"command\":\"rd_all_tap\",\"fields\":{\"rd_all_id\":\"7\"}}");
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("\"name\":\"RadioTraffic\""), "a packet opened there goes back there");
@@ -187,6 +190,9 @@ int main(void)
     cmd("{\"command\":\"screen_closed\"}");
     ok(HAS("\"name\":\"Radio\"") && HAS("Listening on 144.800, 437.550 MHz") && HAS("Receive only"), "the page says all of it");
 
+    ok(HAS("\"title\":\"Listen for\"") && HAS("144.800 MHz · 2 received, last at ") && HAS("\"title\":\"Pagers\",\"subtitle\":\"Messages to pagers · 439.9875 MHz\",\"switch\":false"), "what it listens for stands on its page");
+    cmd("{\"command\":\"rd_listen_tap\",\"fields\":{\"rd_listen_id\":\"pagers\"}}");
+    ok(!strcmp(g_set, "{\"radio\":\"X4HACK\",\"protocol\":\"pagers\",\"listen\":true}"), "a switch there is enough");
     cmd("{\"command\":\"rd_open_use\"}");
     ok(HAS("\"name\":\"RadioUse\"") && HAS("Everybody with a licence") && HAS("\"title\":\"Receive only\",\"subtitle\":\"Nothing is sent\",\"chosen\":true}") && HAS("\"chosen\":false}"), "who may use it: one of them holds");
     ok(HAS("\"rd_allow__hidden\",\"value\":true") && !HAS("CT3AAA"), "the list of callsigns only where it counts");
