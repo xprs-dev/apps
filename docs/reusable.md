@@ -135,7 +135,8 @@
   and `kind` "" (everybody a message can get to), "people", "archive",
   "other" (the other stations), "bots" and "net:<network>" (whoever a gateway
   brought in from it): the pills All, People, Archives, Stations, Bots and one
-  for each network somebody is on),
+  for each network in reach somebody is on; Telegram and e-mail have no pill
+  since Mesh 1.11.31 and are found by search),
   `wst_list`, `wst_count`, `wst_chips` (the tags with their counts, as a
   `$type:"chips"` value), `wst_row`, `wst_row_tags`. Any wapp that maps or
   lists stations uses it; a new kind of station is a new tag, no code.
