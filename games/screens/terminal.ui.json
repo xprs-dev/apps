@@ -3,7 +3,8 @@
     "$": "command",
     "name": "games",
     "tip": "@cli.games",
-    "folders": true
+    "folders": true,
+    "scenes": true
   },
   {
     "$": "command",

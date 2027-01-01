@@ -27,6 +27,10 @@ void sc_yes(const char *k);
 void sc_text(const char *text, const char *tone);
 void sc_dock(void);
 void sc_show(const char *field);
+/* What is always within reach: small buttons under the dock. [back]: the id the
+ * system back of a phone taps, [again]: the line that leads to this page. */
+void sc_bar(void);
+void sc_send(const char *back, const char *again);   /* to whoever plays through the station (wapp_cli.h) */
 /* Pieces of JSON, for what the calls above do not cover. */
 void sc_raw(const char *s);
 void sc_esc(const char *s);

@@ -38,6 +38,18 @@
  *   everything a screen is sent (ui.people.set, ui.prompt, ui.convo.*, notify)
  *   is drawn as text by the host
  *
+ * A person may be there with a screen of pictures and buttons instead of a
+ * terminal: the app shows such a page for a field `"$type": "terminal"` with
+ * `"scenes": true`. A wapp that draws pages for one says `"scenes": true` beside
+ * `"folders"`. Then `scenes` is set in each command, `{"command":"cli.open"}`
+ * comes when they go in, and the wapp answers with
+ *   {"type":"cli.scene","value":{...}}      the value of a `$type:"scene"` field
+ *                       (app lib/wapp/geoui/widgets/scene_field.dart lists the
+ *                       blocks). The `id` of what is tapped comes back as a
+ *                       typed line, so cli_next_line stays as it is; `again` in
+ *                       the value is the line that leads here when the session
+ *                       was lost
+ *
  * Things said or done at a moment (a message, a post, a check-in) are named by
  * that moment, never by a number that means something else tomorrow:
  *
@@ -66,6 +78,9 @@ typedef struct {
   char room[48];            /* the conversation the person is in, or "" */
   char args[CLI_ARGS_MAX];  /* the rest of the line, exactly as typed */
   int cols, rows;           /* how large the terminal is, 0 when not said */
+  int open;                 /* 1: they went in (`cli.open`) */
+  int scenes;               /* 1: the person has a screen with pictures and buttons:
+                             * answer with cli_scene instead of lines */
   int colors;               /* 256 when lines may be printed with cli_print_ink, else 0 */
 } cli_t;
 
@@ -134,13 +149,15 @@ static inline int cli_read(const char *msg, cli_t *c) {
   cli__str(msg, "command", what, sizeof what);
   c->tab = cli__eq(what, "cli.tab");
   c->ls = cli__eq(what, "cli.ls");
-  if (!c->tab && !c->ls && !cli__eq(what, "cli.run")) return 0;
+  c->open = cli__eq(what, "cli.open");
+  if (!c->tab && !c->ls && !c->open && !cli__eq(what, "cli.run")) return 0;
   cli__str(msg, "cli", c->name, sizeof c->name);
   cli__str(msg, "room", c->room, sizeof c->room);
   cli__str(msg, "args", c->args, sizeof c->args);
   c->cols = cli__num(msg, "cols");
   c->rows = cli__num(msg, "rows");
   c->colors = cli__num(msg, "colors");
+  c->scenes = cli__num(msg, "scenes");
   return 1;
 }
 

@@ -5,6 +5,7 @@
   },
   "app.title": "Jogos",
   "screen.games": "Jogos",
+  "screen.server": "Servidor de jogos",
   "cli.enter": "jogar jogos de texto",
   "cli.games": "Cada ficheiro aqui é um jogo. Escreva play com o nome para começar ou para continuar onde parou. Dentro de um jogo prima o número de uma escolha, sem Enter. Com 0 volta aqui.",
   "cli.play": "começa um jogo ou continua onde parou. Exemplo: play dragon",
@@ -24,6 +25,7 @@
   "cli.broken": "Este jogo não pode ser lido",
   "cli.first": "Nenhum jogo está aberto. Escreva play com o nome de um jogo. Exemplo: play dragon",
   "cli.no_choice": "Não há nenhuma escolha com esse número. Escreva look para ver as escolhas.",
+  "story.noletter": "Escolhe no correio de quem queres ler as cartas.",
   "story.more": "Mais escolhas",
   "story.first": "Voltar às primeiras escolhas",
   "cli.left": "O seu jogo está guardado. Para continuar, escreva: play",
@@ -74,5 +76,15 @@
   "nb.pick": "Qual é o seu rato?",
   "nb.wins": "ganha",
   "nb.unheard": "A sua aposta não chegou ao anfitrião.",
-  "nb.points": "Pontos"
+  "nb.points": "Pontos",
+  "ui.me": "Personagem",
+  "ui.talk": "Dizer algo",
+  "ui.back": "Voltar",
+  "ui.leave": "Sair",
+  "ui.words": "As suas palavras",
+  "ui.letter": "A sua carta",
+  "ui.send": "Enviar",
+  "ui.on": "Voltar ao jogo",
+  "ui.less": "Menos",
+  "ui.more": "Mais"
 }

@@ -468,6 +468,10 @@ character for each day, and `renew` leaves them. `{date BestDay}` writes a day a
 
 **The character sheet** (the key `x`) shows the values of `# Player`, what is worn and the bag.
 The lines of a `# Sheet` block run after them, to say where more can be read.
+With lines such as `- pair Health: {Health} of {MaxHealth}` or
+`- if Gems > 0: pair Gems: {Gems}` in it, those are shown in place of the values of
+`# Player`: give the numbers names a player understands, and keep the counters of the
+story (and what is still a secret) out of sight.
 
 **After the fight** the scenes it leads to still know the other player:
 
@@ -485,7 +489,12 @@ attack is offered.
 The same script is played on a phone by tapping, with nothing to add: words,
 drawings, both healths of a fight and every choice as a button. A label with a
 sentence behind it, `[Biscuit. Pays 4 times](...)` or `[Guard (a blow hurts less)](...)`,
-becomes a button with a line under it. A few things make it a better screen:
+becomes a button with a line under it. No button shows a number: that is for a terminal. Character, Say something and
+Back or Leave (`x`, `t` and `0` there) are always at the bottom. On a keyboard the
+keys of a terminal work all the same. All choices stand on one page, however many there are. The name of
+the page is its coloured heading (`>|yellow THE FOREST`, in capitals). Since
+0.19.0 this is how the app plays on the station, with the character SSH opens.
+A few things make it a better screen:
 
 - At the top of the script: `# Short:` one line for the tile, `# Name:` a short
   name for the title bar when the title is long, `# Color: #1D4ED8`,
@@ -508,5 +517,9 @@ becomes a button with a line under it. A few things make it a better screen:
   `>|green text` in a colour: red, green, yellow, blue, pink, cyan, orange,
   grey. `say|green text` is the same in a list of statements. `>+ text`,
   `>- text`, `say+` and `say-` are good and bad news.
+- What is asked by `## Ask:` stands above the number, without its last sentence
+  when that begins with `Type 0`: there is a button for it.
+- `## Year:` is drawn in squares, a column for each week.
+- Words that only make sense at a keyboard (`type say ...`) go in a `>|` line.
 - `shared` is 1 where many people play on one machine and 0 on a phone: use
   `if shared` for the board, the talk and everything that needs other players.

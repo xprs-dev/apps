@@ -5,6 +5,7 @@
   },
   "app.title": "Jeux",
   "screen.games": "Jeux",
+  "screen.server": "Serveur de jeux",
   "cli.enter": "jouer à des jeux de texte",
   "cli.games": "Chaque fichier ici est un jeu. Tapez play avec son nom pour commencer ou pour reprendre où vous vous êtes arrêté. Dans un jeu appuyez sur le numéro du choix, sans Entrée. Avec 0 vous revenez ici.",
   "cli.play": "commence un jeu ou le reprend où vous vous êtes arrêté. Exemple : play dragon",
@@ -24,6 +25,7 @@
   "cli.broken": "Ce jeu ne peut pas être lu",
   "cli.first": "Aucun jeu ouvert. Tapez play avec le nom du jeu. Exemple : play dragon",
   "cli.no_choice": "Aucun choix ne porte ce numéro. Tapez look pour voir les choix.",
+  "story.noletter": "Choisissez à la poste de qui vous voulez lire les lettres.",
   "story.more": "Plus de choix",
   "story.first": "Revenir aux premiers choix",
   "cli.left": "Votre partie est enregistrée. Pour continuer, tapez : play",
@@ -74,5 +76,15 @@
   "nb.pick": "Quel est votre rat ?",
   "nb.wins": "gagne",
   "nb.unheard": "Votre pari ne lui est pas parvenu.",
-  "nb.points": "Points"
+  "nb.points": "Points",
+  "ui.me": "Personnage",
+  "ui.talk": "Dire quelque chose",
+  "ui.back": "Retour",
+  "ui.leave": "Quitter",
+  "ui.words": "Vos mots",
+  "ui.letter": "Votre lettre",
+  "ui.send": "Envoyer",
+  "ui.on": "Retour au jeu",
+  "ui.less": "Moins",
+  "ui.more": "Plus"
 }

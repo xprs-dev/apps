@@ -195,6 +195,7 @@ A `.ui.json` file may contain a single `app` block (full definition) or one or m
 | `file` | `--attach path` | file picker | file icon | Binary attachment |
 | `scene` | none | the page of a game | none | A whole page played by tapping: pictures, words, cards, a race, a number picker, choices (app `lib/wapp/geoui/widgets/scene_field.dart` lists the blocks; `games/scene.h` builds them in C). Fills the screen. A tap sends `<field>_tap` with `<field>_id` and `<field>_n` |
 | `terminal` | none (it is the terminal) | the text screen | none | The text screen of this wapp played on the main station, as a terminal there shows it (see below) |
+| `station` | none | a list with one choice | none | Where the `terminal` field named in `"for"` is played: the main station, the stations the person added, and a way to add one. The host draws it and the core keeps the choice, for this wapp alone; what is open moves there at once. The wapp writes nothing for it: put the field on a screen of its own with `"menu": true`, as Games does |
 | `secret` | `--pass value` | `<input type=password>` | `lv_textarea` password mode | A password or a private key: obscured, never stored |
 
 **`enum` options are `option` CHILDREN, never an `options` array.** The
@@ -216,7 +217,8 @@ Devices wapp does exactly that with a WiFi password and an nsec.
 
 **A `terminal` field is the wapp played on the main station.** The host
 visits the main station (Settings names it; hub1, the station behind
-xprs.chat, by default) over the connection the device already has, proves
+xprs.chat, by default), or the one the person chose for this wapp (a `station`
+field), over the connection the device already has, proves
 the key of the person by signature, and shows what the shell of that station
 writes for this wapp alone (6.1: its folder, its commands, its bare keys) in
 a fixed-width font: the same text and the same keys as over SSH, typed on the keyboard
@@ -225,8 +227,16 @@ the wapp keeps per person there (`hal_kv`) and what all its visitors share
 (`all/...`) are the ones SSH opens, so a character and a board are the same
 from a terminal and from a phone. The private key never leaves the device.
 The wapp writes nothing for it: it declares the field, and its text mode is
-what runs. The field takes the whole screen; put it alone on one. The first
-user is Games (`screens/home.ui.json`).
+what runs. The field takes the whole screen; put it alone on one.
+
+**With `"scenes": true` it is played with pictures and buttons.** The same
+session, character and keys, and nothing to type: where a terminal would get
+lines, the wapp on the station answers with a page (the value of a `scene`
+field), and the app draws it with the pictures of the wapp installed on the
+device. The `id` of what is tapped goes up as the line a person at a terminal
+would type. The wapp says `"scenes": true` in its `terminal.ui.json` too, and
+6.1 has the rest. A station that is older answers with text, and the text is
+shown. The first user is Games (`screens/home.ui.json`).
 
 **A field or an action can be hidden by the wapp.** Setting `<name>__hidden`
 to `true` with `ui.field.set` leaves that field or button off the screen
@@ -981,6 +991,7 @@ knows no command of any wapp.
 | `bare` | the form (a regular expression) of a whole line that is this command in the folder of the wapp, though it begins with no command: a number alone picks a choice in Games. The wapp gets the line as the arguments |
 | `reads` | reads what the station keeps: the newest is written there first |
 | `folders` | not a command: the wapp gives folders of its own (below); its `tip` is shown on entering |
+| `scenes` | beside `folders`: the wapp draws pages for somebody whose screen has buttons (below) |
 | `link` | not a command: a folder of the terminal (`/users`) shown in the wapp's own as `name`, with its `tip` |
 | `intro` | shown once when somebody enters the wapp |
 | `hint` | not a command: its `tip` is shown above those of `intro`, for what to do first (`Type cd global ...`) |
@@ -999,6 +1010,15 @@ and runs `command` with it, `cli_next_line(label, command, bye)` waits for a who
 person leaves with 0, q or Ctrl-C and reads `bye`. An answer without either gives the
 command line back. What answers either comes with `"next":"1"`, so a wapp in the middle of
 something can tell it from a command typed anew after the person left (`emails/terminal.h`).
+
+**Pages with buttons.** A person who came with a screen of pictures and buttons (a
+`terminal` field with `"scenes": true`) is told of in `cli_t.scenes`. The wapp then answers with
+`{"type":"cli.scene","value":{...}}` in place of lines, and gets `cli.open` when they go in.
+The value is that of a `scene` field (the blocks are listed in the app,
+`lib/wapp/geoui/widgets/scene_field.dart`) with two keys more: `back`, the line the back
+button of a phone stands for (left out: back leaves the wapp), and `again`, the line that leads
+to this page when the station gave the session up meanwhile. A tap arrives as a line, so
+`cli_next_line` stays as it is. `games/game_ui.c` builds them, `sc_send` sends one.
 
 `cli_pause(ms, again)` lets the lines after it wait, at most 10 s; any key goes on at once.
 The wapp says everything in one answer and the terminal takes its time. With `again` they

@@ -14,7 +14,8 @@
 /* ---- the HAL this wapp uses ---- */
 static char box[40000];
 static int have;
-static char page[2][40000];           /* the last value of home and of play */
+static char page[3][40000];           /* the last value of home and of play, and of a page through the station */
+static char nextc[20];                /* the command the next line is for (`cli.next`) */
 static char opened[200];
 static int attached = 1, checks, fails;
 static uint64_t ms = 1000;
@@ -29,7 +30,7 @@ uint64_t hal_time_epoch(void) { return 1798200000ull + ms / 1000; }
 int32_t hal_time_utc_offset(void) { return 0; }
 uint32_t hal_identity(char *b, uint32_t n) { snprintf(b, n, "X1TEST"); return 6; }
 int32_t hal_event_unsubscribe(const char *t, uint32_t n) { (void)t; (void)n; return 0; }
-int32_t hal_xprs_post(const char *j, uint32_t n, char *o, uint32_t c) { (void)j; (void)n; (void)o; (void)c; return 0; }
+int32_t hal_xprs_post(const char *j, uint32_t n, char *o, uint32_t c) { (void)j; (void)n; if (attached != 2) return 0; snprintf(o, c, "abc%03d", checks % 1000); return 1; }
 int32_t hal_xprs_names(const char *q, uint32_t n, char *o, uint32_t cap) { (void)q; (void)n; (void)o; (void)cap; return 0; }
 static void rnd_fill(char *b, uint32_t n) { for (uint32_t i = 0; i < n; i++) { seed = seed * 1103515245u + 12345u; b[i] = (char)(seed >> 16); } }
 #include "ui_hal.h"
@@ -61,7 +62,7 @@ static void keep(const char *name) {
   snprintf(f, sizeof f, "%s/%02d-%s.json", folder, shots++, name);
   FILE *o = fopen(f, "w");
   if (!o) return;
-  fputs(!strncmp(name, "home", 4) ? page[0] : page[1], o);
+  fputs(!strncmp(name, "far", 3) ? page[2] : !strncmp(name, "home", 4) ? page[0] : page[1], o);
   fclose(o);
 }
 void hal_msg_send(const char *j, uint32_t n) {
@@ -71,10 +72,13 @@ void hal_msg_send(const char *j, uint32_t n) {
   m[n] = 0;
   const char *e = js(m);
   ok(e && !*e, "what the wapp sends is JSON");
-  for (int i = 0; i < 2; i++) {
-    const char *h = i ? "{\"type\":\"ui.field.set\",\"field\":\"play\",\"value\":" : "{\"type\":\"ui.field.set\",\"field\":\"home\",\"value\":";
+  for (int i = 0; i < 3; i++) {
+    const char *h = i == 2 ? "{\"type\":\"cli.scene\",\"value\":" : i ? "{\"type\":\"ui.field.set\",\"field\":\"play\",\"value\":" : "{\"type\":\"ui.field.set\",\"field\":\"home\",\"value\":";
     if (!strncmp(m, h, strlen(h))) { strcpy(page[i], m + strlen(h)); page[i][strlen(page[i]) - 1] = 0; }
   }
+  const char *c = strstr(m, "cli.next") ? strstr(m, "\"cli\":\"") : 0;
+  if (c) { snprintf(nextc, sizeof nextc, "%.15s", c + 7); *strchr(nextc, '"') = 0; }
+  ok(attached != 2 || !strstr(m, "cli.print") || !page[2][0] || !strstr(box, "scenes"), "a page with buttons gets no lines beside it");
   if (strstr(m, "ui.screen.open")) snprintf(opened, sizeof opened, "%.190s", m);
 }
 
@@ -108,6 +112,49 @@ static void wander(const char *game, int taps) {
     play(id, 0);
   }
   tap("screen_closed", "", 0);
+}
+
+/* Through the station: a line goes up, a page comes down. */
+static void line(const char *cmd, const char *cli, const char *args) {
+  nextc[0] = page[2][0] = 0;
+  snprintf(box, sizeof box, "{\"command\":\"%s\",\"cli\":\"%s\",\"args\":\"%s\",\"cols\":\"80\",\"rows\":\"24\",\"scenes\":\"1\"}", cmd, cli, args);
+  have = 1;
+  module_handle_event();
+  ok(page[2][0] != 0, "every line is answered with a page");
+}
+static int at(const char *w) { return strstr(page[2], w) != 0; }
+static void answer(const char *args) { char c[20]; strcpy(c, nextc); ok(c[0] != 0, "the page says what its buttons are for"); line("cli.run", c, args); }
+/* The button with these words. */
+static void press(const char *label) {
+  char w[200], id[40] = "";
+  snprintf(w, sizeof w, "\"label\":\"%s", label);
+  const char *p = strstr(page[2], w), *i = 0;
+  ok(p != 0, label);
+  for (const char *q = page[2]; p && (q = strstr(q, "\"id\":\"")) && q < p; q++) i = q;
+  if (!i) return;
+  snprintf(id, sizeof id, "%.30s", i + 6);
+  *strchr(id, '"') = 0;
+  if (!strncmp(id, "play ", 5)) line("cli.run", "play", id + 5); else answer(id);
+}
+/* Everything that can be tapped, at random. */
+static void far_wander(int taps) {
+  for (int i = 0; i < taps; i++) {
+    static char ids[80][40];
+    int n = 0;
+    if (!nextc[0]) { ok(at("\"k\":\"tiles\""), "no question only on the page of games"); line("cli.run", "play", rand() % 4 ? "dragon" : rand() % 2 ? "rats" : "guess"); continue; }
+    ok(at("\"back\":\"") && at("\"again\":\"play "), "a page knows its way back");
+    if (!at("\"k\":\"input\"")) ok(!at("Type ") && !at("type say"), "no page of the station asks for typing");
+    for (const char *p = page[2]; (p = strstr(p, "\"id\":\"")) && n < 80; p++) { snprintf(ids[n], 40, "%.30s", p + 6); *strchr(ids[n++], '"') = 0; }
+    ok(n > 0, "every page has a button");
+    const char *id = ids[rand() % (n ? n : 1)];
+    if (!strcmp(id, "n")) {
+      const char *p = strstr(page[2], "\"id\":\"n\"");
+      long lo = atol(strstr(p, "\"min\":") + 6), hi = atol(strstr(p, "\"max\":") + 6);
+      char t[24];
+      snprintf(t, sizeof t, "%ld", lo + rand() % (hi - lo + 1));
+      answer(t);
+    } else answer(!strcmp(id, "words") ? "good evening 2 you" : id);
+  }
 }
 
 int main(int argc, char **argv) {
@@ -171,7 +218,7 @@ int main(int argc, char **argv) {
   play("c1", 0);
   keep("dragon-square");
   play("c9", 0);
-  ok(on("Days in a row") && on("Mon  ") && on("You fought 0 times"), "one's own numbers, with the year as a drawing");
+  ok(on("Days in a row") && on("\"k\":\"year\"") && on("You fought 0 times"), "one's own numbers, with the year as a drawing");
   keep("dragon-stats"); play("c1", 0);
   play("c1", 0);
   keep("dragon-wood");
@@ -232,6 +279,42 @@ int main(int argc, char **argv) {
     n = hal_kv_get("all/dragon/players", 18, v, sizeof v - 1); v[n] = 0;
     ok(!strcmp(v, "X1OLDA,X1OLDB,X1TEST"), "the players are still on the list");
     ok(hal_kv_get("all/dragon/p.X1OLDA", 19, v, sizeof v) > 0 && hal_kv_get("all/dragon/m.X1OLDB", 19, v, sizeof v) > 0, "with their cards and letters");
+    /* The same character by tapping, through the station. */
+    line("cli.open", "games", "");
+    ok(at("\"id\":\"play dragon\"") && at("\"big\":true") && !at("\"near\"") && !nextc[0], "going in shows the games");
+    keep("far-games");
+    line("cli.run", "play", "dragon");
+    keep("far-town");
+    ok(at("\"text\":\"GREENHILL\",\"tone\":\"title\"") && at("\"key\":\"12\"") && at("\"label\":\"Character\"") && at("\"label\":\"Leave\""), "the town has its name, a button for each option, x and 0");
+    answer("x"); keep("far-stats");
+    ok(at("\"title\":\"Gold\",\"trail\":\"77\"") && at("Begin again"), "x is the character");
+    ok(at("\"title\":\"Health\",\"trail\":\"60 of 60\"") && at("\"title\":\"Gold in the bank\"") && !at("MaxHealth") && !at("Raids") && !at("Charm"), "in words, and without what the story counts for itself");
+    press("Begin again"); ok(at("will be lost") && at("Go on playing"), "a new character is asked for twice"); keep("far-sure");
+    press("Go on playing"); ok(at("GREENHILL"), "and nothing is lost");
+    press("The bank"); keep("far-bank"); ok(at("\"label\":\"Back\""), "0 is the way back");
+    press("Put some gold"); keep("far-sum"); ok(at("\"id\":\"zero\",\"key\":\"0\"") && at("How much gold do you want to put") && !at("Type 0"), "what is asked stands on the page");
+    press("Go back"); answer("0"); ok(at("GREENHILL"), "0 goes back to the town");
+    press("The tavern"); keep("far-tavern"); press("Sit down"); keep("far-table");
+    ok(at("\"label\":\"Say something\""), "there is a button to talk");
+    press("Say something"); keep("far-talk"); ok(at("\"k\":\"input\"") && !strcmp(nextc, "say"), "with a box for the words");
+    answer("."); ok(!at("\"k\":\"input\"") && at("THE LONG TABLE"), "the way back says nothing");
+    press("Say something"); answer("good evening to all"); keep("far-said"); ok(at("good evening to all") && at("\"k\":\"rows\""), "words are on the table");
+    answer("0"); answer("0"); press("The post office"); keep("far-post"); press("Write to another player"); keep("far-who"); press("X1OLDA");
+    keep("far-letter"); ok(at("\"k\":\"input\"") && at("Your letter") && !strcmp(nextc, "say"), "a letter has its box");
+    answer("shall we rob the camp"); keep("far-sent"); ok(at("on its way") && at("shall we rob the camp"), "it is sent and shown");
+    for (int k = 0; k < 5 && !at("GREENHILL"); k++) answer("0");
+    press("Your statistics"); keep("far-year"); ok(at("\"k\":\"year\"") && at("\"marks\":\""), "the year is a picture"); answer("0");
+    press("The forest"); keep("far-wood");
+    for (int k = 0; k < 90 && !at("\"label\":\"You\""); k++) {
+      if (!nextc[0]) line("cli.run", "play", "dragon");
+      else answer(at("\"id\":\"n\"") ? "zero" : "1");        /* the first choice always leads on to the forest */
+    }
+    ok(at("\"cols\":2") && !at("\"label\":\"Character\"") && at("\"label\":\"Leave\""), "a fight has its buttons in pairs"); keep("far-fight");
+    answer("0"); ok(at("\"k\":\"tiles\"") && !nextc[0], "0 leaves for the games at once");
+    line("cli.run", "play", "dragon"); keep("far-again"); ok(at("\"label\":\"You\"") && at("media/dragon/"), "and the fight is still there");
+    srand(9);
+    far_wander(6000);
+    page[2][0] = 0;
     attached = 1;
     tap("home_tap", g[1], 0);
     tap("screen_closed", "", 0);

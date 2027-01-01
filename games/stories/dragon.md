@@ -146,6 +146,22 @@
 - if Health < MaxHealth: Health = MaxHealth; say+ You slept well, and nothing hurts any more. You have full health.
 
 # Sheet
+- pair Level: {Level}
+- if Path > 0: pair Fighter: {Path: Warrior|Guardian|Thief}
+- pair Health: {Health} of {MaxHealth}
+- pair Experience: {Experience} of {Need}
+- pair Attack: {Attack}
+- pair Defense: {Defense}
+- if Luck > 0: pair Luck: {Luck}
+- if Crit > 0: pair Perfect hits: +{Crit}
+- pair Gold: {Gold}
+- if Bank > 0: pair Gold in the bank: {Bank}
+- if Gems > 0: pair Gems: {Gems}
+- if Potions > 0: pair Potions: {Potions}
+- if Flowers > 0: pair Flowers: {Flowers}
+- pair Fights left today: {Fights}
+- if Stars > 0: pair Stars: ({Stars}*)
+- if Wins > 0: pair Wins in the arena: {Wins}
 - say+ You have been here {Streak} day{"s" * (Streak != 1)} in a row. Your longest run: {max(Best, Streak)}. All your fights and your year stand in the town under "Your statistics".
 
 # Scene: start
@@ -4866,7 +4882,7 @@
 
 ## Talk:
 
-> To say something, type say and then your words. Example: say who wants to fight me
+>| To say something, type say and then your words. Example: say who wants to fight me
 
 ## Choice:
 - [Listen again](#scene-table)

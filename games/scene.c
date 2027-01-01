@@ -48,6 +48,17 @@ void sc_text(const char *text, const char *tone) {
   sc_block("text"); sc_str("text", text); if (tone[0]) sc_str("tone", tone); sc_end();
 }
 void sc_dock(void) { sc_raw("],\"dock\":["); sc_nb = 0; }
+void sc_bar(void) { sc_raw("],\"bar\":["); sc_nb = 0; sc_after = 0; }
+void sc_send(const char *back, const char *again) {
+  static char m[SC_MAX + 80];
+  static const char a[] = "{\"type\":\"cli.scene\",\"value\":";
+  unsigned l = 0;
+  sc_raw("]"); sc_str("back", back); sc_str("again", again); sc_raw("}");
+  for (const char *p = a; *p;) m[l++] = *p++;
+  for (unsigned i = 0; sc_b[i]; i++) m[l++] = sc_b[i];
+  m[l++] = '}';
+  hal_msg_send(m, l);
+}
 void sc_show(const char *field) {
   static char m[SC_MAX + 80], was[SC_MAX];
   static char last;

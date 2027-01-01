@@ -18,6 +18,7 @@
 
 enum { AT_HOME, AT_GAME, AT_NEAR };
 static int g_opened, g_at, g_story = -1, g_turn;
+static int g_far;                     /* 1: played through the station */
 static char g_color[8];
 
 /* ---- a story's own words about itself ---- */
@@ -42,7 +43,7 @@ static void about(int i, const char *tag, char *o, unsigned cap) {
 /* ---- what the engine showed, gathered ---- */
 
 #define PARTS 160
-typedef struct { char kind; const char *t; } part;    /* l good g bad b view v top t row r myrow R meter m draw d choice c ask a end e */
+typedef struct { char kind; const char *t; } part;    /* l good g bad b view v top t row r myrow R meter m draw d choice c ask a end e head h */
 static part g_p[PARTS];
 static int g_np;
 static char g_pool[24000];
@@ -52,7 +53,8 @@ static void gather(const char *kind, const char *text) {
   if (g_np >= PARTS) return;
   char k = cli__eq(kind, "line") ? 'l' : cli__eq(kind, "good") ? 'g' : cli__eq(kind, "bad") ? 'b' : cli__eq(kind, "view") ? 'v'
          : cli__eq(kind, "top") ? 't' : cli__eq(kind, "row") ? 'r' : cli__eq(kind, "myrow") ? 'R' : cli__eq(kind, "meter") ? 'm'
-         : cli__eq(kind, "draw") ? 'd' : cli__eq(kind, "choice") ? 'c' : cli__eq(kind, "ask") ? 'a' : 'e';
+         : cli__eq(kind, "draw") ? 'd' : cli__eq(kind, "choice") ? 'c' : cli__eq(kind, "ask") ? 'a'
+         : cli__eq(kind, "head") ? 'h' : 'e';
   unsigned n = cli__len(text);
   if (g_pl + n + 1 > sizeof g_pool) return;
   g_p[g_np].kind = k;
@@ -180,6 +182,15 @@ static void view_block(const char *l) {
     sc_end();
   }
   else if (cli__pre(l, "photo ")) { sc_block("pic"); sc_str("pic", sp(l + 6)); if (count('m')) sc_num("height", 170); else sc_yes("wide"); sc_end(); }
+  else if (cli__pre(l, "year ")) {
+    const char *s = l + 5;
+    sc_block("year");
+    sc_num("day", num_at(&s)); sc_str("marks", sp(s));
+    sc_str("months", wtr("story.mon", "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"));
+    sc_str("days", wtr("story.week", "Mon|Tue|Wed|Thu|Fri|Sat|Sun"));
+    sc_str("less", wtr("ui.less", "Less")); sc_str("more", wtr("ui.more", "More"));
+    sc_end();
+  }
   else if (cli__pre(l, "range ")) {
     const char *s = l + 6;
     sc_block("range");
@@ -201,7 +212,8 @@ static void choice_id(int n) {
   if (n > 9) id[l++] = (char)('0' + n / 10);
   id[l++] = (char)('0' + n % 10);
   id[l] = 0;
-  sc_str("id", id);
+  sc_str("id", g_far ? id + 1 : id);
+  sc_str("key", id + 1);
 }
 
 /* "Biscuit. Pays 4 times" and "Guard (a blow hurts less)" are a label with a
@@ -210,7 +222,9 @@ static void choice_words(const char *t) {
   char a[200];
   int split = t[0] != '"';      /* what is said stays in one piece */
   unsigned n = cli__len(t);
+  /* "The bank. Keep your gold safe (77 gold there now)": the sentence comes first. */
   for (unsigned i = 1; t[i] && n < sizeof a; i++) {
+    if (split && (t[i] == '.' || t[i] == ':') && t[i + 1] == ' ') break;
     if (t[i] != '(' || t[i - 1] != ' ' || t[n - 1] != ')') continue;
     for (unsigned k = 0; k < i - 1; k++) a[k] = t[k];
     a[i - 1] = 0;
@@ -245,7 +259,7 @@ static void choices(int fight) {
   const char *btn = view("buttons"), *col = view("colors");
   for (int i = 0; i < g_np; i++) if (g_p[i].kind == 'c' && (int)cli__len(g_p[i].t) > longest) longest = (int)cli__len(g_p[i].t);
   if (btn) cols = (int)num_at(&btn);
-  else if (fight && longest <= 26) cols = 2;
+  else if ((fight && (g_far || longest <= 26)) || (g_far && n > 6)) cols = 2;
   sc_block("choices");
   sc_num("cols", cols < 1 ? 1 : cols);
   sc_items();
@@ -307,15 +321,60 @@ static void top_draw(int fight) {
   for (int i = 0; i < g_np; i++) if (g_p[i].kind == 't' && !(fight && cli__pre(g_p[i].t, "meter "))) view_block(g_p[i].t);
 }
 
-static void play_draw(void) {
+/* `1|500|How much gold? Type 0 to go back.`: what is asked, where the page
+ * does not say it in another way. There is a button to go back. */
+static void asked(const char *t) {
+  char w[300];
+  if (view("title") || view("range")) return;
+  for (int bars = 0; *t && bars < 2; t++) bars += *t == '|';
+  unsigned l = 0;
+  for (; t[l] && l + 1 < sizeof w && !cli__pre(t + l, " Type 0"); l++) w[l] = t[l];
+  w[l] = 0;
+  sc_text(w, "");
+}
+
+/* What is always within reach: the keys a terminal has beside the numbers. */
+static void button(const char *id, const char *key, const char *icon, const char *label) {
+  sc_item(); sc_str("id", id); sc_str("key", key); sc_str("icon", icon); sc_str("label", label);
+}
+static void bar(int what) {
+  sc_bar();
+  sc_block("choices"); sc_items();
+  if (what == PAGE_GAME) {
+    if (story_shows() && (story_has_back() || story_home())) button("x", "x", "person", wtr("ui.me", "Character"));
+    if (story_talks()) button("t", "t", "chat", wtr("ui.talk", "Say something"));
+    if (count('a') && view("zero")) button("zero", "0", "arrow_back", wtr("ui.back", "Back"));
+    else if (story_has_back()) button("0", "0", "arrow_back", wtr("ui.back", "Back"));
+    else button("0", "0", "logout", wtr("ui.leave", "Leave"));
+  }
+  sc_end();
+}
+
+/* A line of the character (`  Attack: 12`): the name and what it is worth. */
+static int pair(const char *t, int open) {
+  char a[80];
+  unsigned l = 0;
+  t = sp(t);
+  while (t[l] && !(t[l] == ':' && t[l + 1] == ' ') && l + 1 < sizeof a) { a[l] = t[l]; l++; }
+  a[l] = 0;
+  if (a[0] >= 'a' && a[0] <= 'z') a[0] = (char)(a[0] - 32);      /* `weapon: Old sword` */
+  if (!open) { sc_block("rows"); sc_yes("close"); sc_items(); }
+  sc_item();
+  if (t[l] == ':') { sc_str("title", a); sc_str("trail", sp(t + l + 1)); } else sc_str("title", t);
+  return 1;
+}
+
+static void draw_page(int what, int anew) {
   char key[24] = "p";
   int fight = count('m') > 0, n = count('c'), ask = -1;
   unsigned l = 1;
-  for (int t = ++g_turn; t && l < 12; t /= 10) key[l++] = (char)('0' + t % 10);
+  if (anew) g_turn++;
+  for (int t = g_turn; t && l < 12; t /= 10) key[l++] = (char)('0' + t % 10);
   key[l] = 0;
   sc_begin(key, g_color);
   /* Before a race is run nobody reads in the numbers how it ends. */
-  int raced = view("race") != 0;
+  int raced = view("race") != 0, pairs = 0;
+  for (int i = 0; i < g_np; i++) if (g_p[i].kind == 'h') { sc_text(g_p[i].t, "title"); break; }
   if (!raced) top_draw(fight);
   if (fight) {
     int k = 0;
@@ -326,6 +385,8 @@ static void play_draw(void) {
   g_para[0] = 0;
   for (int i = 0; i < g_np; i++) {
     const char *t = g_p[i].t;
+    if (what == PAGE_STATS && g_p[i].kind == 'l' && t[0]) { pairs = pair(t, pairs); continue; }
+    if (pairs) { sc_end(); pairs = 0; }
     if (g_p[i].kind == 'l') {
       if (!t[0]) { para_flush(); continue; }
       /* A sentence of its own stands alone; lines of prose run together. */
@@ -349,21 +410,67 @@ static void play_draw(void) {
       default: break;
     }
   }
+  if (pairs) sc_end();
   if (raced) top_draw(0);
+  if (ask >= 0) asked(g_p[ask].t);
   /* A few choices stay under the thumb; a long list belongs to the page. */
-  int below = n > 5 || (n == 5 && !fight && view("photo"));
+  int below = what == PAGE_GAME && (n > 5 || (n == 5 && !fight && view("photo")));
   if (below) choices(fight);
   int held = sc_after;
   sc_dock();
   sc_after = held;
-  if (ask >= 0) number(g_p[ask].t);
+  if (what == PAGE_TALK || what == PAGE_LETTER) {
+    sc_block("input"); sc_str("id", "words"); sc_num("max", what == PAGE_TALK ? 140 : 500);
+    sc_str("hint", what == PAGE_TALK ? wtr("ui.words", "Your words") : wtr("ui.letter", "Your letter"));
+    sc_str("button", wtr("ui.send", "Send"));
+    sc_end();
+    sc_block("choices"); sc_items();
+    sc_item(); sc_str("id", ""); sc_str("key", "0"); sc_str("label", wtr("ui.back", "Back")); sc_yes("plain");
+    sc_end();
+  } else if (what == PAGE_STATS) {
+    sc_block("choices"); sc_items();
+    sc_item(); sc_str("id", "l"); sc_str("key", "0"); sc_str("label", wtr("ui.on", "Back to the game"));
+    if (story_restarts()) { sc_item(); sc_str("id", "r"); sc_str("label", wtr("ui.anew", "Begin again")); sc_yes("plain"); }
+    sc_end();
+  } else if (what == PAGE_SURE) {
+    sc_block("choices"); sc_items();
+    sc_item(); sc_str("id", "l"); sc_str("key", "0"); sc_str("label", wtr("ui.stay", "Go on playing"));
+    sc_item(); sc_str("id", "again"); sc_str("label", wtr("ui.anew", "Begin again")); sc_yes("plain");
+    sc_end();
+  }
+  else if (ask >= 0) number(g_p[ask].t);
   else if (n && !below) choices(fight);
   else if (!n) {
     sc_block("choices"); sc_items();
     sc_item(); sc_str("id", "again"); sc_str("label", wtr("ui.again", "Play again"));
     sc_end();
   }
-  sc_show("play");
+  if (!g_far) { sc_show("play"); return; }
+  bar(what);
+  char again[40] = "play ";
+  cli__cat(again, sizeof again, game_id(g_story));
+  sc_send(what == PAGE_GAME ? (count('a') && view("zero") ? "zero" : "0") : what == PAGE_TALK || what == PAGE_LETTER ? "." : "l", again);
+}
+static void play_draw(void) { draw_page(PAGE_GAME, 1); }
+
+/* ---- through the station ---- */
+
+void gui_gather(void) {
+  g_far = 1;
+  g_np = 0;
+  g_pl = 0;
+  story_viewer(gather);
+}
+void gui_part(const char *kind, const char *text) { gather(kind, text); }
+void gui_page(int what, int story, int anew) {
+  story_viewer(0);
+  g_story = story;
+  about(story, "# Color: ", g_color, sizeof g_color);
+  if (what == PAGE_SURE) {
+    gather("end", wtr("ui.sure", "Begin again?"));
+    gather("line", wtr("ui.lost", "Your character will be lost."));
+  }
+  draw_page(what, anew);
 }
 
 static void look_at(void (*step)(int), int arg) {
@@ -386,7 +493,12 @@ static void home_draw(void) {
   for (int i = 0; i < game_count() && i < 10; i++) {
     sc_item();
     id[1] = (char)('0' + i);
-    sc_str("id", id);
+    if (g_far) {
+      t[0] = 0;
+      cli__cat(t, sizeof t, "play "); cli__cat(t, sizeof t, game_id(i));
+      sc_str("id", t);
+      if (!i) sc_yes("big");
+    } else sc_str("id", id);
     about(i, "# Title: ", t, sizeof t); sc_str("title", t);
     about(i, "# Short: ", t, sizeof t); sc_str("sub", t);
     about(i, "# Picture: ", t, sizeof t); sc_str("pic", t);
@@ -396,6 +508,7 @@ static void home_draw(void) {
     if (game_saved(i) && !cli__eq(t, "no")) sc_str("note", wtr("ui.goon", "Go on where you stopped"));
   }
   sc_end();
+  if (g_far) { sc_dock(); sc_bar(); sc_send("", ""); return; }
   sc_block("head"); sc_str("title", wtr("nb.head", "With people nearby")); sc_end();
   sc_block("tiles"); sc_items();
   sc_item(); sc_str("id", "near"); sc_str("title", wtr("nb.title", "Rat Race with people nearby"));
@@ -404,6 +517,12 @@ static void home_draw(void) {
   if (nb_now()->phase != NB_NONE && nb_now()->phase != NB_OVER) sc_str("note", wtr("nb.open", "A race is open now"));
   sc_end();
   sc_show("home");
+}
+
+void gui_games(void) {
+  story_viewer(0);
+  g_far = 1;
+  home_draw();
 }
 
 static void open_play(const char *title) {

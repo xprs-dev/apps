@@ -682,3 +682,13 @@ story adds what is special with `## View:` and `# Screen` (games/docs/storycraft
 `tests/native/test_ui.c` plays the whole wapp by taps with a mock HAL and can keep
 every page; `app/tool/scratch/scene_shots_test.dart` turns those pages into
 pictures in seconds, without building the app: look at them before anybody else does.
+
+**The same pages for somebody who plays through a station** (2027-01-01): with
+`"scenes": true` in the `terminal` field of the screen and in `terminal.ui.json`
+(wapps.md 6.1), `cli_t.scenes` says that the person has buttons. Build the page as
+before and end it with `sc_send(back, again)` instead of `sc_show`: `back` is the line
+the back button stands for, `again` the line that leads here after a lost session.
+`sc_bar()` begins the row that is always at the bottom (character, back, leave). The
+`id` of a choice is the line a terminal would get, so one set of rules serves both;
+no button shows its number. `gui_page()` in `game_ui.c` is the example. A story says
+what its character page shows with `pair` lines (games/docs/storycraft.md).

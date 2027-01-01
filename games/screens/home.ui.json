@@ -7,7 +7,22 @@
       {
         "$": "field",
         "name": "screen",
-        "$type": "terminal"
+        "$type": "terminal",
+        "scenes": true
+      }
+    ]
+  },
+  {
+    "$": "screen",
+    "name": "@screen.server",
+    "icon": "dns",
+    "menu": true,
+    "children": [
+      {
+        "$": "field",
+        "name": "server",
+        "$type": "station",
+        "for": "screen"
       }
     ]
   },

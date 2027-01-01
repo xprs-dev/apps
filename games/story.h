@@ -93,9 +93,11 @@ int story_write(const char *text);
  *   "line"    a line of the scene ("" ends a paragraph)
  *   "good", "bad"   a line said with `say+` or `say-` (`>+`, `>-`)
  *   "view"    a line of a `## View:` block with its values filled in, and
- *             `photo FILE` for the picture of an opponent
+ *             `photo FILE` for the picture of an opponent, `year DAY SIGNS` for
+ *             `## Year:`: how much on each of the days up to DAY (`0` to `z`)
  *   "top"     the same of the `# Screen` block: what stands on every page
- *   "row"     a player of the board, a piece of news
+ *   "head"    the name of the page (`>|yellow THE FOREST`)
+ *   "row"     a player of the board, a piece of news, a line of talk
  *   "meter"   name|value|full: who is in the fight
  *   "choice"  the words of the next choice (they are numbered from 1)
  *   "ask"     from|to|words: a number is waited for

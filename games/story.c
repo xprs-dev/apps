@@ -814,11 +814,19 @@ static void say_hued(const char *line);
  * column for each week, the newest on the right. Two places wide for each
  * week until the marks go back further than that shows. */
 static void year_show(void) {
+  if (g_view) {
+    /* The host draws it: today, and how much on each day up to it. */
+    char v[YEAR + 40] = "year ";
+    year_to(v_get("Day"));
+    s_num(v, g_yday, sizeof v); s_cat(v, " ", sizeof v); s_cat(v, g_year, sizeof v);
+    show("view", v);
+    return;
+  }
   static const char sign[] = ".-+*#";
   static const int ink[] = {240, 28, 34, 40, 46};
   long long today = v_get("Day"), last = today - (today + 3) % 7;    /* the Monday of this week */
-  int room = (g_view ? 40 : cols() - 1 < 120 ? cols() - 1 : 120) - 5, step = 2, weeks;
-  char row[130], all[1400];
+  int room = (cols() - 1 < 120 ? cols() - 1 : 120) - 5, step = 2, weeks;
+  char row[130];
   long long first = today;
   for (int d = 0; d < YEAR; d++) if (year_at(today - d)) first = today - d;
   weeks = room / 2;
@@ -846,8 +854,7 @@ static void year_show(void) {
     was = m;
   }
   for (n = (int)s_len(row); n && row[n - 1] == ' ';) row[--n] = 0;
-  all[0] = 0;
-  if (g_view) s_cat(all, row, sizeof all); else say_in(row, GREY);
+  say_in(row, GREY);
   for (int wd = 0; wd < 7; wd++) {
     row[0] = 0;
     word_no(row, sizeof row, story_tr("story.week", "Mon|Tue|Wed|Thu|Fri|Sat|Sun"), wd);
@@ -863,13 +870,10 @@ static void year_show(void) {
       hue(ink[k]);
       if (c[1]) hue(0);
     }
-    if (g_view) { s_cat(all, "\n", sizeof all); s_cat(all, row, sizeof all); }
-    else if (g_ink) say_hued(row);
+    if (g_ink) say_hued(row);
     else say(row);
   }
-  const char *key = story_tr("story.yearkey", ". not here  - here  + * # more");
-  if (g_view) { s_cat(all, "\n", sizeof all); s_cat(all, key, sizeof all); show("draw", all); }
-  else say_in(key, GREY);
+  say_in(story_tr("story.yearkey", ". not here  - here  + * # more"), GREY);
 }
 
 /* ---- text with {values} ---- */
@@ -948,10 +952,26 @@ static void say_fmt(const char *s) { char t[LINE_MAX]; fmt(t, sizeof t, s); say(
 /* A line with a tone: `+` good news, `-` bad news, `|` only for a terminal
  * (a picture made of letters, where a screen has a `## View:`), with a
  * colour when its first word is one. */
+/* `>|yellow THE FOREST`: a screen has it as the name of its page. */
+static void heading(const char *s) {
+  char t[LINE_MAX];
+  int caps = 0;
+  if (!color_word(&s)) return;
+  fmt(t, sizeof t, s);
+  const char *p = t;
+  while (*p == ' ' || *p == '*') p++;
+  unsigned l = s_len(t);
+  while (l && (t[l - 1] == ' ' || t[l - 1] == '*')) t[--l] = 0;
+  for (const char *q = p; *q; q++) {
+    if (*q >= 'a' && *q <= 'z') return;
+    caps += *q >= 'A' && *q <= 'Z';
+  }
+  if (caps > 2) show("head", p);
+}
 static void say_toned(const char *s) {
   char t[LINE_MAX];
   char tone = *s == '+' || *s == '-' || *s == '|' ? *s++ : 0;
-  if (tone == '|' && g_view) return;
+  if (tone == '|' && g_view) { heading(s); return; }
   int c = tone == '+' ? GREEN : tone == '-' ? RED : tone == '|' ? color_word(&s) : 0;
   if (*s == ' ') s++;
   fmt(t, sizeof t, s);
@@ -1662,7 +1682,7 @@ static void hall_show(const char *id) {
  * about the hall was. `Quiet` on the card of a player: none at all. */
 static int auto_letter(const char *text, int hall) {
   char t[60];
-  if (!g_post || g_view || !g_tc.name[0] || s_eq(g_tc.name, g_name) || card_get(&g_tc, "Quiet")) return 0;
+  if (!g_post || !g_tc.name[0] || s_eq(g_tc.name, g_name) || card_get(&g_tc, "Quiet")) return 0;
   shared_read("n.", g_tc.name, t, sizeof t);
   const char *p = t;
   long long many = num_at(&p), at = num_at(&p);
@@ -1770,7 +1790,7 @@ static void ring_show(const char *key, const char *lead, const char *none) {
     *e = 0;
     s_cpy(t, lead, sizeof t);
     s_cat(t, p, sizeof t);
-    say_row(t, 0);
+    if (g_view) show("row", p); else say_row(t, 0);
     p = was ? e + 1 : e;
   }
 }
@@ -2129,6 +2149,7 @@ static int exec(const char *s) {
       continue;
     }
     if (word(s, "say")) { s += 3; say_toned(*s == ' ' ? skip(s) : s); return X_OK; }
+    if (word(s, "pair")) { char t[LINE_MAX] = "  "; fmt(t + 2, sizeof t - 2, skip(s + 4)); say(t); return X_OK; }
     /* `news text`: a line everybody reads. `tell statements`: left for the
      * player the line is about, and run for them when they come back. */
     if (word(s, "news")) { char t[LINE_MAX]; fmt(t, sizeof t, skip(s + 4)); ring_add("news", t, 24); return X_OK; }
@@ -2203,7 +2224,7 @@ static int exec(const char *s) {
     /* `renew Stars, Days`: a new character that keeps only the values named. */
     if (word(s, "renew")) { renew(skip(s + 5)); return X_OK; }
     /* `write`: a line to the player this is about. */
-    if (word(s, "write")) { if (g_mail && !g_view) s_cpy(g_to, g_tc.name, sizeof g_to); return X_OK; }
+    if (word(s, "write")) { if (g_mail) s_cpy(g_to, g_tc.name, sizeof g_to); return X_OK; }
     if (word(s, "stop")) return X_STOP;
     if (word(s, "drop")) { drop_all(); return X_OK; }
     /* `unarm`: the weapons and armour kept in the chest are gone. */
@@ -2484,7 +2505,16 @@ static void show_choices(void) {
       if (g_thing[i] >= 0) thing_is(thing_at(g_thing[i]), g_thing[i]);
       fmt(t + l, sizeof t - l, c.label);
     }
-    if (g_view) { show("choice", t + l); continue; }
+    if (g_view) {
+      if (i >= 0 && g_thing[i] == -4) {
+        static char words[200];
+        words[0] = 0;
+        g_last_said(g_roster[g_who[i]].name, words, sizeof words);
+        s_cat(t, ": ", sizeof t); s_cat(t, words, sizeof t);
+      }
+      show("choice", t + l);
+      continue;
+    }
     if (!extra && !next && i >= 0 && g_thing[i] == -4) {
       /* The player and what was said last: one line, and never a second one. */
       static char words[200];
@@ -2604,7 +2634,10 @@ static void scene(int si, int act) {
         else if (s_pre(l + 3, "Hall:")) hall_show(skip(l + 8));
         else if (s_pre(l + 3, "Book")) book_show();
         else if (s_pre(l + 3, "Year")) year_show();
-        else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view && g_tc.name[0]) g_mail(g_tc.name); }
+        else if (s_pre(l + 3, "Letters")) {
+          if (g_mail && g_tc.name[0]) g_mail(g_tc.name);
+          else if (!g_tc.name[0]) say(story_tr("story.noletter", "Choose at the post office whose letters you want to read."));
+        }
         else if (mode == 5 || mode == 10 || mode == 14 || mode == 17) roster_load();
         continue;
       }
@@ -2667,7 +2700,7 @@ static void scene(int si, int act) {
           g_ch[g_nch++] = l;
         }
         thing_is(it, itat);
-      } else if (mode == 17 && g_last_said && !g_view && parse_choice(l, &c)) {
+      } else if (mode == 17 && g_last_said && parse_choice(l, &c)) {
         /* One choice, on one line, for each player there are letters with: the newest first. */
         static char words[200];
         long long at[ROSTER_MAX];
@@ -2684,11 +2717,11 @@ static void scene(int si, int act) {
           g_ch[g_nch++] = l;
         }
         if (!any) say(story_tr("story.noletters", "You have no letters from players yet."));
-      } else if (mode == 15 && g_mail && !g_view && parse_choice(l, &c)) {
+      } else if (mode == 15 && g_mail && parse_choice(l, &c)) {
         /* One choice for the player who wrote last. */
         int k = answer_who();
         if (k >= 0 && g_nch < CH_MAX) { g_thing[g_nch] = -3; g_who[g_nch] = k; g_ch[g_nch++] = l; }
-      } else if ((mode == 14 || (mode == 10 && g_mail && !g_view)) && parse_choice(l, &c)) {
+      } else if ((mode == 14 || (mode == 10 && g_mail)) && parse_choice(l, &c)) {
         /* One choice for each other player, who was here last first. */
         char done[ROSTER_MAX] = {0};
         for (int n = 0; n < ROSTER_MAX && g_nch < 24; n++) {
@@ -2732,7 +2765,7 @@ static void scene(int si, int act) {
   }
   if (foe >= 0) { if (fc.label[0]) say_fmt(fc.label); fight_start(foe, &fc); return; }
   if (story_asking()) ask_show();
-  else if (g_to[0] && !g_view && g_nch) {}      /* a line is written first */
+  else if (g_to[0] && g_nch) view_top();        /* a line is written first */
   else if (g_nch) show_choices();
   else ended();
 }
@@ -3285,9 +3318,25 @@ static int choose_plain(const choice *cp) {
   return 1;
 }
 
+/* A line of `# Sheet` that gives a number its name (`- pair Gold: {Gold}`), also behind an `if`. */
+static int is_pair(const char *l) {
+  for (; *l; l++) if (s_pre(l, " pair ")) return 1;
+  return 0;
+}
+static int sheet(int pairs, int run) {
+  int n = 0;
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'M') continue;
+    for (int k = g_bl[i].a; k < g_bl[i].b; k++)
+      if (g_ln[k][0] == '-' && is_pair(g_ln[k]) == pairs) { n++; if (run) exec(g_ln[k] + 1); }
+  }
+  return n;
+}
+
 void story_stats(void) {
   char t[LINE_MAX];
-  for (int i = 0; i < g_nb; i++) {
+  int named = sheet(1, 1);         /* the story says what is shown, and in which words */
+  for (int i = 0; i < g_nb && !named; i++) {
     if (g_bl[i].kind != 'P') continue;
     int at = 0; char key[24]; long long v;
     while (each_num(i, &at, key, sizeof key, &v)) {
@@ -3329,11 +3378,7 @@ void story_stats(void) {
     if (!g_works[k]) s_cat(t, story_tr("story.asleep", " (does nothing now)"), sizeof t);
     say(t);
   }
-  /* `# Sheet`: what the story adds here. */
-  for (int i = 0; i < g_nb; i++) {
-    if (g_bl[i].kind != 'M') continue;
-    for (int k = g_bl[i].a; k < g_bl[i].b; k++) if (g_ln[k][0] == '-') exec(g_ln[k] + 1);
-  }
+  sheet(0, 1);                     /* `# Sheet`: what the story adds here */
 }
 
 /* ---- keeping the character ---- */

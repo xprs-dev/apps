@@ -5,6 +5,7 @@
   },
   "app.title": "Games",
   "screen.games": "Games",
+  "screen.server": "Game server",
   "cli.enter": "play text games",
   "cli.games": "Each file here is a game. Type play with its name to begin or to go on where you stopped. Inside a game press the number of a choice, without Enter. 0 brings you back here.",
   "cli.play": "begins a game or goes on where you stopped. Example: play dragon",
@@ -23,6 +24,7 @@
   "cli.broken": "This game cannot be read",
   "cli.first": "No game is open. Type play with the name of a game. Example: play dragon",
   "cli.no_choice": "There is no choice with this number. Type look to see the choices.",
+  "story.noletter": "Choose at the post office whose letters you want to read.",
   "story.more": "More choices",
   "story.first": "Back to the first choices",
   "cli.left": "Your game is saved. To go on, type: play",
@@ -85,5 +87,15 @@
   "nb.pick": "Which rat is yours?",
   "nb.wins": "wins",
   "nb.unheard": "Your bet did not reach the host.",
-  "nb.points": "Points"
+  "nb.points": "Points",
+  "ui.me": "Character",
+  "ui.talk": "Say something",
+  "ui.back": "Back",
+  "ui.leave": "Leave",
+  "ui.words": "Your words",
+  "ui.letter": "Your letter",
+  "ui.send": "Send",
+  "ui.on": "Back to the game",
+  "ui.less": "Less",
+  "ui.more": "More"
 }

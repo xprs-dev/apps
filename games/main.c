@@ -23,10 +23,13 @@ static int letter_auto(const char *to, const char *text);
 static int g_nlet;                 /* letters of players kept in memory */
 static int g_reading;              /* the station is telling them */
 static int g_post;                 /* the scene shows letters */
+static void page_more(void);
 static int g_known;                /* what the station had is here */
 static char g_seen[60];            /* who wrote last, when they were asked for */
 static int g_sure, g_left;  /* 0 was pressed once where it leaves; the game was left */
 static int g_term;          /* 1 in a terminal, 0 on a screen */
+static int g_scenes;        /* 1: whoever is at the station has a screen with buttons (game_ui.c) */
+static int g_page;          /* what its page is for (PAGE_...) */
 
 const char *story_tr(const char *key, const char *en) { return wtr(key, en); }
 
@@ -42,7 +45,8 @@ static void num(char *d, unsigned cap, long long v) {
 /* ---- out ---- */
 
 static void out(const char *line) {
-  if (g_term) cli_print(line);
+  if (g_scenes) gui_part("line", line);
+  else if (g_term) cli_print(line);
 }
 static void out_ink(const char *line, const char *ink) { if (g_term) cli_print_ink(line, ink); }
 static unsigned rnd(unsigned n) {
@@ -336,8 +340,7 @@ static void play(const char *name, int anew) {
   g_save[n < sizeof g_save ? n : 0] = 0;
   if (!n || !story_restore(g_save)) story_begin();
   g_before = story_score();
-  out(story_title());
-  out("");
+  if (!g_scenes) { out(story_title()); out(""); }
   story_day(today());
   story_look();
   keep();
@@ -354,6 +357,11 @@ typedef struct { char who[24], id[12], text[400]; unsigned long long ts; int min
 enum { LETTERS = 100, SHOWN = 10 };
 static letter g_let[LETTERS];      /* the oldest first */
 
+/* Something more stands on the page that is shown. */
+static void page_more(void) {
+  if (g_scenes && g_cur >= 0) gui_page(g_page, g_cur, 0);
+}
+
 static void letters_ask(void) {
   if (!g_term || g_reading) return;
   g_reading = 1;
@@ -362,9 +370,16 @@ static void letters_ask(void) {
 /* Told: from here on the station announces a message again as everywhere else. */
 static void letters_told(void) {
   if (!g_reading) return;
+  int first = !g_known;
   g_reading = 0;
   g_known = 1;
   hal_event_unsubscribe("xprs.message", 12);
+  /* A page that said they are being fetched is drawn again with them. */
+  if (g_scenes && first && g_post && g_cur >= 0 && (g_page == PAGE_GAME || g_page == PAGE_LETTER)) {
+    gui_gather();
+    story_look();
+    gui_page(g_page, g_cur, 0);
+  }
 }
 /* Has somebody written since? The story keeps who did under `a.` and the name. */
 static void letters_check(void) {
@@ -461,7 +476,7 @@ static void letter_line(const letter *l) {
   for (unsigned i = at; t[i]; i++) if (t[i] == ' ' && t[i + 1] == '(') { t[i] = 0; break; }
   cli__cat(t, sizeof t, ": ");
   cli__cat(t, sizeof t, l->text);
-  out(t);
+  if (g_scenes) gui_part(l->mine ? "myrow" : "row", t); else out(t);
 }
 static void letter_came(const char *row) {
   static letter l;
@@ -499,11 +514,12 @@ static void letter_came(const char *row) {
   if (!l.who[0] || !letter_keep(&l) || !g_known || !g_post || l.mine) return;
   /* It came while they stand in the post office: one line, or, where they are in
    * the conversation with that player, what it says. */
-  if (cli__eq(story_writing(), l.who)) { letter_line(&l); return; }
+  if (cli__eq(story_writing(), l.who)) { letter_line(&l); page_more(); return; }
   char t[120] = "";
   cli__cat(t, sizeof t, wtr("cli.letter_new", "A new letter came from")); cli__cat(t, sizeof t, " ");
   cli__cat(t, sizeof t, story_named(l.who)); cli__cat(t, sizeof t, ".");
   out(t);
+  page_more();
 }
 /* What was said last with [who]: when, and the words in [o]. */
 static long long letter_last(const char *who, char *o, unsigned cap) {
@@ -526,7 +542,7 @@ static void letters_with(const char *who) {
     const letter *l = &g_let[i];
     if (!cli__eq(l->who, who)) continue;
     cli_moment m = cli_moment_of(l->ts);
-    if (!cli__eq(day, m.day)) { day[0] = 0; cli__cat(day, sizeof day, m.day); out(day); }
+    if (!cli__eq(day, m.day)) { day[0] = 0; cli__cat(day, sizeof day, m.day); out(day); if (g_scenes) out(""); }
     letter_line(l);
   }
 }
@@ -559,7 +575,7 @@ static int letter_send(const char *words) {
     cli__cat(t, sizeof t, story_named(to)); cli__cat(t, sizeof t, ".");
     out(t);
   } else out(wtr("cli.letter_not", "Your letter was not sent."));
-  cli_pause(1500, 0);
+  if (!g_scenes) cli_pause(1500, 0);
   return ok;
 }
 /* A letter the game writes for the player, who is told of it. In one day three
@@ -591,9 +607,18 @@ static const char *goodbye(void) {
   cli__cat(bye, sizeof bye, g_stories[g_cur].id);
   return bye;
 }
+/* The page with everything that was said, and what its buttons are for. */
+static void next_page(void) {
+  if (g_left || g_cur < 0) { gui_games(); return; }
+  const char *bye = goodbye();
+  if (!story_over() && g_page == PAGE_GAME && story_writing()[0]) g_page = PAGE_LETTER;
+  gui_page(g_page, g_cur, 1);
+  cli_next_line("> ", g_page == PAGE_TALK || g_page == PAGE_LETTER ? "say" : "choose", bye);
+}
 static void next(void) {
   char keys[20], label[160];
   label[0] = 0;
+  if (g_scenes) { next_page(); return; }
   if (g_left || g_cur < 0 || story_over()) return;
   const char *bye = goodbye();
   if (story_writing()[0]) {
@@ -623,11 +648,17 @@ static void choose(const char *args) {
   if (*args == '0' || *args == 'q') {
     story_day(today());
     if (story_back()) keep();
-    else if (story_home() || g_sure) { out(goodbye()); g_left = 1; }
+    else if (story_home() || g_sure || g_scenes) { out(goodbye()); g_left = 1; }
     else { out(wtr("cli.sure", "Press 0 again to leave the game. Any other key goes on.")); g_sure = 1; }
     return;
   }
   g_sure = 0;
+  if (g_scenes) {
+    if (*args == 'x') { g_page = PAGE_STATS; story_stats(); return; }
+    if (*args == 'r' && story_restarts()) { g_page = PAGE_SURE; return; }
+    if (cli__eq(args, "again")) { play(g_stories[g_cur].id, 1); return; }
+    if (cli__eq(args, "zero")) { story_day(today()); story_choose(0); keep(); return; }
+  }
   if (*args == 'x') { out(""); story_stats(); story_menu(); return; }
   if (*args == 'l') { story_day(today()); story_look(); keep(); return; }
   if (*args == 't' && story_talks()) return;   /* run() asks for the words */
@@ -641,8 +672,18 @@ static void choose(const char *args) {
 static void run(const char *name, const char *args) {
   while (*args == ' ') args++;
   g_left = 0;
+  g_page = PAGE_GAME;
+  if (g_scenes) gui_gather();
   if (!cli__eq(name, "choose")) g_sure = 0;
   story_clock((long long)hal_time_epoch());
+  if (g_scenes && cli__eq(name, "choose") && args[0] == 't' && g_cur >= 0 && story_talks()) {
+    story_look();
+    g_page = PAGE_TALK;
+    next();
+    return;
+  }
+  /* The back of a phone where words are written: "." alone. */
+  if (g_scenes && cli__eq(name, "say") && args[0] == '.' && !args[1]) args++;
   if (cli__eq(name, "choose") && args[0] == 't' && g_cur >= 0 && story_talks()) {
     cli_next_line(wtr("cli.words", "Your words: "), "say", goodbye());
     return;
@@ -665,6 +706,7 @@ static void run(const char *name, const char *args) {
       next();
       return;
     }
+    if (!args[0] && g_scenes) { story_look(); next(); return; }
     if (!args[0]) { out(wtr("cli.say_what", "Add your words. Example: say good evening to all")); next(); return; }
     else if (!story_write(args)) out(wtr("cli.say_where", "Nobody would hear you here. Find a place where people talk, like the long table in the tavern."));
     keep();
@@ -724,6 +766,7 @@ static void tab(const cli_t *c) {
 
 int game_count(void) { return STORIES; }
 const char *game_text(int i) { return g_stories[i].text; }
+const char *game_id(int i) { return g_stories[i].id; }
 int game_saved(int i) { return saved(i); }
 int game_load(int i) { return load(i); }
 /* Into the game that is loaded: where the person stopped, or from the start. */
@@ -771,12 +814,14 @@ int32_t module_handle_event(void) {
   if (n == 0) return 0;
   buf[n < sizeof buf ? n : sizeof buf - 1] = 0;
   if (cli_read(buf, &c)) {
-    if (c.ls) list(c.args);
+    g_scenes = c.scenes && g_term;
+    if (c.open) { if (g_scenes) gui_games(); }
+    else if (c.ls) list(c.args);
     else if (c.tab) tab(&c);
     else {
       story_size(c.cols, c.rows);
       story_painter(c.colors ? out_ink : 0);
-      story_pauser(cli_pause);
+      story_pauser(g_scenes ? 0 : cli_pause);
       run(c.name, c.args);
     }
     return 0;
