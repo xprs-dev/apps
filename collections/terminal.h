@@ -13,10 +13,10 @@
 #include "../sdk/wapp_cli.h"
 
 static char t_rows[131072];       /* the torrents here (op rows) */
-static char t_level[65536];       /* one folder of one torrent (op level) */
+static char t_level[262144];      /* one folder of one torrent (op level) */
 static char t_level_id[12], t_level_path[512];
 static char t_found[65536];       /* what a search found */
-static char t_ans[65536];         /* an answer */
+static char t_ans[262144];        /* an answer */
 static int t_numbers_found;       /* the numbers mean what was found, not the list */
 static char t_id[12], t_path[512], t_name[96];   /* where the person is */
 /* The first name of a way, and the torrent it was: a number means what the list
@@ -41,7 +41,7 @@ static char t_looked[12], t_looked_name[96];  /* one that is not in the list, by
 
 enum { T_NONE, T_WALK, T_RERUN, T_FIND, T_LOOK_GET, T_FETCH, T_PLACE_GET, T_PLACE, T_MOVE, T_WHOLE_ON,
        T_WHOLE_OFF, T_DROP, T_GIVE, T_ADDRESS, T_GIVEN, T_COPIES, T_ADD, T_PRIVACY, T_INVITE, T_OPEN,
-       T_PLAY, T_ELSE_ON, T_ELSE_OFF, T_SEND, T_TAKE, T_CHANGE, T_HISTORY, T_UNDO_WHICH, T_TEAM, T_REQS, T_NAMED, T_SENDING, T_STOPPED, T_PACK, T_UNPACK, T_EXPORT, T_IMPORT, T_ROOM };
+       T_PLAY, T_ELSE_ON, T_ELSE_OFF, T_SEND, T_TAKE, T_CHANGE, T_HISTORY, T_UNDO_WHICH, T_TEAM, T_REQS, T_NAMED, T_SENDING, T_STOPPED, T_PACK, T_UNPACK, T_EXPORT, T_IMPORT, T_ROOM, T_SENT };
 /* The torrent files are read for now, to add or send them; what a change did to
  * it; its history and requests as they were shown last, for their numbers. */
 static char t_offer[12], t_first[60], t_did[160], t_past_of[12], t_reqs_of[12];
@@ -326,13 +326,34 @@ static void draw_top(void)
 static int level_is(const char *id, const char *path) { return b_eq(t_level_id, id) && b_eq(t_level_path, path); }
 
 /* Entry [i] of the level: folders first, then files. */
+static const char *e_at;
 static const char *entry(unsigned i, int *dir)
 {
-    unsigned k = 0;
-    for (const char *p = a_first(o_arr(t_level, "folders")); p; p = a_next(p), k++) if (k == i) { *dir = 1; return p; }
-    for (const char *p = a_first(o_arr(t_level, "files")); p; p = a_next(p), k++) if (k == i) { *dir = 0; return p; }
-    return 0;
+    /* Asked for one after another: it goes on from the last one. From the start each
+     * time, a folder of 120 files used up what a module may compute. */
+    const char *at = e_at;
+    static unsigned was;
+    static int was_dir;
+    static char of_id[12], of_path[512];
+    if (!at || i < was || !t_level[0] || !b_eq(of_id, t_level_id) || !b_eq(of_path, t_level_path) || at < t_level || at >= t_level + sizeof t_level || *at != '{') {
+        at = a_first(o_arr(t_level, "folders"));
+        was = 0;
+        was_dir = 1;
+        if (!at) { at = a_first(o_arr(t_level, "files")); was_dir = 0; }
+        b_cpy(of_id, t_level_id, sizeof of_id);
+        b_cpy(of_path, t_level_path, sizeof of_path);
+    }
+    while (at && was < i) {
+        const char *n = a_next(at);
+        if (!n && was_dir) { n = a_first(o_arr(t_level, "files")); was_dir = 0; }
+        at = n;
+        was++;
+    }
+    if (at) *dir = was_dir;
+    return e_at = at;
 }
+/* The level was read anew: nothing of the old one is gone on from. */
+static void level_new(void) { e_at = 0; }
 static int word(const char **s, char *out, unsigned cap);
 /* A name a person or a script put in quotes, without them. */
 static const char *bare(const char *what)
@@ -1247,7 +1268,7 @@ static void kept_text(int then)
         else { b_cat(sz, " of ", sizeof sz); said(sz, " are packed into ZX archives now. This goes on by itself, and everything works meanwhile. Your own files stay where they are."); }
         return;
     }
-    if (then == T_UNPACK) { said("The files of ", " are taken out of their archives now. Then the archives are deleted."); return; }
+    if (then == T_UNPACK) { said("The files of ", " are taken out of their archives now. Then the archives are deleted; a file you imported stays."); return; }
     if (then == T_ROOM) {
         b_size(sz, o_num(t_ans, "freed"), sizeof sz);
         b_cpy(m, o_num(t_ans, "freed") ? sz : "Nothing", sizeof m);
@@ -1302,11 +1323,14 @@ static void do_send(const char *args)
 /* sent: what they sent, and what became of it */
 static void do_sent(const char *args)
 {
-    char nm[200], tn[96], st[20], size[24], why[200];
     (void)args;
     const char *kv[2] = {"id", t_id[0] ? t_id : ""};
-    t_now("sent", kv, 1, t_ans, sizeof t_ans);
-    const char *p = a_first(t_ans);
+    t_ask(T_SENT, "sent_now", kv, 1, "");
+}
+static void sent_text(void)
+{
+    char nm[200], tn[96], st[20], size[24], why[200];
+    const char *p = a_first(o_arr(t_ans, "rows"));
     if (!p) { cli_print("You have sent nothing. send FILE offers a file to a torrent of somebody else."); return; }
     for (; p; p = a_next(p)) {
         o_get(p, "name", nm, sizeof nm);
@@ -1322,6 +1346,8 @@ static void do_sent(const char *args)
               b_eq(st, "accepted") || b_eq(st, "part") ? "0a" : b_eq(st, "refused") ? "09" : "0e");
         if (!t_id[0]) { l_put(" ", 0, 0, "08"); l_put(tn, 0, 0, "08"); }
         if (o_get(p, "why", why, sizeof why)) { l_put("  ", 0, 0, "08"); l_put(why, 0, 0, "08"); }
+        if (b_eq(st, "accepted") || b_eq(st, "part"))
+            l_put(o_yes(p, "safe") ? "  others have it too" : "  only here so far, keep it", 0, 0, "08");
         l_end();
     }
 }
@@ -1459,7 +1485,9 @@ static void do_people(const char *args)
     int n = 0;
     if (!target(args)) return;
     const char *kv[2] = {"id", t_target};
-    if (!is_private()) { t_ask(T_TEAM, "team", kv, 1, ""); return; }
+    char role[12] = "";
+    o_get(row_of(t_target), "role", role, sizeof role);
+    if (!is_private() || !b_eq(role, "own")) { t_ask(T_TEAM, "team", kv, 1, ""); return; }
     t_now("members", kv, 1, t_ans, sizeof t_ans);
     for (const char *p = a_first(o_arr(t_ans, "members")); p; p = a_next(p), n++) {
         o_get(p, "call", c, sizeof c);
@@ -1476,6 +1504,7 @@ static void do_people(const char *args)
         l_put("asks to see it", 0, 0, "0e");
         l_end();
     }
+    if (n) t_ask(T_TEAM, "team", kv, 1, "");
 }
 /* invite CALLSIGN, in the list invite 2 CALLSIGN; in a folder that folder alone */
 static void do_invite(const char *args)
@@ -1980,7 +2009,7 @@ static int t_ready(const char *tag)
     }
     switch (then) {
     case T_WALK:
-        if (o_arr(t_ans, "folders")) b_cpy(t_level, t_ans, sizeof t_level);
+        if (o_arr(t_ans, "folders")) { b_cpy(t_level, t_ans, sizeof t_level); level_new(); }
         else {
             o_get(t_ans, "id", w_id, sizeof w_id);
             o_get(t_ans, "path", w_path, sizeof w_path);
@@ -1992,6 +2021,7 @@ static int t_ready(const char *tag)
         return 1;
     case T_RERUN:
         b_cpy(t_level, t_ans, sizeof t_level);
+        level_new();
         t_run();
         break;
     case T_FIND: {
@@ -2108,6 +2138,7 @@ static int t_ready(const char *tag)
         undo_which();
         break;
     case T_TEAM: team_text(); break;
+    case T_SENT: sent_text(); break;
     case T_PACK: case T_UNPACK: case T_EXPORT: case T_IMPORT: case T_ROOM: kept_text(then); break;
     case T_REQS: requests_text(); break;
     case T_NAMED: {

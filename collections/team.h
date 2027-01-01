@@ -15,7 +15,7 @@ static char t_reqs[65536], t_past[32768];
 static char g_team[8192], g_me[16];        /* who works on the open torrent; what this person is in it */
 static int g_open_to_all;                  /* everybody may send files to it */
 static unsigned g_n_reqs;                  /* requests waiting in it */
-static char g_wait_team[16], g_wait_reqs[16], g_wait_past[16], g_wait_change[16], g_wait_say[16];
+static char g_wait_olds[16], g_wait_team[16], g_wait_reqs[16], g_wait_past[16], g_wait_change[16], g_wait_say[16];
 static char g_say_done[120];               /* said when what was asked for is done */
 static char g_req[24], g_req_from[24];     /* the request that is open, who sent it */
 static char g_req_off[201];                /* its files that are not wanted: '1' */
@@ -166,7 +166,14 @@ static void draw_reqs(void)
             o_get(p, "files", n, sizeof n);
             o_get(p, "bytes", w, sizeof w);
             o_get(p, "words", words, sizeof words);
-            if (n[0]) b_files(title, n, sizeof title);
+            const char *one = a_first(o_arr(p, "rows"));
+            if (b_eq(n, "1") && one) {
+                char path[300];
+                o_get(one, "path", path, sizeof path);
+                const char *last = path;
+                for (const char *c = path; *c; c++) if (*c == '/' && c[1]) last = c + 1;
+                b_cpy(title, last, sizeof title);
+            } else if (n[0]) b_files(title, n, sizeof title);
             s_more(line, from, sizeof line);
             if (w[0]) { char sz[24] = ""; b_size(sz, b_atoll(w), sizeof sz); s_more(line, sz, sizeof line); }
             s_more(line, words, sizeof line);
@@ -239,7 +246,14 @@ static void draw_req(void)
             if (o_get(f, "here", here, sizeof here)) s_more(sub, "in the torrent already", sizeof sub);
             if (off) s_more(sub, "not taken", sizeof sub);
             struct kind k = kind_of(path);
-            s_row(id, off ? "close" : k.icon, off ? "grey" : k.tint, last, sub, off ? ",\"dim\":true" : "");
+            char thumb[600] = "", more[700] = "";
+            if (off) b_cpy(more, ",\"dim\":true", sizeof more);
+            else if (o_get(f, "thumb", thumb, sizeof thumb)) {
+                b_cpy(more, ",\"picture\":\"", sizeof more);
+                b_jesc(more, thumb, sizeof more);
+                b_cat(more, "\"", sizeof more);
+            }
+            s_row(id, off ? "close" : k.icon, off ? "grey" : k.tint, last, sub, more);
         }
         if (b_atoi(n) > i) { s_title(""); s_row("", "info", "grey", "More files than can be shown", "Accept takes all of them", ""); }
     }
@@ -429,6 +443,33 @@ static int team_ready(const char *tag)
         }
         return 1;
     }
+    if (g_wait_olds[0] && b_eq(tag, g_wait_olds)) {
+        static char r[16384];
+        g_wait_olds[0] = 0;
+        if (!take(tag, r, sizeof r) || failed(r)) return 1;
+        const char *p = a_first(o_arr(r, "rows"));
+        if (!p) { snack("No earlier version is kept here"); return 1; }
+        b_cpy(g_io, "{\"type\":\"ui.prompt\",\"id\":\"old_back\",\"title\":\"Earlier versions\","
+                    "\"body\":\"Tap one to put it into the torrent again in place of the present one. The change can be undone.\",\"chips\":[", sizeof g_io);
+        for (int n = 0; p && n < 8; p = a_next(p), n++) {
+            char sha[72], size[24], when[24], sz[24] = "";
+            o_get(p, "sha", sha, sizeof sha);
+            o_get(p, "size", size, sizeof size);
+            o_get(p, "when", when, sizeof when);
+            b_size(sz, b_atoll(size), sizeof sz);
+            if (n) b_cat(g_io, ",", sizeof g_io);
+            b_cat(g_io, "{\"label\":\"", sizeof g_io);
+            b_cat(g_io, when, sizeof g_io);
+            b_cat(g_io, "  \u00b7  ", sizeof g_io);
+            b_cat(g_io, sz, sizeof g_io);
+            b_cat(g_io, "\",\"value\":\"", sizeof g_io);
+            b_cat(g_io, sha, sizeof g_io);
+            b_cat(g_io, "\"}", sizeof g_io);
+        }
+        b_cat(g_io, "]}", sizeof g_io);
+        say(g_io);
+        return 1;
+    }
     if (g_wait_past[0] && b_eq(tag, g_wait_past)) {
         g_wait_past[0] = 0;
         if (take(tag, t_past, sizeof t_past) && !failed(t_past) && g_screen == SC_CHANGES) draw_past();
@@ -502,6 +543,14 @@ static int team_prompt(const char *id)
         const char *kv[6] = {"id", g_id, "who", in, "role", b_eq(id, "m_who") ? "mod" : "member"};
         b_cpy(g_say_done, b_eq(id, "m_who") ? "Invitation sent" : "Contributor added", sizeof g_say_done);
         ask_kv(g_wait_say, "appoint", kv, 3);
+        return 1;
+    }
+    if (b_eq(id, "old_back")) {
+        char sha[72] = "";
+        m_get(g_msg, "prompt_value", sha, sizeof sha);
+        if (!sha[0]) return 1;
+        b_cpy(g_say_done, "The earlier version is back", sizeof g_say_done);
+        ask(g_wait_change, "bring_back", "id", g_id, "path", g_fpath, "sha", sha);
         return 1;
     }
     if (b_eq(id, "kp_do")) {

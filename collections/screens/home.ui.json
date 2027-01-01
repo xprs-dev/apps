@@ -19,33 +19,41 @@
      },
      {
       "$": "action",
-      "name": "share_open",
-      "label": "Sharing",
-      "icon": "tune"
-     },
-     {
-      "$": "action",
-      "name": "stats_open",
-      "label": "Statistics",
-      "icon": "bar_chart"
-     },
-     {
-      "$": "action",
       "name": "follow_open",
       "label": "Follow a torrent",
       "icon": "link"
      },
      {
       "$": "action",
-      "name": "one_open",
-      "label": "Open a saved torrent",
-      "icon": "folder"
-     },
-     {
-      "$": "action",
       "name": "new_coll",
       "label": "New torrent",
       "icon": "add"
+     },
+     {
+      "$": "group",
+      "$type": "menu",
+      "icon": "more_vert",
+      "tip": "More",
+      "children": [
+       {
+        "$": "action",
+        "name": "one_open",
+        "label": "Open a saved torrent",
+        "icon": "folder"
+       },
+       {
+        "$": "action",
+        "name": "share_open",
+        "label": "Sharing",
+        "icon": "tune"
+       },
+       {
+        "$": "action",
+        "name": "stats_open",
+        "label": "Statistics",
+        "icon": "bar_chart"
+       }
+      ]
      }
     ]
    },

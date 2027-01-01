@@ -2122,6 +2122,9 @@ static void draw_file(void)
         b_cat(g_io, ",{\"id\":\"edit\",\"icon\":\"edit\",\"tint\":\"blue\",\"title\":\"Edit details\","
                     "\"subtitle\":\"Title, description and tags\",\"chevron\":true}", sizeof g_io);
     }
+    if (g_zx && !g_private)
+        b_cat(g_io, ",{\"id\":\"olds\",\"icon\":\"history\",\"tint\":\"grey\",\"title\":\"Earlier versions\","
+                    "\"subtitle\":\"Kept in the ZX archives of this device\",\"chevron\":true}", sizeof g_io);
     b_cat(g_io, "]}", sizeof g_io);
     const char *cs = o_arr(g_file, "companions");
     if (a_first(cs)) {
@@ -2635,7 +2638,16 @@ static void drain_events(void)
                     if (!b_eq(state, "running") && !g_wait_browse[0]) browse();
                     else draw_items();
                 }
-                if (b_eq(state, "done")) {
+                char work[12] = "";
+                o_get(g_ev, "kind", work, sizeof work);
+                if (b_eq(work, "pack") || b_eq(work, "unpack") || b_eq(work, "save")) {
+                    if (b_eq(state, "done") && !b_eq(work, "save"))
+                        snack(b_eq(work, "pack") ? "Packed into ZX archives" : "The files are in folders again");
+                    else if (b_eq(state, "failed")) {
+                        char why[300];
+                        snack(o_get(g_ev, "error", why, sizeof why) ? why : "Stopped. Try again");
+                    }
+                } else if (b_eq(state, "done")) {
                     /* A refresh says what it changed. */
                     char kind[12] = "", add[16] = "", rem[16] = "";
                     o_get(g_ev, "kind", kind, sizeof kind);
@@ -3007,7 +3019,8 @@ static void on_command(void)
     }
     if (b_eq(cmd, "nav_back")) {
         if (g_screen == SC_REQ) { open_reqs(); return; }
-        if (g_screen == SC_COPIES || is_team_screen(g_screen)) { reopen_coll(); return; }
+        if (is_team_screen(g_screen)) { reopen_coll(); browse(); return; }
+        if (g_screen == SC_COPIES) { reopen_coll(); return; }
         if (g_screen == SC_FILE || g_screen == SC_SEARCH || g_screen == SC_MODS || g_screen == SC_PEOPLE ||
             g_screen == SC_DETAILS) {
             reopen_coll();
@@ -3364,6 +3377,7 @@ static void on_command(void)
         if (b_eq(cmd, "f_comp_tap")) {
             char id[16];
             if (!m_get(g_msg, "f_comp_id", id, sizeof id)) return;
+            if (b_eq(id, "olds")) { ask(g_wait_olds, "contents", "id", g_id, "path", g_fpath, 0, 0); return; }
             if (b_eq(id, "edit")) { if (b_eq(g_role, "own") || may_add()) open_edit(); return; }
             if (b_eq(id, "title") || b_eq(id, "desc") || b_eq(id, "tags")) {
                 const char *f = wapp_ai__get(g_file, g_file + b_len(g_file), "file");
