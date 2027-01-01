@@ -131,17 +131,40 @@ static void freqs(char *out, unsigned cap)
     }
 }
 
+static char g_others[90];        /* what it looks at in turn, being too far away to be heard at once */
+
+/* Where it hears now: "Listening on 144.800 MHz"; the rest goes into g_others. */
+static void hearing(char *out, unsigned cap)
+{
+    char now[90] = "", *others = g_others;
+    for (const char *p = dv_json_arr(g_radio, "tuned"); p; ) {
+        char f[20] = "";
+        p = dv_json_next(p, g_row, sizeof g_row);
+        if (!p) break;
+        dv_json(g_row, "freq", f, sizeof f);
+        char *to = yes(g_row, "turns") && !yes(g_row, "now") ? others : now;
+        if (to[0]) dv_cat(to, ", ", sizeof now);
+        dv_cat(to, f, sizeof now);
+    }
+    if (!now[0]) { dv_cpy(now, others, sizeof now); others[0] = 0; }
+    if (others[0]) dv_cat(others, " MHz", sizeof g_others);
+    dv_cpy(out, "Listening on ", cap);
+    dv_cat(out, now, cap);
+    dv_cat(out, " MHz", cap);
+}
+
 /* What it is doing, in one line. */
 static void doing(char *out, unsigned cap)
 {
-    char e[80] = "", f[80];
+    char e[80] = "";
     dv_json(g_radio, "error", e, sizeof e);
-    freqs(f, sizeof f);
-    out[0] = 0;
+    out[0] = g_others[0] = 0;
     if (!yes(g_radio, "plugged")) dv_cpy(out, "Not plugged in", cap);
+    else if (yes(g_radio, "opening")) dv_cpy(out, "Waiting for your permission to use it", cap);
+    else if (dv_eq(e, "not allowed")) dv_cpy(out, "You did not allow it. Press Start listening to be asked again", cap);
     else if (dv_eq(e, "no permission")) dv_cpy(out, "This account may not open it", cap);
     else if (e[0]) { dv_cpy(out, "Stopped: ", cap); dv_cat(out, e, cap); }
-    else if (yes(g_radio, "listening")) { dv_cpy(out, "Listening on ", cap); dv_cat(out, f, cap); dv_cat(out, " MHz", cap); }
+    else if (yes(g_radio, "listening")) hearing(out, cap);
     else if (yes(g_radio, "on")) dv_cpy(out, "Starting", cap);
     else dv_cpy(out, "Not listening", cap);
 }
@@ -171,6 +194,11 @@ static const char *sections(void)
         dv_cat(sub, w, sizeof sub);
         if (yes(g_radio, "simulated")) word_tag(tags, sizeof tags, "Simulation");
         row(g_list, sizeof g_list, call, name, sub, tags, "cell_tower", !yes(g_radio, "plugged"), &first);
+    }
+    /* Somebody without one has to learn from here that there is such a thing. */
+    if (first && yes(g_state, "supported")) {
+        dv_cpy(g_list, "{\"title\":\"Radios on this device\",\"items\":[", sizeof g_list);
+        row(g_list, sizeof g_list, "_radio", "Connect a radio by USB", "An RTL-SDR stick or a HackRF", "", "cell_tower", 1, &first);
     }
     if (!first) dv_cat(g_list, "]}", sizeof g_list);
     return g_list;
@@ -220,14 +248,6 @@ static const struct { const char *id, *name, *about, *icon; } USES[] = {
     { "licensed", "Everybody with a licence", "Any licensed person", "public" },
 };
 #define USES_N 4
-static const char *use_name(void)
-{
-    char u[12] = "";
-    dv_json(g_radio, "use", u, sizeof u);
-    for (int k = 0; k < USES_N; k++) if (dv_eq(u, USES[k].id)) return USES[k].name;
-    return USES[0].name;
-}
-
 static void tile(const char *id, const char *label, long value, const char *unit, const char *hint)
 {
     char v[24] = "";
@@ -275,16 +295,20 @@ static void word_tag(char *tags, unsigned cap, const char *v)
     dv_cat(tags, "\"", cap);
 }
 
-/* What was heard and what was sent, newest first: [most] lines into [field]. */
-static void draw_traffic(const char *field, int most)
+/* The lines of the traffic, newest first, [most] at most, into g_out: of the protocol
+ * [only], or of all of them when it is "". */
+static int lines(const char *only, int most)
 {
-    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
-    dv_cat(g_out, field, sizeof g_out);
-    dv_cat(g_out, "\",\"sections\":[{\"title\":\"Traffic\",\"items\":[", sizeof g_out);
     int first = 1, n = 0;
-    for (const char *p = dv_json_arr(g_radio, "traffic"); p && n < most; n++) {
+    for (const char *p = dv_json_arr(g_radio, "traffic"); p && n < most; ) {
         p = dv_json_next(p, g_row, sizeof g_row);
         if (!p) break;
+        if (only[0]) {
+            char k[12] = "";
+            dv_json(g_row, "kind", k, sizeof k);
+            if (!dv_eq(k, only)) continue;
+        }
+        n++;
         char from[24] = "", kind[12] = "", took[16] = "", words[300] = "", thr[24] = "", dir[6] = "", id[16] = "";
         char sub[360] = "", tags[160] = "", at[24], title[48];
         dv_json(g_row, "n", id, sizeof id);
@@ -296,24 +320,46 @@ static void draw_traffic(const char *field, int most)
         dv_json(g_row, "dir", dir, sizeof dir);
         int out = dv_eq(dir, "out");
         clock_of(g_row, at, sizeof at);
-        char fr[24] = "";
-        dv_json(g_row, "freq", fr, sizeof fr);
-        dv_cpy(sub, at, sizeof sub);
-        dv_cat(sub, " · ", sizeof sub);
-        if (fr[0]) { dv_cat(sub, fr, sizeof sub); dv_cat(sub, " MHz · ", sizeof sub); }
-        dv_cat(sub, words, sizeof sub);
-        word_tag(tags, sizeof tags, out ? "Sent" : "Received");
+        /* The words have the line for themselves: on a phone whatever stood before
+         * them was all that could be read. The frequency is on the page of the packet. */
+        dv_cpy(sub, words, sizeof sub);
+        if (out) word_tag(tags, sizeof tags, "Sent");
         word_tag(tags, sizeof tags, kind);
         if (!out) word_tag(tags, sizeof tags, went(took));
         if (thr[0]) { char t[40] = "through "; dv_cat(t, thr, sizeof t); word_tag(tags, sizeof tags, t); }
         dv_cpy(title, from[0] ? from : "Not understood", sizeof title);
+        at[5] = 0;                       /* hours and minutes */
+        dv_cat(title, " · ", sizeof title);
+        dv_cat(title, at, sizeof title);
         row(g_out, sizeof g_out, id, title, sub, tags, out ? "arrow_upward" : "arrow_downward", 0, &first);
     }
+    return n;
+}
+
+/* What was heard and what was sent into [field]: [most] lines; [split] adds a section
+ * for each protocol, which the page shows one at a time. */
+static void draw_traffic(const char *field, int most, int split)
+{
+    dv_cpy(g_out, "{\"type\":\"ui.people.set\",\"field\":\"", sizeof g_out);
+    dv_cat(g_out, field, sizeof g_out);
+    dv_cat(g_out, split ? "\",\"sections\":[{\"title\":\"All\",\"items\":[" : "\",\"sections\":[{\"title\":\"Traffic\",\"items\":[", sizeof g_out);
+    int first = lines("", most) == 0;
     if (first) row(g_out, sizeof g_out, "none", "Nothing yet",
                    yes(g_radio, "listening") ? "What is heard shows up here."
                    : yes(g_radio, "plugged") ? "Start listening first."
                                              : "Plug it in to listen with it.",
                    "", "radar", 1, &first);
+    for (const char *p = split ? dv_json_arr(g_radio, "protocols") : 0; p; ) {
+        char name[24] = "";
+        p = dv_json_next(p, g_item, sizeof g_item);
+        if (!p) break;
+        if (!num(g_item, "heard")) continue;
+        dv_json(g_item, "name", name, sizeof name);
+        dv_cat(g_out, "]},{\"title\":\"", sizeof g_out);
+        dv_jesc(g_out, name, sizeof g_out);
+        dv_cat(g_out, "\",\"items\":[", sizeof g_out);
+        lines(name, most);
+    }
     dv_cat(g_out, "]}]}", sizeof g_out);
     say(g_out);
 }
@@ -701,6 +747,42 @@ static void draw_use(void)
     say(g_out);
 }
 
+/* The protocols, each a switch, with what was heard of it: this is where somebody
+ * says what they want to listen to. The core finds the frequency. */
+static void draw_listen(void)
+{
+    people("rd_listen", "Listen for");
+    int first = 1;
+    for (const char *p = dv_json_arr(g_radio, "protocols"); p; ) {
+        p = dv_json_next(p, g_item, sizeof g_item);
+        if (!p) break;
+        char id[16] = "", name[24] = "", sub[100] = "", f[60] = "";
+        dv_json(g_item, "id", id, sizeof id);
+        dv_json(g_item, "name", name, sizeof name);
+        int on = yes(g_item, "on");
+        long heard = num(g_item, "heard");
+        if (on) {
+            dv_json(g_item, "freqs", f, sizeof f);
+            dv_cpy(sub, f, sizeof sub);
+            dv_cat(sub, " MHz · ", sizeof sub);
+            /* One line, whatever it says: a row that grows moves the switches under
+             * the finger of whoever is about to tap one. */
+            if (heard) {
+                dv_cat_u(sub, (unsigned long long)heard, sizeof sub);
+                dv_cat(sub, " received", sizeof sub);
+            } else dv_cat(sub, "nothing yet", sizeof sub);
+        } else {
+            dv_json(g_item, "usual", f, sizeof f);
+            dv_cpy(sub, "Off · ", sizeof sub);
+            dv_cat(sub, f, sizeof sub);
+            dv_cat(sub, " MHz", sizeof sub);
+        }
+        setting("switch", id, name, sub, on, &first);
+    }
+    dv_cat(g_out, "]}]}", sizeof g_out);
+    say(g_out);
+}
+
 static void draw(int all)
 {
     if (!g_sel[0] || !hal_ui_attached()) return;
@@ -713,8 +795,11 @@ static void draw(int all)
         dv_cat(w, ". The system keeps it for other accounts.", sizeof w);
     details("rd_now");
     info("Now", w);
-    info("Who may use it", use_name());
-    if (yes(g_radio, "simulated")) info("Simulation", "Packets go to other simulated radios, not to the antenna");
+    if (yes(g_radio, "simulated")) info("Simulation", "No antenna is used");
+    details_end();
+    /* Under the switches: it comes and goes with them, and must not move them. */
+    details("rd_others");
+    info("Checked in turn", g_others);
     details_end();
     int on = yes(g_radio, "on"), listening = yes(g_radio, "listening");
     int here = yes(g_radio, "plugged");
@@ -745,8 +830,9 @@ static void draw(int all)
     dv_cat_u(seen, (unsigned long long)(num(g_radio, "frames") + num(g_radio, "sent")), sizeof seen);
     if (all || !dv_eq(seen, g_frames_was)) {
         dv_cpy(g_frames_was, seen, sizeof g_frames_was);
-        draw_traffic("rd_traffic", 6);
-        if (dv_eq(g_view, "Traffic")) draw_traffic("rd_all", 30);
+        draw_listen();
+        draw_traffic("rd_traffic", 8, 0);
+        if (dv_eq(g_view, "Traffic")) draw_traffic("rd_all", 36, 1);
     }
     if (dv_eq(g_view, "Tune") && (tune_moved() || all)) draw_tune();
     if (dv_eq(g_view, "Channel") && (channel_moved() || all)) draw_channel();
@@ -933,6 +1019,26 @@ int rd_command(const char *cmd)
         for (const char *q = id; *q >= '0' && *q <= '9'; q++) g_packet = g_packet * 10 + (*q - '0');
         dv_cpy(g_under, g_view, sizeof g_under);
         open_panel("Packet", "Packet");
+        return 1;
+    }
+    if (dv_eq(cmd, "rd_listen_tap")) {
+        char id[16] = "", more[90] = ",\"protocol\":\"";
+        dv_json(dv_buf, "rd_listen_id", id, sizeof id);
+        read_state();
+        if (!find(g_sel)) return 1;
+        for (const char *p = dv_json_arr(g_radio, "protocols"); p; ) {
+            char is[16] = "";
+            p = dv_json_next(p, g_item, sizeof g_item);
+            if (!p) break;
+            dv_json(g_item, "id", is, sizeof is);
+            if (!dv_eq(is, id)) continue;
+            dv_jesc(more, id, sizeof more);
+            dv_cat(more, yes(g_item, "on") ? "\",\"listen\":false" : "\",\"listen\":true", sizeof more);
+            send_set(more);
+            answer("rd_listen_why", "Not added", g_why);
+            draw(1);
+            break;
+        }
         return 1;
     }
     if (dv_eq(cmd, "rd_protocols_tap")) {

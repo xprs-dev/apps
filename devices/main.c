@@ -211,6 +211,7 @@ static void on_command(void)
     if (dv_eq(cmd, "devices_tap")) {
         char id[70];
         if (dv_json(dv_buf, "devices_id", id, sizeof id) && rd_has(id)) rd_open(id);
+        else if (dv_eq(id, "_radio")) return;      /* the hint: nothing to open */
         else if (th_has(id)) th_open(id);
         else st_command();
         return;

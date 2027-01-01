@@ -2035,13 +2035,36 @@
     "icon": "stop"
    },
    {
+    "$": "field",
+    "name": "rd_listen",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_others",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_listen_why",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_traffic",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
     "$": "action",
-    "name": "rd_forget",
-    "label": "Remove",
-    "icon": "delete",
-    "confirm": true,
-    "confirm-label": "Remove this radio?",
-    "confirm-text": "Its callsign and its settings are deleted. Plugged in again, it starts as a new radio."
+    "name": "rd_open_all",
+    "label": "All traffic",
+    "icon": "list"
    },
    {
     "$": "action",
@@ -2062,22 +2085,18 @@
     "icon": "settings"
    },
    {
+    "$": "action",
+    "name": "rd_forget",
+    "label": "Remove",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Remove this radio?",
+    "confirm-text": "Its callsign and its settings are deleted. Plugged in again, it starts as a new radio."
+   },
+   {
     "$": "field",
     "name": "rd_stats",
     "$type": "stats"
-   },
-   {
-    "$": "field",
-    "name": "rd_traffic",
-    "$type": "people",
-    "inline": true,
-    "empty": ""
-   },
-   {
-    "$": "action",
-    "name": "rd_open_all",
-    "label": "All traffic",
-    "icon": "list"
    }
   ]
  },
@@ -2140,6 +2159,7 @@
     "$": "field",
     "name": "rd_freq",
     "$type": "string",
+    "input": "number",
     "label": "Another frequency in MHz",
     "hint": "145.825",
     "max": 12
@@ -2211,6 +2231,7 @@
     "$": "field",
     "name": "rd_pager",
     "$type": "string",
+    "input": "number",
     "label": "Number of your pager",
     "hint": "1234567",
     "max": 7

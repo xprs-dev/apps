@@ -31,6 +31,7 @@
 #define AWAY_MOVE 604800 /* 7 days: then it may go to somebody new, when all are held */
 #define IN_CHEST 100     /* a place in the chest, among places in the bag */
 #define WORN 200         /* what is worn, among those places */
+#define YEAR 371         /* days in the year that `## Year:` draws: 53 weeks */
 #define ID_MAX 48
 #define LINE_MAX 600
 
@@ -64,6 +65,10 @@ static int g_slot[SLOTS];
 static int g_bag[BAG], g_works[BAG], g_it = -1, g_itat = -1, g_left = -1;
 static int g_chest[CHEST];       /* what lies in the chest and does nothing there */
 static story_drop g_drop;
+/* What was done on each day (`mark`), one sign for each: 0 nothing, 1 to 35 as
+ * `1` to `9`, `a` to `z`. The last one is the day g_yday. */
+static char g_year[YEAR + 1];
+static long long g_yday;
 typedef struct { char id[36], who[24]; int ti, yard; long long price, at; } offer;
 static offer g_off, g_offs[OFFERS];
 static int g_noffs;
@@ -340,6 +345,8 @@ static const char *ep;
 static int e_depth;
 static long long e_or(void);
 static long long boon_count(const char *name, int days);
+static const char *find(const char *s, const char *what);
+static int year_days(long long n);
 
 static long long e_prim(void) {
   ep = skip(ep);
@@ -387,6 +394,7 @@ static long long e_prim(void) {
       if (len == 3 && s_pre(n, "min")) v = a[0] < a[1] ? a[0] : a[1];
       else if (len == 3 && s_pre(n, "max")) v = a[0] > a[1] ? a[0] : a[1];
       else if (len == 3 && s_pre(n, "abs")) v = a[0] < 0 ? -a[0] : a[0];
+      else if (len == 6 && s_pre(n, "marked")) v = year_days(a[0]);   /* on how many of the last days there is a mark */
       else if (len == 6 && s_pre(n, "random"))
         v = a[1] < a[0] ? a[0] : a[0] + (g_rnd ? (long long)g_rnd((unsigned)(a[1] - a[0] + 1)) : 0);
     } else if (len > 2 && n[0] == 'I' && n[1] == '.') {
@@ -394,7 +402,8 @@ static long long e_prim(void) {
       unsigned i = 2;
       for (; i < len && i < sizeof k + 1; i++) k[i - 2] = n[i];
       k[i - 2] = 0;
-      v = g_it < 0 ? 0 : is_type(g_it, k) ? 1 : prop_num(g_it, k);
+      v = g_it < 0 ? 0 : s_eq(k, "Works") ? !(g_itat >= 0 && g_itat < BAG) || g_works[g_itat]
+        : is_type(g_it, k) ? 1 : prop_num(g_it, k);      /* `I.Works`: 0 for one in the bag that does nothing now */
     } else if (len == 7 && s_pre(n, "O.Price")) v = g_off.price;
     else {
       var *x = v_at(n, len, 0);
@@ -753,6 +762,116 @@ static void gives(char *d, unsigned cap, int ti) {
   }
 }
 
+/* ---- the days ---- */
+
+/* The sign of each day moves to the left until the last one is [day]. */
+static void year_to(long long day) {
+  long long by = day - g_yday;
+  if (by <= 0) return;
+  for (int i = 0; i < YEAR; i++) g_year[i] = i + by < YEAR && g_year[i + by] ? g_year[i + by] : '0';
+  g_year[YEAR] = 0;
+  g_yday = day;
+}
+static int year_at(long long day) {
+  long long i = YEAR - 1 - (g_yday - day);
+  if (i < 0 || i >= YEAR || !g_year[i]) return 0;
+  return g_year[i] <= '9' ? g_year[i] - '0' : g_year[i] - 'a' + 10;
+}
+/* `mark 1`: one more on today; `mark 1, 5`: on each of the last five days. */
+static void year_mark(long long n, long long days) {
+  long long today = v_get("Day");
+  year_to(today);
+  if (today != g_yday) return;
+  for (long long d = 0; d < days && d < YEAR; d++) {
+    long long v = year_at(today - d) + n;
+    v = v < 0 ? 0 : v > 35 ? 35 : v;
+    g_year[YEAR - 1 - d] = (char)(v < 10 ? '0' + v : 'a' + v - 10);
+  }
+}
+static int year_days(long long n) {
+  int c = 0;
+  for (long long d = 0; d < n && d < YEAR; d++) c += year_at(v_get("Day") - d) > 0;
+  return c;
+}
+/* Day, month (from 0) and year of a day counted from 1 January 1970. */
+static void day_date(long long day, int *d, int *m, long long *y) {
+  long long z = day + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
+  int doe = (int)(z - era * 146097), yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  int doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+  *d = doy - (153 * mp + 2) / 5 + 1;
+  *m = mp < 10 ? mp + 2 : mp - 10;
+  *y = yoe + era * 400 + (*m < 2);
+}
+/* The word with the number [n] (from 0) of a list `January|February`. */
+static void word_no(char *d, unsigned cap, const char *list, int n) {
+  while (*list && n) if (*list++ == '|') n--;
+  unsigned l = s_len(d);
+  while (*list && *list != '|' && l + 1 < cap) d[l++] = *list++;
+  d[l] = 0;
+}
+static void say_hued(const char *line);
+/* The last weeks as a picture: a row for each day of the week, Monday first, a
+ * column for each week, the newest on the right. Two places wide for each
+ * week until the marks go back further than that shows. */
+static void year_show(void) {
+  static const char sign[] = ".-+*#";
+  static const int ink[] = {240, 28, 34, 40, 46};
+  long long today = v_get("Day"), last = today - (today + 3) % 7;    /* the Monday of this week */
+  int room = (g_view ? 40 : cols() - 1 < 120 ? cols() - 1 : 120) - 5, step = 2, weeks;
+  char row[130], all[1400];
+  long long first = today;
+  for (int d = 0; d < YEAR; d++) if (year_at(today - d)) first = today - d;
+  weeks = room / 2;
+  if (first < last - 7 * (weeks - 1)) { step = 1; weeks = room; }
+  if (weeks > YEAR / 7) weeks = YEAR / 7;
+  if (weeks < 4) return;
+  long long from = last - 7 * (weeks - 1);
+  /* The months over the weeks in which they begin. */
+  int at = 5, was = -1, n = 0;
+  s_cpy(row, "", sizeof row);
+  s_fill(row, ' ', 5 + weeks * step, sizeof row);
+  for (int w = 0; w < weeks; w++) {
+    int d, m; long long y;
+    day_date(from + 7 * w + 6, &d, &m, &y);
+    if (m == was) continue;
+    int here = 5 + w * step, next = m;
+    /* The month the picture begins in has its name only when there is room before the next. */
+    if (was < 0) day_date(from + 7 * (4 / step - 1) + 6, &d, &next, &y);
+    if (next == m && here >= at && here + 3 <= 5 + weeks * step) {
+      char t[24] = "";
+      word_no(t, sizeof t, story_tr("story.mon", "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"), m);
+      for (int k = 0; t[k] && here + k < 5 + weeks * step; k++) row[here + k] = t[k];
+      at = here + (int)s_len(t) + 1;
+    }
+    was = m;
+  }
+  for (n = (int)s_len(row); n && row[n - 1] == ' ';) row[--n] = 0;
+  all[0] = 0;
+  if (g_view) s_cat(all, row, sizeof all); else say_in(row, GREY);
+  for (int wd = 0; wd < 7; wd++) {
+    row[0] = 0;
+    word_no(row, sizeof row, story_tr("story.week", "Mon|Tue|Wed|Thu|Fri|Sat|Sun"), wd);
+    while (s_len(row) < 5) s_cat(row, " ", sizeof row);
+    g_hl = 0;
+    for (const char *p = row; *p; p++) if (!more_of(*p)) hue(GREY);
+    for (int w = 0; w < weeks; w++) {
+      long long day = from + 7 * w + wd;
+      int v = year_at(day), k = !v ? 0 : v < 2 ? 1 : v < 7 ? 2 : v < 15 ? 3 : 4;
+      char c[3] = {day > today ? ' ' : sign[k], 0, 0};
+      if (step == 2 && w + 1 < weeks) c[1] = ' ';
+      s_cat(row, c, sizeof row);
+      hue(ink[k]);
+      if (c[1]) hue(0);
+    }
+    if (g_view) { s_cat(all, "\n", sizeof all); s_cat(all, row, sizeof all); }
+    else if (g_ink) say_hued(row);
+    else say(row);
+  }
+  const char *key = story_tr("story.yearkey", ". not here  - here  + * # more");
+  if (g_view) { s_cat(all, "\n", sizeof all); s_cat(all, key, sizeof all); show("draw", all); }
+  else say_in(key, GREY);
+}
+
 /* ---- text with {values} ---- */
 
 static void fmt(char *d, unsigned cap, const char *s) {
@@ -792,6 +911,14 @@ static void fmt(char *d, unsigned cap, const char *s) {
       else if (!*t) s_cat(d, b_name(wi), cap);
       else if (s_eq(t, ".Gives") && prop(wi, "Gives")) s_cat(d, prop(wi, "Gives"), cap);
       else if (s_eq(t, ".Gives")) { gives(g, sizeof g, wi); s_cat(d, g, cap); }
+    }
+    else if (word(t, "date") && *skip(t + 4) && !find(t, ":")) {
+      /* `{date Day}`: 3 December 2026. */
+      int dd, mm; long long yy;
+      day_date(calc(t + 4), &dd, &mm, &yy);
+      s_num(d, dd, cap); s_cat(d, " ", cap);
+      word_no(d, cap, story_tr("story.months", "January|February|March|April|May|June|July|August|September|October|November|December"), mm);
+      s_cat(d, " ", cap); s_num(d, yy, cap);
     }
     else if (*t == '"') {
       /* `{"-" * Gold}`: a text as many times as the number says. */
@@ -1915,9 +2042,13 @@ static int thing_word(const char **s) {
     thing_got(ti, -1);
   } else if (which == 7) {
     /* Out of the bag into the chest: the one a choice was about. */
+    /* or the one that found no room in it (`hold` makes it the one). */
     int at = g_itat, n = chest_count();
     ti = at >= 0 && at < BAG && g_bag[at] == g_it && n < CHEST ? g_it : -1;
-    if (ti >= 0) {
+    if (at < 0 && g_it >= 0 && g_it == g_left && n < CHEST) {
+      ti = g_chest[n] = g_left;
+      g_left = -1;
+    } else if (ti >= 0) {
       bag_drop(at);
       g_chest[n] = ti;
       if (g_left >= 0) { bag_add(g_left); g_left = -1; }
@@ -2051,6 +2182,19 @@ static int exec(const char *s) {
       meet(g_tc.name);
       card_set(&g_tc, "Met", 1);
       s = skip(s + 4);
+      if (*s != ';') return X_OK;
+      s++;
+      continue;
+    }
+    /* `mark 1`: something was done today (`## Year:`). `mark 1, 5`: on each of the last 5 days. */
+    if (word(s, "mark") && *skip(s + 4) != '=') {
+      long long days = 1, n;
+      ep = s + 4; e_depth = 0;
+      n = e_or();
+      ep = skip(ep);
+      if (*ep == ',') { ep++; days = e_or(); }
+      year_mark(n, days);
+      s = skip(ep);
       if (*s != ';') return X_OK;
       s++;
       continue;
@@ -2210,7 +2354,7 @@ int story_load(const char *text) {
     if (*v) { *v = 0; id = skip(v + 1); }
     char kind = s_eq(l, "Scene") ? 'S' : s_eq(l, "Item") ? 'I' : s_eq(l, "Opponent") ? 'O'
               : s_eq(l, "Action") ? 'A' : s_eq(l, "Player") ? 'P' : s_eq(l, "Daily") ? 'D'
-              : s_eq(l, "Thing") ? 'T' : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : s_eq(l, "Screen") ? 'V' : s_eq(l, "Hall") ? 'H' : '?';
+              : s_eq(l, "Thing") ? 'T' : s_eq(l, "Art") ? 'R' : s_eq(l, "Players") ? 'L' : s_eq(l, "Screen") ? 'V' : s_eq(l, "Sheet") ? 'M' : s_eq(l, "Hall") ? 'H' : '?';
     if (s_eq(l, "Title")) g_title = id;
     else if (s_eq(l, "About")) g_about = id;
     else if (s_eq(l, "Start")) g_start = id;
@@ -2451,7 +2595,7 @@ static void scene(int si, int act) {
         mode = s_pre(l + 3, "Choice") ? 1 : s_pre(l + 3, "Random") ? 2 : s_pre(l + 3, "Do") ? 3 :
                s_pre(l + 3, "Fight") ? 4 : s_pre(l + 3, "Attack") ? 5 : s_pre(l + 3, "Ask:") ? 6 : s_pre(l + 3, "View") ? 7 : s_pre(l + 3, "Bag") ? 8 :
                s_pre(l + 3, "Chest") ? 9 : s_pre(l + 3, "Write") ? 10 : s_pre(l + 3, "Take") ? 11 : s_pre(l + 3, "Offers") ? 12 :
-               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : s_pre(l + 3, "Mailbox") ? 17 : 0;
+               s_pre(l + 3, "Mine") ? 13 : s_pre(l + 3, "Player:") ? 14 : s_pre(l + 3, "Answer") ? 15 : s_pre(l + 3, "Worn") ? 16 : s_pre(l + 3, "Mailbox") ? 17 : s_pre(l + 3, "Show") ? 18 : 0;
         if (mode == 6) g_ask = skip(l + 7);
         if (s_pre(l + 3, "Players")) players_show();
         else if (s_pre(l + 3, "News")) ring_show("news", "  * ", story_tr("story.nonews", "  Nothing has happened yet."));
@@ -2459,13 +2603,15 @@ static void scene(int si, int act) {
         else if (s_pre(l + 3, "Relics")) relics_show();
         else if (s_pre(l + 3, "Hall:")) hall_show(skip(l + 8));
         else if (s_pre(l + 3, "Book")) book_show();
+        else if (s_pre(l + 3, "Year")) year_show();
         else if (s_pre(l + 3, "Letters")) { if (g_mail && !g_view && g_tc.name[0]) g_mail(g_tc.name); }
         else if (mode == 5 || mode == 10 || mode == 14 || mode == 17) roster_load();
         continue;
       }
       if (l[0] != '-') continue;
       if (mode == 7) { view_line("view", l); continue; }
-      if (mode == 3 && act) {
+      if (mode == 18) exec(l + 1);        /* what is said whenever the page is shown */
+      else if (mode == 3 && act) {
         if (exec(l + 1) == X_GO) next = b_find('S', g_go);
       } else if (mode == 2 && act) {
         const char *p = skip(l + 1);
@@ -2899,6 +3045,8 @@ void story_begin(void) {
   g_relic = -1;
   g_nboon = 0;
   g_metday = 0;
+  g_yday = 0;
+  for (int k = 0; k <= YEAR; k++) g_year[k] = 0;
   for (int k = 0; k < MET; k++) g_met[k][0] = 0;
   for (int k = 0; k < SALES; k++) g_sale[k][0] = 0;
   g_yard = 0;
@@ -3181,6 +3329,11 @@ void story_stats(void) {
     if (!g_works[k]) s_cat(t, story_tr("story.asleep", " (does nothing now)"), sizeof t);
     say(t);
   }
+  /* `# Sheet`: what the story adds here. */
+  for (int i = 0; i < g_nb; i++) {
+    if (g_bl[i].kind != 'M') continue;
+    for (int k = g_bl[i].a; k < g_bl[i].b; k++) if (g_ln[k][0] == '-') exec(g_ln[k] + 1);
+  }
 }
 
 /* ---- keeping the character ---- */
@@ -3218,6 +3371,14 @@ int story_save(char *o, unsigned cap) {
     n[0] = 0; s_num(n, g_metday, sizeof n); put(o, cap, "metday=", n);
     for (int k = 0; k < MET; k++) if (g_met[k][0]) put(o, cap, "met=", g_met[k]);
   }
+  if (g_yday > 0) {
+    /* `DAY:signs`, without the empty days before the first mark. */
+    int k = 0;
+    while (k < YEAR - 1 && (!g_year[k] || g_year[k] == '0')) k++;
+    n[0] = 0; s_num(n, g_yday, sizeof n); s_cat(n, ":", sizeof n);
+    s_cat(o, "year=", cap);
+    put(o, cap, n, g_year + k);
+  }
   if (g_left >= 0) put(o, cap, "left=", g_bl[g_left].id);
   if (g_it >= 0) { put(o, cap, "it=", g_bl[g_it].id); n[0] = 0; s_num(n, g_itat, sizeof n); put(o, cap, "itat=", n); }
   if (g_fight >= 0) {
@@ -3245,7 +3406,7 @@ int story_save(char *o, unsigned cap) {
 }
 
 int story_restore(const char *s) {
-  char line[200];
+  char line[YEAR + 60];
   int first = 1, fight = -1;
   story_begin();
   g_fresh = 0;
@@ -3288,6 +3449,18 @@ int story_restore(const char *s) {
     }
     else if (s_eq(line, "metday")) { long long d = 0; if (numeric(v, &d)) g_metday = d; }
     else if (s_eq(line, "met")) { for (int k = 0; k < MET; k++) if (!g_met[k][0]) { s_cpy(g_met[k], v, sizeof g_met[k]); break; } }
+    else if (s_eq(line, "year")) {
+      const char *p = v;
+      long long day = num_of(&p);
+      int l = *p == ':' ? (int)s_len(++p) : 0;
+      if (day > 0 && l > 0 && l <= YEAR) {
+        for (int k = 0; k < YEAR; k++) {
+          char c = k < YEAR - l ? '0' : p[k - (YEAR - l)];
+          g_year[k] = is_digit(c) || (c >= 'a' && c <= 'z') ? c : '0';
+        }
+        g_yday = day;
+      }
+    }
     else if (s_eq(line, "left")) g_left = b_find('T', v);
     else if (s_eq(line, "it")) g_it = b_find('T', v);
     else if (s_eq(line, "itat")) { long long at = -1; if (numeric(v, &at) && at >= 0 && at < RELIC) g_itat = (int)at; }

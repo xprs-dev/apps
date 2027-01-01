@@ -84,6 +84,11 @@
 - Score: Days
 - Letter: Dragon: I passed you in the Hall of Heroes. I was here on {mine} days, you on {theirs}. Come and take your place back!
 
+# Hall: streak
+- Name: Longest time without a missing day
+- Score: Best
+- Letter: Dragon: I passed you in the Hall of Heroes. I was here {mine} days in a row, your best is {theirs}. Come back tomorrow, and the day after!
+
 # Hall: thief
 - Name: Best thief, in stolen gold
 - Score: Stolen
@@ -110,6 +115,11 @@
 - Fights = 15
 - if Streak > 1: gift = 15 * Level * Level * min(Streak, 7); Gold += gift; say+ You are here {Streak} days in a row. The town gives you {gift} gold.
 - if Streak % 7 == 0: Gems += 1; say+ A full week! You also get a gem.
+- if V3: mark 1
+- if V3 and Streak > Best and Best > 1: say+ You were never here so many days in a row before!
+- if V3 and Streak > Best: Best = Streak; BestDay = Day
+- if V3 == 0: V3 = 1; Since = Day; Older = Kills; Late = Kills + Wins > 0 or Days > 1; Best = Streak; BestDay = Day; mark 1, Streak
+- if shared and (Streak == 7 or Streak == 14 or Streak == 30 or Streak == 50 or Streak % 100 == 0 or Streak == 365): news {Name} has been in town {Streak} days in a row!
 - if Married or Home: Rested = 1
 - if Rested: Fights += 3; say+ You slept in a real bed. You can fight 3 more times today.
 - Rested = 0
@@ -134,6 +144,9 @@
 - BountyPaid = 0
 - if Bank >= 20: more = min(Bank / 20, 500 * Level); Bank += more; say+ Your gold in the bank has grown by {more}.
 - if Health < MaxHealth: Health = MaxHealth; say+ You slept well, and nothing hurts any more. You have full health.
+
+# Sheet
+- say+ You have been here {Streak} day{"s" * (Streak != 1)} in a row. Your longest run: {max(Best, Streak)}. All your fights and your year stand in the town under "Your statistics".
 
 # Scene: start
 ## View:
@@ -180,6 +193,7 @@
 # Scene: square
 ## Do:
 - if V2 == 0: Past = Renown; Dragons = Renown; V2 = 1
+- if V3 == 0: V3 = 1; Since = Day; Older = Kills; Late = Kills + Wins > 0 or Days > 1; Best = max(1, Streak); BestDay = Day; mark 1, max(1, Streak)
 - Arena = 0
 - Chain = 0
 - Days = max(Days, 1)
@@ -211,7 +225,9 @@
 - [Answer the letter from {T.Name}](#scene-post-one)
 
 ## Choice:
-- [Your bag. {things} of 8 things in it](#scene-bag)
+- [Your bag. {things} of 8 things in it](#scene-bag) if Chest == 0
+- [Your bag and your chest. {things} of 8 and {stored} of 30 things](#scene-bag) if Chest
+- [Your statistics. {Streak} day{"s" * (Streak != 1)} in a row](#scene-stats)
 - [The news board. News, best players and a job for today](#scene-board)
 - [The market. Buy and sell between players](#scene-market) if shared
 - [The post office. Private letters to other players](#scene-post) if shared
@@ -247,6 +263,8 @@
 - go #scene-darkwood
 
 # Scene: hunt
+## Do:
+- Where = 1
 ## Random:
 - 35% [You smell smoke between the trees.](#scene-tale-caravan) if Tale == 0 and Level >= 2
 - 35% [Somebody is crying, very close to you.](#scene-tale-boy) if Tale == 1 and Level >= 4
@@ -265,10 +283,18 @@
 - 2% [A man in black waits on the path.](#scene-rider) if Level >= 3
 
 ## Fight:
-- [Something moves in front of you!](#fight-wood) -> win:#scene-wood-won; lose:#scene-slain; flee:#scene-darkwood
+- [Something moves in front of you!](#fight-wood) -> win:#scene-wood-won; lose:#scene-slain; flee:#scene-wood-fled
+
+# Scene: wood-fled
+## Do:
+- WoodRan += 1
+- mark 1
+- go #scene-darkwood
 
 # Scene: wood-won
 ## Do:
+- WoodWon += 1
+- mark 1
 - roll = random(1, 1000)
 - if Seen == 0: roll = 50
 - if roll <= 3: find rare
@@ -306,6 +332,10 @@
 # Scene: slain
 ## Do:
 - Fell = Day
+- mark 1
+- if Where == 1: WoodLost += 1
+- if Where == 2: MineLost += 1
+- if Where == 3: DragonLost += 1
 - lost = Gold
 - Gold = 0
 - Health = 1
@@ -594,7 +624,7 @@
 > Then you hear steps. A monk with a red coat and a long knife comes out of the trees. He looks at the boy. Then he looks at you.
 
 ## Choice:
-- [Protect the boy](#opponent-ashhunter) -> win:#scene-tale-boy-won; lose:#scene-slain; flee:#scene-darkwood
+- [Protect the boy](#opponent-ashhunter) -> win:#scene-tale-boy-won; lose:#scene-slain; flee:#scene-wood-fled
 - [Walk away](#scene-darkwood)
 
 # Scene: tale-boy-won
@@ -603,6 +633,8 @@
 - Lore += 1
 - Defense += 3
 - Kills += 1
+- WoodWon += 1
+- mark 1
 > The boy is called Leo. On the way home he tells you everything. The red monks bring animals and people to the dragon. "They want it to grow," he says.
 >
 > His uncle has the armour shop. He does not say much. He takes the best metal he has and makes your armour stronger.
@@ -620,7 +652,7 @@
 > You find a circle of stones with a fire in the middle. A monk sits there with his back to you and sings to the mountain. Beside him lies a book.
 
 ## Choice:
-- [Attack the monk](#opponent-ashpriest) -> win:#scene-tale-shrine-won; lose:#scene-slain; flee:#scene-darkwood
+- [Attack the monk](#opponent-ashpriest) -> win:#scene-tale-shrine-won; lose:#scene-slain; flee:#scene-wood-fled
 - [Steal the book and go, very quietly](#scene-tale-shrine-read)
 
 # Scene: tale-shrine-read
@@ -639,6 +671,8 @@
 - Lore += 2
 - Frost += 1
 - Kills += 1
+- WoodWon += 1
+- mark 1
 > The monk falls. In his book you read: "First the dragon breathes in. Then its chest shines. Then comes the fire. Hide behind your shield."
 >
 > Under his coat you find a small bottle. It is so cold that it hurts your hand.
@@ -683,13 +717,15 @@
 -< [Say thank you and go](#scene-darkwood)
 
 # Scene: mine
+## Do:
+- Where = 2
 ## View:
 - photo dragon/mine
 >|orange THE OLD MINE
 > Nobody works here any more. The monsters down there are stronger than in the forest, but some of them have gems. Each time you go down costs 2 fights. Health {Health} of {MaxHealth}. Fights left today: {Fights}. Gems: {Gems}.
 
 ## Choice:
-- [Take a lamp and go down (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
+- [Take a lamp and go down (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine-fled
 - [Drink a healing potion ({Potions} left)](#scene-mine-rest) if Potions > 0 and Health < MaxHealth do Potions -= 1; Health = min(MaxHealth, Health + MaxHealth / 2)
 -< [Go back to town](#scene-square)
 
@@ -701,8 +737,16 @@
 - pause 2
 - go #scene-mine
 
+# Scene: mine-fled
+## Do:
+- MineRan += 1
+- mark 1
+- go #scene-mine
+
 # Scene: mine-won
 ## Do:
+- MineWon += 1
+- mark 1
 - roll = random(1, 1000)
 - if Seen == 0: roll = 50
 - if roll <= 8: find rare
@@ -718,7 +762,7 @@
 
 ## Choice:
 - [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
-- [Go deeper (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine
+- [Go deeper (2 fights)](#fight-mine) if Fights > 1 do Fights -= 2 -> win:#scene-mine-won; lose:#scene-slain; flee:#scene-mine-fled
 - [Go up again](#scene-mine)
 -< [Go back to town](#scene-square)
 
@@ -740,6 +784,8 @@
 
 # Scene: raised
 ## Do:
+- BenWon += 1
+- mark 1
 - Level += 1
 - MaxHealth += 8 + 4 * Level
 - Health = MaxHealth
@@ -793,6 +839,8 @@
 
 # Scene: humbled
 ## Do:
+- BenLost += 1
+- mark 1
 - Health = max(1, MaxHealth / 4)
 > You lie on the ground and look at the sky. "Not bad," says Old Ben. "Buy something better in the shops and try again tomorrow."
 ## Do:
@@ -932,15 +980,18 @@
 ## View:
 - title Your bag
 > You have {things} of 8 things with you. Each of them works while it is in your bag, two of the same work only once. Nobody can take them from you. Choose one to look at it.
-## Do:
+## Show:
 - if things == 0: say There is nothing in it yet. Win fights in the forest and look on the ground.
 - if waiting: say- Something still waits for a place in your bag.
+- if Chest == 0 and things >= 6: say Your bag is nearly full. A chest in the tavern keeps 30 more things.
 
 ## Choice:
-- [Your bag is full. Choose what you leave behind](#scene-bagfull) if waiting
+- [Your bag is full. Choose what happens with the new thing](#scene-bagfull) if waiting
+- [Your chest. Put things in or take them out ({stored} of 30)](#scene-chest) if Chest do FromBag = 1
+- [Rent a chest in the tavern. It keeps 30 more things ({10 * Level * Level} gold a day)](#scene-chest-rent) if Chest == 0 do FromBag = 1
 
 ## Bag:
-- [{I.Name}. {I.Gives}](#scene-bag-look)
+- [{I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-bag-look)
 
 ## Choice:
 -< [Go back to town](#scene-square)
@@ -951,11 +1002,15 @@
 >|yellow {I.Name}
 > {I.Story}
 >+ It gives you: {I.Gives}.
-## Do:
+## Show:
 - if Level < I.Level: say- It does nothing yet. It works from level {I.Level}.
+- if Level >= I.Level and I.Works == 0: say- It does nothing now: you have two of the same, and only one of them works.
+- if Chest == 0: say If you do not want to carry it and do not want to lose it: the tavern has chests for rent.
+- if Chest and Owe > 0: say- Your chest is locked until you pay the rent.
 
 ## Choice:
 -< [Look at the other things](#scene-bag)
+- [Put it into your chest ({stored} of 30 things in it)](#scene-chest-stored) if Chest and Owe == 0 and stored < 30 do FromBag = 1
 - [Throw it away, for always](#scene-bag-gone)
 -< [Go back to town](#scene-square)
 
@@ -966,6 +1021,7 @@
 - if not got: say There is nothing to throw away.
 
 ## Choice:
+- [Go on in the forest](#scene-darkwood) if Chain > 0
 -< [Look at the other things](#scene-bag)
 -< [Go back to town](#scene-square)
 
@@ -973,13 +1029,62 @@
 ## Do:
 - hold
 - if not got: go #scene-bag
-> You hold it in your hand: {I.Name} ({I.Gives}). Your bag has room for 8 things. What do you leave behind?
+> You hold it in your hand: {I.Name} ({I.Gives}). Your bag has room for 8 things, and it is full.
+## Show:
+- room = Chest and Owe == 0 and stored < 30
+- if room: say Your chest in the tavern has room: {stored} of 30 things are in it. The boy of the tavern carries things there for you.
+- if Chest and Owe > 0: say- Your chest in the tavern is locked until you pay the rent.
+- if Chest and Owe == 0 and stored >= 30: say- Your chest in the tavern is full too.
+- if Chest == 0: say With a chest in the tavern you could keep 30 more things. You can rent one there.
+- if not room: say What do you leave behind?
+
+## Choice:
+- [Send the new one to your chest: {I.Name}](#scene-bagfull-sent) if room do hold
+- [Take it, and send something else to your chest](#scene-bagfull-chest) if room
+- [Take it, and throw something else away](#scene-bagfull-throw) if room
 
 ## Bag:
-- [Leave this behind: {I.Name}. {I.Gives}](#scene-bag-gone)
+- [Leave this behind: {I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-bag-gone) if not room
 
 ## Choice:
 - [Leave the new one behind](#scene-bag-gone) do hold
+
+# Scene: bagfull-chest
+## Do:
+- hold
+- if not got: go #scene-bag
+> Your new one takes its place in the bag: {I.Name} ({I.Gives}). What goes to your chest?
+
+## Bag:
+- [Send this to your chest: {I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-bagfull-sent)
+
+## Choice:
+-< [Go back](#scene-bagfull)
+
+# Scene: bagfull-throw
+## Do:
+- hold
+- if not got: go #scene-bag
+> Your new one takes its place in the bag: {I.Name} ({I.Gives}). What do you throw away?
+
+## Bag:
+- [Leave this behind: {I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-bag-gone)
+
+## Choice:
+-< [Go back](#scene-bagfull)
+
+# Scene: bagfull-sent
+## Do:
+- store
+- if got: say You give it to the boy of the tavern, and he runs.
+- if got: pause 1.5
+- if got: say+ It is in your chest now: {I.Name}. {stored} of 30 things are in the chest, and {things} of 8 in your bag.
+- if not got: say- That did not work.
+
+## Choice:
+- [Go on in the forest](#scene-darkwood) if Chain > 0
+-< [Look into your bag](#scene-bag)
+-< [Go back to town](#scene-square)
 
 # Scene: healer
 ## View:
@@ -1125,12 +1230,12 @@
 - [Talk to Lucia. She works at the bar{", and she likes you" * (Heart >= 1)}](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 1) do Love = 1
 - [Talk to Daniel. He plays the guitar{", and he likes you" * (Heart >= 1)}](#scene-flirt) if Flirted == 0 and (Love == 0 or Love == 2) do Love = 2
 - [Sit at the bar with {Love: Lucia|Daniel}. Talk, play, eat](#scene-bar) if Met and Love > 0
+- [Your chest upstairs. Put things in or take them out ({stored} of 30)](#scene-chest) if Chest do FromBag = 0
+- [Rent a chest. It keeps the things you do not use ({10 * Level * Level} gold a day)](#scene-chest-rent) if Chest == 0 do FromBag = 0
 - [Rat race. Bet on a rat ({Races} left today)](#scene-ratpick) if Races > 0
 - [Dice. Play for {25 * Level} gold ({Dice} left today)](#scene-dice) if Dice > 0 and Gold >= 25 * Level do Dice -= 1
 - [Arm wrestling. Try to beat Big Bob for {30 * Level} gold](#scene-arm) if Arm == 0 and Gold >= 30 * Level do Arm = 1
 - [Listen to the music](#scene-bard) if Song == 0 do Song = 1
-- [Your chest upstairs. {stored} of 30 things in it](#scene-chest) if Chest
-- [Rent a chest for your things ({10 * Level * Level} gold a day)](#scene-chest-rent) if Chest == 0
 - [Sit down and talk with other players](#scene-table) if shared
 - [Buy somebody a drink and ask for advice (2 gold)](#scene-rumour) if Gold >= 2 do Gold -= 2
 - [Sleep here. Nobody can rob you, and you get 3 more fights tomorrow ({15 * Level} gold)](#scene-inn-room) if Rested == 0 and not Married and not Home and Gold >= 15 * Level do Gold -= 15 * Level; Rested = 1
@@ -1139,34 +1244,91 @@
 # Scene: chest-rent
 > A long room under the roof, with thirty chests and one very old woman who has the keys. "{10 * Level * Level} gold a day," she says. "I take it from your bank account every day, so you do not have to think of it. The price grows with your level."
 >
-> "Nobody steals from my chests. But things in a chest do not help you in a fight. And if you owe me the rent for a week, I sell your things for almost nothing. After two weeks the rest is gone."
+> "It holds 30 things, and nobody steals from my chests. But things in a chest do not help you in a fight. And if you owe me the rent for a week, I sell your things for almost nothing. After two weeks the rest is gone."
+
+## Show:
+- if Gold < 10 * Level * Level: say- You carry only {Gold} gold. That is not enough for the first day.
 
 ## Choice:
-- [Take the chest. The first day costs {10 * Level * Level} gold](#scene-chest) if Gold >= 10 * Level * Level do Gold -= 10 * Level * Level; Chest = 1; Owe = 0; Ahead = 0
--< [Go back to the bar](#scene-inn)
+- [Take the chest. The first day costs {10 * Level * Level} gold](#scene-chest-rented) if Gold >= 10 * Level * Level do Gold -= 10 * Level * Level; Chest = 1; Owe = 0; Ahead = 0
+-< [Go back to the bar](#scene-inn) if FromBag == 0
+-< [Go back to your bag](#scene-bag) if FromBag
+
+# Scene: chest-rented
+> The old woman takes your gold and gives you a small key. Your chest stands under the window, and it is empty.
+## Do:
+- pause 1.5
+- say+ The chest is yours. You can put things in and take them out here, and also in the town under "Your bag and your chest". When your bag is full in the forest, you can send things to it.
+- pause 3
+- go #scene-chest
 
 # Scene: chest
 ## View:
 - title Your chest
 >|yellow YOUR CHEST
-> There are {stored} of 30 things in your chest, and {things} of 8 in your bag. The rent is {10 * Level * Level} gold a day.
-## Do:
-- if Ahead > 0: say It is paid for {Ahead} more days.
-- if Owe > 0: say- It is locked. You owe the rent for {Owe} days: {Owe * 10 * Level * Level} gold. After 14 days everything in it is lost.
+> There are {stored} of 30 things in your chest, and {things} of 8 in your bag. Put in what you do not use. It does nothing there, and you can take it out again at any time. The rent is {10 * Level * Level} gold a day.
+## Show:
+- if Ahead > 0: say It is paid for {Ahead} more day{"s" * (Ahead > 1)}.
+- if Owe > 0: say- It is locked. You owe the rent for {Owe} day{"s" * (Owe > 1)}: {Owe * 10 * Level * Level} gold. After 14 days everything in it is lost.
+- if things == 0 and stored == 0: say You have nothing to put in yet. Win fights in the forest and look on the ground.
+- if Owe == 0 and stored >= 30: say- The chest is full.
+- if waiting: hold; say- There is no room in your bag for this: {I.Name} ({I.Gives}).
 
 ## Choice:
+- [Put the new one into the chest: {I.Name}](#scene-chest-stored) if waiting and Owe == 0 and stored < 30 do hold
+- [Put something into the chest](#scene-chest-in) if Owe == 0 and things > 0 and stored < 30
+- [Take something out of the chest](#scene-chest-out) if Owe == 0 and stored > 0
 - [Pay what I owe ({Owe * 10 * Level * Level} gold)](#scene-chest-paid) if Owe > 0 and Gold >= Owe * 10 * Level * Level do Gold -= Owe * 10 * Level * Level; Owe = 0
 - [Pay one week ahead ({70 * Level * Level} gold)](#scene-chest-ahead) if Owe == 0 and Ahead <= 23 and Gold >= 70 * Level * Level do Gold -= 70 * Level * Level; Ahead += 7
+- [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
+-< [Go back to the bar](#scene-inn) if FromBag == 0
+-< [Go back to your bag](#scene-bag) if FromBag
+
+# Scene: chest-in
+> What do you put into the chest? {stored} of 30 things are in it, and {things} of 8 in your bag.
 
 ## Bag:
-- [Put in: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 and stored < 30 do store
-
-## Chest:
-- [Take out: {I.Name}. {I.Gives}](#scene-chest) if Owe == 0 do fetch
+- [Put in: {I.Name}. {I.Gives}{" (does nothing now)" * (I.Works == 0)}](#scene-chest-stored)
 
 ## Choice:
-- [Give the chest back](#scene-inn) if stored == 0 and Owe == 0 do Chest = 0; Ahead = 0
--< [Go back to the bar](#scene-inn)
+-< [That is all](#scene-chest)
+
+# Scene: chest-stored
+## Do:
+- w = waiting
+- store
+- if got: say You put it into the chest and turn the key.
+- if got: pause 1
+- if got: say+ It is in the chest now: {I.Name}. {stored} of 30 things are there, and {things} of 8 in your bag.
+- if got and w and not waiting and things == 8: say+ The new one that had no room is in your bag now.
+- if not got: say- That did not work.
+- pause 2
+- if things > 0 and stored < 30: go #scene-chest-in
+- go #scene-chest
+
+# Scene: chest-out
+> What do you take out? {stored} of 30 things are in the chest, and {things} of 8 in your bag.
+## Show:
+- if things >= 8: say- Your bag is full. Put something into the chest first. A weapon or an armour you can take: you wear it at once, and the old one goes into the chest.
+
+## Chest:
+- [Take out: {I.Name}. {I.Gives}](#scene-chest-fetched)
+
+## Choice:
+-< [That is all](#scene-chest)
+
+# Scene: chest-fetched
+## Do:
+- fetch
+- if got: say You open the chest and take it out.
+- if got: pause 1
+- if got and I.weapon + I.armour == 0: say+ It is in your bag now: {I.Name} ({I.Gives}). {things} of 8 things are there.
+- if got and I.weapon: say+ You fight with it now: {I.Name} ({I.Gives}).
+- if got and I.armour: say+ You wear it now: {I.Name} ({I.Gives}).
+- if not got: say- Your bag is full. Put something into the chest first.
+- pause 2
+- if stored > 0: go #scene-chest-out
+- go #scene-chest
 
 # Scene: chest-paid
 > The old woman bites on every coin.
@@ -1613,7 +1775,7 @@
 - [Read the paper](#scene-saga) if Open and Saga == 26
 - [Talk ({Words} left today)](#scene-talk) if Words > 0
 - ["Did you hear anything interesting?"](#scene-heard)
-- [Do something together. Play, eat, walk, train](#scene-together)
+- [Do something together](#scene-together)
 - [Give {Love: her|him} a flower ({Flowers} left)](#scene-petal) if Petal == 0 and Flowers > 0 do Flowers -= 1; Petal = 1; Trust += 2
 -< [Go back to the others](#scene-inn)
 
@@ -4379,14 +4541,6 @@
 ## View:
 - title {Love: Lucia|Daniel}
 > "What do we do?" says {Love: Lucia|Daniel}, and hangs the cloth on its nail. "I have an hour. Maybe two, if Big Bob does not break anything."
-## Do:
-- if Level < 3: say From level 3: a walk by the river.
-- if Saga < 9: say From level 4, when {Love: Lucia|Daniel} has shown you the knives: training.
-- if Level < 6: say From level 6: cards for questions.
-- if Saga < 20: say From level 7, when Nico is in the kitchen: his cooking.
-- if Level < 8: say From level 8: dancing.
-- if Saga < 25 or not Partner: say From level 9, when you fight side by side: hunting together.
-- if Level < 11: say From level 11: the roof at night.
 
 ## Choice:
 - [Play the game with three cups for {20 * Level} gold ({Cups} left today)](#scene-cups) if Cups > 0 and Gold >= 20 * Level do Cups -= 1
@@ -4886,10 +5040,12 @@
 - gain = 25 * T.Level * T.Level
 - Gold += took
 - Stolen += took
+- CampWon += 1
+- mark 1
 - Experience += gain
 - T.Gold = 0
 - T.Struck = Day
-- tell Robbed = 1
+- tell Robbed = 1; WasRobbed += 1
 - tell Gold = max(0, Gold - {took}); Struck = {Day}; Health = max(1, Health / (1 + (Day == {Day}))); say- {Name} robbed you while you slept in the camp, and took {took} gold. The bank and a room in the tavern are safe.
 - news {Name} robbed {T.Name} in the camp and took {took} gold.
 >+ You win! You take all the gold of {T.Name}: {took} gold. Experience +{gain}.
@@ -4903,6 +5059,8 @@
 
 # Scene: raid-lost
 ## Do:
+- CampLost += 1
+- mark 1
 - lost = Gold
 - Gold = 0
 - Health = 1
@@ -5002,6 +5160,7 @@
 - [Most fights won](#scene-hall-fights)
 - [Most gold earned](#scene-hall-gold)
 - [Most days in town](#scene-hall-days)
+- [Longest time without a missing day](#scene-hall-streak)
 - [Best thief](#scene-hall-thief)
 - [Most players brought to town](#scene-hall-friends)
 -< [Go back to town](#scene-square)
@@ -5077,6 +5236,66 @@
 ## Choice:
 -< [The other walls](#scene-hall)
 - [Go back to town](#scene-square)
+
+# Scene: hall-streak
+>|yellow LONGEST TIME WITHOUT A MISSING DAY
+
+## Hall: streak
+
+> Come every day, and your run grows. Miss one day, and it begins again at 1. Your longest run stays on this wall.
+
+## Choice:
+-< [The other walls](#scene-hall)
+- [Your statistics](#scene-stats)
+- [Go back to town](#scene-square)
+
+# Scene: stats
+## View:
+- chips {Streak} Days in a row, {Best} Longest run, {Days} Days played
+>|yellow YOUR STATISTICS
+## Show:
+- all = Older + WoodWon + WoodLost + WoodRan + MineWon + MineLost + MineRan + BenWon + BenLost + CampWon + CampLost + RingWon + Wins + RingLost + RingRan + GuardWon + GuardLost + Dragons + DragonLost
+- say+ You have been here {Streak} day{"s" * (Streak != 1)} in a row.
+- if Best == 1: say This is the first day of your first run. Come back tomorrow, and it grows.
+- if Best > 1: say Your longest run: {Best} days, from {date BestDay - Best + 1} to {date BestDay}.
+- if Best > 1 and Best == Streak: say That is the one you are in now. Come back tomorrow, and it grows.
+- if Best > 1 and Best > Streak: say {Best - Streak + 1} more day{"s" * (Best > Streak)} in a row from now, and you have a new longest run.
+- say You played on {max(Days, 1)} day{"s" * (Days > 1)} in all.
+>
+## Year:
+>
+## Show:
+- say+ You fought {all} time{"s" * (all != 1)}.
+- say The forest: won {WoodWon}, lost {WoodLost}, ran away {WoodRan}.
+- if not shared: say
+- if MineWon + MineLost + MineRan > 0: say The old mine: won {MineWon}, lost {MineLost}, ran away {MineRan}.
+- if not shared: say
+- if BenWon + BenLost > 0: say The teachers: won {BenWon}, lost {BenLost}.
+- if shared: say The arena, you challenged: won {RingWon + Wins}, lost {RingLost}, ran away {RingRan}.
+- if GuardWon + GuardLost > 0: say The arena, others challenged you: won {GuardWon}, lost {GuardLost}.
+- if CampWon + CampLost + WasRobbed > 0: say The camp: won {CampWon}, lost {CampLost}. You were robbed {WasRobbed} time{"s" * (WasRobbed != 1)}.
+- if not shared: say
+- if Dragons + DragonLost > 0: say The dragon: won {Dragons}, lost {DragonLost}.
+- if not shared: say
+- if Older > 0: say The forest and the mine before {date Since}: won {Older}.
+- if not shared: say
+- if Late: say|grey Every fight and every day is written down since {date Since}. What you lost before that is not in the numbers.
+
+## Choice:
+- [Tell everybody in town](#scene-stats-told) if shared and Told != Day do Told = Day
+- [The longest runs of all players](#scene-hall-streak) if shared
+-< [Go back to town](#scene-square)
+
+# Scene: stats-told
+## Do:
+- all = Older + WoodWon + WoodLost + WoodRan + MineWon + MineLost + MineRan + BenWon + BenLost + CampWon + CampLost + RingWon + Wins + RingLost + RingRan + GuardWon + GuardLost + Dragons + DragonLost
+- news {Name}: {Streak} day{"s" * (Streak != 1)} in a row (longest run {Best}), {all} fights, {RingWon + Wins} won in the arena.
+> You stand on a barrel in the middle of the town and read your numbers aloud. Somebody claps.
+## Do:
+- pause 1.5
+- say+ It stands on the news board now, for everybody to read. You can do this once a day.
+- pause 2
+- go #scene-stats
 
 # Scene: hall-thief
 >|yellow BEST THIEF
@@ -5166,6 +5385,7 @@
 # Scene: peak
 ## Do:
 - if Done: go #scene-after
+- Where = 3
 ## View:
 - photo dragon/cave
 >|red THE MOUNTAIN
@@ -5190,6 +5410,7 @@
 ## Do:
 - Renown += 1
 - Dragons += 1
+- mark 1
 - Done = 1
 - if Path == 1: M1 = 1
 - if Path == 2: M2 = 1
@@ -5325,7 +5546,8 @@
 # Scene: hard-go
 ## Do:
 - Stars += 1
-- renew Stars, M1, M2, M3, Dragons, Days, Streak, Last, Invited, V2, Quiet, Fights, Duels, DefDay, Defs
+- RingWon += Wins
+- renew Stars, M1, M2, M3, Dragons, Days, Streak, Last, Invited, V2, Quiet, Fights, Duels, DefDay, Defs, V3, Since, Older, Late, Best, BestDay, Told, WoodWon, WoodLost, WoodRan, MineWon, MineLost, MineRan, BenWon, BenLost, CampWon, CampLost, WasRobbed, RingWon, RingLost, RingRan, GuardWon, GuardLost, DragonLost
 - Classes = M1 + M2 + M3
 - Skill = 1
 - Dice = 3
@@ -5401,6 +5623,8 @@
 - Arena = 0
 - Health = max(1, min(MaxHealth, Kept))
 - Wins += 1
+- mark 1
+- tell GuardLost += 1
 - mine = Attack + Defense * 2 + MaxHealth / 4
 - theirs = T.Attack + T.Defense * 2 + T.MaxHealth / 4
 - Worth = theirs * 100 / max(1, mine)
@@ -5446,6 +5670,9 @@
 
 # Scene: arena-lost
 ## Do:
+- RingLost += 1
+- mark 1
+- tell GuardWon += 1
 - Arena = 0
 - Health = max(1, min(MaxHealth, Kept))
 - prize = 100 * T.Level * T.Level
@@ -5470,6 +5697,9 @@
 
 # Scene: arena-fled
 ## Do:
+- RingRan += 1
+- mark 1
+- tell GuardWon += 1
 - Arena = 0
 - Health = max(1, min(MaxHealth, Kept))
 - tell note {Day}|{Name} (level {Level}) challenged you, and ran away.
