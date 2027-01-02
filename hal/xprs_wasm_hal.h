@@ -1927,9 +1927,18 @@ int32_t hal_radio_scan(void);
  *     "offset" (Hz),"frames","nearly","since",
  *     "said","reported","xprs","sent" (counts),
  *     "protocols":[{"id","name","about","carrier","on"}],
+ *     "sends" (is there a way out at all),"share":auto|order|one (who decides
+ *     where it listens),"why":busy|look|search|pass|answer|order|only (why it
+ *     is where it is, "" when it hears everything at once),
  *     "traffic":[{"n","at" (epoch),"dir":"in"|"out","from","kind","carrier",
- *               "took":said|reported|taken|repeated|tooSoon|notForUs|off|unknown,
- *               "words","through","level","raw"}] (newest first)}],
+ *               "took":said|reported|taken|repeated|tooSoon|notForUs|off|picture|unknown,
+ *               "words","through","level","raw",
+ *               "pictures":[{"kind":colour|heat,"token"}]}] (the newest few),
+ *     "history":{"kind","dir","before","read","more","kept" (days),"lines":[as
+ *               in "traffic"]} (only after it was asked for; "read" false while
+ *               it is being read),
+ *     "picture":{"satellite","seconds","quality" (dB),"lines","preview"
+ *               (base64 JPEG, after "live":true)} (while one comes in)}],
  *    "places":[{"freq" (MHz),"name"}] (where each protocol is usually heard)}
  * Returns the bytes written, or the negated size needed. */
 __attribute__((import_module("hal"), import_name("radio_state")))
@@ -1938,6 +1947,12 @@ int32_t hal_radio_state(char *out, uint32_t out_cap);
 /* Set one, JSON, any of them:
  *   {"radio":"X4ABCD","on":true,"freq":"144.800","gain":60,"nick":"roof",
  *    "protocol":"aprs","listen":false,"messages":true,"positions":true}
+ * "share" who decides where it listens, "only":"144.800" the one it stays on,
+ * "up":"144.800" one place up in the order, "ahead":true beside "freq" puts the
+ * passes of that satellite first. "history":{"kind":"","dir":"","before":0,"most":25}
+ * asks for a page of the past (false: no more), "clearHistory":true deletes it,
+ * "drop":n one line of it, "turn":n puts the pictures of a line upside down,
+ * "live":true asks for the picture that is coming in.
  * "listen" is about the protocol named beside it, "messages" and
  * "positions" are ids of "switches", "forget":true drops a radio that is no
  * longer plugged in. What it refuses is written to [why] in words; returns their length, 0

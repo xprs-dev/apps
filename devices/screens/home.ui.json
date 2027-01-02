@@ -2022,6 +2022,20 @@
     "empty": ""
    },
    {
+    "$": "field",
+    "name": "rd_pass",
+    "$type": "details",
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_live",
+    "$type": "image",
+    "shape": "whole",
+    "readonly": true,
+    "label": ""
+   },
+   {
     "$": "action",
     "name": "rd_start",
     "label": "Start listening",
@@ -2054,35 +2068,23 @@
     "empty": ""
    },
    {
-    "$": "field",
-    "name": "rd_traffic",
-    "$type": "people",
-    "inline": true,
-    "empty": ""
-   },
-   {
     "$": "action",
     "name": "rd_open_all",
-    "label": "All traffic",
-    "icon": "list"
-   },
-   {
-    "$": "action",
-    "name": "rd_open_tune",
-    "label": "Frequencies",
-    "icon": "tune"
-   },
-   {
-    "$": "action",
-    "name": "rd_open_use",
-    "label": "Who may use it",
-    "icon": "people"
+    "label": "History",
+    "icon": "history"
    },
    {
     "$": "action",
     "name": "rd_open_setup",
     "label": "Settings",
     "icon": "settings"
+   },
+   {
+    "$": "field",
+    "name": "rd_traffic",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
    },
    {
     "$": "action",
@@ -2108,8 +2110,19 @@
   "children": [
    {
     "$": "field",
+    "name": "rd_kinds",
+    "$type": "chips"
+   },
+   {
+    "$": "field",
+    "name": "rd_dirs",
+    "$type": "chips"
+   },
+   {
+    "$": "field",
     "name": "rd_all",
     "$type": "people",
+    "layout": "headers",
     "empty": "Nothing yet."
    }
   ]
@@ -2120,6 +2133,35 @@
   "icon": "info",
   "hidden": true,
   "children": [
+   {
+    "$": "field",
+    "name": "rd_pictures",
+    "$type": "media"
+   },
+   {
+    "$": "action",
+    "name": "rd_turn",
+    "label": "Turn upside down",
+    "icon": "refresh"
+   },
+   {
+    "$": "action",
+    "name": "rd_share_it",
+    "label": "Share in the Regional chat",
+    "icon": "share",
+    "confirm": true,
+    "confirm-label": "Share the pictures?",
+    "confirm-text": "Everybody in the Regional chat can see them."
+   },
+   {
+    "$": "action",
+    "name": "rd_delete",
+    "label": "Delete",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Delete these pictures?",
+    "confirm-text": "They are removed from this device."
+   },
    {
     "$": "field",
     "name": "rd_packet",
@@ -2138,6 +2180,20 @@
    {
     "$": "field",
     "name": "rd_channels",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_share",
+    "$type": "people",
+    "inline": true,
+    "empty": ""
+   },
+   {
+    "$": "field",
+    "name": "rd_only",
     "$type": "people",
     "inline": true,
     "empty": ""
@@ -2374,6 +2430,21 @@
     "label": "Save",
     "icon": "save",
     "style": "primary"
+   },
+   {
+    "$": "action",
+    "name": "rd_open_use",
+    "label": "Who may use it",
+    "icon": "people"
+   },
+   {
+    "$": "action",
+    "name": "rd_clear",
+    "label": "Delete the history",
+    "icon": "delete",
+    "confirm": true,
+    "confirm-label": "Delete the history?",
+    "confirm-text": "Everything this radio received and sent is deleted from its page, pictures too. Messages in your chats stay."
    }
   ]
  }
