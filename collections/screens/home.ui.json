@@ -537,7 +537,7 @@
     "$type": "people",
     "layout": "headers",
     "empty_title": "No changes",
-    "empty": "Changes made by the team are listed here and can be undone. Files synchronized from the source folder of the owner are not included."
+    "empty": "No changes recorded."
    }
   ]
  },

@@ -1,6 +1,6 @@
 {
   "id": "tools.xprs.collections",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "kind": "app",
   "title": "Torrents",
   "description": "Create, share and follow torrents over Reticulum.",

@@ -302,15 +302,33 @@ static void req_accept(const char *at)
 
 /* ── What was changed ──────────────────────────────────────────────────── */
 
+static unsigned long long o_num(const char *p, const char *k) { char v[24]; o_get(p, k, v, sizeof v); return b_atoll(v); }
+#define PAST_KINDS 5
+static const char *past_kinds[PAST_KINDS] = {"added", "updated", "removed", "moved", "described"};
+/* How many files the change [p] did that with. Those it replaced are counted
+ * among the added ones as well. */
+static unsigned long long past_n(const char *p, int kind)
+{
+    unsigned long long n = o_num(p, past_kinds[kind]);
+    return kind ? n : n - o_num(p, "updated");
+}
+/* Who made it; the owner is named by the role. */
+static void past_who(const char *p, char *out, unsigned cap)
+{
+    if (!o_get(p, "who", out, cap) || !out[0]) b_cpy(out, "Owner", cap);
+}
 static void past_line(const char *p, char *out, unsigned cap)
 {
-    static const char *what[4][2] = {{"added", "added "}, {"removed", "removed "}, {"moved", "moved "}, {"described", "described "}};
     char n[16];
     out[0] = 0;
-    for (int i = 0; i < 4; i++) {
-        if (!o_get(p, what[i][0], n, sizeof n)) continue;
+    for (int i = 0; i < PAST_KINDS; i++) {
+        unsigned long long some = past_n(p, i);
+        if (!some) continue;
+        n[0] = 0;
+        b_num64(n, some, sizeof n);
         if (out[0]) b_cat(out, ", ", cap);
-        b_cat(out, what[i][1], cap);
+        b_cat(out, past_kinds[i], cap);
+        b_cat(out, " ", cap);
         b_files(out, n, cap);
     }
     if (!out[0]) b_cat(out, "no changes applied", cap);
@@ -322,13 +340,14 @@ static void draw_past(void)
         char id[80], who[24], by[24], why[300], when[24], did[200], line[700] = "", title[240], undoes[80], skipped[12];
         if (s_first) s_title("");
         o_get(p, "id", id, sizeof id);
-        o_get(p, "who", who, sizeof who);
+        past_who(p, who, sizeof who);
         o_get(p, "when", when, sizeof when);
         past_line(p, did, sizeof did);
         b_cpy(title, who, sizeof title);
         b_cat(title, " ", sizeof title);
         b_cat(title, did, sizeof title);
         s_more(line, when, sizeof line);
+        if (o_yes(p, "folder")) s_more(line, "source folder", sizeof line);
         if (o_get(p, "undoes", undoes, sizeof undoes) && undoes[0]) s_more(line, "reverted a change", sizeof line);
         if (o_get(p, "by", by, sizeof by) && by[0]) { char t[50] = "accepted by "; b_cat(t, by, sizeof t); s_more(line, t, sizeof line); }
         if (o_get(p, "skipped", skipped, sizeof skipped)) { b_cat(skipped, " not applied", sizeof skipped); s_more(line, skipped, sizeof line); }

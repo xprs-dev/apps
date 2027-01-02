@@ -171,7 +171,6 @@ static const char *row_of(const char *id)
         if (o_get(p, "id", i, sizeof i) && b_eq(i, id)) return p;
     return 0;
 }
-static unsigned long long o_num(const char *p, const char *k) { char v[24]; o_get(p, k, v, sizeof v); return b_atoll(v); }
 static int o_yes(const char *p, const char *k) { char v[8]; o_get(p, k, v, sizeof v); return b_eq(v, "true"); }
 
 static void percent(char *d, unsigned long long have, unsigned long long of, unsigned cap)
@@ -1078,19 +1077,20 @@ static void changed_text(void)
 static void who_line(const char *p)
 {
     char who[24], by[24], why[300], n[24];
-    static const char *names[4][2] = {{"added", "added "}, {"removed", "removed "}, {"moved", "moved "}, {"described", "described "}};
-    o_get(p, "who", who, sizeof who);
+    past_who(p, who, sizeof who);
     l_put(who, 8, 0, "0b");
     int some = 0;
-    for (int i = 0; i < 4; i++) {
-        if (!o_num(p, names[i][0])) continue;
+    for (int i = 0; i < PAST_KINDS; i++) {
+        if (!past_n(p, i)) continue;
         if (some++) l_put(", ", 0, 0, "08");
-        l_put(names[i][1], 0, 0, "f8");
+        l_put(past_kinds[i], 0, 0, "f8");
         n[0] = 0;
-        b_num64(n, o_num(p, names[i][0]), sizeof n);
+        b_cat(n, " ", sizeof n);
+        b_num64(n, past_n(p, i), sizeof n);
         l_put(n, 0, 0, "f8");
     }
     if (!some) l_put("no changes applied", 0, 0, "08");
+    if (o_yes(p, "folder")) l_put(" (source folder)", 0, 0, "08");
     if (o_get(p, "undoes", why, sizeof why) && why[0]) l_put(" (reverted)", 0, 0, "08");
     if (o_get(p, "by", by, sizeof by) && by[0]) { l_put(", accepted by ", 0, 0, "08"); l_put(by, 0, 0, "0b"); }
     if (o_get(p, "why", why, sizeof why) && why[0]) { l_put("  ", 0, 0, "08"); l_put(why, 0, 0, "08"); }
@@ -1110,7 +1110,7 @@ static void history_text(void)
     b_cpy(t_past, t_ans, sizeof t_past);
     b_cpy(t_past_of, t_target, sizeof t_past_of);
     for (const char *p = a_first(o_arr(t_past, "rows")); p && n < 20; p = a_next(p)) rows[n++] = p;
-    if (!n) { said("No changes recorded for ", ". Files synchronized from the source folder are not listed."); return; }
+    if (!n) { said("No changes recorded for ", "."); return; }
     for (int i = n - 1; i >= 0; i--) {
         no[0] = 0;
         b_num(no, (unsigned long long)i + 1, sizeof no);
